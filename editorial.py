@@ -38,6 +38,8 @@ def pick_layout(scene: dict, i: int, prev: str = "") -> str:
     years = [int(y) for y in re.findall(r"(?<!\d)(1[89]\d\d|20[0-2]\d)(?!\d)", f"{scene.get('badge', '')} {text}")]
     g = scene.get("graphic") or {}
     want = []
+    if scene.get("chapter") and scene.get("chapter_no", 0) > 0:  # คลิปยาว: ต้นบทใหม่ → พื้นสี + ชื่อบทตัวยักษ์
+        return "bigword"
     if i == 0 or mood == "hook":
         want = ["title"]
     elif g and not g.get("off") and g.get("type") != "keyword":
@@ -64,6 +66,8 @@ def _name_from_search(scene: dict) -> str:
 
 def _title_text(scene: dict, plan_title: str = "") -> tuple[str, str]:
     """(บรรทัด 1, บรรทัด 2 สีเด่น)"""
+    if scene.get("chapter") and scene.get("chapter_no", 0) > 0:
+        return f"บทที่ {scene['chapter_no']}", scene["chapter"][:40]
     name = _name_from_search(scene)
     if name:
         w = name.split()
@@ -400,7 +404,7 @@ def build(img: Path, scene: dict, i: int, W: int, H: int, D: float, workdir: Pat
         col = BOLD[i % len(BOLD)]
         sc.bg(Image.new("RGB", (W, H), col))
         dark_bg = col != BOLD[0]
-        word = l2 if len(l2) <= 14 else (l2.split(" ")[0] if " " in l2 else l2[:14])
+        word = l2 if len(l2) <= 14 or scene.get("chapter") else (l2.split(" ")[0] if " " in l2 else l2[:14])
         s = 260 * u
         while s > 90 * u and G.text_w(word, s) > 0.86 * W:
             s *= 0.92
