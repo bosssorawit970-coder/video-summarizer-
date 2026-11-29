@@ -292,8 +292,8 @@ video{border-radius:14px}
       <div class="seg" style="margin-bottom:8px"><label><input type="checkbox" id="research"> 🔎 พิมพ์แค่หัวข้อ — AI ค้นข้อมูลจาก Wikipedia แล้วทำคลิปให้เอง <span class="hint">(หลายเรื่อง = บรรทัดละหัวข้อ ได้หลายคลิปทีเดียว)</span></label></div>
       <textarea id="storyText" rows="7" maxlength="50000" placeholder="วางเนื้อหาที่อยากทำเป็นคลิป เช่น เรื่องเล่า รีวิว ข่าว ความรู้ — หรือวางลิงก์โพสต์/ข่าว (Reddit, เว็บข่าว ฯลฯ) แล้ว AI จะอ่าน แปลเป็นไทย เรียบเรียง หาภาพ/วิดีโอ และพากย์ให้"></textarea>
       <div class="row hint" style="margin:6px 2px 0"><span id="storyHint">AI จะยึดตามข้อมูลที่ใส่ ไม่แต่งข้อเท็จจริงเพิ่ม</span><span class="spacer"></span><span id="storyCount">0/50,000</span></div>
-      <label class="f">🎯 รูปตัวอย่าง <span class="hint">(ไม่บังคับ · สูงสุด 10 รูป)</span></label>
-      <input type="file" id="refImgs" accept="image/*" multiple>
+      <label class="f">🎯 รูป/คลิปประกอบ <span class="hint">(ไม่บังคับ · รูปสูงสุด 10 · คลิปสูงสุด 5)</span></label>
+      <input type="file" id="refImgs" accept="image/*,video/*" multiple>
       <div class="hint" id="refHint" style="margin:6px 2px 0">ส่งรูปที่ "อยากได้ประมาณนี้" มาพร้อมบท — AI จะดูว่ารูปไหนตรงกับฉากไหน แล้วใช้รูปนั้นเป็นแนวให้ฉากนั้นเอง</div>
       <div class="seg hidden" id="refSeg" style="margin-top:6px">
         <label><input type="radio" name="ref_use" value="similar" checked> 🎨 ทำภาพใหม่ให้คล้ายรูป</label>
@@ -1141,9 +1141,9 @@ function commonFields(fd) {
   return fd;
 }
 $("#refImgs").onchange = () => {
-  const n = $("#refImgs").files.length;
+  const fs = [...$("#refImgs").files], nv = fs.filter(f => f.type.startsWith("video/")).length, n = fs.length - nv;
   $("#refSeg").classList.toggle("hidden", !n);
-  $("#refHint").textContent = n ? `เลือกแล้ว ${Math.min(n, 10)} รูป — AI จะจับคู่รูปกับฉากที่เนื้อหาตรงกัน${cfg.vision ? "" : " (ไม่มีคีย์ Gemini: จะเรียงรูปตามลำดับเรื่องแทน และใช้รูปตรงๆ)"}`
+  $("#refHint").textContent = fs.length ? `เลือกแล้ว${n ? ` ${Math.min(n, 10)} รูป` : ""}${nv ? ` ${Math.min(nv, 5)} คลิป (คลิปยาวจะถูกตัดเป็นช่วงละ ~8 วิ แล้ววางในฉากที่เนื้อหาตรงกัน)` : ""} — AI จะจับคู่กับฉากที่เนื้อหาตรงกัน${cfg.vision ? "" : " (ไม่มีคีย์ Gemini: จะเรียงตามลำดับเรื่องแทน)"}`
     : 'ส่งรูปที่ "อยากได้ประมาณนี้" มาพร้อมบท — AI จะดูว่ารูปไหนตรงกับฉากไหน แล้วใช้รูปนั้นเป็นแนวให้ฉากนั้นเอง';
 };
 $("#go").onclick = async () => {
@@ -1181,7 +1181,8 @@ $("#go").onclick = async () => {
       fd.append("graphics", $("#graphics").checked ? "1" : "0");
       fd.append("videos", cfg.videos && $("#videos").checked ? "1" : "0");
       fd.append("verify", $("#verify").checked ? "1" : "0");
-      const refs = [...$("#refImgs").files].filter(f => f.type.startsWith("image/")).slice(0, 10);
+      const refs = [...[...$("#refImgs").files].filter(f => f.type.startsWith("image/")).slice(0, 10),
+                    ...[...$("#refImgs").files].filter(f => f.type.startsWith("video/")).slice(0, 5)];
       if (refs.length) {
         fd.append("ref_ids", (await up(refs, "รูปตัวอย่าง")).join(","));
         fd.append("ref_use", document.querySelector("input[name=ref_use]:checked").value);
@@ -1371,7 +1372,7 @@ function drawScenes() {
           <button data-a="regen">🎲 AI วาด 3 ภาพ</button>
           ${cfg.pexels ? `<button data-a="photo">📷 ภาพถ่ายจริง</button>` : ""}
           ${cfg.videos ? `<button data-a="video">📹 วิดีโอ</button>` : ""}
-          <button data-a="mine">📁 รูปของฉัน</button>
+          <button data-a="mine">📁 รูป/คลิปของฉัน</button>
           ${cfg.vision ? `<button data-a="ref" title="อัปรูปตัวอย่างว่าอยากได้ประมาณนี้ → AI หาภาพถ่าย วิดีโอ และวาดภาพใหม่ให้คล้ายๆ แล้วเลือกตัวที่ใกล้ที่สุด">🎯 รูปตัวอย่าง</button>` : ""}
           ${cfg.vision ? `<button data-a="smart" title="AI ดูภาพเทียบกับบท ไม่ตรง → เขียนคำสั่งวาดใหม่ + หาภาพถ่ายจริง แล้วเลือกตัวที่ตรงที่สุด">🧠 หาภาพที่ตรงบท</button>` : ""}
         </div>

@@ -994,6 +994,20 @@ def apply_refs(plan: dict, refs: list[Path], scene_dir: Path, layout: str, style
     for m, (i, k) in enumerate(sorted(pairs.items())):
         s = scenes[i]
         copy = next_names(scene_dir, i, 1)[0]
+        if is_video(refs[k].name):  # คลิปของบอส → ใส่ในฉากตรงๆ (ไม่ทำใหม่)
+            dst = copy.with_suffix(".mp4")
+            try:
+                shutil.copy(refs[k], dst)
+                if refs[k].with_suffix(".png").exists():
+                    shutil.copy(refs[k].with_suffix(".png"), dst.with_suffix(".png"))
+            except Exception as e:
+                print("ใช้คลิปประกอบไม่ได้:", e)
+                continue
+            old = [o for o in s.get("options") or ([s["img"]] if s.get("img") else [])]
+            s["img"] = dst.name
+            s["options"] = list(dict.fromkeys([dst.name] + old))
+            s.update(img_locked=True, ref=k + 1, ref_direct=True, own_video=True)
+            continue
         try:
             Image.open(refs[k]).convert("RGB").save(copy)
         except Exception as e:
@@ -1026,6 +1040,8 @@ def _thumb_part(path: Path) -> dict | None:
     import io
     from PIL import Image
     try:
+        if is_video(path.name):  # คลิป → ใช้ภาพตัวอย่างของคลิป
+            path = path.with_suffix(".png")
         im = Image.open(path).convert("RGB")
         im.thumbnail((384, 384))
         buf = io.BytesIO()
@@ -1405,7 +1421,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     nd = P.probe(narr)["duration"] if narr else 0.0
     D = max(2.5, nd + LEAD + TAIL + float(scene.get("pause") or 0))  # คลิปยาว: เว้นจังหวะหายใจ/จบบท
     ed = False
-    if frame == "editorial" and not img.name.startswith("anim_"):  # 📰 สารคดีนิตยสาร → ทำภาพเคลื่อนไหวของฉากก่อน
+    if frame == "editorial" and not img.name.startswith("anim_") and not is_video(img.name):  # คลิปจริงเล่นเต็มจอ  # 📰 สารคดีนิตยสาร → ทำภาพเคลื่อนไหวของฉากก่อน
         try:
             import editorial as ED
             img = ED.build(img, scene, i, W, H, D, workdir, img.parent, scene.get("_ed", ""), scene.get("_title", ""))

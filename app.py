@@ -300,7 +300,8 @@ def analyze_story(jid: str) -> dict:
     ok = ST.draw_images(plan, d / "scenes", o["render"].get("layout", "vertical_crop"), o.get("style", "cinematic"),
                         lambda pct, msg: save(jid, step="images", progress=20 + pct * 0.7, message=msg),
                         source=o.get("image_source", "ai"))
-    refs = sorted(Path(o["ref_dir"]).glob("ref_*")) if o.get("ref_dir") else []
+    refs = sorted(r for r in Path(o["ref_dir"]).glob("ref_*")  # ไม่นับภาพตัวอย่าง .png ของคลิป
+                  if not (r.suffix == ".png" and r.with_suffix(".mp4").exists())) if o.get("ref_dir") else []
     if refs:  # 🎯 รูปตัวอย่าง → จับคู่กับฉาก แล้วใช้ตรงๆ หรือทำภาพให้คล้าย
         nr = ST.apply_refs(plan, refs, d / "scenes", o["render"].get("layout", "vertical_crop"),
                            o.get("style", "cinematic"), o.get("ref_use", "similar"),
@@ -808,6 +809,45 @@ def new_job(name: str, url: str, part: Path | None, opts: dict, batch: str = "")
     return jid
 
 
+def _is_video_file(p: Path) -> bool:
+    try:
+        with open(p, "rb") as f:
+            head = f.read(64)
+    except Exception:
+        return False
+    return (head[4:8] in (b"ftyp", b"moov", b"mdat", b"free", b"wide") or head[:4] == b"\x1a\x45\xdf\xa3"
+            or head[:4] == b"RIFF" and head[8:12] == b"AVI ")
+
+
+def _split_ref_video(src: Path, ref_dir: Path, start_k: int, seg: float = 8.0, most: int = 8) -> list[Path]:
+    """คลิปประกอบของบอส → ช่วงละ ~8 วิ (ref_XX.mp4 + ภาพตัวอย่าง .png) สูงสุด 8 ช่วงต่อคลิป
+    คลิปยาวมาก → เลือกช่วงกระจายทั่วทั้งคลิป"""
+    try:
+        dur = float(P.probe(src).get("duration") or 0)
+    except Exception:
+        dur = 0
+    if dur <= 0:
+        dur = seg
+    n = max(1, min(most, int(dur // seg) or 1))
+    step = dur / n
+    out = []
+    for j in range(n):
+        st = j * step + (0.3 if j == 0 and dur > seg else 0)
+        name = ref_dir / f"ref_{start_k + len(out) + 1:02}.mp4"
+        tmp = ref_dir / f"cut_{j}.mp4"
+        try:
+            P.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{st:.2f}", "-i", str(src),
+                   "-t", f"{min(seg, dur - st):.2f}", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                   str(tmp)])
+            imagegen.normalize_video(tmp, name)
+            out.append(name)
+        except Exception as e:
+            print("ตัดคลิปประกอบไม่ได้:", str(e)[-200:])
+        finally:
+            tmp.unlink(missing_ok=True)
+    return out
+
+
 def _upload_part(uid: str) -> Path | None:
     part = UPLOADS / uid
     if not uid.isalnum() or not part.exists() or part.stat().st_size == 0:
@@ -863,14 +903,22 @@ async def create_job(req: Request):
         if SRC.find_url(text):
             name = "🔗 " + urllib.parse.urlparse(SRC.find_url(text)).netloc.replace("www.", "")
         opts = job_opts(form)
-        rids = [u for u in str(form.get("ref_ids") or "").split(",") if u][:10]
-        if rids:  # 🎯 รูปตัวอย่างที่ส่งมาพร้อมบท
+        rids = [u for u in str(form.get("ref_ids") or "").split(",") if u][:15]
+        if rids:  # 🎯 รูป/คลิปประกอบที่ส่งมาพร้อมบท
             ref_dir = UPLOADS / f"refs_{uuid.uuid4().hex}"
             ref_dir.mkdir(parents=True, exist_ok=True)
-            for k, rid in enumerate(rids):
+            k = 0
+            for rid in rids:
                 part = _upload_part(rid)
-                if part:
-                    shutil.move(str(part), ref_dir / f"ref_{k + 1:02}.jpg")
+                if not part:
+                    continue
+                if _is_video_file(part):  # คลิปของบอส → ตัดเป็นช่วงละ ~8 วิ ไว้วางหลายฉาก
+                    for piece in await asyncio.to_thread(_split_ref_video, part, ref_dir, k):
+                        k += 1
+                    part.unlink(missing_ok=True)
+                else:
+                    k += 1
+                    shutil.move(str(part), ref_dir / f"ref_{k:02}.jpg")
             opts["ref_dir"] = str(ref_dir)
             opts["ref_use"] = "direct" if form.get("ref_use") == "direct" else "similar"
         return JSONResponse({"id": new_job(name, "", None, opts)})
