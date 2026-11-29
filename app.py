@@ -27,6 +27,24 @@ from starlette.routing import Route
 
 BASE = Path(__file__).resolve().parent
 
+# settings.txt ที่สร้างไว้นานแล้ว → เติมหัวข้อคีย์ใหม่จาก settings-example.txt ให้เอง (ค่าเดิมไม่แตะ)
+try:
+    _st, _ex = BASE / "settings.txt", BASE / "settings-example.txt"
+    if _st.exists() and _ex.exists():
+        _cur = _st.read_text(encoding="utf-8-sig", errors="replace")
+        _have = {l.split("=", 1)[0].strip().lstrip("#").strip() for l in _cur.splitlines() if "=" in l}
+        _add, _lines = [], _ex.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+        for _k, _l in enumerate(_lines):
+            if "=" in _l and not _l.strip().startswith("#") and _l.split("=", 1)[0].strip() not in _have:
+                if _k and _lines[_k - 1].strip().startswith("#"):
+                    _add.append(_lines[_k - 1])
+                _add.append(_l.split("=", 1)[0].strip() + "=")
+        if _add:
+            _st.write_text(_cur.rstrip("\n") + "\n\n" + "\n".join(_add) + "\n", encoding="utf-8")
+            print("เพิ่มหัวข้อใหม่ใน settings.txt:", ", ".join(a.split("=")[0] for a in _add if "=" in a and not a.startswith("#")))
+except Exception as _e:
+    print("เติมหัวข้อใน settings.txt ไม่ได้:", _e)
+
 # โหลดค่าจากไฟล์ตั้งค่า (ใช้บนคอม): "ตั้งค่า.txt" / settings.txt / .env  — รูปแบบ ชื่อ=ค่า บรรทัดละค่า
 for _name in ("ตั้งค่า.txt", "settings.txt", ".env"):
     env_file = BASE / _name
