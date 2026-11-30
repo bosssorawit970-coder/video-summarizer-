@@ -264,7 +264,7 @@ def commons_photos(query: str, outs: list[Path]) -> list[Path]:
         return []
     params = {"action": "query", "format": "json", "generator": "search", "gsrnamespace": 6,
               "gsrsearch": f"{q} filetype:bitmap", "gsrlimit": max(6, len(outs) * 3), "prop": "imageinfo",
-              "iiprop": "url|extmetadata|mime|size", "iiurlwidth": 1600}
+              "iiprop": "url|extmetadata|mime|size", "iiurlwidth": 1280}  # ขนาดมาตรฐานของ Wikimedia (ขนาดอื่นโดนจำกัด 429 บ่อย)
     import time as _t
     pages = {}
     for attempt in range(4):  # Wikimedia จำกัดความถี่ (429) → รอแล้วลองใหม่ ช้าลงเรื่อยๆ
