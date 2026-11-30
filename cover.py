@@ -168,11 +168,17 @@ def _subject(img):
 
 
 def _sticker(fg, W: int, H: int, vertical: bool):
-    """ตัวเด่น + ขอบขาวหนา + เงา → (RGBA ขนาด W×H)"""
+    """ตัวเด่น + เงานุ่มเข้ม (ไม่มีขอบขาวแล้ว — บอสไม่ชอบ) → (RGBA ขนาด W×H)
+    ตัดออกมาเป็นสี่เหลี่ยมทั้งแผ่น (ไม่ใช่ตัวคน) → None ใช้ปกแบบไม่ไดคัทแทน"""
     from PIL import Image, ImageFilter
     a = fg.getchannel("A")
-    bb = a.point(lambda v: 255 if v > 100 else 0).getbbox()
+    solid = a.point(lambda v: 255 if v > 100 else 0)
+    bb = solid.getbbox()
     if not bb:
+        return None
+    area = sum(solid.crop(bb).point(lambda v: 1 if v else 0).getdata())
+    if area / max(1, (bb[2] - bb[0]) * (bb[3] - bb[1])) > 0.86:  # เต็มกรอบเกือบหมด = ภาพสี่เหลี่ยม ไม่ใช่ตัวคน
+        print("ไดคัทออกมาเป็นสี่เหลี่ยมทั้งแผ่น — ไม่ใช้ไดคัทบนปก")
         return None
     sub = fg.crop(bb)
     # ขยายให้ตัวเด่นใหญ่ (ปกที่ดีมีตัวเด่นใหญ่ชัด) — แนวตั้งสูง ~58% ของจอ, แนวนอนสูง ~85%
@@ -188,8 +194,7 @@ def _sticker(fg, W: int, H: int, vertical: bool):
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     x = (W - big.width) // 2 if vertical else int(W * 0.98 - big.width)
     y = H - big.height + pad * 2  # ชิดขอบล่าง (ตัดช่วงล่างของตัวละครได้ ดูเป็นธรรมชาติ)
-    layer.paste(Image.new("RGBA", big.size, (0, 0, 0, 150)), (x + pad, y + pad), shadow)
-    layer.paste(Image.new("RGBA", big.size, (255, 255, 255, 255)), (x, y), outline)
+    layer.paste(Image.new("RGBA", big.size, (0, 0, 0, 190)), (x, y + pad), shadow)  # เงาเข้มนุ่มรอบตัว ให้เด้งจากฉากหลัง
     layer.paste(sub, (x + pad * 2, y + pad * 2), sub)
     return layer
 
