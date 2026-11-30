@@ -100,6 +100,45 @@ def _cam(src, W: int, H: int, s: float, cx: float, cy: float, rot: float = 0.0, 
     return src.transform((W, H), Image.AFFINE, (ca, -sa, c, sa, ca, f), resample=Image.BICUBIC)
 
 
+def _main_piece(rgba):
+    """เก็บเฉพาะชิ้นหลักของตัวเด่น ตัดเศษชิ้นเล็กๆ ที่หลุดมา (เช่น ภาพการ์ตูนหลายช่อง ตัดได้หลายชิ้นกระจัดกระจาย)
+    ถ้าตัดออกมาแตกเป็นหลายชิ้นพอๆ กัน = ตัดไม่สวย → None"""
+    try:
+        import numpy as np
+        from scipy import ndimage
+    except Exception:
+        return rgba
+    from PIL import Image
+    a = np.array(rgba.getchannel("A"))
+    fg = a > 128
+    total = int(fg.sum())
+    if not total:
+        return None
+    lab, n = ndimage.label(fg)
+    if n <= 1:
+        return rgba
+    sizes = ndimage.sum(fg, lab, range(1, n + 1))
+    big = float(sizes.max())
+    keep = [k + 1 for k, v in enumerate(sizes) if v >= 0.3 * big]
+    kept = float(sum(sizes[k - 1] for k in keep))
+    if big < 0.6 * total or len(keep) > 2:
+        print(f"ตัดตัวเด่นแตกเป็นหลายชิ้น ({n} ชิ้น) — ไม่ใช้ไดคัท")
+        return None
+    m = np.isin(lab, keep)
+    h, w = m.shape
+    edge = ndimage.binary_dilation(m, iterations=1) ^ ndimage.binary_erosion(m, iterations=1)
+    row = max((edge[k:k + 4].any(0).sum() / w for k in range(4, h - 8, 2)), default=0)
+    col = max((edge[:, k:k + 4].any(1).sum() / h for k in range(4, w - 8, 2)), default=0)
+    if row > 0.28 or col > 0.28:  # ขอบตัดตรงยาวๆ = กรอบช่องการ์ตูน/ภาพซ้อน ไม่ใช่ตัวคน
+        print(f"ตัดตัวเด่นได้ขอบตรงแบบกรอบภาพ ({row:.2f}/{col:.2f}) — ไม่ใช้ไดคัท")
+        return None
+    near = ndimage.binary_dilation(m, iterations=6)  # เก็บขอบนุ่มรอบชิ้นหลัก
+    a = np.where(near, a, 0).astype("uint8")
+    out = rgba.copy()
+    out.putalpha(Image.fromarray(a))
+    return out if kept / total > 0.6 else None
+
+
 def _subject(img):
     """แยกตัวเด่น (คน/สัตว์/สินค้า) ออกจากฉากหลังด้วย rembg → (RGBA ขนาดเท่าภาพ, สัดส่วนพื้นที่) หรือ (None, 0)"""
     try:
@@ -110,6 +149,9 @@ def _subject(img):
             raise RuntimeError("ติดตั้งตัวตัดพื้นหลัง (rembg) ไม่ได้")
         from rembg import remove
         rgba = remove(img, session=PR._rembg, post_process_mask=True)
+        rgba = _main_piece(rgba)
+        if rgba is None:
+            return None, 0.0
         a = rgba.getchannel("A")
         frac = sum(a.point(lambda v: 1 if v > 128 else 0).getdata()) / (img.width * img.height)
         if not 0.04 < frac < 0.85:

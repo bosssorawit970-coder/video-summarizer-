@@ -69,9 +69,20 @@ def _tokens(text: str) -> list[str]:
             if out and (re.match(r"[\u0E31\u0E33-\u0E3A\u0E45\u0E46\u0E47-\u0E4E]", ch)
                         or re.match(r"[\u0E40-\u0E44]$", out[-1])):
                 out[-1] += ch
+            elif out and ch in "\u0E30\u0E32":  # ะ า ไม่ขึ้นต้นพยางค์ → ติดตัวหน้า
+                out[-1] += ch
             else:
                 out.append(ch)
-        return out
+        merged = []  # ตัวสะกด (ด ใน ยึด, ก ใน มาก) ติดพยางค์หน้า ไม่ให้ขึ้นบรรทัดใหม่แยก
+        for k, t in enumerate(out):
+            nxt = out[k + 1] if k + 1 < len(out) else ""
+            if (merged and re.fullmatch(r"[\u0E01-\u0E2E]", t)
+                    and re.search(r"[\u0E30-\u0E3A\u0E47-\u0E4E]$", merged[-1])
+                    and not nxt.startswith(("\u0E30", "\u0E32", "\u0E33"))):
+                merged[-1] += t
+            else:
+                merged.append(t)
+        return merged
 
 
 def _lines(text: str, per_line: int, accent: str = "") -> list[str]:
