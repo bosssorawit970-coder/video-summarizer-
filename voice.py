@@ -628,8 +628,7 @@ def paxa_tts(text: str, out: Path, voice_id: str, rate: int = 0) -> None:
         raise RuntimeError("ยังไม่ได้ใส่คีย์ Paxa Labs")
     text = text.strip()[:4900]
     # ให้ Paxa พูดความเร็วปกติ (เสียงตรงกับในเว็บ) แล้วค่อยเร่งเองด้วย atempo ซึ่งไม่ทำให้เสียงแหลมขึ้น
-    body = {"text": text, "voice": voice_id, "model": PAXA_MODEL, "format": "mp3", "language": "th",
-            "sample_rate": 44100}
+    body = {"text": text, "voice": voice_id, "model": PAXA_MODEL, "format": "mp3", "language": "th"}
     tempo = max(0.6, min(1.6, 1 + rate / 100))
     last = None
     for attempt in range(4):
@@ -659,6 +658,11 @@ def paxa_tts(text: str, out: Path, voice_id: str, rate: int = 0) -> None:
                 raise RuntimeError(_paxa_off) from None
             if code == 400 and "tag_invalid" in str(e):  # ข้อความมี [..] ที่ระบบนึกว่าเป็นคำสั่งอารมณ์ → เอาออก
                 body["text"] = re.sub(r"[\[\]<>]", " ", body["text"])
+                continue
+            if code in (400, 422) and set(body) - {"text", "voice", "model"}:
+                # ระบบไม่รับค่าเสริม (รูปแบบไฟล์/ภาษา) → ลองแบบค่าพื้นฐานอย่างเดียว
+                print("Paxa ไม่รับค่าที่ส่งไป ลองแบบพื้นฐาน:", str(e)[:200])
+                body = {k: body[k] for k in ("text", "voice", "model")}
                 continue
             if code in (400, 413, 422):
                 raise
