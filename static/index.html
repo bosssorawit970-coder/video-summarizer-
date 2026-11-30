@@ -443,6 +443,13 @@ video{border-radius:14px}
           <option value="20">เร็ว (+20%)</option>
         </select>
       </div>
+      <div class="storyOnly0">
+        <label class="f">เสียงประกอบฉาก</label>
+        <select id="sfx0">
+          <option value="soft" selected>เบาๆ คลอใต้เสียงพากย์ (แนะนำ)</option>
+          <option value="off">ปิด — มีแค่เสียงพากย์ + เพลง</option>
+        </select>
+      </div>
       <div>
         <label class="f">สัดส่วนวิดีโอ</label>
         <select id="layout0"></select>
@@ -1138,6 +1145,7 @@ function commonFields(fd) {
   fd.append("whisper_model", $("#whisper").value);
   fd.append("voice", $("#voice0").value);
   fd.append("rate", $("#rate0").value);
+  if ($("#sfx0").value === "off") { fd.append("ambience", "0"); fd.append("gfx_sfx", "0"); }
   fd.append("auto", $("#auto").checked ? "1" : "");
   fd.append("mode", mode());
   fd.append("layout", $("#layout0").value);
@@ -1482,7 +1490,7 @@ function origChanged() {
 $("#origMode").onchange = origChanged;
 
 $("#clips").addEventListener("change", e => {
-  if (isStory()) { const el = e.target, i = +el.closest(".scene")?.dataset.i; if (!isNaN(i) && el.dataset.k) clips[i][el.dataset.k] = el.value; return; }
+  if (isStory()) { const el = e.target, i = +el.closest(".scene")?.dataset.i; if (!isNaN(i) && el.dataset.k) { clips[i][el.dataset.k] = el.value; if (el.dataset.k === "amb" || el.dataset.k === "fx") clips[i][el.dataset.k + "_user"] = true; } return; }
   const el = e.target, i = +el.closest(".clip")?.dataset.i, k = el.dataset.k;
   if (!isNaN(i) && el.hasAttribute("data-keep")) { clips[i].keep_audio = el.checked; if (el.checked) clips[i].narration = ""; return drawClips(); }
   if (isNaN(i) || !k) return;
@@ -1496,7 +1504,7 @@ $("#clips").addEventListener("change", e => {
 $("#clips").addEventListener("input", e => {
   const el = e.target, i = +el.closest(isStory() ? ".scene" : ".clip")?.dataset.i;
   if (isNaN(i)) return;
-  if (isStory() && el.dataset.k) clips[i][el.dataset.k] = el.value;
+  if (isStory() && el.dataset.k) { clips[i][el.dataset.k] = el.value; if (el.dataset.k === "amb" || el.dataset.k === "fx") clips[i][el.dataset.k + "_user"] = true; }
   else if (el.dataset.k === "narration") clips[i].narration = el.value;
 });
 $("#clips").addEventListener("click", async e => {

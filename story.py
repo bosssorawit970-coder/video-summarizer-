@@ -164,14 +164,25 @@ def guess_amb(text: str) -> str:
     return ""
 
 
+HARSH_AMB = {"signal", "clock", "rain", "fire", "heart"}  # เสียงแหลม/ซ่า/เต้นซ้ำๆ ฟังนานแล้วรำคาญ
+
+
 def finish_sound(scenes: list[dict]) -> None:
-    """ทุกฉากมีเสียงบรรยากาศ (ถ้าเข้ากัน) — ฉากที่ยังไม่ได้เลือก เดาจากบท / ใช้ของฉากก่อนหน้าถ้าเป็นเรื่องเดียวกัน"""
-    prev = ""
-    for s in scenes:
+    """ทุกฉากมีเสียงบรรยากาศ (ถ้าเข้ากัน) — ฉากที่ยังไม่ได้เลือก เดาจากบท / ใช้ของฉากก่อนหน้าถ้าเป็นเรื่องเดียวกัน
+    เสียงแหลม/ซ่า (สัญญาณ นาฬิกา ฝน ไฟ หัวใจ) ใช้ได้ไม่เกิน 1 ฉากติดกัน · เอฟเฟกต์พิเศษไม่เกิน 1 ใน 3 ฉาก"""
+    prev, last_fx = "", -9
+    for k, s in enumerate(scenes):
         if "amb" not in s or s.get("amb") is None:
             s["amb"] = guess_amb(s.get("narration", "")) or (prev if prev in ("space", "war", "waves", "wind", "night") else "")
+        if s.get("amb") in HARSH_AMB and s.get("amb") == prev and not s.get("amb_user"):
+            s["amb"] = ""
         if not s.get("fx"):
             s["fx"] = ""
+        elif not s.get("fx_user"):
+            if k - last_fx < 3:  # เอฟเฟกต์ถี่เกิน → ตัดออก
+                s["fx"] = ""
+            else:
+                last_fx = k
         prev = s.get("amb") or ""
 
 
@@ -1581,10 +1592,13 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         try:
             if amb.startswith("file:") and sound_dir:
                 f = sound_dir / amb[5:]
-                bed = (f, 0.5) if f.is_file() else None
+                bed = (f, 0.3) if f.is_file() else None
             else:
                 f = G.make_amb(workdir, amb)
-                bed = (f, 0.5 if scene.get("pause") else 0.75) if f else None  # คลิปยาว: บรรยากาศเบาลง ฟังนานไม่ล้า
+                vol = 0.2 if scene.get("pause") else 0.3  # เบาๆ คลอใต้เสียงพากย์ (เดิมดังไป ฟังแล้วรำคาญ)
+                if amb in HARSH_AMB:
+                    vol *= 0.6
+                bed = (f, vol) if f else None
         except Exception as e:
             print("ทำเสียงบรรยากาศไม่ได้:", str(e)[-200:])
     sounds = {}
@@ -1724,7 +1738,7 @@ def _scene_key(sc, i, src, narr, *opts) -> str:
     return _sha(keep, i, _file_sig(src), _file_sig(narr) if narr else "", opts, RENDER_VERSION)
 
 
-RENDER_VERSION = 4  # เปลี่ยนเมื่อแก้หน้าตาฉาก → ของในแคชเก่าใช้ไม่ได้
+RENDER_VERSION = 5  # เปลี่ยนเมื่อแก้หน้าตาฉาก → ของในแคชเก่าใช้ไม่ได้
 
 
 def _tts_cached(texts, workdir, cache, voice, rate, tone, progress):

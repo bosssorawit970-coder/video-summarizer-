@@ -247,22 +247,22 @@ class _Draw:
 # สร้างด้วย ffmpeg ทั้งหมด (ไม่ใช้ไฟล์จากเน็ต = ไม่ติดลิขสิทธิ์)  ชื่อ: (คำสั่ง lavfi, filter, ความดัง)
 SFX = {
     "whoosh": ("anoisesrc=d=0.4:c=pink:a=0.6:r=44100",
-               "highpass=f=700,lowpass=f=6000,afade=t=in:st=0:d=0.22:curve=exp,afade=t=out:st=0.22:d=0.18", 0.9),
-    "pop": ("aevalsrc='sin(2*PI*(520*t+4200*t*t))*exp(-38*t)':d=0.12:s=44100", "lowpass=f=4000", 0.38),
+               "highpass=f=700,lowpass=f=6000,afade=t=in:st=0:d=0.22:curve=exp,afade=t=out:st=0.22:d=0.18", 0.4),
+    "pop": ("aevalsrc='sin(2*PI*(520*t+4200*t*t))*exp(-38*t)':d=0.12:s=44100", "lowpass=f=4000", 0.25),
     "tick": ("aevalsrc='sin(2*PI*2300*t)*exp(-260*t)':d=0.03:s=44100", "highpass=f=900", 0.18),
-    "ding": ("aevalsrc='(0.6*sin(2*PI*1320*t)+0.4*sin(2*PI*1980*t))*exp(-5.5*t)':d=0.7:s=44100", "anull", 0.22),
-    "hit": ("aevalsrc='sin(2*PI*(110-70*t)*t)*exp(-7*t)+0.25*sin(2*PI*55*t)*exp(-4*t)':d=0.6:s=44100", "lowpass=f=900", 0.7),
+    "ding": ("aevalsrc='(0.6*sin(2*PI*1320*t)+0.4*sin(2*PI*1980*t))*exp(-5.5*t)':d=0.7:s=44100", "anull", 0.13),
+    "hit": ("aevalsrc='sin(2*PI*(110-70*t)*t)*exp(-7*t)+0.25*sin(2*PI*55*t)*exp(-4*t)':d=0.6:s=44100", "lowpass=f=900", 0.45),
     "rise": ("aevalsrc='sin(2*PI*(260*t+700*t*t))*min(1,t*12)*exp(-2.6*t)':d=0.65:s=44100", "lowpass=f=2500", 0.25),
     # ── เสียงประกอบตามเนื้อหา (AI เลือกต่อฉาก) ──
     "boom": ("aevalsrc='sin(2*PI*(70-40*t)*t)*exp(-2.2*t)+0.4*sin(2*PI*35*t)*exp(-1.5*t)':d=1.8:s=44100",
-             "lowpass=f=500,aecho=0.6:0.5:120:0.3", 0.85),
-    "beep": ("aevalsrc='sin(2*PI*1050*t)*(lt(t,0.1)+between(t,0.22,0.32))':d=0.4:s=44100", "lowpass=f=5000", 0.22),
+             "lowpass=f=500,aecho=0.6:0.5:120:0.3", 0.55),
+    "beep": ("aevalsrc='sin(2*PI*1050*t)*(lt(t,0.1)+between(t,0.22,0.32))':d=0.4:s=44100", "lowpass=f=5000", 0.1),
     "riser": ("anoisesrc=d=1.6:c=white:a=0.5:r=44100",
-              "highpass=f=300,lowpass=f=5000,volume='pow(t/1.6,2)':eval=frame,afade=t=out:st=1.5:d=0.1", 0.5),
+              "highpass=f=300,lowpass=f=5000,volume='pow(t/1.6,2)':eval=frame,afade=t=out:st=1.5:d=0.1", 0.28),
     "heart": ("aevalsrc='sin(2*PI*52*t)*(exp(-28*t)+0.75*gte(t,0.24)*exp(-28*(t-0.24)))':d=0.7:s=44100", "lowpass=f=160", 1.2),
-    "shutter": ("anoisesrc=d=0.12:c=white:a=0.8:r=44100", "highpass=f=1500,afade=t=out:st=0.01:d=0.1", 0.35),
+    "shutter": ("anoisesrc=d=0.12:c=white:a=0.8:r=44100", "highpass=f=1500,afade=t=out:st=0.01:d=0.1", 0.22),
     "glitch": ("aevalsrc='sin(2*PI*(400+1800*gt(sin(2*PI*23*t),0))*t)*gt(sin(2*PI*11*t),-0.3)*0.6':d=0.35:s=44100",
-               "highpass=f=200,lowpass=f=5000", 0.25),
+               "highpass=f=200,lowpass=f=5000", 0.1),
 }
 
 # ───────────────────────── เสียงบรรยากาศ (เบาๆ คลอตลอดฉาก วนซ้ำได้) ─────────────────────────
@@ -361,8 +361,6 @@ def render(ass: "P.Ass", g: dict | None, t0: float, t1: float, bottom: float = 0
                 end = "\\fad(0,250)" if k == steps - 1 else ""
                 d.clean(3, a, b, cx, ny, num, 160, ACCENTS[0], 8, glow + end, raw=True)   # เรืองแสงหลังตัวเลข
                 d.clean(4, a, b, cx, ny, num + unit_tag, 160, ACCENTS[0], 8, end, raw=True)
-                if k % 3 == 0 and k < steps - 1:
-                    cues.append((a, "tick"))
             cues.append((t0 + 0.25 + dur, "ding"))
         else:
             d.clean(4, t0 + 0.25, t1, cx, ny, P.ass_text(g["value"]) + unit_tag, 130, ACCENTS[0], 8,

@@ -1255,6 +1255,15 @@ async def render_job(req: Request):
                                "mood": s.get("mood") if s.get("mood") in ST.MOODS else "",
                                "badge": str(s.get("badge") or "")[:36], "quote": str(s.get("quote") or "")[:40],
                                "real": bool(s.get("real")),
+                               # เสียงประกอบ / จังหวะคลิปยาว / บท — เดิมหายตอนกดสร้างจากหน้าตรวจบท
+                               "amb": (lambda a: a if a in G2.AMB or (a.startswith("file:") and "/" not in a) else "")(
+                                   str(s.get("amb") or "")[:80]),
+                               "fx": s.get("fx") if s.get("fx") in G2.FX_NAMES else "",
+                               "amb_user": bool(s.get("amb_user")), "fx_user": bool(s.get("fx_user")),
+                               **({"pause": max(0.0, min(3.0, _num(s.get("pause"), 0)))} if s.get("pause") else {}),
+                               **({"chapter": str(s["chapter"])[:60], "chapter_no": int(_num(s.get("chapter_no"), 0))}
+                                  if s.get("chapter") else {}),
+                               **({k_: True for k_ in ("img_locked", "own_video", "ref_direct") if s.get(k_)}),
                                "graphic": G2.clean(s.get("graphic"), "", strict=False) if isinstance(s.get("graphic"), dict)
                                and not s["graphic"].get("off") else None})
         if not scenes:
