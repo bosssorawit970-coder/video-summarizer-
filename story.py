@@ -1133,7 +1133,7 @@ def video_scenes(scenes: list[dict]) -> list[int]:
     n = len(scenes)
     if n == 0:
         return []
-    want = max(1, round(n / 3))
+    want = max(1, min(round(n / 3), 15))  # คลิปยาวไม่เกิน 15 ฉาก (โหลด+แปลงวิดีโอกินเวลามาก)
     step = n / want
     return sorted({min(n - 1, int(k * step)) for k in range(want)})
 

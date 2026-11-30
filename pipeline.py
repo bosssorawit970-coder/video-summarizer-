@@ -505,7 +505,7 @@ def _ask_gemini(prompt: str, extra_parts: list | None = None, lite_first: bool =
         try:
             return _ask_gemini_once(prompt, extra_parts, lite_first)
         except _GeminiMinuteLimit as e:
-            if attempt == 2:
+            if attempt == 2 or lite_first:  # งานเล็ก (ให้คะแนน/ตรวจภาพ) ไม่รอ — ข้ามไปเลย ไม่ให้งานยาวค้างเป็นชั่วโมง
                 raise RuntimeError(str(e)) from None
             wait = min(65, max(10, e.wait))
             print(f"Gemini โควตาต่อนาทีเต็ม รอ {wait:.0f} วิแล้วลองใหม่")

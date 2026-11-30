@@ -145,6 +145,9 @@ def generate(prompt: str, out: Path, width: int = 1024, height: int = 1024, styl
 UA = {"User-Agent": "sarupclip/1.0 (personal short-video maker)"}
 
 
+_img_quota_day = [""]
+
+
 def gemini_image(prompt: str, out: Path, tall: bool = False, ref: Path | None = None) -> bool:
     """วาดภาพด้วย Gemini (รุ่นทำภาพ) — เข้าใจคำสั่งละเอียดกว่าโมเดลในเครื่องมาก (วาดของชิ้นเล็กๆ เฉพาะเจาะจงได้)
     ใช้ได้เมื่อคีย์มีสิทธิ์/โควตารุ่นทำภาพ ไม่งั้นคืน False"""
@@ -159,8 +162,9 @@ def gemini_image(prompt: str, out: Path, tall: bool = False, ref: Path | None = 
         models = P.gemini_models("image")
     except Exception:
         models = []
-    if not key or not models:
-        return False
+    import time as _tm
+    if not key or not models or _img_quota_day[0] == _tm.strftime("%Y-%m-%d", _tm.gmtime(_tm.time() - 8 * 3600)):
+        return False  # โควตาวาดภาพของวันนี้หมดแล้ว → ไม่ต้องลองทุกฉาก (รีเซ็ตบ่าย 3 โมง)
     text = (f"Create one photo-realistic image (no text, no letters, no watermark): {prompt}. "
             f"{'Vertical 9:16 composition.' if tall else 'Square composition.'}")
     parts = [{"text": text}]
@@ -184,6 +188,9 @@ def gemini_image(prompt: str, out: Path, tall: bool = False, ref: Path | None = 
             except Exception as e:
                 msg = str(getattr(e, "_msg_text", "") or e)
                 print(f"Gemini วาดภาพไม่ได้ ({model}):", msg[:200])
+                if "quota" in msg.lower() and model == models[:2][-1]:
+                    _img_quota_day[0] = _tm.strftime("%Y-%m-%d", _tm.gmtime(_tm.time() - 8 * 3600))
+                    print("โควตา Gemini วาดภาพวันนี้หมด — ฉากที่เหลือวาดด้วยการ์ดจอในเครื่องเลย")
                 if "imageConfig" in msg or "aspect" in msg.lower():
                     continue  # รุ่นนี้ไม่รู้จักการตั้งสัดส่วน → ลองแบบไม่ตั้ง
                 break
