@@ -256,7 +256,7 @@ def _hook_events(text: str, accent: str, W: int, H: int, style: str, cx: int, cy
 
 
 def compose(img_path: Path, out: Path, W: int, H: int, text: str, accent: str = "", tag: str = "",
-            brand: str = "", style: str = "pop", accent_color: str = YELLOW, workdir: Path | None = None,
+            brand: str = "", style: str = "bold", accent_color: str = YELLOW, workdir: Path | None = None,
             mascot: Path | None = None) -> str:
     """ทำปก 1 ภาพ คืนแบบที่ใช้จริง (pop ตัดตัวเด่นไม่ได้ → bold)"""
     from PIL import Image, ImageFilter
@@ -326,7 +326,8 @@ def parse_user_text(s: str) -> tuple[str, str]:
 def make_covers(images: list[Path], outs: list[Path], W: int, H: int, text: str, accent: str,
                 tag: str, brand: str, workdir: Path, mascot: Path | None = None) -> list[Path]:
     """ทำปก 3 แบบ (คนละเฟรม/คนละสไตล์) — อย่างน้อย 1 แบบสำเร็จก็พอ"""
-    styles = [("pop", YELLOW), ("band", YELLOW), ("bold", "FF5A36")]
+    # ไม่ใช้แบบไดคัท (pop) บนปกแล้ว — ภาพวาด/การ์ตูนตัดออกมาลอยๆ ไม่สวย บอสขอเอาออก · ใช้ภาพเต็ม 3 แบบแทน
+    styles = [("bold", YELLOW), ("band", YELLOW), ("bold", "FF5A36")]
     made = []
     for k, (img, out) in enumerate(zip(images, outs)):
         st, col = styles[k % len(styles)]
