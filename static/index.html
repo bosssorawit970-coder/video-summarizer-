@@ -685,6 +685,19 @@ video{border-radius:14px}
     <label class="f">สรุปเนื้อหา <button class="ghost" id="copySum">คัดลอก</button></label>
     <div class="summary" id="doneSum"></div>
 
+    <div class="capcut" id="fbBox">
+      <div class="row"><b>📘 เวอร์ชัน Facebook Reels</b><span class="spacer"></span>
+        <button id="fbBtn">ทำเวอร์ชัน Facebook</button></div>
+      <p class="hint" id="fbHint">คนดู Facebook ปัดเร็วและมักปิดเสียง — AI ตัดเหลือ ~35 วิ (เก็บฮุก + เฉลย) ไม่มีภาพปกนิ่งต้นคลิป ขึ้นข้อความฮุกตัวใหญ่ตั้งแต่เฟรมแรก และถามคำถามชวนคอมเมนต์ตอนจบ · ภาพปกเลือกตอนอัปโหลดใน Facebook แทน</p>
+      <div id="fbProg" class="hidden"><div class="bar"><i id="fbBar"></i></div><div class="msg" id="fbMsg"></div></div>
+      <div id="fbDone" class="hidden">
+        <video id="fbVid" controls playsinline preload="metadata" style="width:100%;max-height:60vh;border-radius:14px;background:#000"></video>
+        <div class="hint" id="fbInfo" style="margin:6px 2px"></div>
+        <div class="row"><a id="fbDl"><button class="primary">⬇️ ดาวน์โหลดเวอร์ชัน Facebook</button></a>
+          <button id="fbShare" class="hidden">แชร์</button><button id="fbAgain" class="ghost">ทำใหม่</button></div>
+      </div>
+    </div>
+
     <div class="capcut">
       <div class="row"><b>✂️ แต่งต่อใน CapCut</b><span class="spacer"></span>
         <button id="ccBtn">ส่งออกสำหรับ CapCut</button></div>
@@ -1816,6 +1829,8 @@ function enterDone() {
     $("#thumbShare").classList.toggle("hidden", !(navigator.canShare && navigator.canShare({files: [pf]})));
   }
   ccBlobs = null; capcutView(job.capcut); if (job.capcut?.status === "working") watchCapcut();
+  $("#fbBox").classList.toggle("hidden", job.opts?.mode !== "story");
+  fbView(job.fb); if (job.fb?.status === "working") watchFb();
   const probe = new File([""], "x.mp4", {type: "video/mp4"});
   $("#shareBtn").classList.toggle("hidden", !(navigator.canShare && navigator.canShare({files: [probe]})));
 }
@@ -1827,6 +1842,45 @@ $("#shareBtn").onclick = async () => {
     const f = new File([blob], ((job.plan?.title || "สรุปคลิป").replace(/[\\/:*?"<>|]/g, "") || "สรุปคลิป") + ".mp4", {type: "video/mp4"});
     await navigator.share({files: [f], title: job.plan?.title || "สรุปคลิป"});
   } catch (e) { if (e.name !== "AbortError") alert("แชร์ไม่ได้ — กดปุ่มดาวน์โหลดแทน"); }
+  finally { b.textContent = label; b.disabled = false; }
+};
+// ── Facebook ──
+let fbPoll = null; const FB_HINT = $("#fbHint").innerHTML;
+function fbView(fb) {
+  const st = fb?.status;
+  $("#fbProg").classList.toggle("hidden", st !== "working");
+  $("#fbDone").classList.toggle("hidden", st !== "done");
+  $("#fbBtn").classList.toggle("hidden", st === "working" || st === "done");
+  $("#fbBtn").textContent = st === "error" ? "ลองทำใหม่" : "ทำเวอร์ชัน Facebook";
+  $("#fbHint").innerHTML = st === "error" ? `<span class="err">ทำไม่สำเร็จ: ${esc(fb.message)}</span>` : FB_HINT;
+  if (st === "working") { $("#fbBar").style.width = (fb.progress || 0) + "%"; $("#fbMsg").textContent = fb.message || ""; }
+  if (st === "done") {
+    const u = `/api/jobs/${job.id}/facebook.mp4`;
+    if (!$("#fbVid").src.includes(u)) $("#fbVid").src = u + "?t=" + Date.now();
+    $("#fbDl").href = u + "?download=1";
+    $("#fbInfo").innerHTML = `ยาว ${fb.duration} วิ · ใช้ ${fb.scenes}/${fb.of} ฉาก · ฮุก: <b>${esc(fb.hook || "-")}</b> · คำถามท้ายคลิป: <b>${esc(fb.question || "-")}</b>`;
+    const probe = new File([""], "x.mp4", {type: "video/mp4"});
+    $("#fbShare").classList.toggle("hidden", !(navigator.canShare && navigator.canShare({files: [probe]})));
+  }
+}
+async function watchFb() {
+  clearTimeout(fbPoll);
+  const j = await api(`/api/jobs/${job.id}`).catch(() => null);
+  if (!j || j.id !== job?.id) return;
+  job.fb = j.fb; fbView(j.fb);
+  if (j.fb?.status === "working") fbPoll = setTimeout(watchFb, 1500);
+}
+$("#fbBtn").onclick = $("#fbAgain").onclick = async () => {
+  try { await api(`/api/jobs/${job.id}/facebook`, {method: "POST"}); $("#fbVid").removeAttribute("src"); watchFb(); }
+  catch (e) { alert(e.message); }
+};
+$("#fbShare").onclick = async () => {
+  const b = $("#fbShare"), label = b.textContent;
+  try {
+    b.textContent = "กำลังเตรียมไฟล์…"; b.disabled = true;
+    const blob = await (await fetch(`/api/jobs/${job.id}/facebook.mp4`)).blob();
+    await navigator.share({files: [new File([blob], "facebook_reel.mp4", {type: "video/mp4"})]});
+  } catch (e) { if (e.name !== "AbortError") alert("แชร์ไม่ได้ — กดดาวน์โหลดแทน"); }
   finally { b.textContent = label; b.disabled = false; }
 };
 // ── CapCut ──

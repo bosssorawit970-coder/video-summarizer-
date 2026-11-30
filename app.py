@@ -101,7 +101,7 @@ class JobCancelled(Exception):
 
 def save(jid: str, **changes) -> None:
     # ผู้ใช้กดยกเลิก → หยุดงานตรงจุดรายงานความคืบหน้าถัดไป
-    if jobs.get(jid, {}).get("cancel") and not ({"status", "capcut", "preview_progress", "cancel"} & changes.keys()):
+    if jobs.get(jid, {}).get("cancel") and not ({"status", "capcut", "fb", "preview_progress", "cancel"} & changes.keys()):
         raise JobCancelled()
     with lock:  # มีหลายเธรดเขียนพร้อมกัน (ถอดเสียง + วิดีโอตัวอย่าง)
         jobs[jid].update(changes, updated=time.time())
@@ -121,6 +121,8 @@ def load_existing() -> None:
             j.update(status="error", message="งานถูกหยุดเพราะปิดโปรแกรมระหว่างทำ")
         if (j.get("capcut") or {}).get("status") == "working":
             j["capcut"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองส่งออกใหม่"}
+        if (j.get("fb") or {}).get("status") == "working":
+            j["fb"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
         jobs[j["id"]] = j
 
 
@@ -609,6 +611,73 @@ def do_render_story(jid: str) -> None:
         fail_job(jid, e)
 
 
+def do_facebook(jid: str) -> None:
+    """📘 เวอร์ชัน Facebook Reels: ~35 วิ (AI เลือกฉากสำคัญ) ไม่มีภาพปกต้นคลิป ฮุกตัวใหญ่ 2 วิแรก คำถามชวนคอมเมนต์ตอนจบ"""
+    d, j = job_dir(jid), jobs[jid]
+
+    def prog(pct, msg):
+        save(jid, fb={"status": "working", "progress": round(pct), "message": msg})
+    work = d / "work_fb"
+    try:
+        shutil.rmtree(work, ignore_errors=True)
+        r = j["render_opts"]
+        plan = j["plan"]
+        prog(2, "AI กำลังเลือกฉากเด่นสำหรับ Facebook")
+        pick = ST.fb_pick(plan, r.get("rate", 10), 35, j["opts"].get("provider", "gemini"))
+        layout = "original" if r.get("layout") == "original" else "vertical_crop"
+        brand = _brand(r)
+        cut = d / "fb_cut.mp4"
+        ST.render_story(plan, d / "scenes", work, cut, voice=r["voice"], tone=r.get("tone", "natural"), rate=r["rate"],
+                        layout=layout, sfx=r.get("gfx_sfx", True), ambience=r.get("ambience", True),
+                        sound_dir=ASSETS / "sfx", frame=r.get("frame", "full"), less_text=r.get("less_text", True),
+                        subtitles=_subs(r), brand=brand, style=j["opts"].get("style", "cinematic"), cover=None,
+                        keep=pick["keep"], progress=lambda pct, msg: prog(5 + pct * 0.8, msg))
+        prog(88, "ใส่ฮุกตัวใหญ่ + คำถามท้ายคลิป")
+        out = d / "facebook.mp4"
+        ST.fb_overlay(cut, out, pick["hook"], pick["question"], work)
+        cut.unlink(missing_ok=True)
+        music = asset_path("music", r.get("music") or "")
+        if music:
+            prog(95, "ใส่เพลงประกอบ")
+            tmp = d / "facebook_music.mp4"
+            P.add_music(out, music, r.get("music_volume", 0.25), tmp)
+            tmp.replace(out)
+        shutil.rmtree(work, ignore_errors=True)
+        save(jid, fb={"status": "done", "progress": 100, "message": "พร้อมแล้ว",
+                      "duration": round(P.probe(out)["duration"], 1), "scenes": len(pick["keep"]),
+                      "of": len(plan["scenes"]), "hook": pick["hook"], "question": pick["question"]})
+    except Exception as e:
+        traceback.print_exc()
+        save(jid, fb={"status": "error", "progress": 0, "message": P.error_text(e)})
+
+
+async def facebook_export(req: Request):
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    if j["status"] != "done" or j.get("opts", {}).get("mode") != "story":
+        return JSONResponse({"error": "ใช้ได้กับคลิปโหมดเล่าเรื่องที่สร้างเสร็จแล้ว"}, status_code=409)
+    if (j.get("fb") or {}).get("status") == "working":
+        return JSONResponse({"ok": True})
+    (job_dir(jid) / "facebook.mp4").unlink(missing_ok=True)
+    save(jid, fb={"status": "working", "progress": 0, "message": "รอคิว"})
+    executor.submit(do_facebook, jid)
+    return JSONResponse({"ok": True})
+
+
+async def facebook_file(req: Request):
+    j, err = _get(req.path_params["jid"])
+    if err:
+        return err
+    f = job_dir(j["id"]) / "facebook.mp4"
+    if not f.exists():
+        return JSONResponse({"error": "ยังไม่ได้ทำเวอร์ชัน Facebook"}, status_code=404)
+    dl = req.query_params.get("download")
+    name = re.sub(r'[\\/:*?"<>|]', "", (j.get("plan") or {}).get("title") or "คลิป")[:60] + "_Facebook.mp4"
+    return FileResponse(f, filename=name if dl else None, content_disposition_type="attachment" if dl else "inline")
+
+
 def do_capcut(jid: str) -> None:
     """ส่งออกสำหรับ CapCut: วิดีโอเต็มไม่มีซับ + ไฟล์แยกทีละช็อต"""
     d, j = job_dir(jid), jobs[jid]
@@ -652,7 +721,7 @@ def do_capcut(jid: str) -> None:
 # ───────────────────────── API ─────────────────────────
 
 def public(j: dict) -> dict:
-    keep = ("id", "name", "url", "detail", "capcut", "preview_progress", "status", "step", "progress", "message", "duration",
+    keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
@@ -1197,7 +1266,9 @@ async def render_job(req: Request):
         (job_dir(jid) / "output.mp4").unlink(missing_ok=True)
         shutil.rmtree(job_dir(jid) / "capcut", ignore_errors=True)
         (job_dir(jid) / "capcut.zip").unlink(missing_ok=True)
+        (job_dir(jid) / "facebook.mp4").unlink(missing_ok=True)
         j.pop("capcut", None)
+        j.pop("fb", None)
         save(jid, plan=plan, render_opts=r, status="rendering", step="render", progress=0, message="เริ่มตัดต่อ",
              cancel=False)
         executor.submit(do_render, jid)
@@ -1775,7 +1846,8 @@ LAST_ACTIVITY = [time.time()]  # ครั้งล่าสุดที่ม�
 
 async def idle_status(_: Request):
     busy = any(j.get("status") in ("queued", "analyzing", "rendering")
-               or (j.get("capcut") or {}).get("status") == "working" for j in jobs.values())
+               or "working" in ((j.get("capcut") or {}).get("status"), (j.get("fb") or {}).get("status"))
+               for j in jobs.values())
     if busy:
         LAST_ACTIVITY[0] = time.time()  # งานที่กำลังทำอยู่ = ยังใช้งานอยู่
     return JSONResponse({"idle_seconds": int(time.time() - LAST_ACTIVITY[0]), "busy": busy})
@@ -1958,7 +2030,8 @@ def _keep_awake() -> None:
     while True:
         try:
             busy = any(j.get("status") in ("queued", "analyzing", "rendering") or
-                       (j.get("capcut") or {}).get("status") == "working" for j in list(jobs.values())) or \
+                       "working" in ((j.get("capcut") or {}).get("status"), (j.get("fb") or {}).get("status"))
+                       for j in list(jobs.values())) or \
                 any(m.get("status") in ("queued", "working") for m in list(motion_jobs.values()))
             if busy != awake:
                 ctypes.windll.kernel32.SetThreadExecutionState(
@@ -2159,6 +2232,8 @@ app = Starlette(routes=[
     Route("/api/batches", create_batch, methods=["POST"]),
     Route("/api/batches/{bid}", get_batch),
     Route("/api/jobs/{jid}/capcut", capcut_export, methods=["POST"]),
+    Route("/api/jobs/{jid}/facebook", facebook_export, methods=["POST"]),
+    Route("/api/jobs/{jid}/facebook.mp4", facebook_file),
     Route("/api/jobs/{jid}/capcut.zip", capcut_zip),
     Route("/api/jobs/{jid}/capcut/{name}", capcut_file),
 ])

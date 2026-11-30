@@ -1764,9 +1764,13 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
                  cover: Path | None = None, clean: bool = False, style: str = "cinematic",
                  tone: str = "story", sfx: bool = True, ai_motion: bool = False,
                  frame: str = "full", less_text: bool = True, ambience: bool = True,
-                 sound_dir: Path | None = None) -> list[Path]:
+                 sound_dir: Path | None = None, keep: list[int] | None = None) -> list[Path]:
+    """keep = ทำเฉพาะบางฉาก (เช่น เวอร์ชัน Facebook) — ใช้ลำดับฉากเดิม แคชเดิมจึงใช้ซ้ำได้"""
     scene_dir, workdir, out = scene_dir.resolve(), workdir.resolve(), out.resolve()
     workdir.mkdir(parents=True, exist_ok=True)
+    ids = [i for i in (keep or []) if 0 <= i < len(plan["scenes"])] or list(range(len(plan["scenes"])))
+    if keep:
+        plan = {**plan, "scenes": [dict(plan["scenes"][i]) for i in ids]}
     scenes = plan["scenes"]
     if not scenes:
         raise RuntimeError("ไม่มีฉากให้ตัดต่อ")
@@ -1786,12 +1790,13 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
         for i, s in enumerate(scenes):
             s["_ed"] = prev = ED.pick_layout(s, i, prev)
             s["_title"] = plan.get("title") or ""
-    for i, s in enumerate(scenes):
-        text, narr = texts[i], narrs[i]
-        progress(30 + (i + 0.5) / n * 65, f"ทำแอนิเมชันฉากที่ {i + 1}/{n} ({MOODS.get(s.get('mood'), '')})")
-        f = workdir / f"scene_{i:03}.mp4"
+    for k, s in enumerate(scenes):
+        i = ids[k]  # ลำดับฉากเดิมในบท (กล้อง/สไตล์/แคชตรงกับคลิปหลัก)
+        text, narr = texts[k], narrs[k]
+        progress(30 + (k + 0.5) / n * 65, f"ทำแอนิเมชันฉากที่ {k + 1}/{n} ({MOODS.get(s.get('mood'), '')})")
+        f = workdir / f"scene_{k:03}.mp4"
         sc = {**s, "narration": text}
-        src = moving.get(i) or scene_dir / s["img"]
+        src = moving.get(k) or scene_dir / s["img"]
         key = _scene_key(sc, i, src, narr, layout, subtitles, clean, brand, sfx, frame, less_text, ambience)
         hit = cache / f"scene_{key}.mp4"
         if hit.exists() and (cache / f"scene_{key}.dur").exists():  # ฉากนี้ไม่เปลี่ยน → ใช้ของเดิม
@@ -1830,7 +1835,7 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
         s["t"] = round(t, 1)
         t += durs[k] - (XF if k < len(scenes) - 1 else 0)
     joined = workdir / "joined.mp4"
-    join_xfade(files, durs, joined, workdir, [scene_style(s, i)["tr"] for i, s in enumerate(scenes)])
+    join_xfade(files, durs, joined, workdir, [scene_style(s, ids[k])["tr"] for k, s in enumerate(scenes)])
     seq = [joined]
     if cover and not clean and Path(cover).exists():
         cv = workdir / "cover.mp4"
@@ -1841,3 +1846,97 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
             print("ใส่ภาพปกต้นคลิปไม่ได้:", e)
     P.concat(seq, out, workdir)  # เข้ารหัสใหม่เป็นสเปกมาตรฐาน (มือถือเล่นได้แน่นอน)
     return files
+
+
+# ───────────────────────── 📘 เวอร์ชัน Facebook Reels ─────────────────────────
+FB_PROMPT = """You are editing a Thai short video into a punchier Facebook Reels cut (Facebook viewers scroll fast, often muted).
+Scenes (id · estimated seconds · narration):
+{scenes}
+
+Pick the scenes to KEEP so the total is about {target} seconds (never more than {limit}s):
+- ALWAYS keep scene 1 (the hook) and the scene(s) that deliver the answer / payoff / twist.
+- Drop background details, repeated points and slow build-up. Keep the original order. The cut must still make sense.
+Also write (Thai):
+- "hook": 2-5 punchy words shown huge on screen in the first 2 seconds, a curiosity gap that makes people stop scrolling (no emoji, <= 22 characters).
+- "question": one short question for the end screen that people can answer in a comment (<= 45 characters, may end with one emoji).
+Return JSON only: {{"keep": [1, 2, ...], "hook": "...", "question": "..."}}"""
+
+
+def _est_secs(s: dict, rate: int = 10) -> float:
+    return len(P.clean_text(s.get("narration") or "")) / (13.5 * (1 + rate / 100)) + 0.6 + float(s.get("pause") or 0)
+
+
+def fb_pick(plan: dict, rate: int = 10, target: float = 35, provider: str = "gemini") -> dict:
+    """เลือกฉากสำหรับเวอร์ชัน Facebook (~35 วิ) + ข้อความฮุก + คำถามท้ายคลิป"""
+    scenes = plan.get("scenes") or []
+    secs = [_est_secs(s, rate) for s in scenes]
+    limit = target + 8
+    title = (plan.get("title") or "").strip()
+    out = {"keep": list(range(len(scenes))), "hook": title[:30], "question": "คุณคิดยังไง? คอมเมนต์บอกหน่อย"}
+    if sum(secs) <= limit:  # สั้นอยู่แล้ว → ใช้ทุกฉาก
+        pass
+    else:
+        keep, tot = [0], secs[0]  # สำรอง: ฉากต้น ๆ ต่อกันจนใกล้เป้า + ฉากสุดท้าย (เฉลย)
+        last = len(scenes) - 1
+        for i in range(1, last):
+            if tot + secs[i] + secs[last] > target:
+                break
+            keep.append(i)
+            tot += secs[i]
+        if last > 0:
+            keep.append(last)
+        out["keep"] = keep
+    try:
+        lines = "\n".join(f"{i + 1} · {secs[i]:.0f}s · {P.clean_text(s.get('narration') or '')[:220]}"
+                          for i, s in enumerate(scenes))
+        raw = P.ask_ai(provider, FB_PROMPT.format(scenes=lines, target=int(target), limit=int(limit)))
+        data = P._parse_json(raw)
+        k = sorted({int(x) - 1 for x in data.get("keep") or [] if str(x).strip().isdigit()} & set(range(len(scenes))))
+        if k and 0 not in k:
+            k = [0] + k
+        if k and sum(secs[i] for i in k) <= limit + 6 and (sum(secs) > limit or len(k) == len(scenes)):
+            out["keep"] = k
+        if str(data.get("hook") or "").strip():
+            out["hook"] = str(data["hook"]).strip()[:30]
+        if str(data.get("question") or "").strip():
+            out["question"] = str(data["question"]).strip()[:50]
+    except Exception as e:
+        print("AI เลือกฉากเวอร์ชัน Facebook ไม่ได้ ใช้แบบอัตโนมัติ:", str(e)[-200:])
+    out["secs"] = round(sum(secs[i] for i in out["keep"]), 1)
+    return out
+
+
+def fb_overlay(src: Path, out: Path, hook: str, question: str, workdir: Path) -> Path:
+    """ฮุกตัวใหญ่ 2.6 วิแรก (ดูแบบปิดเสียงก็รู้เรื่อง) + คำถามชวนคอมเมนต์ 3.5 วิสุดท้าย"""
+    import graphics as G
+    info = P.probe(src)
+    W, H, D = int(info.get("width") or 1080), int(info.get("height") or 1920), float(info.get("duration") or 0)
+    ass = P.Ass(W, H)
+    d = G._Draw(ass, 0, D)
+    vertical = H > W
+    if hook:
+        words = hook.split()
+        l1, l2 = (" ".join(words[:max(1, len(words) // 2)]), " ".join(words[max(1, len(words) // 2):])) \
+            if len(words) > 1 else ("", hook)
+        size = 220 if vertical else 150
+        while size > 70 and max(G.text_w(l1, size * d.s), G.text_w(l2, size * d.s)) > W * 0.88:
+            size -= 4
+        y = H * (0.2 if vertical else 0.14)
+        pop = "\\fscx60\\fscy60\\t(0,180,0.5,\\fscx108\\fscy108)\\t(180,280,\\fscx100\\fscy100)\\fad(0,250)"
+        style = f"\\bord{int(9 * d.s)}\\3c&H000000&\\shad{int(5 * d.s)}\\4a&H60&"
+        if l1:
+            d.ev(8, 0, 2.6, f"\\an2\\pos({W // 2},{int(y)})\\fn{d.font}\\fs{int(size * d.s)}\\b1{style}"
+                             f"\\1c{G._c('FFFFFF')}{pop}", P.ass_text(l1))
+        d.ev(8, 0.08, 2.6, f"\\an8\\pos({W // 2},{int(y + 6 * d.s)})\\fn{d.font}\\fs{int(size * 1.1 * d.s)}\\b1{style}"
+                           f"\\1c{G._c('FFD43B')}{pop}", P.ass_text(l2))
+    question = re.sub(r"[^\u0000-\uFFFF]", "", question or "").strip()  # อีโมจิ → ฟอนต์ไม่มี ขึ้นเป็นกล่อง
+    if question and D > 6:
+        G.quote(ass, question, W // 2, int(H * (0.42 if vertical else 0.5)), D - 3.5, D,
+                1.55 * min(W, H) / 1080, W * 0.9)
+    workdir.mkdir(parents=True, exist_ok=True)
+    if not ass.write(workdir / "fb.ass"):
+        shutil.copy(src, out)
+        return out
+    P.run(["ffmpeg", "-y", "-hide_banner", "-i", str(src), "-vf", P.ass_filter("fb.ass"), "-c:v", "libx264",
+           "-preset", "veryfast", "-crf", "19", "-c:a", "copy", "-movflags", "+faststart", str(out)], cwd=workdir)
+    return out
