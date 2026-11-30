@@ -274,6 +274,7 @@ video{border-radius:14px}
     <div class="storyOnly hidden">
       <h2>1. ใส่ข้อความ / ข้อมูล</h2>
       <div class="seg" style="margin-bottom:8px"><label><input type="checkbox" id="longform"> 📺 คลิปยาว YouTube <span class="hint">(แนวนอน 16:9 · 3–15 นาที · แบ่งเป็นบท + ไทม์สแตมป์ในคำอธิบาย)</span></label></div>
+      <div class="seg hidden" id="quickRow" style="margin-bottom:8px"><label><input type="checkbox" id="quick"> ⚡ ทำเร็ว — หาภาพรอบเดียว ฉากที่หาไม่เจอเว้นไว้ให้ใส่เองใน CapCut <span class="hint">(ไม่ให้ AI วาดแทน/ตรวจภาพ/หาวิดีโอ · บอกเลขฉาก+เวลาให้ตอนเสร็จ)</span></label></div>
       <div class="ideabox" style="margin:4px 0 10px;padding:12px 14px;border:1px dashed var(--line);border-radius:14px">
         <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
           <b style="flex:none">🎲 ไม่รู้จะทำเรื่องอะไร?</b>
@@ -948,6 +949,7 @@ $("#longform").onchange = () => {
   $("#tgtV").textContent = tgtText(+t.value);
   if (cfg) $("#layout0").value = on ? "original" : "vertical_crop";
   $("#rate0").value = on ? "0" : "10";
+  $("#quickRow").classList.toggle("hidden", !on); $("#quick").checked = on;
   const r = $("#rate"); if (r) { r.value = on ? 0 : 10; $("#rateV").textContent = (r.value > 0 ? "+" : "") + r.value + "%"; }  // คลิปยาว: พูดช้าลงนิด ฟังสบาย
   scriptModeChanged();
 };
@@ -1209,7 +1211,7 @@ $("#go").onclick = async () => {
         fd.append("ref_use", document.querySelector("input[name=ref_use]:checked").value);
       }
       if ($("#research").checked) fd.append("research", "1");
-      if ($("#longform").checked) { fd.set("longform", "1"); fd.set("layout", "original"); }
+      if ($("#longform").checked) { fd.set("longform", "1"); fd.set("layout", "original"); if ($("#quick").checked) fd.set("quick", "1"); }
       const r = await api("/api/jobs", {method: "POST", body: fd});
       if (r.batch) { location.hash = "b=" + r.batch; return openBatch(r.batch); }
       location.hash = r.id; return openJob(r.id);

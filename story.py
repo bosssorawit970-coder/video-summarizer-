@@ -1175,8 +1175,9 @@ def add_videos(plan: dict, scene_dir: Path, progress, idxs: list[int] | None = N
 
 
 def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
-                only_missing: bool = True, source: str = "ai") -> int:
-    """หาภาพทุกฉาก (AI วาด หรือภาพถ่ายจริง) คืนจำนวนฉากที่ได้ภาพจริง (ไม่ใช่ภาพไล่สี)"""
+                only_missing: bool = True, source: str = "ai", quick: bool = False) -> int:
+    """หาภาพทุกฉาก (AI วาด หรือภาพถ่ายจริง) คืนจำนวนฉากที่ได้ภาพจริง (ไม่ใช่ภาพไล่สี)
+    quick = ⚡ ทำเร็ว: หาภาพรอบเดียว ไม่ให้ AI จัดอันดับ · ภาพถ่าย/ภาพจริงหาไม่เจอ → พื้นเรียบ + ป้าย "ใส่ภาพเอง" (need_own)"""
     scene_dir.mkdir(parents=True, exist_ok=True)
     n, ok = len(plan["scenes"]), 0
     photo_err = None
@@ -1192,13 +1193,20 @@ def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
         if (source == "photo" or s.get("generic") or s.get("real")) and not photo_err:
             progress(i / n * 100, f"หาภาพ{'จริง' if s.get('real') else 'ถ่าย'}ฉากที่ {i + 1}/{n}")
             try:
-                names = photo_options(s, i, scene_dir, 6 if vision_ready() else 4)
+                names = photo_options(s, i, scene_dir, 3 if quick else 6 if vision_ready() else 4)
                 if names:
                     s["options"], s["img"] = names, names[0]
                     photo_scenes.append(s)
                     if s.pop("generic", False):
                         s["auto_photo"] = True
+                    s.pop("need_own", None)
                     ok += 1
+                    continue
+                if quick and (source == "photo" or s.get("real")):  # ไม่เจอ → เว้นไว้ให้บอสใส่เองใน CapCut
+                    f = next_names(scene_dir, i, 1)[0]
+                    W_, H_ = (1920, 1080) if layout == "original" else (1080, 1920)
+                    imagegen.placeholder(f, W_, H_, i)
+                    s["options"], s["img"], s["need_own"] = [f.name], f.name, True
                     continue
             except Exception as e:  # คีย์ผิด/เน็ตมีปัญหา → ใช้ AI วาดแทนทั้งหมด
                 photo_err = P.error_text(e)
@@ -1216,13 +1224,17 @@ def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
                 photo_err = P.error_text(e)
         s["options"], s["img"] = names, names[0]
         ok += 1 if ai else 0
-    if photo_scenes and vision_ready():
+    if photo_scenes and vision_ready() and not quick:
         rank_photos(photo_scenes, scene_dir, plan.get("title") or "", lambda m: progress(99, m))
     dedupe_images(plan, scene_dir)
     auto = sum(1 for s in plan["scenes"] if s.get("auto_photo"))
     if auto:
         plan["note"] = ((plan.get("note") or "") + f" · AI คิดภาพไม่ได้ {auto} ฉาก จึงใช้ภาพถ่ายฟรีที่ค้นจากคำสำคัญในบทแทน — "
                         "ภาพไหนไม่ตรง กด 📷 ภาพถ่ายจริง เพื่อดูภาพอื่น หรือพิมพ์คำค้นเอง").strip(" ·")
+    own = [str(k + 1) for k, s in enumerate(plan["scenes"]) if s.get("need_own")]
+    if own:
+        plan["note"] = ((plan.get("note") or "") + f" · ⚡ หาภาพไม่เจอ {len(own)} ฉาก (ฉาก {', '.join(own[:30])}"
+                        f"{'…' if len(own) > 30 else ''}) — เว้นไว้ให้ใส่เองใน CapCut หรือกด 📁 รูป/คลิปของฉัน").strip(" ·")
     weak = [str(k + 1) for k, s in enumerate(plan["scenes"]) if s.get("weak_photo")]
     if weak:
         plan["note"] = ((plan.get("note") or "") + f" · AI ดูแล้วว่าฉาก {', '.join(weak)} ยังไม่มีภาพที่ตรงบทนัก "
@@ -1432,7 +1444,8 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     nd = P.probe(narr)["duration"] if narr else 0.0
     D = max(2.5, nd + LEAD + TAIL + float(scene.get("pause") or 0))  # คลิปยาว: เว้นจังหวะหายใจ/จบบท
     ed = False
-    if frame == "editorial" and not img.name.startswith("anim_") and not is_video(img.name):  # คลิปจริงเล่นเต็มจอ  # 📰 สารคดีนิตยสาร → ทำภาพเคลื่อนไหวของฉากก่อน
+    if frame == "editorial" and not img.name.startswith("anim_") and not is_video(img.name) \
+            and not scene.get("need_own"):  # คลิปจริงเล่นเต็มจอ · ฉากรอใส่ภาพเองไม่ต้องจัดหน้า  # 📰 สารคดีนิตยสาร → ทำภาพเคลื่อนไหวของฉากก่อน
         try:
             import editorial as ED
             img = ED.build(img, scene, i, W, H, D, workdir, img.parent, scene.get("_ed", ""), scene.get("_title", ""))
@@ -1495,6 +1508,12 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
                 G.quote(ass, scene["quote"], cx0 + cw // 2, qy, 0.8, D, u, cw - 80 * u)
             else:  # แนวนอน: ฝั่งซ้าย (ฝั่งขวาเป็นที่ของการ์ดกราฟิก)
                 G.quote(ass, scene["quote"], int(W * 0.3), qy, 0.8, D, u, W * 0.5)
+    if scene.get("need_own"):  # ⚡ ป้ายบอกว่าฉากนี้รอใส่ภาพเอง (เอาภาพ/คลิปใน CapCut วางทับก็หายไป)
+        u = min(W, H) / 1080 * (1.0 if vertical else 1.7)
+        G.quote(ass, f"ฉาก {i + 1} · ใส่ภาพ/คลิปเองตรงนี้", W // 2, int(H * 0.36), 0.0, D, u, W * 0.8)
+        kw = (scene.get("search") or "").strip()
+        if kw:
+            G.badge(ass, "คำค้น: " + kw[:50], int(W * 0.5 - min(W * 0.4, 12 * u * len(kw[:50]))), int(H * 0.45), 0.2, D, u)
     if studio and not has_g:  # ประกายวิ้งๆ รอบสินค้า
         G.sparkles(ass, 0.6, D, W / 2, H * 0.47, W * 0.3, i)
     if has_g:  # โมชันกราฟิกช่วยให้เข้าใจ

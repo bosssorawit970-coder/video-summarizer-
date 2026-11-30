@@ -301,7 +301,7 @@ def analyze_story(jid: str) -> dict:
     save(jid, plan=plan, step="images", progress=20, message=f"ได้บท {len(plan['scenes'])} ฉาก — เริ่มหาภาพ")
     ok = ST.draw_images(plan, d / "scenes", o["render"].get("layout", "vertical_crop"), o.get("style", "cinematic"),
                         lambda pct, msg: save(jid, step="images", progress=20 + pct * 0.7, message=msg),
-                        source=o.get("image_source", "ai"))
+                        source=o.get("image_source", "ai"), quick=bool(o.get("quick")))
     refs = sorted(r for r in Path(o["ref_dir"]).glob("ref_*")  # ไม่นับภาพตัวอย่าง .png ของคลิป
                   if not (r.suffix == ".png" and r.with_suffix(".mp4").exists())) if o.get("ref_dir") else []
     if refs:  # 🎯 รูปตัวอย่าง → จับคู่กับฉาก แล้วใช้ตรงๆ หรือทำภาพให้คล้าย
@@ -313,7 +313,7 @@ def analyze_story(jid: str) -> dict:
         if nr:
             plan["note"] = ((plan.get("note") or "") + f" · 🎯 ใช้รูปตัวอย่างใน {nr} ฉาก (ฉากที่มี 🎯)").strip(" ·")
             ok = max(ok, 1)
-    if o.get("longform") and not o.get("verify") and ST.vision_ready():
+    if o.get("longform") and not o.get("verify") and not o.get("quick") and ST.vision_ready():
         # คลิปยาว: ตรวจเฉพาะฉากเสี่ยง (ภาพจากคลังภาพฟรี มักเป็นภาพกว้างๆ ไม่ตรงเรื่อง) — ประหยัดโควตา
         risky = [i for i, sc in enumerate(plan["scenes"]) if sc.get("auto_photo") and not sc.get("img_locked")]
         if risky:
@@ -491,6 +491,11 @@ def do_render(jid: str) -> None:
             tmp.replace(out)
         shutil.rmtree(work, ignore_errors=True)
         _make_post(jid)
+        own = [f"ฉาก {k + 1} ({int(s_.get('t') or 0) // 60}:{int(s_.get('t') or 0) % 60:02d})"
+               + (f" {s_['search']}" if s_.get("search") else "")
+               for k, s_ in enumerate(plan["scenes"]) if s_.get("need_own")]
+        if own:  # ⚡ ฉากที่ต้องใส่ภาพเองใน CapCut พร้อมเวลาในคลิป
+            P.TTS_NOTES.append(f"📌 ใส่ภาพเองใน CapCut {len(own)} ฉาก: " + " · ".join(own))
         save(jid, status="done", step="done", progress=100, message="เสร็จแล้ว!",
              output_duration=P.probe(out)["duration"], warn=" • ".join(P.TTS_NOTES))
     except Exception as e:
@@ -825,6 +830,9 @@ def job_opts(form) -> dict:
             opts["longform"] = True  # script_mode ตามที่เลือก: พากย์ตามบทของบอสทุกคำ หรือให้ AI เรียบเรียง
             opts["verify"] = False  # หลายสิบฉาก ตรวจทุกฉากโควตาไม่พอ (กด 🧠 เองเฉพาะฉากที่ไม่ตรง)
             opts["target_seconds"] = max(180, opts["target_seconds"])
+            if _bool(form.get("quick"), False):  # ⚡ ทำเร็ว: หาภาพรอบเดียว ฉากที่ไม่เจอเว้นไว้ใส่เองใน CapCut
+                opts["quick"] = True
+                opts["videos"] = False
         if _bool(form.get("research"), False) and not opts.get("source_url"):  # 🔎 พิมพ์แค่หัวข้อ → ค้นข้อมูลเอง
             opts["research"] = opts["text"].strip()[:200]
             opts["script_mode"] = "rewrite"
