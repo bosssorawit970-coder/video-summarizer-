@@ -32,6 +32,10 @@ if errorlevel 1 (
   if exist .venv rmdir /s /q .venv
 )
 
+rem == 1.5) Auto-update from GitHub (keeps settings.txt, keys and jobs) ==
+echo Checking for updates...
+%PY% update.py
+
 rem == 2) Need ffmpeg ==
 where ffmpeg >nul 2>nul
 if errorlevel 1 (
