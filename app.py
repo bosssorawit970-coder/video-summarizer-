@@ -156,6 +156,8 @@ def do_analyze(jid: str) -> None:
     if j.get("status") == "cancelled":
         return
     try:
+        if j["opts"].get("mode") == "shots":
+            return do_shots(jid)
         if j["opts"].get("mode") == "story":
             plan = analyze_story(jid)
             finish_analyze(jid, plan)
@@ -616,6 +618,52 @@ def do_render_story(jid: str) -> None:
         fail_job(jid, e)
 
 
+def do_shots(jid: str) -> None:
+    """📋 แบ่งช็อตตามเสียงจริง + AI แนะนำภาพ → ไฟล์ให้บอสไปตัดต่อเองใน CapCut"""
+    import shots as SH
+    d, j = job_dir(jid), jobs[jid]
+    o = j["opts"]
+
+    def prog(pct, msg):
+        save(jid, status="analyzing", step="transcribe", progress=round(pct), message=msg)
+    try:
+        audio = d / j["source"]
+        save(jid, name="📋 " + (o.get("title") or "คลิปยาว"))
+        sh = SH.split_script(o["text"])
+        if not [x for x in sh if not x.get("head")]:
+            raise RuntimeError("บทว่าง")
+        prog(2, f"แบ่งบทได้ {len([x for x in sh if not x.get('head')])} ช็อต — กำลังหาเวลาของแต่ละช็อต")
+        total = SH.align(sh, audio, d, prog)
+        n = SH.suggest(sh, o.get("provider", "gemini"), o.get("title", ""), prog)
+        info = SH.write_outputs(sh, total, d, o.get("title", ""))
+        SH.guide_video(sh, audio, total, d / "guide.mp4", d, prog)
+        warn = "" if n or o.get("provider") == "none" else "AI แนะนำภาพไม่ได้ (โควตาหมด/ไม่มีคีย์) — ได้ตารางช็อต+เวลา+ซับครบ แต่ช่องภาพที่แนะนำว่าง"
+        save(jid, status="done", step="done", progress=100, message="เสร็จแล้ว!", output_duration=total,
+             shots=[{k: x.get(k, "") for k in ("start", "end", "text", "chapter", "head", "type", "show", "search", "onscreen")}
+                    for x in sh], shots_info=info, warn=warn)
+    except Exception as e:
+        traceback.print_exc()
+        save(jid, status="error", message=P.error_text(e), detail=traceback.format_exc()[-2000:])
+
+
+SHOT_FILES = {"guide.mp4": "วิดีโอไกด์.mp4", "subtitles.srt": "ซับ.srt", "shots.csv": "ตารางช็อต.csv",
+              "chapters.txt": "บทในคลิป_YouTube.txt"}
+
+
+async def shot_file(req: Request):
+    j, err = _get(req.path_params["jid"])
+    if err:
+        return err
+    name = req.path_params["name"]
+    f = job_dir(j["id"]) / name
+    if name not in SHOT_FILES or not f.exists():
+        return JSONResponse({"error": "ไม่พบไฟล์"}, status_code=404)
+    base = re.sub(r'[\\/:*?"<>|]', "", (j.get("opts") or {}).get("title") or "คลิปยาว")[:50]
+    dl = req.query_params.get("download")
+    return FileResponse(f, filename=f"{base}_{SHOT_FILES[name]}" if dl else None,
+                        content_disposition_type="attachment" if dl else "inline")
+
+
 def do_facebook(jid: str) -> None:
     """📘 เวอร์ชัน Facebook Reels: ~35 วิ (AI เลือกฉากสำคัญ) ไม่มีภาพปกต้นคลิป ฮุกตัวใหญ่ 2 วิแรก คำถามชวนคอมเมนต์ตอนจบ"""
     d, j = job_dir(jid), jobs[jid]
@@ -727,7 +775,8 @@ def do_capcut(jid: str) -> None:
 
 def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
-            "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used")
+            "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
+            "shots", "shots_info")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
     out["thumb"] = (job_dir(j["id"]) / "thumb.jpg").exists()
@@ -962,6 +1011,16 @@ async def create_job(req: Request):
                 shutil.move(str(part), up_dir / f"shot_{k + 1:02}.jpg")
         opts["upload_dir"] = str(up_dir)
         return JSONResponse({"id": new_job("🛒 " + (info["name"].strip()[:40] or "สินค้า"), "", None, opts)})
+    if form.get("mode") == "shots":  # 📋 คลิปยาว: บทพูด + ไฟล์เสียง → ช็อตลิสต์ + ซับ + วิดีโอไกด์
+        text = str(form.get("text") or "").strip()[:60000]
+        part = _upload_part(uid) if uid else None
+        if len(text) < 20 or part is None:
+            return JSONResponse({"error": "ใส่บทพูด และเลือกไฟล์เสียงของบทนั้น"}, status_code=400)
+        ext = Path(str(form.get("filename") or "voice.mp3")).suffix.lower()[:6] or ".mp3"
+        title = str(form.get("title") or "").strip()[:80] or re.sub(r"\s+", " ", re.sub(r"^#+\s*", "", text))[:40]
+        opts = {"mode": "shots", "text": text, "title": title,
+                "provider": str(form.get("provider") or "gemini") if form.get("provider") in ("gemini", "claude", "ollama", "none") else "gemini"}
+        return JSONResponse({"id": new_job("📋 " + title + ext, "", part, opts)})
     if form.get("mode") == "story":
         text = str(form.get("text") or "").strip()
         if _bool(form.get("research"), False) and not SRC.find_url(text):  # 🔎 พิมพ์แค่หัวข้อ
@@ -2250,6 +2309,7 @@ app = Starlette(routes=[
     Route("/api/batches/{bid}", get_batch),
     Route("/api/jobs/{jid}/capcut", capcut_export, methods=["POST"]),
     Route("/api/jobs/{jid}/facebook", facebook_export, methods=["POST"]),
+    Route("/api/jobs/{jid}/files/{name}", shot_file),
     Route("/api/jobs/{jid}/facebook.mp4", facebook_file),
     Route("/api/jobs/{jid}/capcut.zip", capcut_zip),
     Route("/api/jobs/{jid}/capcut/{name}", capcut_file),

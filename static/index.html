@@ -101,6 +101,9 @@ video{width:100%;border-radius:10px;background:#000;display:block}
 #storyText{font-size:16px;line-height:1.6;min-height:150px}
 .seg.mode{flex-wrap:wrap}
 #s-upload.motion > :not(#modeSeg):not(#modeHint):not(.motionOnly){display:none!important}
+#s-upload.shots > :not(#modeSeg):not(#modeHint):not(.shotsOnly){display:none!important}
+#shotTbl{width:100%;border-collapse:collapse;font-size:13.5px}#shotTbl td,#shotTbl th{border-bottom:1px solid var(--line);padding:7px 6px;vertical-align:top;text-align:left}
+#shotTbl tr.ch td{background:rgba(255,197,49,.12);font-weight:700}#shotTbl .t{white-space:nowrap;color:#888;font-variant-numeric:tabular-nums}#shotTbl .s{color:#888;font-size:12px}
 .mthumbs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.mthumbs img{width:64px;height:64px;object-fit:cover;border-radius:8px}
 .mres{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-top:12px}
 .mres .it{border:1px solid var(--line,#ddd);border-radius:12px;padding:8px;font-size:13px}
@@ -269,6 +272,7 @@ video{border-radius:14px}
       <label><input type="radio" name="mode" value="story"> 📝 ข้อความ → คลิป</label>
       <label><input type="radio" name="mode" value="product"> 🛒 ป้ายยาสินค้า</label>
       <label><input type="radio" name="mode" value="motion"> 🎞️ ภาพนิ่ง → ภาพเคลื่อนไหว</label>
+      <label><input type="radio" name="mode" value="shots"> 📋 คลิปยาว: บท+เสียง → ช็อตลิสต์</label>
     </div>
     <div class="hint" id="modeHint" style="margin:8px 2px 16px"></div>
     <div class="storyOnly hidden">
@@ -369,6 +373,19 @@ video{border-radius:14px}
       </select>
       <div class="seg" style="margin-top:10px"><label><input type="checkbox" id="pGraphics" checked> 📊 กราฟิกราคา/จุดเด่น</label></div>
       <div class="hint" style="margin-top:8px;background:#fff4d6;color:#7a5200;padding:8px;border-radius:8px">✅ คลิปแอนิเมชันไม่มีภาพสินค้าจริง — คนดูจะกดลิงก์ไปดูของจริงเอง · AI เขียนจากข้อมูลจริงเท่านั้น ไม่แต่งรีวิว/ประสบการณ์ใช้ · แคปชันบอกว่าเป็นลิงก์ affiliate ให้ · งานขายของใช้เสียงโคลนไม่ได้ (สัญญาอนุญาตห้ามเชิงพาณิชย์) — แนะนำเสียง ✨ Gemini</div>
+    </div>
+    <div class="shotsOnly hidden">
+      <h2>บทพูด + ไฟล์เสียง</h2>
+      <label class="f">ชื่อเรื่อง <span class="hint">(ไม่บังคับ — ช่วยให้ AI แนะนำภาพตรงขึ้น)</span></label>
+      <input id="shTitle" maxlength="80" placeholder="เช่น เส้นทางตำนาน Canyon">
+      <label class="f">บทพูด <span class="hint">(ตัวเดียวกับที่ใช้สร้างเสียง · ขึ้นบรรทัดด้วย ## = ชื่อบท)</span></label>
+      <textarea id="shText" rows="9" maxlength="60000" placeholder="## เปิดเรื่อง&#10;ลองนึกภาพตามนะครับ…&#10;&#10;## จุดเริ่มต้น&#10;…"></textarea>
+      <label class="f">ไฟล์เสียง <span class="hint">(mp3 / wav / m4a)</span></label>
+      <input type="file" id="shAudio" accept="audio/*,.wav,.mp3,.m4a">
+      <label class="f">ให้ AI แนะนำภาพแต่ละช็อต</label>
+      <select id="shAI"><option value="gemini">Gemini (ฟรี)</option><option value="claude">Claude</option><option value="none">ไม่ต้อง — เอาแค่แบ่งช็อต+เวลา+ซับ</option></select>
+      <p class="hint" style="margin:10px 2px">ได้ 4 ไฟล์ไปตัดต่อใน CapCut: <b>วิดีโอไกด์</b> (เสียงของบอส + บนจอบอกเลขช็อตและภาพที่ควรใส่ — ลากเป็นแทร็กล่างสุด แล้ววางภาพทับทีละช็อต) · <b>ซับ .srt</b> สะกดตามบท · <b>ตารางช็อต</b> (เปิดใน Excel/Google Sheets) · <b>บทในคลิป</b> ไว้วางในคำอธิบาย YouTube</p>
+      <div class="row"><span class="spacer"></span><button class="primary" id="shGo" disabled>แบ่งช็อตจากเสียง</button></div>
     </div>
     <div class="motionOnly hidden">
       <h2>1. เลือกรูป</h2>
@@ -649,6 +666,21 @@ video{border-radius:14px}
     <p class="hint" id="vMsg"></p>
   </div></div>
 
+  <section id="s-shots" class="card hidden">
+    <h2 id="shDoneTitle">ช็อตลิสต์พร้อมแล้ว</h2>
+    <div class="hint" id="shInfo"></div>
+    <div class="hint hidden" id="shWarn" style="margin:6px 0;color:#b45309"></div>
+    <div class="row" style="flex-wrap:wrap;gap:8px;margin:12px 0">
+      <a id="shDlGuide"><button class="primary">⬇️ วิดีโอไกด์ (.mp4)</button></a>
+      <a id="shDlSrt"><button>⬇️ ซับ (.srt)</button></a>
+      <a id="shDlCsv"><button>⬇️ ตารางช็อต (.csv)</button></a>
+      <a id="shDlCh"><button>⬇️ บทในคลิป (YouTube)</button></a>
+    </div>
+    <video id="shVid" controls playsinline preload="metadata" style="width:100%;border-radius:14px;background:#000;margin-bottom:10px"></video>
+    <div style="overflow:auto;max-height:70vh"><table id="shotTbl"></table></div>
+    <div class="row" style="margin-top:12px"><span class="spacer"></span><button class="ghost" onclick="location.hash='';show('s-upload')">ทำเรื่องใหม่</button></div>
+  </section>
+
   <section id="s-done" class="card hidden">
     <h2 id="doneTitle">วิดีโอสรุปพร้อมแล้ว</h2>
     <p class="hint hidden" id="doneWarn" style="background:#fff4d6;color:#7a5200;padding:8px;border-radius:8px"></p>
@@ -731,7 +763,7 @@ video{border-radius:14px}
 
 <script>
 const $ = s => document.querySelector(s);
-const show = id => ["s-upload","s-progress","s-review","s-done","s-batch"].forEach(x => $("#"+x).classList.toggle("hidden", x !== id));
+const show = id => ["s-upload","s-progress","s-review","s-done","s-batch","s-shots"].forEach(x => $("#"+x).classList.toggle("hidden", x !== id));
 let cfg = null, job = null, file = null, poll = null, clips = [], stopAt = null;
 
 const fmt = t => { t = Math.max(0, +t || 0); const m = Math.floor(t/60), s = t - m*60; return `${m}:${s.toFixed(1).padStart(4,"0")}`; };
@@ -912,6 +944,7 @@ const MODE_HINT = {
   product: "ใส่ข้อมูลสินค้า + รูป/วิดีโอที่ถ่ายเอง → AI เขียนบทป้ายยา (ฮุก → ปัญหา → จุดเด่น → ราคา → ชวนกดตะกร้า) ใส่กราฟิกราคา พากย์เสียง และแคปชัน affiliate ให้",
   story: "พิมพ์หรือวางข้อความ → AI เขียนบทคลิปสั้น แบ่งฉาก วาดภาพประกอบ ทำแอนิเมชัน และพากย์เสียงไทยให้",
   talk: "ถอดคำพูดในคลิป ให้ AI สรุปเนื้อหา เลือกช่วงสำคัญ แล้วพากย์เสียงไทยทับ",
+  shots: "คลิปยาวที่บอสตัดเองใน CapCut: ใส่บทพูด + ไฟล์เสียง → ระบบหาเวลาของทุกประโยคจากเสียงจริง แบ่งเป็นช็อตละ 3-7 วิ ให้ AI แนะนำว่าแต่ละช็อตควรใส่ภาพ/คลิปอะไร (พร้อมคำค้น) แล้วทำวิดีโอไกด์ + ซับให้",
   motion: "ใส่รูป → ได้วิดีโอสั้น 1-6 วินาทีที่ขยับนิดๆ (ซูม · เลื่อนกล้อง · 3D ลอยมิติ · แสงวิ้ง) — หรือให้ AI ขยับของในภาพ (ต้องมีการ์ดจอ) · เอาไปใช้เป็นฉากในคลิป/สตอรี่/โพสต์ได้เลย",
   game: "หาช็อตเด็ดจากเสียงประกาศในเกม (Double Kill, Maniac, Savage, Lord…) ใส่ป้ายตัวใหญ่ + พากย์แบบแคสเตอร์ · ตอนอัดหน้าจอต้องเปิดเสียงเกมด้วย",
 };
@@ -927,6 +960,9 @@ function modeChanged() {
   document.querySelectorAll(".topTextBox").forEach(e => e.classList.toggle("hidden", st));
   document.querySelectorAll(".motionOnly").forEach(e => e.classList.toggle("hidden", !mo));
   $("#s-upload").classList.toggle("motion", mo);
+  const sh = mode() === "shots";
+  $("#s-upload").classList.toggle("shots", sh);
+  document.querySelectorAll(".shotsOnly").forEach(e => e.classList.toggle("hidden", !sh));
   document.querySelectorAll(".mediaOnly").forEach(e => e.classList.toggle("hidden", st));
   if (pr && cfg) { if (cfg.gemini_tts) $("#voice0").value = "gemini:Leda";
     else if (($("#voice0").value || "").startsWith("clone:")) $("#voice0").value = cfg.voices[0].id; }
@@ -1305,6 +1341,7 @@ async function openJob(id) {
   try { job = await api(`/api/jobs/${id}`); } catch { location.hash = ""; return show("s-upload"); }
   const st = job.status;
   if (st === "review") return enterReview();
+  if (st === "done" && job.opts?.mode === "shots") return enterShots();
   if (st === "done") return enterDone();
   if (st === "error") return fail(job.message, job.detail);
   if (st === "cancelled") { $("#cancelRow").classList.add("hidden"); return fail("ยกเลิกงานแล้ว"); }
@@ -1819,6 +1856,40 @@ $("#postRegen").onclick = async () => {
 };
 
 // ── ผลลัพธ์ ──
+// ── 📋 ช็อตลิสต์ ──
+const shReady = () => { $("#shGo").disabled = $("#shText").value.trim().length < 20 || !$("#shAudio").files.length; };
+$("#shText").oninput = shReady; $("#shAudio").onchange = shReady;
+$("#shGo").onclick = async () => {
+  job = null; show("s-progress"); $("#errRow").classList.add("hidden"); $("#bar").style.width = "0";
+  setSteps("transcribe", "media");
+  try {
+    const f = $("#shAudio").files[0];
+    const uid = await uploadFile(f, pct => { $("#msg").textContent = `อัปโหลดไฟล์เสียง — ${pct.toFixed(0)}%`; $("#bar").style.width = pct + "%"; });
+    const fd = new FormData();
+    fd.append("mode", "shots"); fd.append("text", $("#shText").value.trim()); fd.append("title", $("#shTitle").value.trim());
+    fd.append("upload_id", uid); fd.append("filename", f.name || "voice.mp3"); fd.append("provider", $("#shAI").value);
+    const r = await api("/api/jobs", {method: "POST", body: fd}); location.hash = r.id; openJob(r.id);
+  } catch (e) { fail(e.message); }
+};
+function enterShots() {
+  show("s-shots"); loadJobs();
+  const base = `/api/jobs/${job.id}/files/`, sh = job.shots || [];
+  $("#shDoneTitle").textContent = "📋 " + (job.opts?.title || "ช็อตลิสต์") ;
+  const n = sh.filter(x => !x.head).length, dur = job.output_duration || 0;
+  $("#shInfo").textContent = `${n} ช็อต · ${(job.shots_info?.chapters) || 0} บท · ยาว ${Math.floor(dur / 60)}:${String(Math.floor(dur % 60)).padStart(2, "0")} นาที`;
+  $("#shWarn").textContent = job.warn || ""; $("#shWarn").classList.toggle("hidden", !job.warn);
+  $("#shDlGuide").href = base + "guide.mp4?download=1"; $("#shDlSrt").href = base + "subtitles.srt?download=1";
+  $("#shDlCsv").href = base + "shots.csv?download=1"; $("#shDlCh").href = base + "chapters.txt?download=1";
+  $("#shVid").src = base + "guide.mp4";
+  const ts = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+  const KIND = {clip: "🎬 คลิป", photo: "🖼 ภาพ", graphic: "🔤 กราฟิก"};
+  let k = 0;
+  $("#shotTbl").innerHTML = "<tr><th>#</th><th>เวลา</th><th>ประโยคที่พูด</th><th>ใส่อะไร</th></tr>" + sh.map(x => x.head
+    ? `<tr class="ch"><td></td><td class="t">${ts(x.start)}</td><td colspan="2">บท: ${esc(x.chapter)}</td></tr>`
+    : `<tr data-t="${x.start}"><td>${++k}</td><td class="t">${ts(x.start)}<br><span class="s">${(x.end - x.start).toFixed(1)} วิ</span></td><td>${esc(x.text)}</td>
+       <td>${x.show ? `<b>${KIND[x.type] || ""}</b> ${esc(x.show)}` : '<span class="s">—</span>'}${x.search ? `<div class="s">🔍 ${esc(x.search)}</div>` : ""}${x.onscreen ? `<div class="s">📝 ${esc(x.onscreen)}</div>` : ""}</td></tr>`).join("");
+  $("#shotTbl").onclick = e => { const tr = e.target.closest("tr[data-t]"); if (tr) { $("#shVid").currentTime = +tr.dataset.t; $("#shVid").play(); } };
+}
 function enterDone() {
   show("s-done"); loadJobs();
   const p = job.plan || {};
