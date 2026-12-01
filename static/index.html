@@ -261,11 +261,12 @@ video{border-radius:14px}
   </header>
   <dialog id="phoneDlg" style="border:none;border-radius:18px;padding:22px;max-width:360px;text-align:center">
     <h3 style="margin:0 0 6px">📱 ใช้โปรแกรมในมือถือ</h3>
-    <div class="hint" style="margin-bottom:10px">สแกน QR ด้วยกล้องมือถือ (ใช้ได้ทุกที่ ไม่ต้องอยู่ Wi-Fi เดียวกัน) · คอมต้องเปิดโปรแกรมทิ้งไว้</div>
+    <div class="hint" style="margin-bottom:10px"><b>สแกนครั้งเดียว แล้วบุ๊กมาร์กไว้</b> — หน้านี้บอก "ลิงก์ล่าสุด" เสมอ แม้คอมรีสตาร์ตตอนบอสไม่อยู่ (กดข้อความล่าสุดในหน้านั้น = เข้าโปรแกรม)</div>
     <img id="phoneQr" style="width:240px;height:240px;image-rendering:pixelated">
     <div id="phoneUrl" style="word-break:break-all;font-size:13px;margin:8px 0"></div>
     <div style="font-size:20px">PIN: <b id="phonePin" style="letter-spacing:6px"></b></div>
-    <div class="hint" style="margin-top:8px">ลิงก์เปลี่ยนทุกครั้งที่เปิด run.bat ใหม่ — สแกนใหม่ได้จากปุ่มนี้</div>
+    <div class="hint" style="margin-top:8px">ลิงก์ตอนนี้: <a id="phoneNow" target="_blank"></a></div>
+    <label class="hint" id="autoRow" style="display:block;margin-top:10px;text-align:left"><input type="checkbox" id="autoStart"> เปิดโปรแกรมเองทุกครั้งที่เปิดคอม (คอมรีสตาร์ตตอนไม่อยู่ก็กลับมาใช้ได้ — ลิงก์ใหม่จะขึ้นในหน้าที่บุ๊กมาร์กไว้)</label>
     <button class="primary" style="margin-top:12px" onclick="this.closest('dialog').close()">ปิด</button>
   </dialog>
 
@@ -833,8 +834,11 @@ async function phoneCheck() {
     b.onclick = async () => {
       const x = await api("/api/phone");
       if (!x.url) return alert(x.status || "ลิงก์มือถือยังไม่พร้อม ลองใหม่อีกสักครู่");
-      $("#phoneQr").src = x.qr || ""; $("#phoneQr").classList.toggle("hidden", !x.qr);
-      $("#phoneUrl").textContent = x.url; $("#phonePin").textContent = x.pin || "-";
+      $("#phoneQr").src = x.qr_inbox || x.qr || ""; $("#phoneQr").classList.toggle("hidden", !(x.qr_inbox || x.qr));
+      $("#phoneUrl").textContent = x.inbox || x.url; $("#phonePin").textContent = x.pin || "-";
+      $("#phoneNow").textContent = x.url; $("#phoneNow").href = x.url;
+      api("/api/autostart").then(a => { $("#autoRow").classList.toggle("hidden", !a.ok); $("#autoStart").checked = a.on; }).catch(() => {});
+      $("#autoStart").onchange = async e => { try { const a = await api("/api/autostart", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({on: e.target.checked})}); if (!a.ok) alert(a.error || "ตั้งไม่ได้"); e.target.checked = a.on; } catch (er) { alert(er.message); } };
       $("#phoneDlg").showModal();
     };
     if (!r.url && /กำลัง/.test(r.status || "")) setTimeout(phoneCheck, 4000);

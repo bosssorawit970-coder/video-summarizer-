@@ -1961,6 +1961,36 @@ def _keep_awake() -> None:
         time.sleep(30)
 
 
+def _phone_topic() -> str:
+    """ช่องแจ้งลิงก์ประจำตัว (ntfy.sh) — สุ่มครั้งเดียวแล้วจำใน settings.txt · หน้า ntfy.sh/<ช่อง> = ที่ดูลิงก์ล่าสุดเสมอ"""
+    t = (os.environ.get("PHONE_TOPIC") or "").strip()
+    if t:
+        return t
+    import secrets
+    t = "sarupclip-" + secrets.token_hex(8)
+    os.environ["PHONE_TOPIC"] = t
+    try:
+        st = BASE / "settings.txt"
+        txt = st.read_text(encoding="utf-8-sig") if st.exists() else ""
+        txt = re.sub(r"(?m)^PHONE_TOPIC=.*$", f"PHONE_TOPIC={t}", txt) if re.search(r"(?m)^PHONE_TOPIC=", txt) \
+            else txt.rstrip("\n") + f"\nPHONE_TOPIC={t}\n"
+        st.write_text(txt, encoding="utf-8")
+    except Exception:
+        pass
+    return t
+
+
+def _notify_phone(url: str) -> None:
+    """ส่งลิงก์ใหม่ไปที่หน้า ntfy.sh/<ช่อง> (บุ๊กมาร์กไว้ในมือถือ) — คอมรีสตาร์ต/ลิงก์เปลี่ยนตอนไม่อยู่บ้านก็รู้ลิงก์ใหม่"""
+    import urllib.request
+    try:
+        req = urllib.request.Request(f"https://ntfy.sh/{_phone_topic()}", data=f"เปิดโปรแกรมสรุปคลิป: {url}".encode(),
+                                     headers={"Title": "Sarup Clip link", "Click": url, "Tags": "iphone"})
+        urllib.request.urlopen(req, timeout=15).read()
+    except Exception as e:
+        print("  (ส่งลิงก์ไปหน้าแจ้งเตือนไม่ได้:", str(e)[:80], ")")
+
+
 def _start_phone_link(port: int) -> None:
     """📱 ลิงก์เปิดโปรแกรมจากมือถือ (ที่ไหนก็ได้ ผ่าน Cloudflare) — หลุด/ดับ → เปิดใหม่ให้เอง"""
     import platform
@@ -1997,10 +2027,34 @@ def _start_phone_link(port: int) -> None:
             m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
             if m and m.group(0) != PHONE["url"]:
                 PHONE.update(url=m.group(0), status="พร้อม")
-                print(f"\n  📱 เปิดในมือถือ: {PHONE['url']}   (PIN {APP_PIN})\n     หรือกดปุ่ม 📱 มือถือ บนหน้าโปรแกรมในคอม แล้วสแกน QR\n")
+                _notify_phone(PHONE["url"])
+                print(f"\n  📱 เปิดในมือถือ: {PHONE['url']}   (PIN {APP_PIN})\n     ลิงก์ล่าสุดดูได้เสมอที่ https://ntfy.sh/{_phone_topic()}\n")
         proc.wait()
         PHONE.update(url="", status="ลิงก์มือถือหลุด — กำลังสร้างใหม่")
         time.sleep(min(60, 5 * (attempt + 1)))
+
+
+def _startup_file() -> Path | None:
+    appdata = os.environ.get("APPDATA")
+    return Path(appdata) / "Microsoft/Windows/Start Menu/Programs/Startup/SarupClip.bat" if os.name == "nt" and appdata else None
+
+
+async def autostart(req: Request):
+    """เปิดโปรแกรมเองทุกครั้งที่เปิดคอม/คอมรีสตาร์ต (ไฟล์ในโฟลเดอร์ Startup ของ Windows) — กดปิดได้"""
+    f = _startup_file()
+    if not f:
+        return JSONResponse({"ok": False, "on": False, "error": "ใช้ได้เฉพาะคอม Windows"})
+    if req.method == "POST":
+        on = bool((await req.json()).get("on"))
+        try:
+            if on:  # path ภาษาไทย → เขียนด้วยรหัสภาษาของ Windows (cmd อ่านได้)
+                bat = f'@echo off\r\ncd /d "{BASE}"\r\nstart "Sarup Clip" /min cmd /c run.bat\r\n'
+                f.write_text(bat, encoding="ascii" if bat.isascii() else "mbcs")
+            else:
+                f.unlink(missing_ok=True)
+        except Exception as e:
+            return JSONResponse({"ok": False, "on": f.exists(), "error": str(e)[:200]})
+    return JSONResponse({"ok": True, "on": f.exists()})
 
 
 async def phone_info(req: Request):
@@ -2012,7 +2066,14 @@ async def phone_info(req: Request):
         qr = segno.make(PHONE["url"], error="m").png_data_uri(scale=7, border=2)
     except Exception:
         pass
-    return JSONResponse({"url": PHONE["url"], "pin": APP_PIN, "qr": qr, "status": PHONE["status"]})
+    inbox = f"https://ntfy.sh/{_phone_topic()}"
+    try:
+        import segno
+        qr_inbox = segno.make(inbox, error="m").png_data_uri(scale=7, border=2)
+    except Exception:
+        qr_inbox = ""
+    return JSONResponse({"url": PHONE["url"], "pin": APP_PIN, "qr": qr, "status": PHONE["status"],
+                         "inbox": inbox, "qr_inbox": qr_inbox})
 
 
 class PinGate:
@@ -2392,6 +2453,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/facebook", facebook_export, methods=["POST"]),
     Route("/api/jobs/{jid}/files/{name}", shot_file),
     Route("/api/phone", phone_info),
+    Route("/api/autostart", autostart, methods=["GET", "POST"]),
     Route("/api/jobs/{jid}/facebook.mp4", facebook_file),
     Route("/api/jobs/{jid}/capcut.zip", capcut_zip),
     Route("/api/jobs/{jid}/capcut/{name}", capcut_file),
