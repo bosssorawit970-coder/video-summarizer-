@@ -257,7 +257,10 @@ video{border-radius:14px}
   <header>
     <h1>สรุป<span>คลิป</span></h1>
     <p>ถอดเสียง → AI เลือกไฮไลต์ → พากย์เสียงไทย → ได้คลิปสั้นพร้อมใช้</p>
-    <button id="phoneBtn" class="ghost hidden" style="margin-left:auto;padding:7px 14px;font-size:14px">📱 เปิดในมือถือ</button>
+    <span style="margin-left:auto;display:flex;gap:8px">
+      <button id="phoneBtn" class="ghost hidden" style="padding:7px 14px;font-size:14px">📱 เปิดในมือถือ</button>
+      <button id="powerBtn" class="ghost hidden" style="padding:7px 14px;font-size:14px">⏻ ปิดคอม</button>
+    </span>
   </header>
   <dialog id="phoneDlg" style="border:none;border-radius:18px;padding:22px;max-width:360px;text-align:center">
     <h3 style="margin:0 0 6px">📱 ใช้โปรแกรมในมือถือ</h3>
@@ -845,6 +848,27 @@ async function phoneCheck() {
   } catch {}
 }
 if (["localhost", "127.0.0.1"].includes(location.hostname)) phoneCheck();
+async function powerCheck() {
+  try {
+    const p = await api("/api/power");
+    const b = $("#powerBtn");
+    b.classList.toggle("hidden", !p.ok);
+    b.textContent = p.pending === "after_jobs" ? "⏻ จะปิดคอมเมื่องานเสร็จ (กดยกเลิก)" : p.pending === "now" ? "⏻ กำลังปิดคอม (กดยกเลิก)" : "⏻ ปิดคอม";
+    b.onclick = async () => {
+      const cur = await api("/api/power");
+      let action;
+      if (cur.pending) { if (!confirm("ยกเลิกการปิดคอม?")) return; action = "cancel"; }
+      else if (cur.busy) action = confirm("มีงานกำลังทำอยู่\n\nOK = ปิดคอมเองเมื่องานเสร็จทั้งหมด\nยกเลิก = ไม่ปิด") ? "after_jobs" : "";
+      else action = confirm("ปิดคอมเลยไหม? (คอมจะปิดใน 1 นาที — รอให้ดับก่อนค่อยกดปิดปลั๊กในแอป Tapo)") ? "now" : "";
+      if (!action) return;
+      const r = await api("/api/power", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action})});
+      if (r.pending === "now") alert("สั่งปิดคอมแล้ว ✓ — รอประมาณ 1-2 นาทีให้คอมดับ แล้วค่อยกดปิดปลั๊กในแอป Tapo");
+      else if (r.pending === "after_jobs") alert("ตั้งแล้ว ✓ — คอมจะปิดเองเมื่องานทั้งหมดเสร็จ");
+      powerCheck();
+    };
+  } catch {}
+}
+powerCheck();
 async function init() {
   cfg = await api("/api/config");
   const names = {claude: ["Claude AI", "สรุปดีที่สุด (ต้องมี API key)"], gemini: ["Gemini", "ฟรี (มีโควตา) เข้าใจภาษาไทยดี ไม่ใช้การ์ดจอ"], ollama: ["Ollama", "ฟรี รันในเครื่อง"], none: ["ไม่ใช้ AI", "เลือกช่วงอัตโนมัติ แล้วเขียนบทเอง"]};

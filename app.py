@@ -2057,6 +2057,52 @@ async def autostart(req: Request):
     return JSONResponse({"ok": True, "on": f.exists()})
 
 
+POWER = {"pending": ""}  # "" | "after_jobs" | "now"
+
+
+def _busy() -> bool:
+    return any(j.get("status") in ("queued", "analyzing", "rendering")
+               or "working" in ((j.get("capcut") or {}).get("status"), (j.get("fb") or {}).get("status"))
+               for j in list(jobs.values()))
+
+
+def _shutdown_now() -> None:
+    import subprocess
+    print("\n  ⏻ สั่งปิดคอมจากหน้าโปรแกรม — คอมจะปิดใน 60 วินาที (ยกเลิก: shutdown /a)\n")
+    subprocess.run(["shutdown", "/s", "/t", "60", "/c", "Sarup Clip: shutting down in 60 seconds"], check=False)
+
+
+def _shutdown_after_jobs() -> None:
+    while POWER["pending"] == "after_jobs":
+        if not _busy():
+            time.sleep(20)  # เผื่องานถัดไปในคิวกำลังเริ่ม
+            if not _busy() and POWER["pending"] == "after_jobs":
+                POWER["pending"] = "now"
+                _shutdown_now()
+                return
+        time.sleep(15)
+
+
+async def power(req: Request):
+    """⏻ ปิดคอมจากมือถือ (ก่อนกดปิดปลั๊กอัจฉริยะ) — ปิดเลย / ปิดเมื่องานเสร็จ / ยกเลิก"""
+    if os.name != "nt":
+        return JSONResponse({"ok": False, "pending": "", "error": "ปิดเครื่องได้เฉพาะคอม Windows"})
+    if req.method == "POST":
+        act = str((await req.json()).get("action") or "")
+        if act == "cancel":
+            import subprocess
+            POWER["pending"] = ""
+            subprocess.run(["shutdown", "/a"], check=False)
+        elif act == "now":
+            POWER["pending"] = "now"
+            _shutdown_now()
+        elif act == "after_jobs":
+            if POWER["pending"] != "after_jobs":
+                POWER["pending"] = "after_jobs"
+                threading.Thread(target=_shutdown_after_jobs, daemon=True).start()
+    return JSONResponse({"ok": True, "pending": POWER["pending"], "busy": _busy()})
+
+
 async def phone_info(req: Request):
     if not PHONE["url"]:
         return JSONResponse({"url": "", "status": PHONE["status"] or "ปิดอยู่ (เปิดได้ใน settings.txt: PHONE_LINK=1)"})
@@ -2454,6 +2500,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/files/{name}", shot_file),
     Route("/api/phone", phone_info),
     Route("/api/autostart", autostart, methods=["GET", "POST"]),
+    Route("/api/power", power, methods=["GET", "POST"]),
     Route("/api/jobs/{jid}/facebook.mp4", facebook_file),
     Route("/api/jobs/{jid}/capcut.zip", capcut_zip),
     Route("/api/jobs/{jid}/capcut/{name}", capcut_file),
