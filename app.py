@@ -1934,6 +1934,70 @@ async def alive(_: Request):
     return JSONResponse({"ok": True})
 
 
+LOCAL_FREE = [False]  # คอมของบอสเอง: เปิดจากเครื่องนี้ไม่ต้องใส่ PIN (ใส่เฉพาะตอนเข้าจากมือถือผ่านลิงก์)
+PHONE = {"url": "", "status": ""}
+
+
+def _is_local(scope) -> bool:
+    if not LOCAL_FREE[0] or (scope.get("client") or ("",))[0] not in ("127.0.0.1", "::1"):
+        return False
+    return not any(k in (b"cf-connecting-ip", b"x-forwarded-for", b"cf-ray") for k, _ in scope.get("headers", []))
+
+
+def _start_phone_link(port: int) -> None:
+    """📱 ลิงก์เปิดโปรแกรมจากมือถือ (ที่ไหนก็ได้ ผ่าน Cloudflare) — หลุด/ดับ → เปิดใหม่ให้เอง"""
+    import platform
+    import subprocess
+    import urllib.request
+    tools = BASE / ".tools"
+    tools.mkdir(exist_ok=True)
+    win = os.name == "nt"
+    exe = tools / ("cloudflared.exe" if win else "cloudflared")
+    if not exe.exists():
+        PHONE["status"] = "กำลังโหลดตัวทำลิงก์มือถือ (ครั้งแรกครั้งเดียว ~30MB)"
+        arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "amd64"
+        name = f"cloudflared-windows-{arch}.exe" if win else f"cloudflared-linux-{arch}"
+        try:
+            urllib.request.urlretrieve(f"https://github.com/cloudflare/cloudflared/releases/latest/download/{name}", exe)
+            if not win:
+                os.chmod(exe, 0o755)
+        except Exception as e:
+            exe.unlink(missing_ok=True)
+            PHONE["status"] = f"โหลดตัวทำลิงก์มือถือไม่ได้: {str(e)[:100]}"
+            print("  📱 " + PHONE["status"])
+            return
+    for attempt in range(30):
+        PHONE["status"] = "กำลังสร้างลิงก์มือถือ…"
+        try:
+            proc = subprocess.Popen([str(exe), "tunnel", "--url", f"http://127.0.0.1:{port}", "--no-autoupdate"]
+                                    + (["--protocol", "http2"] if attempt % 2 else []),
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                                    creationflags=0x08000000 if win else 0)  # ไม่เด้งหน้าต่างดำเพิ่ม
+        except Exception as e:
+            PHONE["status"] = f"เปิดตัวทำลิงก์มือถือไม่ได้: {e}"
+            return
+        for line in proc.stderr:
+            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
+            if m and m.group(0) != PHONE["url"]:
+                PHONE.update(url=m.group(0), status="พร้อม")
+                print(f"\n  📱 เปิดในมือถือ: {PHONE['url']}   (PIN {APP_PIN})\n     หรือกดปุ่ม 📱 มือถือ บนหน้าโปรแกรมในคอม แล้วสแกน QR\n")
+        proc.wait()
+        PHONE.update(url="", status="ลิงก์มือถือหลุด — กำลังสร้างใหม่")
+        time.sleep(min(60, 5 * (attempt + 1)))
+
+
+async def phone_info(req: Request):
+    if not PHONE["url"]:
+        return JSONResponse({"url": "", "status": PHONE["status"] or "ปิดอยู่ (เปิดได้ใน settings.txt: PHONE_LINK=1)"})
+    qr = ""
+    try:
+        import segno
+        qr = segno.make(PHONE["url"], error="m").png_data_uri(scale=7, border=2)
+    except Exception:
+        pass
+    return JSONResponse({"url": PHONE["url"], "pin": APP_PIN, "qr": qr, "status": PHONE["status"]})
+
+
 class PinGate:
     """ต้องใส่ PIN ก่อนใช้งาน (กันคนอื่นที่ได้ลิงก์ไป) + จดเวลาที่มีคนใช้งานล่าสุด"""
 
@@ -1945,7 +2009,7 @@ class PinGate:
             return await self.app(scope, receive, send)  # ให้ตัวเฝ้าใน Colab ถามได้ (ไม่มีข้อมูลลับ)
         if scope["type"] == "http":
             LAST_ACTIVITY[0] = time.time()
-        if scope["type"] != "http" or not APP_PIN or scope["path"] == "/login":
+        if scope["type"] != "http" or not APP_PIN or scope["path"] == "/login" or _is_local(scope):
             return await self.app(scope, receive, send)
         cookie = ""
         for k, v in scope.get("headers", []):
@@ -2310,6 +2374,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/capcut", capcut_export, methods=["POST"]),
     Route("/api/jobs/{jid}/facebook", facebook_export, methods=["POST"]),
     Route("/api/jobs/{jid}/files/{name}", shot_file),
+    Route("/api/phone", phone_info),
     Route("/api/jobs/{jid}/facebook.mp4", facebook_file),
     Route("/api/jobs/{jid}/capcut.zip", capcut_zip),
     Route("/api/jobs/{jid}/capcut/{name}", capcut_file),
@@ -2340,5 +2405,21 @@ if __name__ == "__main__":
     print("  คีย์ที่ใส่ไว้: " + (", ".join(ok) if ok else "ยังไม่มี (แก้ได้ในไฟล์ settings.txt)"))
     print("  การ์ดจอ: " + ("มี ✓" if P.has_gpu() else "ไม่มี (AI วาดภาพ/โคลนเสียงใช้ไม่ได้ ที่เหลือใช้ได้ปกติ)"))
     port = int(os.environ.get("PORT") or 8000)
+    if not Path("/content").exists():  # คอมของบอส (ไม่ใช่ Colab)
+        LOCAL_FREE[0] = True
+        if (os.environ.get("PHONE_LINK") or "1").strip() not in ("0", "no", "off"):  # 📱 ใช้จากมือถือได้ทุกที่
+            if not APP_PIN:  # ลิงก์มือถือต้องมี PIN กันคนอื่นเข้า → สุ่มให้แล้วจำไว้ใน settings.txt
+                import secrets
+                APP_PIN = f"{secrets.randbelow(9000) + 1000}"
+                PIN_TOKEN = hashlib.sha256(f"sc-{APP_PIN}".encode()).hexdigest()[:40]
+                try:
+                    st = BASE / "settings.txt"
+                    txt = st.read_text(encoding="utf-8-sig") if st.exists() else ""
+                    txt = re.sub(r"(?m)^APP_PIN=.*$", f"APP_PIN={APP_PIN}", txt) if re.search(r"(?m)^APP_PIN=", txt) \
+                        else txt.rstrip("\n") + f"\nAPP_PIN={APP_PIN}\n"
+                    st.write_text(txt, encoding="utf-8")
+                except Exception:
+                    pass
+            threading.Thread(target=_start_phone_link, args=(port,), daemon=True).start()
     print(f"\n  เปิดเบราว์เซอร์ไปที่  http://localhost:{port}\n")
     uvicorn.run(app, host=os.environ.get("HOST") or "127.0.0.1", port=port, log_level="warning")

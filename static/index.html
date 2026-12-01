@@ -257,7 +257,17 @@ video{border-radius:14px}
   <header>
     <h1>สรุป<span>คลิป</span></h1>
     <p>ถอดเสียง → AI เลือกไฮไลต์ → พากย์เสียงไทย → ได้คลิปสั้นพร้อมใช้</p>
+    <button id="phoneBtn" class="ghost hidden" style="margin-left:auto;padding:7px 14px;font-size:14px">📱 เปิดในมือถือ</button>
   </header>
+  <dialog id="phoneDlg" style="border:none;border-radius:18px;padding:22px;max-width:360px;text-align:center">
+    <h3 style="margin:0 0 6px">📱 ใช้โปรแกรมในมือถือ</h3>
+    <div class="hint" style="margin-bottom:10px">สแกน QR ด้วยกล้องมือถือ (ใช้ได้ทุกที่ ไม่ต้องอยู่ Wi-Fi เดียวกัน) · คอมต้องเปิดโปรแกรมทิ้งไว้</div>
+    <img id="phoneQr" style="width:240px;height:240px;image-rendering:pixelated">
+    <div id="phoneUrl" style="word-break:break-all;font-size:13px;margin:8px 0"></div>
+    <div style="font-size:20px">PIN: <b id="phonePin" style="letter-spacing:6px"></b></div>
+    <div class="hint" style="margin-top:8px">ลิงก์เปลี่ยนทุกครั้งที่เปิด run.bat ใหม่ — สแกนใหม่ได้จากปุ่มนี้</div>
+    <button class="primary" style="margin-top:12px" onclick="this.closest('dialog').close()">ปิด</button>
+  </dialog>
 
   <div id="noGpu" class="card hidden" style="border-color:var(--warn);padding:12px 16px">
     ⚠️ <b>เครื่อง Colab นี้ไม่มีการ์ดจอ</b> — ทุกอย่างจะช้าลงมาก (คลิปยาวอาจรอเป็นชั่วโมง) และ AI วาดภาพไม่ได้
@@ -815,6 +825,22 @@ async function shrinkImage(f, max = 2048) {
 }
 
 // ── ตั้งค่า ──
+async function phoneCheck() {
+  try {
+    const r = await api("/api/phone");
+    const b = $("#phoneBtn");
+    b.classList.toggle("hidden", !r.url && !/กำลัง/.test(r.status || ""));
+    b.onclick = async () => {
+      const x = await api("/api/phone");
+      if (!x.url) return alert(x.status || "ลิงก์มือถือยังไม่พร้อม ลองใหม่อีกสักครู่");
+      $("#phoneQr").src = x.qr || ""; $("#phoneQr").classList.toggle("hidden", !x.qr);
+      $("#phoneUrl").textContent = x.url; $("#phonePin").textContent = x.pin || "-";
+      $("#phoneDlg").showModal();
+    };
+    if (!r.url && /กำลัง/.test(r.status || "")) setTimeout(phoneCheck, 4000);
+  } catch {}
+}
+if (["localhost", "127.0.0.1"].includes(location.hostname)) phoneCheck();
 async function init() {
   cfg = await api("/api/config");
   const names = {claude: ["Claude AI", "สรุปดีที่สุด (ต้องมี API key)"], gemini: ["Gemini", "ฟรี (มีโควตา) เข้าใจภาษาไทยดี ไม่ใช้การ์ดจอ"], ollama: ["Ollama", "ฟรี รันในเครื่อง"], none: ["ไม่ใช้ AI", "เลือกช่วงอัตโนมัติ แล้วเขียนบทเอง"]};

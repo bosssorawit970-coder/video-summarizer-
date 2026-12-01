@@ -13,7 +13,7 @@ BRANCH = "main"
 HERE = Path(__file__).resolve().parent
 VER = HERE / ".version"
 SKIP = {"settings.txt", "ตั้งค่า.txt", ".env", ".keys.json", "run.bat"}  # run.bat กำลังรันอยู่ ห้ามเขียนทับ
-SKIP_DIRS = {".venv", "jobs", "uploads", "assets", ".git"}
+SKIP_DIRS = {".venv", "jobs", "uploads", "assets", ".git", ".tools"}
 UA = {"User-Agent": "sarupclip-updater"}
 
 

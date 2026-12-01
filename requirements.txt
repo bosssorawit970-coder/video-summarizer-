@@ -10,3 +10,5 @@ yt-dlp[default]
 pythainlp
 # โหมดข้อความ → คลิป (วาดภาพด้วย AI) ต้องมีการ์ดจอ NVIDIA: pip install torch diffusers transformers accelerate
 trafilatura
+# QR โค้ดลิงก์เปิดในมือถือ (เวอร์ชันคอม)
+segno
