@@ -1944,6 +1944,23 @@ def _is_local(scope) -> bool:
     return not any(k in (b"cf-connecting-ip", b"x-forwarded-for", b"cf-ray") for k, _ in scope.get("headers", []))
 
 
+def _keep_awake() -> None:
+    """คอม Windows: ระหว่างมีงานทำอยู่ ห้ามคอมหลับเอง (หลับ = งานค้าง/ลิงก์มือถือหลุด) · ไม่มีงาน → หลับได้ตามปกติ"""
+    if os.name != "nt":
+        return
+    import ctypes
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+    while True:
+        busy = any(j.get("status") in ("queued", "analyzing", "rendering")
+                   or "working" in ((j.get("capcut") or {}).get("status"), (j.get("fb") or {}).get("status"))
+                   for j in list(jobs.values()))
+        try:
+            ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if busy else 0))
+        except Exception:
+            return
+        time.sleep(30)
+
+
 def _start_phone_link(port: int) -> None:
     """📱 ลิงก์เปิดโปรแกรมจากมือถือ (ที่ไหนก็ได้ ผ่าน Cloudflare) — หลุด/ดับ → เปิดใหม่ให้เอง"""
     import platform
@@ -2407,6 +2424,7 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT") or 8000)
     if not Path("/content").exists():  # คอมของบอส (ไม่ใช่ Colab)
         LOCAL_FREE[0] = True
+        threading.Thread(target=_keep_awake, daemon=True).start()
         if (os.environ.get("PHONE_LINK") or "1").strip() not in ("0", "no", "off"):  # 📱 ใช้จากมือถือได้ทุกที่
             if not APP_PIN:  # ลิงก์มือถือต้องมี PIN กันคนอื่นเข้า → สุ่มให้แล้วจำไว้ใน settings.txt
                 import secrets
