@@ -111,6 +111,16 @@ def save(jid: str, **changes) -> None:
         tmp.replace(f)
 
 
+def _work(d: Path, name: str = "work") -> Path:
+    """โฟลเดอร์ทำงานชั่วคราว — งานเก็บใน Google Drive (Colab) → ทำงานบนดิสก์เครื่องแทน
+    (Drive เขียนไฟล์เล็กๆ ถี่ๆ แล้วไฟล์/โฟลเดอร์หายกลางทางได้ → "No such file or directory") ผลลัพธ์สุดท้ายยังเก็บใน Drive"""
+    if str(JOBS_DIR).startswith("/content/drive"):
+        p = Path("/content/sc_work") / d.name / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        return p
+    return d / name
+
+
 def load_existing() -> None:
     for f in JOBS_DIR.glob("*/job.json"):
         try:
@@ -435,7 +445,7 @@ def do_render(jid: str) -> None:
     d, j = job_dir(jid), jobs[jid]
     try:
         r = j["render_opts"]
-        work = d / "work"
+        work = _work(d)
         shutil.rmtree(work, ignore_errors=True)
         out = d / "output.mp4"
         clips = j["plan"]["clips"]
@@ -552,7 +562,7 @@ def do_render_story(jid: str) -> None:
             # โมเดลโคลนเสียงห้ามใช้เชิงพาณิชย์ (CC BY-NC-SA) — งานขายของ/affiliate ใช้ไม่ได้
             r = {**r, "voice": "gemini:Leda" if V.gemini_ready() else P.THAI_VOICES[0]["id"]}
             P.TTS_NOTES.append("งานขายสินค้าใช้เสียงโคลนไม่ได้ (สัญญาอนุญาตห้ามใช้เชิงพาณิชย์) จึงใช้เสียงอื่นแทน")
-        work = d / "work"
+        work = _work(d)
         shutil.rmtree(work, ignore_errors=True)
         out = d / "output.mp4"
         brand = _brand(r)
@@ -670,7 +680,7 @@ def do_facebook(jid: str) -> None:
 
     def prog(pct, msg):
         save(jid, fb={"status": "working", "progress": round(pct), "message": msg})
-    work = d / "work_fb"
+    work = _work(d, "work_fb")
     try:
         shutil.rmtree(work, ignore_errors=True)
         r = j["render_opts"]
@@ -740,7 +750,7 @@ def do_capcut(jid: str) -> None:
         save(jid, capcut={"status": "working", "progress": pct, "message": msg})
     try:
         shutil.rmtree(out_dir, ignore_errors=True)
-        work = d / "work_capcut"
+        work = _work(d, "work_capcut")
         shutil.rmtree(work, ignore_errors=True)
         r = j["render_opts"]
         out_dir.mkdir(parents=True)
