@@ -1760,7 +1760,34 @@ def _scene_key(sc, i, src, narr, *opts) -> str:
 RENDER_VERSION = 5  # เปลี่ยนเมื่อแก้หน้าตาฉาก → ของในแคชเก่าใช้ไม่ได้
 
 
-def _tts_cached(texts, workdir, cache, voice, rate, tone, progress):
+def _backup(src: Path, safe: Path | None) -> None:
+    """สำรองแคชไป Google Drive (Colab) — Colab ตัดเครื่อง/รีสตาร์ต แคชบนดิสก์เครื่องหาย แต่ใน Drive ยังอยู่ → กดสร้างใหม่ทำต่อจากฉากที่ค้าง"""
+    if safe is None:
+        return
+    try:
+        safe.mkdir(parents=True, exist_ok=True)
+        shutil.copy(src, safe / src.name)
+    except Exception as e:
+        print("สำรองแคชไป Drive ไม่ได้ (ไม่เป็นไร):", str(e)[:120])
+
+
+def _restore(cache: Path, safe: Path | None) -> int:
+    """ดึงแคชที่สำรองไว้ใน Drive กลับมาดิสก์เครื่อง (เฉพาะไฟล์ที่ยังไม่มี)"""
+    if safe is None or not safe.is_dir():
+        return 0
+    got = 0
+    cache.mkdir(parents=True, exist_ok=True)
+    for f in safe.glob("*"):
+        try:
+            if f.is_file() and not (cache / f.name).exists():
+                shutil.copy(f, cache / f.name)
+                got += 1
+        except Exception:
+            pass
+    return got
+
+
+def _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe=None):
     """เสียงพากย์แคชต่อท่อน: กดสร้างใหม่/แก้บางฉาก → สร้างเสียงเฉพาะท่อนที่เปลี่ยน (ประหยัดโควตาเสียง Gemini มาก)
     เก็บแคชเฉพาะรอบที่ได้เสียงที่เลือกจริง (ถ้าถอยไปใช้เสียงสำรอง ไม่เก็บ — รอบหน้าจะได้ลองเสียงจริงอีก)"""
     extra = ("paxa-atempo",) if str(voice).startswith("paxa:") else ()  # เสียง Paxa รุ่นเก่า (เร่งในตัว เสียงแหลม) ไม่ใช้ซ้ำ
@@ -1785,6 +1812,7 @@ def _tts_cached(texts, workdir, cache, voice, rate, tone, progress):
             for i in todo:
                 if outs[i] and Path(outs[i]).exists():
                     shutil.copy(outs[i], cache / f"narr_{keys[i]}.mp3")
+                    _backup(cache / f"narr_{keys[i]}.mp3", safe)
     elif todo:
         pass
     if len(todo) < len(texts):
@@ -1815,7 +1843,14 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
     finish_sound(scenes)
     texts = [P.clean_text(s.get("narration", "")) for s in scenes]
     cache = workdir.parent / "cache"  # อยู่ข้างนอก work (work ถูกล้างทุกครั้ง) — ทำใหม่/แก้บางฉาก ไม่ต้องทำทุกฉากซ้ำ
-    narrs = _tts_cached(texts, workdir, cache, voice, rate, tone, progress)
+    safe = None  # Colab: แคชอยู่ดิสก์เครื่อง (เร็ว/ไม่หาย) + สำรองไว้ข้างคลิปใน Drive (รอด Colab ตัดเครื่อง)
+    if str(cache).startswith("/content/") and not str(cache).startswith("/content/drive") \
+            and str(out).startswith("/content/drive"):
+        safe = out.parent / "cache"
+        got = _restore(cache, safe)
+        if got:
+            progress(1, f"เจองานที่ทำค้างไว้ {got} ไฟล์ — ทำต่อจากเดิม ไม่ต้องเริ่มใหม่")
+    narrs = _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe)
     moving = ai_animate(scenes, scene_dir, progress) if ai_motion else {}
     if frame == "editorial":  # เลือกเลย์เอาต์นิตยสารล่วงหน้า ไม่ให้ซ้ำฉากติดกัน
         import editorial as ED
@@ -1858,6 +1893,8 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
             cache.mkdir(parents=True, exist_ok=True)
             shutil.copy(f, hit)
             (cache / f"scene_{key}.dur").write_text(str(d))
+            _backup(cache / f"scene_{key}.dur", safe)
+            _backup(hit, safe)
         except Exception:
             pass
         files.append(f)
