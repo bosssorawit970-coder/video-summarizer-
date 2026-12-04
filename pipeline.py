@@ -592,7 +592,7 @@ def _gemini_post(model: str, body: bytes, key: str) -> dict:
         req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json",
                                                               "x-goog-api-key": key})
         try:
-            with urllib.request.urlopen(req, timeout=240) as r:
+            with urllib.request.urlopen(req, timeout=150) as r:
                 return json.loads(r.read())
         except urllib.error.HTTPError as e:
             if e.code in (500, 502, 503, 504) and wait:
@@ -608,10 +608,10 @@ def _gemini_post(model: str, body: bytes, key: str) -> dict:
             e._msg_text = text[:300]
             raise
         except (TimeoutError, OSError, ValueError) as e:
-            # เน็ตสะดุด/รอคำตอบนานเกิน (The read operation timed out) → ลองซ้ำ 1 ครั้ง แล้วให้ลองรุ่นอื่นต่อ
+            # เน็ตสะดุด → ลองซ้ำ 1 ครั้ง · รอคำตอบนานเกิน (timed out = รุ่นนี้ค้าง) → ข้ามไปรุ่นอื่นเลย ไม่รอซ้ำอีก 2-4 นาที
             net_fail += 1
             print(f"Gemini {model} ไม่ตอบ/เน็ตสะดุด ({e}) ครั้งที่ {net_fail}")
-            if net_fail < 2 and wait:
+            if net_fail < 2 and wait and "timed out" not in str(e).lower():
                 _t.sleep(wait)
                 continue
             raise GeminiNetError(f"{model}: รอนานเกิน/เน็ตสะดุด ({e})") from e
