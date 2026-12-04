@@ -54,7 +54,7 @@ if not exist "settings.txt" (
 
 rem == 4) Install libraries - redo until complete (.venv\installed.ok) ==
 if exist .venv\Scripts\python.exe (
-  .venv\Scripts\python -c "import starlette, uvicorn, faster_whisper, edge_tts, PIL, pythainlp, yt_dlp, trafilatura" >nul 2>nul || del /q .venv\installed.ok >nul 2>nul
+  .venv\Scripts\python -c "import starlette, uvicorn, faster_whisper, edge_tts, PIL, pythainlp, yt_dlp, trafilatura, segno" >nul 2>nul || del /q .venv\installed.ok >nul 2>nul
 )
 if not exist .venv\installed.ok (
   echo Installing libraries, this takes 5-15 minutes - only the first time...
