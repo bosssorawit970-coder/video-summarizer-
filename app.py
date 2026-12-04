@@ -101,7 +101,7 @@ class JobCancelled(Exception):
 
 def save(jid: str, **changes) -> None:
     # ผู้ใช้กดยกเลิก → หยุดงานตรงจุดรายงานความคืบหน้าถัดไป
-    if jobs.get(jid, {}).get("cancel") and not ({"status", "capcut", "fb", "preview_progress", "cancel"} & changes.keys()):
+    if jobs.get(jid, {}).get("cancel") and not ({"status", "capcut", "fb", "ccd", "preview_progress", "cancel"} & changes.keys()):
         raise JobCancelled()
     with lock:  # มีหลายเธรดเขียนพร้อมกัน (ถอดเสียง + วิดีโอตัวอย่าง)
         jobs[jid].update(changes, updated=time.time())
@@ -133,6 +133,8 @@ def load_existing() -> None:
             j["capcut"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองส่งออกใหม่"}
         if (j.get("fb") or {}).get("status") == "working":
             j["fb"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
+        if (j.get("ccd") or {}).get("status") == "working":
+            j["ccd"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
         jobs[j["id"]] = j
 
 
@@ -656,6 +658,69 @@ def do_shots(jid: str) -> None:
         save(jid, status="error", message=P.error_text(e), detail=traceback.format_exc()[-2000:])
 
 
+def do_ccdraft(jid: str, photos: bool) -> None:
+    """🎬 ช็อตลิสต์ → โปรเจกต์ CapCut ในเครื่อง (ภาพจริงที่หาเจอ / การ์ดบอกว่าต้องใส่อะไร + ซับ + เสียงพากย์)"""
+    import capcut_draft as CC
+    import imagegen as IG
+    from concurrent.futures import ThreadPoolExecutor
+    d, j = job_dir(jid), jobs[jid]
+
+    def prog(pct, msg):
+        save(jid, ccd={"status": "working", "progress": round(pct), "message": msg})
+    try:
+        root = CC.drafts_root()
+        if not root:
+            raise RuntimeError("ไม่เจอโฟลเดอร์โปรเจกต์ของ CapCut ในคอมเครื่องนี้ — ใช้ได้เฉพาะคอม Windows ที่ติดตั้ง CapCut (ไม่ใช่ Colab)")
+        shots = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+        body = [s for s in shots if not s.get("head")]
+        pics, work = {}, _work(d, "work_ccd")
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True, exist_ok=True)
+        if photos:
+            want = [(i, s) for i, s in enumerate(body) if s.get("search") and s.get("type") != "graphic"]
+            done = [0]
+
+            def one(item):
+                i, s = item
+                out = work / f"p{i:03}.png"
+                try:
+                    if IG.search_photos(s["search"], [out]):
+                        pics[i] = out
+                except Exception as e:
+                    print(f"ช็อต {i + 1} หาภาพไม่ได้:", str(e)[:120])
+                done[0] += 1
+                prog(2 + 16 * done[0] / max(1, len(want)), f"หาภาพจริงให้แต่ละช็อต {done[0]}/{len(want)}")
+            with ThreadPoolExecutor(3) as ex:
+                list(ex.map(one, want))
+        title = (j.get("opts") or {}).get("title") or "คลิปยาว"
+        folder = CC.build(shots, d / j["source"], float(j.get("output_duration") or body[-1]["end"]),
+                          title, root, pics, title, prog)
+        shutil.rmtree(work, ignore_errors=True)
+        save(jid, ccd={"status": "done", "progress": 100, "name": folder.name, "found": len(pics), "shots": len(body),
+                       "message": "พร้อมแล้ว"})
+    except Exception as e:
+        traceback.print_exc()
+        save(jid, ccd={"status": "error", "progress": 0, "message": P.error_text(e)})
+
+
+async def ccdraft_export(req: Request):
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    if j["status"] != "done" or (j.get("opts") or {}).get("mode") != "shots":
+        return JSONResponse({"error": "ใช้ได้กับช็อตลิสต์ (โหมดคลิปยาว) ที่ทำเสร็จแล้ว"}, status_code=409)
+    if (j.get("ccd") or {}).get("status") == "working":
+        return JSONResponse({"ok": True})
+    try:
+        body = await req.json()
+    except Exception:
+        body = {}
+    save(jid, ccd={"status": "working", "progress": 0, "message": "รอคิว"})
+    executor.submit(do_ccdraft, jid, bool(body.get("photos", True)))
+    return JSONResponse({"ok": True})
+
+
 SHOT_FILES = {"guide.mp4": "วิดีโอไกด์.mp4", "subtitles.srt": "ซับ.srt", "shots.csv": "ตารางช็อต.csv",
               "chapters.txt": "บทในคลิป_YouTube.txt"}
 
@@ -786,7 +851,7 @@ def do_capcut(jid: str) -> None:
 def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
-            "shots", "shots_info")
+            "shots", "shots_info", "ccd")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
     out["thumb"] = (job_dir(j["id"]) / "thumb.jpg").exists()
@@ -2508,6 +2573,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/capcut", capcut_export, methods=["POST"]),
     Route("/api/jobs/{jid}/facebook", facebook_export, methods=["POST"]),
     Route("/api/jobs/{jid}/files/{name}", shot_file),
+    Route("/api/jobs/{jid}/ccdraft", ccdraft_export, methods=["POST"]),
     Route("/api/phone", phone_info),
     Route("/api/autostart", autostart, methods=["GET", "POST"]),
     Route("/api/power", power, methods=["GET", "POST"]),
