@@ -2599,8 +2599,24 @@ def _fetch_fonts() -> None:
                 return
 
 
+def _no_quickedit() -> None:
+    """Windows: ปิดโหมด "Select" ของหน้าต่างดำ — เผลอคลิกในหน้าต่างแล้วโปรแกรมหยุดทำงานทั้งหมดจนกว่าจะกด Esc"""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.GetStdHandle(-10)  # STD_INPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if k.GetConsoleMode(h, ctypes.byref(mode)):
+            k.SetConsoleMode(h, (mode.value & ~0x0040) | 0x0080)  # ปิด QUICK_EDIT · เปิด EXTENDED_FLAGS
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
     import uvicorn
+    _no_quickedit()
     _fetch_fonts()
     ok = [n for n, k in (("Gemini", "GEMINI_API_KEY"), ("Claude", "ANTHROPIC_API_KEY"), ("ElevenLabs", "ELEVENLABS_API_KEY"), ("Paxa", "PAXA_API_KEY"),
                          ("ภาพฟรี Pixabay/Pexels", "PEXELS_API_KEY")) if os.environ.get(k)]
