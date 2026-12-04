@@ -320,7 +320,7 @@ def analyze_story(jid: str) -> dict:
                   if not (r.suffix == ".png" and r.with_suffix(".mp4").exists())) if o.get("ref_dir") else []
     if refs:  # 🎯 รูปตัวอย่าง → จับคู่กับฉาก แล้วใช้ตรงๆ หรือทำภาพให้คล้าย
         nr = ST.apply_refs(plan, refs, d / "scenes", o["render"].get("layout", "vertical_crop"),
-                           o.get("style", "cinematic"), o.get("ref_use", "similar"),
+                           o.get("style", "cinematic"), o.get("ref_use", "direct"),
                            lambda pct, msg: save(jid, step="images", progress=90 + pct * 0.05, message=msg),
                            want_video=bool(o.get("videos")))
         ST.dedupe_images(plan, d / "scenes")
@@ -1131,7 +1131,7 @@ async def create_job(req: Request):
                     k += 1
                     shutil.move(str(part), ref_dir / f"ref_{k:02}.jpg")
             opts["ref_dir"] = str(ref_dir)
-            opts["ref_use"] = "direct" if form.get("ref_use") == "direct" else "similar"
+            opts["ref_use"] = "similar" if form.get("ref_use") == "similar" else "direct"
         return JSONResponse({"id": new_job(name, "", None, opts)})
     if url:
         m = re.search(r"https?://\S+", url)  # รองรับข้อความที่แชร์มาแล้วมีลิงก์ปนอยู่
