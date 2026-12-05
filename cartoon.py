@@ -159,11 +159,11 @@ def _mascot_clip(mascot: Path, mw: int, D: float, narr: Path | None, start: floa
         e = env[f] if f < len(env) else 0.0
         pop = min(1.0, max(0.0, (t - 0.15) / 0.35))
         pop = 1 + 2.7 * (pop - 1) ** 3 + 1.7 * (pop - 1) ** 2 if pop < 1 else 1.0  # เด้งเกินนิดแล้วเข้าที่
-        breathe = 0.012 * math.sin(t * 2.4)
-        sy = (1 + 0.075 * e + breathe) * pop
-        sx = (1 - 0.035 * e - breathe * 0.5) * pop
-        rot = 3.0 * math.sin(t * 2.1 + i) + 4.0 * e * math.sin(t * 9 + i)
-        hop = 22 * e * abs(math.sin(t * 7.5))
+        breathe = 0.008 * math.sin(t * 2.0)
+        sy = (1 + 0.03 * e + breathe) * pop
+        sx = (1 - 0.012 * e - breathe * 0.5) * pop
+        rot = 1.4 * math.sin(t * 1.6 + i) + 1.2 * e * math.sin(t * 6 + i)
+        hop = 7 * e * abs(math.sin(t * 6))
         w2, h2 = max(1, int(mw * sx)), max(1, int(sp.height * sy))
         talk = "talk" in var and (e > 0.45 or (e > 0.18 and (f // 3) % 2 == 0))  # ปากขยับตามพยางค์
         blink = any(b <= t < b + 0.13 for b in blinks)
@@ -209,8 +209,8 @@ def build(img: Path, scene: dict, i: int, W: int, H: int, D: float, workdir: Pat
         photo = Image.open(src).convert("RGB")
         if vertical:
             cw = int(W * 0.86)
-            ch = int(min(band_y * 0.62, cw * 1.0))
-            cx0, cy0 = (W - cw) // 2, int(band_y * 0.17)
+            ch = int(min(band_y * 0.55, cw * 1.0))
+            cx0, cy0 = (W - cw) // 2, int(band_y * 0.15)
         else:
             ch = int(band_y * 0.78)
             cw = int(min(W * 0.62, ch * 1.6))
@@ -226,7 +226,7 @@ def build(img: Path, scene: dict, i: int, W: int, H: int, D: float, workdir: Pat
         print("ทำการ์ดภาพฉากไม่ได้:", ex)
     # มาสคอต: ท่าตามอารมณ์ โผล่จากขอบแถบซับ · เด้ง/ยืด-หดตามเสียงพากย์ (เหมือนกำลังพูด) + โยกตัว
     if mascot and Path(mascot).exists():
-        mw = int(W * (0.5 if vertical else 0.26))
+        mw = int(W * (0.36 if vertical else 0.2))
         mx = int(W * 0.02) if left else W - mw - int(W * 0.02)
         ICON_AT[i] = mx + (mw * 0.9 if left else mw * 0.1), band_y - mw * 1.05
         try:
