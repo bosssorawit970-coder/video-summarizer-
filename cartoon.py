@@ -80,8 +80,74 @@ def _keyword(chunk: str, prefer: list[str]) -> tuple[str, str, str] | None:
     return chunk[:pos], best, chunk[pos + len(best):]
 
 
+def _envelope(narr: Path | None, D: float, start: float, fps: int = 30) -> list[float]:
+    """ความดังเสียงพากย์ต่อเฟรม (0..1) — ไว้ให้มาสคอตขยับตามจังหวะพูด"""
+    import subprocess
+    n = int(D * fps) + 1
+    env = [0.0] * n
+    if not narr or not Path(narr).exists():
+        return env
+    sr = 8000
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(narr), "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"],
+                         capture_output=True).stdout
+    import array
+    a = array.array("h", raw[: len(raw) // 2 * 2])
+    hop = sr // fps
+    vals = []
+    for k in range(0, len(a), hop):
+        seg = a[k:k + hop]
+        vals.append((sum(x * x for x in seg[::4]) / max(1, len(seg[::4]))) ** 0.5 if seg else 0.0)
+    top = sorted(vals)[int(len(vals) * 0.95)] if vals else 1.0
+    off = int(start * fps)
+    sm = 0.0
+    for k, v in enumerate(vals):
+        if 0 <= k + off < n:
+            x = min(1.0, v / max(1.0, top))
+            sm = x if x > sm else sm * 0.65 + x * 0.35  # ขึ้นไว ลงนุ่ม
+            env[k + off] = sm
+    return env
+
+
+def _mascot_clip(mascot: Path, mw: int, D: float, narr: Path | None, start: float, workdir: Path, i: int):
+    """มาสคอตขยับ (.mov มีพื้นใส): เด้งเข้า · ยืด-หดและกระดึ๊บตามเสียงพูด · โยกซ้ายขวา · หายใจตอนเงียบ"""
+    import subprocess
+    from PIL import Image
+    sp = Image.open(mascot).convert("RGBA")
+    sp = sp.resize((mw, int(sp.height * mw / sp.width)), Image.LANCZOS)
+    pad = int(mw * 0.12)
+    bw, bh = mw + 2 * pad, sp.height + 2 * pad
+    env = _envelope(narr, D, start)
+    out = workdir / f"ct{i}_mascot.mov"
+    ff = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{bw}x{bh}",
+                           "-r", "30", "-i", "-", "-c:v", "qtrle", str(out)], stdin=subprocess.PIPE)
+    n = int(D * 30) + 1
+    for f in range(n):
+        t = f / 30
+        e = env[f] if f < len(env) else 0.0
+        pop = min(1.0, max(0.0, (t - 0.15) / 0.35))
+        pop = 1 + 2.7 * (pop - 1) ** 3 + 1.7 * (pop - 1) ** 2 if pop < 1 else 1.0  # เด้งเกินนิดแล้วเข้าที่
+        breathe = 0.012 * math.sin(t * 2.4)
+        sy = (1 + 0.075 * e + breathe) * pop
+        sx = (1 - 0.035 * e - breathe * 0.5) * pop
+        rot = 3.0 * math.sin(t * 2.1 + i) + 4.0 * e * math.sin(t * 9 + i)
+        hop = 22 * e * abs(math.sin(t * 7.5))
+        w2, h2 = max(1, int(mw * sx)), max(1, int(sp.height * sy))
+        fr = sp.resize((w2, h2), Image.BILINEAR).rotate(rot, Image.BICUBIC, expand=True)
+        canvas = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+        x = (bw - fr.width) // 2
+        y = bh - pad - fr.height + int((fr.height - h2) / 2) - int(hop)  # ยึดเท้าไว้ที่ขอบล่าง
+        if pop > 0:
+            canvas.alpha_composite(fr, (x, max(0, y)) if y >= 0 else (x, 0))
+        ff.stdin.write(canvas.tobytes())
+    ff.stdin.close()
+    if ff.wait():
+        raise RuntimeError("ffmpeg เข้ารหัสมาสคอตขยับไม่สำเร็จ")
+    return out, pad
+
+
 def build(img: Path, scene: dict, i: int, W: int, H: int, D: float, workdir: Path, *,
           narr_start: float, narr_dur: float, mood: str, mascot: Path | None, subtitles: bool,
+          narr: Path | None = None,
           plan_title: str = "", n_scenes: int = 0) -> Path:
     """วิดีโอเงียบของฉาก (มีซับในแถบล่างแล้ว) คืน path .mp4"""
     from PIL import Image
@@ -121,16 +187,23 @@ def build(img: Path, scene: dict, i: int, W: int, H: int, D: float, workdir: Pat
         last, n_in = "b1", n_in + 1
     except Exception as ex:
         print("ทำการ์ดภาพฉากไม่ได้:", ex)
-    # มาสคอต: ท่าตามอารมณ์ โผล่จากขอบแถบซับ เด้งเข้า + โยกเบาๆ
+    # มาสคอต: ท่าตามอารมณ์ โผล่จากขอบแถบซับ · เด้ง/ยืด-หดตามเสียงพากย์ (เหมือนกำลังพูด) + โยกตัว
     if mascot and Path(mascot).exists():
         mw = int(W * (0.5 if vertical else 0.26))
-        ICON_AT[i] = (mx_ := (int(W * 0.02) if left else W - mw - int(W * 0.02))) + (mw * 0.9 if left else mw * 0.1), band_y - mw * 1.05
         mx = int(W * 0.02) if left else W - mw - int(W * 0.02)
-        ins += ["-loop", "1", "-framerate", "30", "-t", f"{D:.3f}", "-i", str(mascot)]
-        p = "min(max((t-0.2)/0.35,0),1)"
-        parts.append(f"[{n_in}:v]scale={mw}:-1,format=rgba[m]")
-        parts.append(f"[{last}][m]overlay=x={mx}:y='{band_y + int(28 * u)}-h+(1-{p})*(1-{p})*h+7*sin(t*4.2+{i})'"
-                     f":eval=frame:format=auto[b2]")
+        ICON_AT[i] = mx + (mw * 0.9 if left else mw * 0.1), band_y - mw * 1.05
+        try:
+            clip, pad = _mascot_clip(Path(mascot), mw, D, narr, narr_start, workdir, i)
+            ins += ["-i", str(clip)]
+            parts.append(f"[{n_in}:v]format=rgba[m]")
+            parts.append(f"[{last}][m]overlay=x={mx - pad}:y={band_y + int(28 * u)}-h+{pad}:eof_action=repeat:format=auto[b2]")
+        except Exception as ex:  # ทำท่าขยับไม่ได้ → ภาพนิ่งโยกเบาๆ แบบเดิม
+            print("ทำมาสคอตขยับตามเสียงไม่ได้:", str(ex)[-200:])
+            ins += ["-loop", "1", "-framerate", "30", "-t", f"{D:.3f}", "-i", str(mascot)]
+            p = "min(max((t-0.2)/0.35,0),1)"
+            parts.append(f"[{n_in}:v]scale={mw}:-1,format=rgba[m]")
+            parts.append(f"[{last}][m]overlay=x={mx}:y='{band_y + int(28 * u)}-h+(1-{p})*(1-{p})*h+7*sin(t*4.2+{i})'"
+                         f":eval=frame:format=auto[b2]")
         last, n_in = "b2", n_in + 1
     # ── ตัวหนังสือ (libass) ──
     ass = P.Ass(W, H)
@@ -194,4 +267,5 @@ def build(img: Path, scene: dict, i: int, W: int, H: int, D: float, workdir: Pat
     out = workdir / f"ct{i}_scene.mp4"
     P.run(["ffmpeg", "-y", "-hide_banner", *ins, "-filter_complex", ";".join(parts), "-map", "[v]",
            "-t", f"{D:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-an", out.name], cwd=workdir)
+    (workdir / f"ct{i}_mascot.mov").unlink(missing_ok=True)  # ไฟล์ท่าขยับ (ใหญ่) ใช้เสร็จแล้วลบทิ้ง
     return out

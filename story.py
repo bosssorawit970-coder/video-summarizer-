@@ -1463,7 +1463,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
             sty0 = scene_style(scene, i)
             msc = MS.pick(pack, sty0["mood"], i) if extras and pack else None
             img = CT.build(img, scene, i, W, H, D, workdir, narr_start=LEAD, narr_dur=nd, mood=sty0["mood"],
-                           mascot=msc, subtitles=bool(subtitles and extras), plan_title=scene.get("_title", ""),
+                           mascot=msc, subtitles=bool(subtitles and extras), plan_title=scene.get("_title", ""), narr=narr,
                            n_scenes=int(scene.get("_n") or 0))
             toon = ed = True
         except Exception as e:
