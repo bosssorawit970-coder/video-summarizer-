@@ -1317,7 +1317,7 @@ class Ass:
         # Name,Font,Size,Primary,Secondary,Outline,Back,Bold,Italic,Underline,Strike,ScaleX,ScaleY,
         # Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
         self.style("Sub", f, u * 0.034, white, black, _ass_color("000000", 0x60), 1, 1, 4.5, 1, 2,
-                   40, 40, int(H * (0.19 if vertical else 0.06)))  # แนวตั้ง: พ้นชื่อช่อง/คำอธิบายของ Shorts (~300px ล่าง)
+                   40, 40, int(H * (0.14 if vertical else 0.06)))
         self.style("Head", f, u * 0.040, white, _ass_color("0B1020", 0x30), _ass_color("0B1020", 0x30), 1, 3, 20, 0, 8,
                    60, 60, 0)
         self.style("Brand", f, u * 0.024, _ass_color("FFFFFF", 0x14), black, black, 1, 1, 3, 0, 7,
