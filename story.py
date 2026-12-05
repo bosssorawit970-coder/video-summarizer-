@@ -164,7 +164,10 @@ def guess_amb(text: str) -> str:
     return ""
 
 
-HARSH_AMB = {"signal", "clock", "rain", "fire", "heart"}  # เสียงแหลม/ซ่า/เต้นซ้ำๆ ฟังนานแล้วรำคาญ
+HARSH_AMB = {"signal", "clock", "rain", "fire", "heart"}
+# เสียงสังเคราะห์ที่แทนด้วยไฟล์จริงจากคลังเสียงของบอสได้ (เฉพาะเสียงต้นฉาก/ที่ AI เลือก — ไม่แทนเสียงติ๊กของกราฟิกที่ดังถี่)
+SUB_LIB = {"whoosh", "hit", "boom", "riser", "glitch", "shutter", "beep", "heart", "ding"}
+LIB_VOL = {"whoosh": 0.32, "hit": 0.45, "boom": 0.5, "riser": 0.35, "ding": 0.3}  # คลังปรับไว้ -16 LUFS แล้ว  # เสียงแหลม/ซ่า/เต้นซ้ำๆ ฟังนานแล้วรำคาญ
 
 
 def finish_sound(scenes: list[dict]) -> None:
@@ -1571,7 +1574,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     if sty.get("sfx") and extras:  # เสียงเอฟเฟกต์ตามอารมณ์ฉาก (ฟิ้ว/ตึง) ตอนเปิดฉาก
         cues = [(0.02, sty["sfx"])] + cues
     fx = scene.get("fx") or ""
-    if ambience and fx in G.FX_NAMES:  # เสียงประกอบที่ AI เลือกตามเนื้อหา
+    if ambience and (fx in G.FX_NAMES or fx.startswith("lib:")):  # เสียงประกอบที่ AI/บอสเลือกตามเนื้อหา
         if fx == "boom":
             cues = [c for c in cues if c[1] != "hit"]  # ไม่ซ้อนกับเสียงตึงของอารมณ์ช็อก
         cues.append((0.12 if fx != "riser" else max(0.1, D - 1.7), fx))
@@ -1719,6 +1722,10 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
             if amb.startswith("file:") and sound_dir:
                 f = sound_dir / amb[5:]
                 bed = (f, 0.3) if f.is_file() else None
+            elif amb.startswith("lib:"):  # บรรยากาศจากคลังเสียงของบอส (ปรับความดังไว้ -24 LUFS แล้ว)
+                import sfxlib as SL
+                f = SL.path(amb)
+                bed = (f, 0.55 if not scene.get("pause") else 0.4) if f else None
             else:
                 f = G.make_amb(workdir, amb)
                 vol = 0.2 if scene.get("pause") else 0.3  # เบาๆ คลอใต้เสียงพากย์ (เดิมดังไป ฟังแล้วรำคาญ)
@@ -1735,6 +1742,16 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
             print("ทำเสียงเอฟเฟกต์กราฟิกไม่ได้:", str(e)[-200:])
     if not sfx:  # ปิดเสียงเอฟเฟกต์กราฟิก → เหลือเฉพาะเสียงประกอบที่ AI เลือก
         cues = [c for c in cues if c[1] == fx]
+    if cues:  # 🔊 คลังเสียงของบอส: เสียงที่เลือกเอง (lib:) + ใช้ไฟล์จริงแทนเสียงสังเคราะห์ (ฟิ้ว ตึ้ง ไต่ขึ้น …)
+        import sfxlib as SL
+        use_lib = (brand or {}).get("sfx_lib", True)
+        for _, nm in cues:
+            if nm in sounds and not (use_lib and nm in SUB_LIB):
+                continue
+            f = SL.path(nm) if nm.startswith("lib:") else (SL.substitute(nm, i) if use_lib and nm in SUB_LIB else None)
+            if f:
+                sounds[nm] = (f, LIB_VOL.get(nm, 0.4))
+        cues = [c for c in cues if c[1] in sounds]
     if sounds or bed:
         # เสียงเอฟเฟกต์เบาๆ ตามจังหวะกราฟิก — ทุกเส้น apad ยาวไม่จำกัด ให้ amix หารเท่ากันตลอด แล้วคูณกลับ
         idx = {}

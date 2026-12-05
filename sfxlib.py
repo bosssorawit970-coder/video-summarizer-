@@ -1,0 +1,185 @@
+"""🔊 คลังเสียงประกอบของบอส (นำเข้าจาก .zip) — เก็บในเครื่อง ไม่ขึ้น GitHub (บางไฟล์มีลิขสิทธิ์ของเกม/มีม)
+โครง: <root>/fx/<หมวด>/<ชื่อ>.m4a (เอฟเฟกต์สั้น ≤8 วิ) · <root>/amb/<หมวด>/<ชื่อ>.m4a (บรรยากาศ 8-60 วิ วนได้)
+ทุกไฟล์: ตัดความเงียบหัว · ปรับความดังให้เท่ากัน · เฟดท้าย → ใส่คลิปแล้วไม่ดังกระแทกหู
+ใช้ 2 ทาง: (1) เลือกเองรายฉากในหน้าตรวจบท (2) อัตโนมัติ: เสียงที่โปรแกรม/AI เลือก (ฟิ้ว ตึ้ง ป๊อป ติ๊ง…) ใช้ไฟล์จริงจากคลังแทนเสียงสังเคราะห์"""
+from __future__ import annotations
+
+import hashlib
+import json
+import random
+import re
+import shutil
+import subprocess
+import zipfile
+from pathlib import Path
+
+ROOT: Path = Path("sfxlib")  # app.py ตั้งเป็น _assets/sfxlib
+AUDIO = (".wav", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".flac")
+FX_MAX, AMB_MAX = 8.0, 60.0
+# เสียงในตัวโปรแกรม → คำในชื่อไฟล์/หมวดของคลังที่ใช้แทนได้
+MAP = {  # จับจาก "ชื่อไฟล์" เท่านั้น (ชื่อหมวดกว้างเกิน เช่น transition มีทั้งฟิ้วและตึ้ง)
+    "whoosh": ["whoosh", "swoosh", "swish"],
+    "hit": ["impact-hit", "punch", "hit-", "thud", "slap"],
+    "boom": ["impact-boom", "boom", "sub-drop", "explosion"],
+    "riser": ["riser-short", "riser", "reverse-swell", "swell"],
+    "ding": ["ding", "chime", "bell", "notification"],
+    "glitch": ["glitch"],
+    "shutter": ["shutter", "camera"],
+    "beep": ["beep", "blip"],
+    "heart": ["heartbeat", "heart-beat", "heart"],
+}
+# หมวดที่บอสเลือกเองเท่านั้น — ไม่หยิบไปใช้อัตโนมัติ (มีเสียงมีม/เกมที่อาจโดนลิขสิทธิ์)
+MANUAL_ONLY = {"ปรับแต่ง", "เสียงของฉัน", "game", "fight", "weapons", "horror"}
+
+
+def _dur(p: Path) -> float:
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(p)],
+                           capture_output=True, text=True, timeout=30)
+        return float(r.stdout.strip() or 0)
+    except Exception:
+        return 0.0
+
+
+def _clean(s: str) -> str:
+    s = re.sub(r"(_mp3)?_[0-9a-z]{5,8}$", "", s)  # ท้ายชื่อแบบ _mp3_1hu6iry จากเว็บแปลงไฟล์
+    s = re.sub(r"\s*\(\d+\)|__\d+__", "", s)
+    s = re.sub(r"[^\w\-ก-๙ ]+", "_", s).strip(" _-")
+    return s[:48] or "sound"
+
+
+def _cat(folder: str) -> str:
+    c = _clean(folder.lower().removeprefix("cc0-"))
+    return c or "อื่นๆ"
+
+
+def library() -> dict:
+    """{"fx": {หมวด: [ชื่อไฟล์]}, "amb": {...}} — ไว้ให้หน้าเว็บสร้างตัวเลือก"""
+    out = {"fx": {}, "amb": {}}
+    for kind in out:
+        base = ROOT / kind
+        if not base.is_dir():
+            continue
+        for d in sorted(p for p in base.iterdir() if p.is_dir()):
+            names = sorted(f.name for f in d.glob("*.m4a"))
+            if names:
+                out[kind][d.name] = names
+    return out
+
+
+def path(ref: str) -> Path | None:
+    """"lib:fx/<หมวด>/<ไฟล์>" → Path (ไม่ยอมให้หลุดออกนอกคลัง)"""
+    if not ref.startswith("lib:"):
+        return None
+    parts = ref[4:].split("/")
+    if len(parts) != 3 or parts[0] not in ("fx", "amb") or any(not x or x.startswith(".") or "\\" in x for x in parts):
+        return None
+    f = ROOT / parts[0] / parts[1] / parts[2]
+    return f if f.is_file() else None
+
+
+def label(ref: str) -> str:
+    p = ref[4:].split("/") if ref.startswith("lib:") else []
+    return f"{p[1]} · {Path(p[2]).stem}" if len(p) == 3 else ref
+
+
+def substitute(name: str, seed: int = 0) -> Path | None:
+    """เสียงในตัวโปรแกรม (whoosh/boom/…) → ไฟล์จริงจากคลังที่ชื่อเข้ากัน (สุ่มแบบคงที่ตามฉาก ไม่ซ้ำติดกัน)"""
+    keys = MAP.get(name)
+    base = ROOT / "fx"
+    if not keys or not base.is_dir():
+        return None
+    hits = []
+    for rank, k in enumerate(keys):  # คำแรกในรายการ = ตรงที่สุด
+        hits = [f for f in sorted(base.glob("*/*.m4a")) if f.parent.name not in MANUAL_ONLY and k in f.stem.lower()]
+        if hits:
+            break
+    if not hits:
+        return None
+    return hits[(seed * 7 + len(name)) % len(hits)]
+
+
+def _convert(src: Path, dst: Path, fx: bool) -> bool:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    af = ("silenceremove=start_periods=1:start_threshold=-50dB,"
+          + ("loudnorm=I=-16:TP=-2:LRA=11," if fx else "loudnorm=I=-24:TP=-3:LRA=11,")
+          + "aresample=44100")
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vn", "-af", af, "-ac", "2"]
+    if fx:
+        cmd += ["-t", f"{FX_MAX:.0f}"]
+    cmd += ["-c:a", "aac", "-b:a", "128k", str(dst)]
+    try:
+        subprocess.run(cmd, capture_output=True, timeout=180, check=True)
+        if fx:  # เฟดท้าย 0.12 วิ กันเสียงขาดดังป๊อก
+            d = _dur(dst)
+            if d > 0.3:
+                tmp = dst.with_suffix(".tmp.m4a")
+                subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(dst), "-af",
+                                f"afade=t=out:st={max(0, d - 0.12):.3f}:d=0.12", "-c:a", "aac", "-b:a", "128k", str(tmp)],
+                               capture_output=True, timeout=60, check=True)
+                tmp.replace(dst)
+        return dst.exists() and dst.stat().st_size > 0
+    except Exception:
+        dst.unlink(missing_ok=True)
+        return False
+
+
+def import_zip(zp: Path, progress=lambda pct, msg: None) -> dict:
+    """แตก zip → แปลง/จัดหมวดลงคลัง · ข้ามไฟล์ซ้ำ (เนื้อเสียงเดียวกันชื่อต่างกัน) และเพลงยาว (>60 วิ ใช้เป็นเพลงประกอบแทน)"""
+    work = ROOT / "_import"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    added, skipped_long, dup, bad = 0, [], 0, 0
+    seen = set()
+    idx = ROOT / "_hashes.json"
+    try:
+        seen = set(json.loads(idx.read_text()))
+    except Exception:
+        pass
+    try:
+        with zipfile.ZipFile(zp) as z:
+            items = [i for i in z.infolist() if not i.is_dir() and Path(i.filename).suffix.lower() in AUDIO
+                     and not Path(i.filename).name.startswith("._") and "__MACOSX" not in i.filename]
+            for n, it in enumerate(items):
+                progress(100 * n / max(1, len(items)), f"แปลงเสียง {n + 1}/{len(items)}")
+                parts = Path(it.filename).parts
+                cat = _cat(parts[-2]) if len(parts) > 1 else "ทั่วไป"
+                raw = work / f"in{n}{Path(it.filename).suffix.lower()}"
+                with z.open(it) as srcf, open(raw, "wb") as out:
+                    shutil.copyfileobj(srcf, out, 1024 * 1024)
+                h = hashlib.md5(raw.read_bytes()[:2_000_000]).hexdigest() + str(it.file_size // 50_000)
+                d = _dur(raw)
+                if h in seen:
+                    dup += 1
+                elif d <= 0:
+                    bad += 1
+                elif d > AMB_MAX:
+                    skipped_long.append(Path(it.filename).name)
+                else:
+                    fx = d <= FX_MAX
+                    name = _clean(Path(it.filename).stem)
+                    dst = ROOT / ("fx" if fx else "amb") / cat / f"{name}.m4a"
+                    k = 2
+                    while dst.exists():
+                        dst = dst.with_name(f"{name}_{k}.m4a"); k += 1
+                    if _convert(raw, dst, fx):
+                        added += 1
+                        seen.add(h)
+                    else:
+                        bad += 1
+                raw.unlink(missing_ok=True)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        idx.parent.mkdir(parents=True, exist_ok=True)
+        idx.write_text(json.dumps(sorted(seen)))
+    progress(100, "เสร็จแล้ว")
+    return {"added": added, "duplicates": dup, "failed": bad, "long": skipped_long}
+
+
+def clear() -> None:
+    shutil.rmtree(ROOT, ignore_errors=True)
+
+
+def pick_random(kind: str = "fx", seed: int = 0) -> Path | None:
+    files = sorted((ROOT / kind).glob("*/*.m4a"))
+    return random.Random(seed).choice(files) if files else None

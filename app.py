@@ -426,7 +426,7 @@ def _brand(r: dict) -> dict:
     return {"text": r.get("channel") or "", "logo": asset_path("logo", r.get("logo") or ""),
             "mascot": asset_path("mascot", r.get("mascot") or ""), "mascot_pos": r.get("mascot_pos") or "top_right",
             "mascot_pack": MS.load_pack(asset_path("mascot", r.get("mascot") or "")),
-            "top": r.get("toptext") or ""}
+            "top": r.get("toptext") or "", "sfx_lib": r.get("sfx_lib", True)}
 
 
 def _best_clip(clips: list[dict]) -> dict:
@@ -1019,6 +1019,7 @@ async def config(_: Request):
         "moods": ST.MOODS,
         "amb": {k: v[0] for k, v in G2.AMB.items()},
         "fx_names": G2.FX_NAMES,
+        "sfxlib": SL.library(),
         "motion_ai_status": MO.ai_status(),
     })
 
@@ -1453,6 +1454,7 @@ def _render_opts(body, mode: str = "talk") -> dict:
         "fx": _bool(body.get("fx"), game),
         "gfx_sfx": _bool(body.get("gfx_sfx"), True),
         "ambience": _bool(body.get("ambience"), True),
+        "sfx_lib": _bool(body.get("sfx_lib"), True),
         "ai_motion": _bool(body.get("ai_motion"), False),
         "frame": body.get("frame") if body.get("frame") in ("square", "card", "editorial", "cartoon", "hybrid") else "full",
         "less_text": _bool(body.get("less_text"), True),
@@ -1548,9 +1550,10 @@ async def render_job(req: Request):
                                "badge": str(s.get("badge") or "")[:36], "quote": str(s.get("quote") or "")[:40],
                                "real": bool(s.get("real")),
                                # เสียงประกอบ / จังหวะคลิปยาว / บท — เดิมหายตอนกดสร้างจากหน้าตรวจบท
-                               "amb": (lambda a: a if a in G2.AMB or (a.startswith("file:") and "/" not in a) else "")(
-                                   str(s.get("amb") or "")[:80]),
-                               "fx": s.get("fx") if s.get("fx") in G2.FX_NAMES else "",
+                               "amb": (lambda a: a if a in G2.AMB or (a.startswith("file:") and "/" not in a)
+                                       or (a.startswith("lib:amb/") and SL.path(a)) else "")(str(s.get("amb") or "")[:200]),
+                               "fx": (lambda f: f if f in G2.FX_NAMES or (f.startswith("lib:fx/") and SL.path(f)) else "")(
+                                   str(s.get("fx") or "")[:200]),
                                "amb_user": bool(s.get("amb_user")), "fx_user": bool(s.get("fx_user")),
                                **({"pause": max(0.0, min(3.0, _num(s.get("pause"), 0)))} if s.get("pause") else {}),
                                **({"chapter": str(s["chapter"])[:60], "chapter_no": int(_num(s.get("chapter_no"), 0))}
@@ -1678,6 +1681,9 @@ async def capcut_zip(req: Request):
 
 ASSETS = JOBS_DIR / "_assets"
 P.VOICE_DIR = ASSETS / "voice"
+import sfxlib as SL  # noqa: E402
+SL.ROOT = ASSETS / "sfxlib"
+SFX_IMPORT: dict = {}
 ASSET_EXT = {"music": {".mp3", ".m4a", ".aac", ".wav", ".ogg", ".opus"},
              "logo": {".png", ".jpg", ".jpeg", ".webp"},
              "mascot": {".png", ".jpg", ".jpeg", ".webp", ".zip"},
@@ -1689,6 +1695,45 @@ def asset_path(kind: str, name: str) -> Path | None:
         return None
     f = ASSETS / kind / name
     return f if f.is_file() or (kind == "mascot" and f.is_dir()) else None
+
+
+def _sfx_import(part: Path) -> None:
+    def prog(pct, msg):
+        SFX_IMPORT.update(status="working", progress=round(pct), message=msg)
+    try:
+        r = SL.import_zip(part, prog)
+        SFX_IMPORT.update(status="done", progress=100, result=r, message="เสร็จแล้ว")
+    except Exception as e:
+        traceback.print_exc()
+        SFX_IMPORT.update(status="error", message=P.error_text(e))
+    finally:
+        part.unlink(missing_ok=True)
+
+
+async def sfxlib_api(req: Request):
+    """🔊 คลังเสียงประกอบ: GET = รายการ+สถานะนำเข้า · POST {upload_id} = นำเข้า .zip · DELETE = ล้างคลัง"""
+    if req.method == "POST":
+        body = await req.json()
+        part = _upload_part(str(body.get("upload_id") or ""))
+        if not part:
+            return JSONResponse({"error": "ไม่พบไฟล์ที่อัปโหลด"}, status_code=400)
+        if SFX_IMPORT.get("status") == "working":
+            return JSONResponse({"error": "กำลังนำเข้าชุดก่อนหน้าอยู่"}, status_code=409)
+        SFX_IMPORT.clear()
+        SFX_IMPORT.update(status="working", progress=0, message="เริ่มแตกไฟล์")
+        threading.Thread(target=_sfx_import, args=(part,), daemon=True).start()
+        return JSONResponse({"ok": True})
+    if req.method == "DELETE":
+        SL.clear()
+        return JSONResponse({"ok": True, "library": SL.library()})
+    return JSONResponse({"library": SL.library(), "import": SFX_IMPORT})
+
+
+async def sfxlib_file(req: Request):
+    f = SL.path(req.query_params.get("ref", ""))
+    if not f:
+        return JSONResponse({"error": "ไม่พบเสียง"}, status_code=404)
+    return FileResponse(f, media_type="audio/mp4")
 
 
 async def list_assets(_: Request):
@@ -2687,6 +2732,8 @@ app = Starlette(routes=[
     Route("/api/eleven", eleven_info, methods=["GET"]),
     Route("/api/paxa", paxa_key, methods=["POST"]),
     Route("/api/paxa", paxa_info, methods=["GET"]),
+    Route("/api/sfxlib/file", sfxlib_file, methods=["GET"]),
+    Route("/api/sfxlib", sfxlib_api, methods=["GET", "POST", "DELETE"]),
     Route("/api/uploads", start_upload, methods=["POST"]),
     Route("/api/uploads/{uid}", put_chunk, methods=["PUT"]),
     Route("/api/jobs/{jid}", get_job, methods=["GET"]),
