@@ -1076,7 +1076,7 @@ def job_opts(form) -> dict:
         opts["script_mode"] = "rewrite" if form.get("script_mode") == "rewrite" or opts.get("source_url") \
             else "verbatim"
         opts["image_source"] = "photo" if form.get("image_source") in ("photo", "editorial", "cartoon") else "ai"
-        if form.get("image_source") == "cartoon":
+        if form.get("image_source") == "cartoon" or _bool(form.get("cartoon"), False):
             opts["cartoon"] = True
         if form.get("image_source") == "editorial":
             opts["editorial"] = True

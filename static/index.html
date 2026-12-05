@@ -329,8 +329,9 @@ video{border-radius:14px}
         <label><input type="radio" name="image_source" value="ai" checked> 🎨 AI วาดภาพ</label>
         <label id="srcPhoto"><input type="radio" name="image_source" value="photo"> 📷 ภาพถ่ายจริง (คลังภาพฟรี) <span class="tag" id="pexTag"></span></label>
         <label><input type="radio" name="image_source" value="editorial"> 📰 สารคดีนิตยสาร (ภาพจริง + ตัวหนังสือใหญ่ + ไดคัท)</label>
-        <label><input type="radio" name="image_source" value="cartoon"> 🧸 การ์ตูนซีรีส์ (ภาพจริงในการ์ด + มาสคอตเปลี่ยนท่า + แถบซับไฮไลต์ — เลือกชุดมาสคอตด้านล่างด้วย)</label>
       </div>
+      <label class="f">แบบคลิป</label>
+      <div class="seg"><label><input type="checkbox" id="cartoonOn"> 🧸 การ์ตูนซีรีส์ — ภาพในการ์ด + มาสคอตเปลี่ยนท่า/ขยับปาก + ป้ายหัวข้อ + แถบซับไฮไลต์ (ใช้กับ AI วาดภาพหรือภาพจริงก็ได้ · เลือกชุดมาสคอตด้านล่างด้วย)</label></div>
       <label class="f">โมชันกราฟิก</label>
       <div class="seg"><label><input type="checkbox" id="graphics" checked> 📊 ใส่กราฟิกช่วยให้เข้าใจ (ตัวเลขนับขึ้น · แท่งเปรียบเทียบ · หัวข้อย่อย · คำสำคัญ)</label></div>
       <div class="seg" id="vidSeg" style="margin-top:6px"><label><input type="checkbox" id="videos" checked> 📹 แทรกวิดีโอฟรีบางฉาก (ราว 1 ใน 3 ฉาก)</label></div>
@@ -1304,6 +1305,7 @@ $("#go").onclick = async () => {
       fd.append("style", (document.querySelector("input[name=style]:checked") || {}).value || "cinematic");
       fd.append("script_mode", document.querySelector("input[name=script_mode]:checked").value);
       fd.append("image_source", document.querySelector("input[name=image_source]:checked").value);
+      fd.append("cartoon", $("#cartoonOn").checked ? "1" : "");
       fd.append("graphics", $("#graphics").checked ? "1" : "0");
       fd.append("videos", cfg.videos && $("#videos").checked ? "1" : "0");
       fd.append("verify", $("#verify").checked ? "1" : "0");
