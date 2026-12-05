@@ -108,6 +108,23 @@ def _envelope(narr: Path | None, D: float, start: float, fps: int = 30) -> list[
     return env
 
 
+def _face_only(base, var):
+    """เอาเฉพาะส่วนที่ต่างจริง (ตา/ปาก) จากภาพคู่มาแปะบนภาพหลัก — AI แก้ภาพแล้วตัว/แขนมักขยับไปนิด
+    ถ้าสลับทั้งภาพจะเห็นตัวกระตุก · แปะแค่ส่วนหน้า = ตัวนิ่ง เหลือแค่ปาก/ตาที่ขยับ"""
+    import numpy as np
+    from PIL import Image, ImageFilter
+    a = np.asarray(base.convert("RGB")).astype(int)
+    b = np.asarray(var.convert("RGB")).astype(int)
+    d = (np.abs(a - b).sum(axis=2) > 90).astype("uint8") * 255
+    h = d.shape[0]
+    d[int(h * 0.62):] = 0  # ส่วนหน้าอยู่ครึ่งบน (ตัว/มือด้านล่างไม่เอา)
+    m = Image.fromarray(d, "L").filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.MaxFilter(9))
+    m = m.filter(ImageFilter.GaussianBlur(max(2, base.width // 120)))
+    out = base.copy()
+    out.paste(var, (0, 0), m)
+    return out
+
+
 def _mascot_clip(mascot: Path, mw: int, D: float, narr: Path | None, start: float, workdir: Path, i: int):
     """มาสคอตขยับ (.mov มีพื้นใส): เด้งเข้า · ยืด-หดและกระดึ๊บตามเสียงพูด · โยกซ้ายขวา · หายใจตอนเงียบ"""
     import subprocess
@@ -121,7 +138,7 @@ def _mascot_clip(mascot: Path, mw: int, D: float, narr: Path | None, start: floa
         f = mascot.with_name(f"{mascot.stem}_{k}.png")
         if f.exists():
             try:
-                var[k] = Image.open(f).convert("RGBA").resize(sp.size, Image.LANCZOS)
+                var[k] = _face_only(sp, Image.open(f).convert("RGBA").resize(sp.size, Image.LANCZOS))
             except Exception:
                 pass
     import random

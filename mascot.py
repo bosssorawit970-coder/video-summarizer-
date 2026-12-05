@@ -72,8 +72,13 @@ def prepare(src: Path, out: Path, main_only: bool = False) -> Path:
         w, h = rgb.size
         seeds = [(x, y) for x in range(0, w, max(1, w // 16)) for y in (0, h - 1)] + \
                 [(x, y) for y in range(0, h, max(1, h // 16)) for x in (0, w - 1)]
+        # สีพื้นหลัง = สีที่มุมภาพ · เทสีเฉพาะจุดบนขอบที่เป็นสีพื้น (ตัวการ์ตูนชนขอบภาพ เช่น ฮู้ดดำชนขอบล่าง
+        # → ห้ามเริ่มเทจากตรงนั้น ไม่งั้นทั้งฮู้ดกลายเป็นพื้นใส)
+        corners = [rgb.getpixel(c) for c in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1))]
+        bgc = tuple(sorted(c[k] for c in corners)[1] for k in range(3))
         for sx, sy in seeds:
-            if rgb.getpixel((sx, sy)) != mark:
+            px = rgb.getpixel((sx, sy))
+            if px != mark and max(abs(px[k] - bgc[k]) for k in range(3)) <= 40:
                 ImageDraw.floodfill(rgb, (sx, sy), mark, thresh=40)
         arr = np.asarray(rgb)
         bg = (arr[..., 0] == 255) & (arr[..., 1] == 0) & (arr[..., 2] == 255)
