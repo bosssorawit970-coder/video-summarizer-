@@ -182,6 +182,62 @@ def _mascot_clip(mascot: Path, mw: int, D: float, narr: Path | None, start: floa
     return out, pad
 
 
+def draw_label(dr, scene: dict, i: int, W: int, H: int, D: float, mood: str, plan_title: str = "",
+               n_scenes: int = 0) -> None:
+    """ป้ายหัวข้อมุมซ้ายบน (อังกฤษแดง + ไทย) เลื่อนเข้าจากซ้าย — ใช้ทั้งแบบการ์ตูนซีรีส์และแบบผสม"""
+    vertical = H > W
+    s = dr.s
+    font = P.thai_font()
+    m = MOOD.get(mood, MOOD["calm"])
+    th = (scene.get("headline") or scene.get("chapter") or (plan_title if i == 0 else "") or "").strip()
+    th = re.sub(r"\s+", " ", th)[:34]
+    en = "WAIT WHAT!" if i == 0 else m[2]
+    if i == n_scenes - 1 and n_scenes > 2:
+        en = "TO BE CONTINUED?"
+    fs1, fs2 = (72, 60) if vertical else (54, 46)
+    lw = max(G.text_w(en, fs1 * s), G.text_w(th, fs2 * s) if th else 0) + 64 * s
+    lh = (fs1 + fs2 + 70 if th else fs1 + 40) * s
+    lx, ly = 36 * s, (130 if vertical else 40) * s  # แนวตั้ง: ใต้แถบบนของแอป (~120px)
+
+    def mv(dx=0.0, dy=0.0):
+        return f"\\move({int(lx - lw - 60 + dx)},{int(ly + dy)},{int(lx + dx)},{int(ly + dy)},80,420)"
+    dr.shape(0, 0, D, 0, 0, G._rect(lw, lh, 18 * s), "18181E", 0, mv(12 * s, 12 * s))
+    dr.shape(1, 0, D, 0, 0, G._rect(lw, lh, 18 * s), "FFFAEE", 0, mv())
+    x0, x1 = int(lx - lw - 60 + 30 * s), int(lx + 30 * s)
+    dr.ev(2, 0, D, f"\\an7\\move({x0},{int(ly + 16 * s)},{x1},{int(ly + 16 * s)},80,420)"
+                   f"\\fn{font}\\fs{int(fs1 * s)}\\b1\\bord0\\shad0\\1c{G._c(RED)}", P.ass_text(en))
+    if th:
+        dr.ev(2, 0, D, f"\\an7\\move({x0},{int(ly + (fs1 + 34) * s)},{x1},{int(ly + (fs1 + 34) * s)},80,420)"
+                       f"\\fn{font}\\fs{int(fs2 * s)}\\b1\\bord0\\shad0\\1c{G._c('18181E')}", P.ass_text(th))
+
+
+def draw_icon(dr, ix: float, iy: float, mood: str, D: float) -> None:
+    """ไอคอนอารมณ์ (! ? หัวใจ หยดเหงื่อ) เด้งขึ้นข้างหัวมาสคอต"""
+    ic = MOOD.get(mood, MOOD["calm"])[3]
+    if not ic:
+        return
+    s = dr.s
+    dr.ev(3, 0.45, D, f"\\an5\\pos({int(ix)},{int(iy)})\\fn{P.thai_font()}\\fs{int(160 * s)}\\b1\\bord{int(7 * s)}"
+                      f"\\3c{G._c('18181E')}\\shad0\\1c{G._c(RED if ic == '!' else YEL)}\\fscx0\\fscy0"
+                      f"\\t(0,180,\\fscx120\\fscy120)\\t(180,300,\\fscx100\\fscy100)", P.ass_text(ic))
+
+
+def hybrid_mascot(mascot: Path, W: int, H: int, D: float, narr: Path | None, narr_start: float,
+                  workdir: Path, i: int) -> tuple[Path, int, int, float, float]:
+    """แบบผสม: มาสคอตตัวเล็กมุมซ้ายล่าง (เหนือซับ · พ้นปุ่มด้านขวาของ Shorts) ขยับปาก/กะพริบตา/เด้งตามเสียง
+    คืน (คลิป .mov, x, y มุมซ้ายบนของคลิป, จุดวางไอคอน x, y)"""
+    vertical = H > W
+    mw = int(W * (0.30 if vertical else 0.16))
+    clip, pad = _mascot_clip(Path(mascot), mw, D, narr, narr_start, workdir, i)
+    from PIL import Image
+    with Image.open(mascot) as im:
+        mh = int(im.height * mw / im.width)
+    foot = int(H * (0.69 if vertical else 0.80))  # เท้าอยู่เหนือซับ (ซับแบบเด้งอยู่ราว y 0.70-0.76)
+    x = int(W * 0.03) - pad
+    y = foot - mh - pad
+    return clip, x, y, x + pad + mw * 1.05, foot - mh * 1.08
+
+
 def build(img: Path, scene: dict, i: int, W: int, H: int, D: float, workdir: Path, *,
           narr_start: float, narr_dur: float, mood: str, mascot: Path | None, subtitles: bool,
           narr: Path | None = None,
@@ -247,31 +303,9 @@ def build(img: Path, scene: dict, i: int, W: int, H: int, D: float, workdir: Pat
     dr = G._Draw(ass, 0, D)
     s = dr.s
     font = P.thai_font()
-    # ป้ายหัวข้อมุมซ้ายบน: อังกฤษแดง + ไทย
-    th = (scene.get("headline") or scene.get("chapter") or (plan_title if i == 0 else "") or "").strip()
-    th = re.sub(r"\s+", " ", th)[:34]
-    en = ("WAIT WHAT!" if i == 0 else m[2])
-    if i == n_scenes - 1 and n_scenes > 2:
-        en = "TO BE CONTINUED?"
-    fs1, fs2 = (72, 60) if vertical else (54, 46)
-    lw = max(G.text_w(en, fs1 * s), G.text_w(th, fs2 * s) if th else 0) + 64 * s
-    lh = (fs1 + fs2 + 70 if th else fs1 + 40) * s
-    lx, ly = 36 * s, (60 if vertical else 40) * s
-    def mv(dx=0.0, dy=0.0):
-        return f"\\move({int(lx - lw - 60 + dx)},{int(ly + dy)},{int(lx + dx)},{int(ly + dy)},80,420)"
-    dr.shape(0, 0, D, 0, 0, G._rect(lw, lh, 18 * s), "18181E", 0, mv(12 * s, 12 * s))
-    dr.shape(1, 0, D, 0, 0, G._rect(lw, lh, 18 * s), "FFFAEE", 0, mv())
-    dr.ev(2, 0, D, f"\\an7\\move({int(lx - lw - 60 + 30 * s)},{int(ly + 16 * s)},{int(lx + 30 * s)},{int(ly + 16 * s)},80,420)"
-                   f"\\fn{font}\\fs{int(fs1 * s)}\\b1\\bord0\\shad0\\1c{G._c(RED)}", P.ass_text(en))
-    if th:
-        dr.ev(2, 0, D, f"\\an7\\move({int(lx - lw - 60 + 30 * s)},{int(ly + (fs1 + 34) * s)},{int(lx + 30 * s)},{int(ly + (fs1 + 34) * s)},80,420)"
-                       f"\\fn{font}\\fs{int(fs2 * s)}\\b1\\bord0\\shad0\\1c{G._c('18181E')}", P.ass_text(th))
-    # ไอคอนอารมณ์เด้งข้างหัวมาสคอต
-    if m[3] and mascot:
-        ix, iy = (int(v) for v in ICON_AT.get(i, (W * 0.5, band_y * 0.5)))
-        dr.ev(3, 0.45, D, f"\\an5\\pos({ix},{iy})\\fn{font}\\fs{int(160 * s)}\\b1\\bord{int(7 * s)}\\3c{G._c('18181E')}"
-                          f"\\shad0\\1c{G._c(RED if m[3] == '!' else YEL)}\\fscx0\\fscy0\\t(0,180,\\fscx120\\fscy120)"
-                          f"\\t(180,300,\\fscx100\\fscy100)", P.ass_text(m[3]))
+    draw_label(dr, scene, i, W, H, D, mood, plan_title, n_scenes)
+    if m[3] and mascot:  # ไอคอนอารมณ์เด้งข้างหัวมาสคอต
+        draw_icon(dr, *ICON_AT.get(i, (W * 0.5, band_y * 0.5)), mood, D)
     # แถบซับ: ท่อนตามเสียง · คำสำคัญอยู่ในกล่องแดงเด้ง
     narr = (scene.get("narration") or "").strip()
     if subtitles and narr and narr_dur > 0:

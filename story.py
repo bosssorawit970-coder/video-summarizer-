@@ -1454,6 +1454,9 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
             print("ทำฉากสารคดีนิตยสารไม่ได้ ใช้แบบเต็มจอแทน:", str(e)[-300:])
         frame = "full"
     toon = False
+    hyb = frame == "hybrid" and extras  # 🧩 แบบผสม: ภาพเต็มจอ + ซับไล่คำ + มาสคอตตัวเล็กขยับปาก + ป้ายหัวข้อ
+    if frame == "hybrid":
+        frame = "full"
     if frame == "cartoon" and not img.name.startswith("anim_") and not scene.get("need_own"):
         # 🧸 การ์ตูนซีรีส์: ทั้งฉาก (พื้น การ์ดภาพ มาสคอต ป้าย ซับในแถบล่าง) ทำเป็นวิดีโอเงียบก่อน
         try:
@@ -1551,8 +1554,22 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         cues = cues + [(0.8, "pop")]
     cues = sorted(kin_cues + cues)
     brand = brand or {}
-    text = (brand.get("text") or "").strip() if extras and not toon else ""  # การ์ตูน: มุมซ้ายบนเป็นป้ายหัวข้อ
-    logo = brand.get("logo") if extras and not toon else None
+    text = (brand.get("text") or "").strip() if extras and not toon and not hyb else ""  # การ์ตูน/ผสม: มุมซ้ายบนเป็นป้ายหัวข้อ
+    logo = brand.get("logo") if extras and not toon and not hyb else None
+    hyb_m = None
+    if hyb:
+        import cartoon as CT
+        import mascot as MS
+        dr_ = G._Draw(ass, 0, D)
+        CT.draw_label(dr_, scene, i, W, H, D, sty["mood"], scene.get("_title", ""), int(scene.get("_n") or 0))
+        pack = brand.get("mascot_pack") or {}
+        mp = MS.pick(pack, sty["mood"], i) if pack else None
+        if mp is not None:
+            try:
+                hyb_m = CT.hybrid_mascot(mp, W, H, D, narr, LEAD, workdir, i)
+                CT.draw_icon(dr_, hyb_m[3], hyb_m[4], sty["mood"], D)
+            except Exception as e:
+                print("ทำมาสคอตแบบผสมไม่ได้:", str(e)[-200:])
     if text:
         ass.brand(text, D, x=(40 + 96 + 18) if logo else 40)
     if extras and subtitles and narr and scene.get("narration") and not toon:  # การ์ตูน: ซับอยู่ในแถบล่างแล้ว
@@ -1577,7 +1594,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         parts.append(motion)
         parts.append(f"[mv]{','.join(vf)},format=yuv420p[v]")
     msc = None
-    if extras and not toon and brand.get("mascot_pack") and "*" not in brand["mascot_pack"]:  # ชุดมาสคอต: ท่าตามอารมณ์ฉาก โผล่ที่มุมจอทุกฉาก
+    if extras and not toon and not hyb and brand.get("mascot_pack") and "*" not in brand["mascot_pack"]:  # ชุดมาสคอต: ท่าตามอารมณ์ฉาก โผล่ที่มุมจอทุกฉาก
         import mascot as MS
         msc = MS.pick(brand["mascot_pack"], sty["mood"], i)
     if msc is not None:
@@ -1586,6 +1603,11 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         last = parts[-1]
         parts[-1] = last[:last.rindex("[v]")] + "[v0]"
         parts.append(f"[{im_}:v]{mf}[msc];[v0][msc]overlay={mxy}:shortest=1:format=auto,format=yuv420p[v]")
+    if hyb_m is not None:  # มาสคอตขยับ (คลิปพื้นใส) มุมซ้ายล่าง
+        inputs += ["-i", str(hyb_m[0])]; ih = n_in; n_in += 1
+        last = parts[-1]
+        parts[-1] = last[:last.rindex("[v]")] + "[vh]"
+        parts.append(f"[{ih}:v]format=rgba[hm];[vh][hm]overlay={hyb_m[1]}:{hyb_m[2]}:eof_action=repeat:format=auto,format=yuv420p[v]")
     if pcard is not None and studio:  # ฉากสตูดิโอ: สินค้าวางบนแท่น + แถบแสงวิ่งผ่าน + กล้องค่อยๆ ซูมเข้า
         import product as PR
         bw, bh = (int(W * 0.36), int(H * 0.17)) if has_g else (int(W * 0.58), int(H * 0.36))
@@ -1671,6 +1693,8 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
            "-map", "[v]", "-map", "[a]", "-t", f"{D:.3f}", "-c:v", "libx264", "-preset", "veryfast",
            "-crf", "21", "-r", "30", "-video_track_timescale", "90000",
            "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2", out.name], cwd=workdir)
+    if hyb_m is not None:
+        Path(hyb_m[0]).unlink(missing_ok=True)  # คลิปมาสคอต (ใหญ่) ใช้เสร็จแล้วลบ
     return D
 
 

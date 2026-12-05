@@ -1076,8 +1076,10 @@ def job_opts(form) -> dict:
         opts["script_mode"] = "rewrite" if form.get("script_mode") == "rewrite" or opts.get("source_url") \
             else "verbatim"
         opts["image_source"] = "photo" if form.get("image_source") in ("photo", "editorial", "cartoon") else "ai"
-        if form.get("image_source") == "cartoon" or _bool(form.get("cartoon"), False):
+        if form.get("image_source") == "cartoon" or form.get("clip_style") == "cartoon" or _bool(form.get("cartoon"), False):
             opts["cartoon"] = True
+        elif form.get("clip_style") == "hybrid":
+            opts["hybrid"] = True
         if form.get("image_source") == "editorial":
             opts["editorial"] = True
         opts["graphics"] = _bool(form.get("graphics"), True)
@@ -1098,6 +1100,8 @@ def job_opts(form) -> dict:
         opts["render"]["frame"] = "editorial"
     if opts.get("cartoon"):  # 🧸 การ์ตูนซีรีส์ (เลือกจากหน้าแรก — ใช้กับ "ทำให้เสร็จอัตโนมัติ" ได้)
         opts["render"]["frame"] = "cartoon"
+    elif opts.get("hybrid"):  # 🧩 แบบผสม
+        opts["render"]["frame"] = "hybrid"
     if opts.get("longform"):
         opts["render"]["layout"] = "original"  # 16:9
     if opts["mode"] == "game":
@@ -1450,7 +1454,7 @@ def _render_opts(body, mode: str = "talk") -> dict:
         "gfx_sfx": _bool(body.get("gfx_sfx"), True),
         "ambience": _bool(body.get("ambience"), True),
         "ai_motion": _bool(body.get("ai_motion"), False),
-        "frame": body.get("frame") if body.get("frame") in ("square", "card", "editorial", "cartoon") else "full",
+        "frame": body.get("frame") if body.get("frame") in ("square", "card", "editorial", "cartoon", "hybrid") else "full",
         "less_text": _bool(body.get("less_text"), True),
         "cover": _bool(body.get("cover"), True),
         "music": str(body.get("music") or "") if asset_path("music", str(body.get("music") or "")) else "",

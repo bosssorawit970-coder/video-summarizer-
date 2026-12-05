@@ -331,7 +331,12 @@ video{border-radius:14px}
         <label><input type="radio" name="image_source" value="editorial"> 📰 สารคดีนิตยสาร (ภาพจริง + ตัวหนังสือใหญ่ + ไดคัท)</label>
       </div>
       <label class="f">แบบคลิป</label>
-      <div class="seg"><label><input type="checkbox" id="cartoonOn"> 🧸 การ์ตูนซีรีส์ — ภาพในการ์ด + มาสคอตเปลี่ยนท่า/ขยับปาก + ป้ายหัวข้อ + แถบซับไฮไลต์ (ใช้กับ AI วาดภาพหรือภาพจริงก็ได้ · เลือกชุดมาสคอตด้านล่างด้วย)</label></div>
+      <div class="seg" id="clipStyleSeg">
+        <label><input type="radio" name="clip_style" value="full" checked> 📱 ปกติ (ภาพเต็มจอ)</label>
+        <label><input type="radio" name="clip_style" value="hybrid"> 🧩 แบบผสม — ภาพเต็มจอ + ซับไล่คำ + มาสคอตตัวเล็กขยับปาก + ป้ายหัวข้อ (แนะนำ)</label>
+        <label><input type="radio" name="clip_style" value="cartoon"> 🧸 การ์ตูนซีรีส์ — ภาพในการ์ด + มาสคอตใหญ่ + แถบซับไฮไลต์</label>
+      </div>
+      <div class="hint" style="margin:4px 2px 0">แบบผสม/การ์ตูน: เลือกชุดมาสคอตในหัวข้อตกแต่งคลิปด้านล่างด้วย</div>
       <label class="f">โมชันกราฟิก</label>
       <div class="seg"><label><input type="checkbox" id="graphics" checked> 📊 ใส่กราฟิกช่วยให้เข้าใจ (ตัวเลขนับขึ้น · แท่งเปรียบเทียบ · หัวข้อย่อย · คำสำคัญ)</label></div>
       <div class="seg" id="vidSeg" style="margin-top:6px"><label><input type="checkbox" id="videos" checked> 📹 แทรกวิดีโอฟรีบางฉาก (ราว 1 ใน 3 ฉาก)</label></div>
@@ -651,7 +656,7 @@ video{border-radius:14px}
             <div class="noStory"><label class="f">ข้อความหัวเรื่อง (กลางจอด้านบน)</label><input type="text" id="toptext" maxlength="100" placeholder="เช่น Soul Eater | ตอนที่ 2"><div class="hint">ใส่ | เพื่อขึ้นบรรทัดใหม่</div></div>
             <div><label class="f">ข้อความบนปก</label><input type="text" id="coverText" maxlength="60" placeholder="เว้นว่าง = AI คิดให้ · เช่น ภารกิจ*สุดป่วน*!"><div class="hint">สั้นๆ 2-6 คำ · ครอบคำเด่นด้วย *ดอกจัน* ให้เป็นสีเหลือง</div></div>
             <div><label class="f">ตกแต่ง</label>
-              <div class="seg"><label class="noStory"><input type="checkbox" id="fx"> สโลว์ + เอฟเฟกต์</label><label><input type="checkbox" id="cover"> ภาพปกต้นคลิป</label><label class="storyRv"><input type="checkbox" id="gfxSfx" checked> 🔊 เสียงเอฟเฟกต์ตอนกราฟิกขึ้น</label><label class="storyRv"><input type="checkbox" id="ambience" checked> 🎧 เสียงประกอบตามเนื้อหา (บรรยากาศ + เอฟเฟกต์)</label><label class="storyRv">🖼️ แบบภาพ <select id="frameSel" style="width:auto;display:inline-block;margin-left:6px"><option value="full">📱 เต็มจอ</option><option value="card">📰 การ์ดสารคดี (พื้นกระดาษ ภาพในการ์ด)</option><option value="editorial">🗞️ สารคดีนิตยสาร (ตัวหนังสือใหญ่ ไดคัท แผ่นเสียง ทีวีเก่า)</option><option value="cartoon">🧸 การ์ตูนซีรีส์ (มาสคอตเปลี่ยนท่า + ป้ายหัวข้อ + แถบซับไฮไลต์)</option><option value="square">⬜ จัตุรัส + ขอบเบลอ</option></select></label><label class="storyRv"><input type="checkbox" id="lessText" checked> ✂️ ตัวหนังสือน้อย (มีซับแล้วไม่ใส่ป้ายหัวข้อซ้ำ)</label><label class="storyRv aiMoBox"><input type="checkbox" id="aiMotion"> 🤖 AI ขยับภาพจริงทุกฉาก (การ์ดจอ ~3 นาที/ฉาก)</label></div></div>
+              <div class="seg"><label class="noStory"><input type="checkbox" id="fx"> สโลว์ + เอฟเฟกต์</label><label><input type="checkbox" id="cover"> ภาพปกต้นคลิป</label><label class="storyRv"><input type="checkbox" id="gfxSfx" checked> 🔊 เสียงเอฟเฟกต์ตอนกราฟิกขึ้น</label><label class="storyRv"><input type="checkbox" id="ambience" checked> 🎧 เสียงประกอบตามเนื้อหา (บรรยากาศ + เอฟเฟกต์)</label><label class="storyRv">🖼️ แบบภาพ <select id="frameSel" style="width:auto;display:inline-block;margin-left:6px"><option value="full">📱 เต็มจอ</option><option value="card">📰 การ์ดสารคดี (พื้นกระดาษ ภาพในการ์ด)</option><option value="editorial">🗞️ สารคดีนิตยสาร (ตัวหนังสือใหญ่ ไดคัท แผ่นเสียง ทีวีเก่า)</option><option value="hybrid">🧩 แบบผสม (ภาพเต็มจอ + ซับไล่คำ + มาสคอตขยับปาก + ป้ายหัวข้อ)</option><option value="cartoon">🧸 การ์ตูนซีรีส์ (มาสคอตเปลี่ยนท่า + ป้ายหัวข้อ + แถบซับไฮไลต์)</option><option value="square">⬜ จัตุรัส + ขอบเบลอ</option></select></label><label class="storyRv"><input type="checkbox" id="lessText" checked> ✂️ ตัวหนังสือน้อย (มีซับแล้วไม่ใส่ป้ายหัวข้อซ้ำ)</label><label class="storyRv aiMoBox"><input type="checkbox" id="aiMotion"> 🤖 AI ขยับภาพจริงทุกฉาก (การ์ดจอ ~3 นาที/ฉาก)</label></div></div>
             <div><label class="f">ซับไตเติล</label>
               <div class="seg"><label><input type="checkbox" id="subs" checked> ใส่ซับบทพากย์ในวิดีโอ</label></div>
               <div class="seg" id="subStyle" style="margin-top:6px">
@@ -1305,7 +1310,7 @@ $("#go").onclick = async () => {
       fd.append("style", (document.querySelector("input[name=style]:checked") || {}).value || "cinematic");
       fd.append("script_mode", document.querySelector("input[name=script_mode]:checked").value);
       fd.append("image_source", document.querySelector("input[name=image_source]:checked").value);
-      fd.append("cartoon", $("#cartoonOn").checked ? "1" : "");
+      fd.append("clip_style", document.querySelector("input[name=clip_style]:checked").value);
       fd.append("graphics", $("#graphics").checked ? "1" : "0");
       fd.append("videos", cfg.videos && $("#videos").checked ? "1" : "0");
       fd.append("verify", $("#verify").checked ? "1" : "0");
