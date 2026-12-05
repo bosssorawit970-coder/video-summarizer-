@@ -143,9 +143,9 @@ def build(img: Path, scene: dict, i: int, W: int, H: int, D: float, workdir: Pat
     en = ("WAIT WHAT! EP." if i == 0 else m[2])
     if i == n_scenes - 1 and n_scenes > 2:
         en = "TO BE CONTINUED?"
-    fs1, fs2 = (54, 46) if vertical else (46, 40)
+    fs1, fs2 = (72, 60) if vertical else (54, 46)
     lw = max(G.text_w(en, fs1 * s), G.text_w(th, fs2 * s) if th else 0) + 64 * s
-    lh = (150 if th else 82) * s
+    lh = (fs1 + fs2 + 70 if th else fs1 + 40) * s
     lx, ly = 36 * s, (60 if vertical else 40) * s
     def mv(dx=0.0, dy=0.0):
         return f"\\move({int(lx - lw - 60 + dx)},{int(ly + dy)},{int(lx + dx)},{int(ly + dy)},80,420)"
@@ -154,25 +154,25 @@ def build(img: Path, scene: dict, i: int, W: int, H: int, D: float, workdir: Pat
     dr.ev(2, 0, D, f"\\an7\\move({int(lx - lw - 60 + 30 * s)},{int(ly + 16 * s)},{int(lx + 30 * s)},{int(ly + 16 * s)},80,420)"
                    f"\\fn{font}\\fs{int(fs1 * s)}\\b1\\bord0\\shad0\\1c{G._c(RED)}", P.ass_text(en))
     if th:
-        dr.ev(2, 0, D, f"\\an7\\move({int(lx - lw - 60 + 30 * s)},{int(ly + 78 * s)},{int(lx + 30 * s)},{int(ly + 78 * s)},80,420)"
+        dr.ev(2, 0, D, f"\\an7\\move({int(lx - lw - 60 + 30 * s)},{int(ly + (fs1 + 34) * s)},{int(lx + 30 * s)},{int(ly + (fs1 + 34) * s)},80,420)"
                        f"\\fn{font}\\fs{int(fs2 * s)}\\b1\\bord0\\shad0\\1c{G._c('18181E')}", P.ass_text(th))
     # ไอคอนอารมณ์เด้งข้างหัวมาสคอต
     if m[3] and mascot:
         ix, iy = (int(v) for v in ICON_AT.get(i, (W * 0.5, band_y * 0.5)))
-        dr.ev(3, 0.45, D, f"\\an5\\pos({ix},{iy})\\fn{font}\\fs{int(190 * s)}\\b1\\bord{int(7 * s)}\\3c{G._c('18181E')}"
+        dr.ev(3, 0.45, D, f"\\an5\\pos({ix},{iy})\\fn{font}\\fs{int(300 * s)}\\b1\\bord{int(7 * s)}\\3c{G._c('18181E')}"
                           f"\\shad0\\1c{G._c(RED if m[3] == '!' else YEL)}\\fscx0\\fscy0\\t(0,180,\\fscx120\\fscy120)"
                           f"\\t(180,300,\\fscx100\\fscy100)", P.ass_text(m[3]))
     # แถบซับ: ท่อนตามเสียง · คำสำคัญอยู่ในกล่องแดงเด้ง
     narr = (scene.get("narration") or "").strip()
     if subtitles and narr and narr_dur > 0:
-        size = (96 if vertical else 60) * s
+        size = (150 if vertical else 84) * s
         cy = band_y + (H - band_y) * 0.42
         prefer = [w for w in re.split(r"[\s,]+", " ".join(
             str(x) for x in (scene.get("headline"), (scene.get("graphic") or {}).get("text"), scene.get("search")) if x)) if len(w) >= 2]
-        for t0, t1, chunk in P.sub_chunks(narr, narr_start, narr_dur, 22 if vertical else 36):
+        for t0, t1, chunk in P.sub_chunks(narr, narr_start, narr_dur, 18 if vertical else 30):
             chunk = chunk.strip()
             sz = size
-            while G.text_w(chunk, sz) > W * 0.9 and sz > 34 * s:
+            while G.text_w(chunk, sz) > W * 0.88 and sz > 60 * s:
                 sz *= 0.92
             hl = _keyword(chunk, prefer)
             tw = G.text_w(chunk, sz)
