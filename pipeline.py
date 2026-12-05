@@ -592,7 +592,9 @@ def _gemini_post(model: str, body: bytes, key: str) -> dict:
         req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json",
                                                               "x-goog-api-key": key})
         try:
-            with urllib.request.urlopen(req, timeout=150) as r:
+            # งานใหญ่ (สรุปคลิปยาว = ข้อความถอดเสียงยาว) รุ่นหลักต้องคิดนาน → ให้เวลามากขึ้นตามขนาดงาน
+            # (เดิมตัดที่ 2.5 นาทีเท่ากันหมด → รุ่นหลักโดนตัดทิ้ง ตกไปใช้รุ่น lite สรุปห่วยลง)
+            with urllib.request.urlopen(req, timeout=min(330, 120 + len(body) // 2000)) as r:
                 return json.loads(r.read())
         except urllib.error.HTTPError as e:
             if e.code in (500, 502, 503, 504) and wait:
@@ -878,6 +880,7 @@ def make_plan(segs: list[dict], provider: str, target: float,
         if cur["start"] < prev["end"]:
             prev["end"] = cur["start"]
     clips = [c for c in clips if c["end"] - c["start"] >= 1]
+    main_model = LAST_GEMINI_MODEL[0] or ""  # รุ่นที่เขียนบทหลัก (ก่อนขั้นขยายบทเรียกรุ่นอื่นทับ)
     try:  # บทสั้นกว่าเวลาภาพมาก → ให้ AI เขียนบทแต่ละช่วงให้ยาวเต็มเวลา (คลิปได้ความยาวตามที่ตั้ง)
         expand_narration(clips, provider, data.get("title", ""))
     except Exception as e:
@@ -889,9 +892,9 @@ def make_plan(segs: list[dict], provider: str, target: float,
     if not clips:
         raise RuntimeError("AI ไม่ได้เลือกช่วงไฮไลต์ที่ใช้ได้ ลองใหม่อีกครั้ง")
     plan = {"title": str(data.get("title", "")), "summary": str(data.get("summary", "")), "clips": clips}
-    if "lite" in (LAST_GEMINI_MODEL[0] or "") and provider == "gemini":
-        plan["note"] = ("⚠️ บทนี้เขียนด้วย Gemini รุ่นเล็ก (lite) เพราะโควตารุ่นหลักของวันนี้หมด — สรุปอาจไม่ดีเท่าปกติ "
-                        "ถ้าไม่พอใจ กด 🔁 ลองใหม่ หลังบ่าย 3 โมง (โควตารีเซ็ต)")
+    if provider == "gemini" and ("lite" in main_model or "lite" in (LAST_GEMINI_MODEL[0] or "")):
+        plan["note"] = ("⚠️ บทนี้เขียนด้วย Gemini รุ่นเล็ก (lite) เพราะรุ่นหลักไม่ว่าง/โควตาหมด — สรุปอาจไม่ดีเท่าปกติ "
+                        "ถ้าไม่พอใจ กด 🔁 ลองใหม่ ตอนบ่าย-หัวค่ำ (Gemini ว่างกว่า และโควตารีเซ็ตบ่าย 3 โมง)")
     return plan
 
 
