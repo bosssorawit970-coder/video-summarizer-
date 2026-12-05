@@ -1,0 +1,197 @@
+"""🧸 สไตล์ "การ์ตูนซีรีส์" (แบบคลิป What If การ์ตูนชิบิ): พื้นแสงพุ่งตามอารมณ์ + ภาพฉากในการ์ดขอบหนา
++ มาสคอตเปลี่ยนท่าตามอารมณ์โผล่จากขอบแถบซับ + ป้ายหัวข้อมุมซ้ายบน + แถบซับดำด้านล่างไฮไลต์คำสำคัญกล่องแดง
+ภาพ = PIL (ไม่มีตัวหนังสือ) · ตัวหนังสือไทยทั้งหมด = libass (สระ/วรรณยุกต์ถูกตำแหน่ง) · เรนเดอร์ ffmpeg ครั้งเดียวต่อฉาก"""
+from __future__ import annotations
+
+import math
+import re
+from pathlib import Path
+
+import graphics as G
+import pipeline as P
+
+INK = (24, 24, 30)
+RED = "E82C34"
+YEL = "FFCD28"
+# อารมณ์ฉาก → (สีพื้น, สีแสงพุ่ง, ป้ายภาษาอังกฤษ, ไอคอน)
+MOOD = {
+    "hook": ((255, 196, 40), (255, 222, 90), "WAIT WHAT!?", "?"),
+    "shock": ((70, 30, 110), (95, 45, 140), "NO WAY!", "!"),
+    "exciting": ((232, 70, 60), (245, 105, 80), "LET'S GO!", "!"),
+    "info": ((120, 200, 235), (155, 218, 245), "FUN FACT", "?"),
+    "calm": ((150, 214, 240), (175, 226, 246), "STORY", ""),
+    "sad": ((70, 90, 130), (90, 110, 150), "OH NO…", "💧"),
+    "happy": ((255, 170, 110), (255, 196, 140), "NICE!", "♥"),
+}
+ICON_AT: dict[int, tuple[float, float]] = {}  # ตำแหน่งไอคอนอารมณ์ (ข้างหัวมาสคอต) ของแต่ละฉาก
+STOP = set("ที่ และ ของ ใน ได้ ให้ ว่า เป็น มี การ ความ ก็ จะ ไป มา กับ แต่ หรือ ซึ่ง นี้ นั้น เขา เรา คุณ ครับ ค่ะ "
+           "อยู่ แล้ว ยัง ไม่ ถึง จาก โดย เพื่อ ทำ คือ อย่าง เลย กัน ด้วย ทุก หนึ่ง".split())
+
+
+def _burst(W, H, c1, c2, cx, cy, n=22):
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (W, H), c1)
+    d = ImageDraw.Draw(im)
+    R = 2.5 * max(W, H)
+    for k in range(n):
+        a0 = 2 * math.pi * k / n
+        a1 = a0 + math.pi / n
+        d.polygon([(cx, cy), (cx + R * math.cos(a0), cy + R * math.sin(a0)),
+                   (cx + R * math.cos(a1), cy + R * math.sin(a1))], fill=c2)
+    return im
+
+
+def _card(photo, w, h, u):
+    """ภาพฉากในการ์ดขอบดำหนา มุมมน + เงาทึบเยื้อง (สไตล์การ์ตูน)"""
+    from PIL import Image, ImageDraw, ImageOps
+    b, r, sh = int(10 * u), int(34 * u), int(16 * u)
+    pic = ImageOps.fit(photo, (w - 2 * b, h - 2 * b), Image.LANCZOS, centering=(0.5, 0.42))
+    out = Image.new("RGBA", (w + sh, h + sh), (0, 0, 0, 0))
+    d = ImageDraw.Draw(out)
+    d.rounded_rectangle((sh, sh, w + sh - 1, h + sh - 1), r, fill=INK + (255,))
+    d.rounded_rectangle((0, 0, w - 1, h - 1), r, fill=INK + (255,))
+    m = Image.new("L", pic.size, 0)
+    ImageDraw.Draw(m).rounded_rectangle((0, 0, pic.width - 1, pic.height - 1), max(1, r - b), fill=255)
+    out.paste(pic, (b, b), m)
+    return out
+
+
+def _keyword(chunk: str, prefer: list[str]) -> tuple[str, str, str] | None:
+    """คำที่ไฮไลต์กล่องแดง: คำจากหัวข้อ/คำเด่นของฉากที่อยู่ในท่อนนี้ก่อน ไม่งั้นคำยาวสุดที่ไม่ใช่คำทั่วไป
+    คืน (ก่อนคำ, คำ, หลังคำ)"""
+    for kw in prefer:
+        kw = kw.strip()
+        if len(kw) >= 2 and kw in chunk:
+            k = chunk.index(kw)
+            return chunk[:k], kw, chunk[k + len(kw):]
+    try:
+        from pythainlp.tokenize import word_tokenize
+        toks = word_tokenize(chunk, engine="newmm")
+    except Exception:
+        toks = chunk.split()
+    best, pos, acc = "", 0, 0
+    for t in toks:
+        w = t.strip()
+        if len(w) >= 3 and w not in STOP and not re.fullmatch(r"[\W\d_]+", w) and len(w) > len(best):
+            best, pos = w, acc + (len(t) - len(t.lstrip()))
+        acc += len(t)
+    if not best or len(best) >= len(chunk) - 1:
+        return None
+    return chunk[:pos], best, chunk[pos + len(best):]
+
+
+def build(img: Path, scene: dict, i: int, W: int, H: int, D: float, workdir: Path, *,
+          narr_start: float, narr_dur: float, mood: str, mascot: Path | None, subtitles: bool,
+          plan_title: str = "", n_scenes: int = 0) -> Path:
+    """วิดีโอเงียบของฉาก (มีซับในแถบล่างแล้ว) คืน path .mp4"""
+    from PIL import Image
+    import story as S
+    vertical = H > W
+    u = min(W, H) / 1080
+    m = MOOD.get(mood, MOOD["calm"])
+    band_y = int(H * (0.76 if vertical else 0.80))
+    # พื้น: แสงพุ่งสีตามอารมณ์ + แถบซับดำ + เส้นแดงคั่น
+    bg = _burst(W, band_y, m[0], m[1], W // 2, int(band_y * 0.55))
+    full = Image.new("RGB", (W, H), (22, 20, 30))
+    full.paste(bg, (0, 0))
+    full.paste(Image.new("RGB", (W, max(4, int(9 * u))), tuple(int(RED[k:k + 2], 16) for k in (0, 2, 4))), (0, band_y))
+    bgp = workdir / f"ct{i}_bg.png"
+    full.save(bgp)
+    # การ์ดภาพฉาก (คลิป → ภาพตัวอย่าง)
+    src = img.parent / S.poster(img.name) if S.is_video(img.name) else img
+    ins = ["-loop", "1", "-framerate", "30", "-t", f"{D:.3f}", "-i", str(bgp)]
+    parts, last, n_in = ["[0:v]format=rgb24[b0]"], "b0", 1
+    left = i % 2 == 0  # มาสคอตสลับซ้าย/ขวาทุกฉาก
+    try:
+        photo = Image.open(src).convert("RGB")
+        if vertical:
+            cw = int(W * 0.86)
+            ch = int(min(band_y * 0.62, cw * 1.0))
+            cx0, cy0 = (W - cw) // 2, int(band_y * 0.17)
+        else:
+            ch = int(band_y * 0.78)
+            cw = int(min(W * 0.62, ch * 1.6))
+            cx0, cy0 = (int(W * 0.34) if left else int(W * 0.04)), int(band_y * 0.12)
+        cardp = workdir / f"ct{i}_card.png"
+        _card(photo, cw, ch, u).save(cardp)
+        ins += ["-loop", "1", "-framerate", "30", "-t", f"{D:.3f}", "-i", str(cardp)]
+        e = "(1-pow(1-min(max((t-0.05)/0.45,0),1),3))"  # เลื่อนขึ้น ease-out
+        parts.append(f"[{n_in}:v]format=rgba[c]")
+        parts.append(f"[{last}][c]overlay=x={cx0}:y='{cy0}+{int(0.25 * H)}*(1-{e})':eval=frame:format=auto[b1]")
+        last, n_in = "b1", n_in + 1
+    except Exception as ex:
+        print("ทำการ์ดภาพฉากไม่ได้:", ex)
+    # มาสคอต: ท่าตามอารมณ์ โผล่จากขอบแถบซับ เด้งเข้า + โยกเบาๆ
+    if mascot and Path(mascot).exists():
+        mw = int(W * (0.5 if vertical else 0.26))
+        ICON_AT[i] = (mx_ := (int(W * 0.02) if left else W - mw - int(W * 0.02))) + (mw * 0.9 if left else mw * 0.1), band_y - mw * 1.05
+        mx = int(W * 0.02) if left else W - mw - int(W * 0.02)
+        ins += ["-loop", "1", "-framerate", "30", "-t", f"{D:.3f}", "-i", str(mascot)]
+        p = "min(max((t-0.2)/0.35,0),1)"
+        parts.append(f"[{n_in}:v]scale={mw}:-1,format=rgba[m]")
+        parts.append(f"[{last}][m]overlay=x={mx}:y='{band_y + int(28 * u)}-h+(1-{p})*(1-{p})*h+7*sin(t*4.2+{i})'"
+                     f":eval=frame:format=auto[b2]")
+        last, n_in = "b2", n_in + 1
+    # ── ตัวหนังสือ (libass) ──
+    ass = P.Ass(W, H)
+    dr = G._Draw(ass, 0, D)
+    s = dr.s
+    font = P.thai_font()
+    # ป้ายหัวข้อมุมซ้ายบน: อังกฤษแดง + ไทย
+    th = (scene.get("headline") or scene.get("chapter") or (plan_title if i == 0 else "") or "").strip()
+    th = re.sub(r"\s+", " ", th)[:34]
+    en = ("WAIT WHAT! EP." if i == 0 else m[2])
+    if i == n_scenes - 1 and n_scenes > 2:
+        en = "TO BE CONTINUED?"
+    fs1, fs2 = (54, 46) if vertical else (46, 40)
+    lw = max(G.text_w(en, fs1 * s), G.text_w(th, fs2 * s) if th else 0) + 64 * s
+    lh = (150 if th else 82) * s
+    lx, ly = 36 * s, (60 if vertical else 40) * s
+    def mv(dx=0.0, dy=0.0):
+        return f"\\move({int(lx - lw - 60 + dx)},{int(ly + dy)},{int(lx + dx)},{int(ly + dy)},80,420)"
+    dr.shape(0, 0, D, 0, 0, G._rect(lw, lh, 18 * s), "18181E", 0, mv(12 * s, 12 * s))
+    dr.shape(1, 0, D, 0, 0, G._rect(lw, lh, 18 * s), "FFFAEE", 0, mv())
+    dr.ev(2, 0, D, f"\\an7\\move({int(lx - lw - 60 + 30 * s)},{int(ly + 16 * s)},{int(lx + 30 * s)},{int(ly + 16 * s)},80,420)"
+                   f"\\fn{font}\\fs{int(fs1 * s)}\\b1\\bord0\\shad0\\1c{G._c(RED)}", P.ass_text(en))
+    if th:
+        dr.ev(2, 0, D, f"\\an7\\move({int(lx - lw - 60 + 30 * s)},{int(ly + 78 * s)},{int(lx + 30 * s)},{int(ly + 78 * s)},80,420)"
+                       f"\\fn{font}\\fs{int(fs2 * s)}\\b1\\bord0\\shad0\\1c{G._c('18181E')}", P.ass_text(th))
+    # ไอคอนอารมณ์เด้งข้างหัวมาสคอต
+    if m[3] and mascot:
+        ix, iy = (int(v) for v in ICON_AT.get(i, (W * 0.5, band_y * 0.5)))
+        dr.ev(3, 0.45, D, f"\\an5\\pos({ix},{iy})\\fn{font}\\fs{int(190 * s)}\\b1\\bord{int(7 * s)}\\3c{G._c('18181E')}"
+                          f"\\shad0\\1c{G._c(RED if m[3] == '!' else YEL)}\\fscx0\\fscy0\\t(0,180,\\fscx120\\fscy120)"
+                          f"\\t(180,300,\\fscx100\\fscy100)", P.ass_text(m[3]))
+    # แถบซับ: ท่อนตามเสียง · คำสำคัญอยู่ในกล่องแดงเด้ง
+    narr = (scene.get("narration") or "").strip()
+    if subtitles and narr and narr_dur > 0:
+        size = (96 if vertical else 60) * s
+        cy = band_y + (H - band_y) * 0.42
+        prefer = [w for w in re.split(r"[\s,]+", " ".join(
+            str(x) for x in (scene.get("headline"), (scene.get("graphic") or {}).get("text"), scene.get("search")) if x)) if len(w) >= 2]
+        for t0, t1, chunk in P.sub_chunks(narr, narr_start, narr_dur, 22 if vertical else 36):
+            chunk = chunk.strip()
+            sz = size
+            while G.text_w(chunk, sz) > W * 0.9 and sz > 34 * s:
+                sz *= 0.92
+            hl = _keyword(chunk, prefer)
+            tw = G.text_w(chunk, sz)
+            x0 = (W - tw) / 2
+            if hl:
+                pre, kw, _ = hl
+                kx = x0 + G.text_w(pre, sz) - 14 * s
+                kw_w = G.text_w(kw, sz) + 28 * s
+                bh = sz * 1.45
+                dr.shape(4, t0, t1, kx, cy - bh / 2, G._rect(kw_w, bh, 14 * s), RED, 0,
+                         "\\fscx70\\fscy70\\t(0,140,\\fscx100\\fscy100)")
+            body = P.ass_text(chunk)
+            dr.ev(5, t0, t1, f"\\an4\\pos({int(x0)},{int(cy)})\\fn{font}\\fs{int(sz)}\\b1\\bord{max(2, int(3 * s))}"
+                             f"\\3c{G._c('000000')}\\shad0\\1c{G._c('FFFFFF')}", body)
+    chain = f"[{last}]fps=30"
+    if ass.write(workdir / f"ct{i}.ass"):
+        chain += "," + P.ass_filter(f"ct{i}.ass")
+    parts.append(chain + ",format=yuv420p[v]")
+    out = workdir / f"ct{i}_scene.mp4"
+    P.run(["ffmpeg", "-y", "-hide_banner", *ins, "-filter_complex", ";".join(parts), "-map", "[v]",
+           "-t", f"{D:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-an", out.name], cwd=workdir)
+    return out

@@ -1446,7 +1446,7 @@ def _render_opts(body, mode: str = "talk") -> dict:
         "gfx_sfx": _bool(body.get("gfx_sfx"), True),
         "ambience": _bool(body.get("ambience"), True),
         "ai_motion": _bool(body.get("ai_motion"), False),
-        "frame": body.get("frame") if body.get("frame") in ("square", "card", "editorial") else "full",
+        "frame": body.get("frame") if body.get("frame") in ("square", "card", "editorial", "cartoon") else "full",
         "less_text": _bool(body.get("less_text"), True),
         "cover": _bool(body.get("cover"), True),
         "music": str(body.get("music") or "") if asset_path("music", str(body.get("music") or "")) else "",

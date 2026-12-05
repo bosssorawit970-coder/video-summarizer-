@@ -1453,6 +1453,22 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         except Exception as e:
             print("ทำฉากสารคดีนิตยสารไม่ได้ ใช้แบบเต็มจอแทน:", str(e)[-300:])
         frame = "full"
+    toon = False
+    if frame == "cartoon" and not img.name.startswith("anim_") and not scene.get("need_own"):
+        # 🧸 การ์ตูนซีรีส์: ทั้งฉาก (พื้น การ์ดภาพ มาสคอต ป้าย ซับในแถบล่าง) ทำเป็นวิดีโอเงียบก่อน
+        try:
+            import cartoon as CT
+            import mascot as MS
+            pack = (brand or {}).get("mascot_pack") or {}
+            sty0 = scene_style(scene, i)
+            msc = MS.pick(pack, sty0["mood"], i) if extras and pack else None
+            img = CT.build(img, scene, i, W, H, D, workdir, narr_start=LEAD, narr_dur=nd, mood=sty0["mood"],
+                           mascot=msc, subtitles=bool(subtitles and extras), plan_title=scene.get("_title", ""),
+                           n_scenes=int(scene.get("_n") or 0))
+            toon = ed = True
+        except Exception as e:
+            print("ทำฉากการ์ตูนซีรีส์ไม่ได้ ใช้แบบเต็มจอแทน:", str(e)[-300:])
+        frame = "full"
     video = is_video(img.name)
     sty = scene_style(scene, i)
     anim = img.name.startswith("anim_")  # ฉากแอนิเมชันกราฟิก (ไม่มีภาพจริง): พื้นหลังเต็มจอลอยช้าๆ
@@ -1483,14 +1499,14 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     gfx = scene.get("graphic")
     if (less_text and sub_on or ed) and gfx and gfx.get("type") == "keyword":
         gfx = None
-    has_g = bool(extras and gfx and not gfx.get("off"))
+    has_g = bool(extras and gfx and not gfx.get("off")) and not toon
     studio = bool(pcard is not None and scene.get("studio"))
     if head and anim:  # ตัวหนังสือใหญ่เด้งกลางจอ + รูปทรงลอย (มีรูปสินค้า → ย้ายข้อความขึ้นบน)
         kin_cues = G.kinetic(ass, head, 0, D, i, cy=(0.15 if pcard is not None else None),
                              shapes=not studio)
     elif head:
         ass.headline(P._wrap(head, 16 if vertical else 30), 0, D, int(H * (0.105 if vertical else 0.07)))
-    if extras and not anim and (scene.get("badge") and not ed or scene.get("quote")):
+    if extras and not anim and not toon and (scene.get("badge") and not ed or scene.get("quote")):
         # ป้ายวันที่·สถานที่ (เหลือง มุมล่างซ้ายของภาพ) + คำพูดดัง (ส้ม บนภาพ) — แบบคลิปสารคดี
         if frame == "card":
             cw, ch, cx0, cy0 = card_geom(img, W, H, bool(gfx and not gfx.get("off")))
@@ -1535,11 +1551,11 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         cues = cues + [(0.8, "pop")]
     cues = sorted(kin_cues + cues)
     brand = brand or {}
-    text = (brand.get("text") or "").strip() if extras else ""
-    logo = brand.get("logo") if extras else None
+    text = (brand.get("text") or "").strip() if extras and not toon else ""  # การ์ตูน: มุมซ้ายบนเป็นป้ายหัวข้อ
+    logo = brand.get("logo") if extras and not toon else None
     if text:
         ass.brand(text, D, x=(40 + 96 + 18) if logo else 40)
-    if extras and subtitles and narr and scene.get("narration"):
+    if extras and subtitles and narr and scene.get("narration") and not toon:  # การ์ตูน: ซับอยู่ในแถบล่างแล้ว
         ass.subs(scene["narration"], LEAD, nd, 22 if vertical else 40, pop=subtitles == "pop")
     if ass.write(workdir / f"text_{i}.ass"):
         vf.append(P.ass_filter(f"text_{i}.ass"))
@@ -1561,7 +1577,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         parts.append(motion)
         parts.append(f"[mv]{','.join(vf)},format=yuv420p[v]")
     msc = None
-    if extras and brand.get("mascot_pack") and "*" not in brand["mascot_pack"]:  # ชุดมาสคอต: ท่าตามอารมณ์ฉาก โผล่ที่มุมจอทุกฉาก
+    if extras and not toon and brand.get("mascot_pack") and "*" not in brand["mascot_pack"]:  # ชุดมาสคอต: ท่าตามอารมณ์ฉาก โผล่ที่มุมจอทุกฉาก
         import mascot as MS
         msc = MS.pick(brand["mascot_pack"], sty["mood"], i)
     if msc is not None:
@@ -1852,6 +1868,9 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
             progress(1, f"เจองานที่ทำค้างไว้ {got} ไฟล์ — ทำต่อจากเดิม ไม่ต้องเริ่มใหม่")
     narrs = _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe)
     moving = ai_animate(scenes, scene_dir, progress) if ai_motion else {}
+    if frame == "cartoon":  # 🧸 การ์ตูนซีรีส์: ป้ายตอน/ตอนจบต้องรู้ชื่อเรื่องและจำนวนฉาก
+        for s in scenes:
+            s["_title"], s["_n"] = plan.get("title") or "", len(scenes)
     if frame == "editorial":  # เลือกเลย์เอาต์นิตยสารล่วงหน้า ไม่ให้ซ้ำฉากติดกัน
         import editorial as ED
         prev = ""
