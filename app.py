@@ -505,11 +505,6 @@ def do_render(jid: str) -> None:
             tmp.replace(out)
         shutil.rmtree(work, ignore_errors=True)
         _make_post(jid)
-        own = [f"ฉาก {k + 1} ({int(s_.get('t') or 0) // 60}:{int(s_.get('t') or 0) % 60:02d})"
-               + (f" {s_['search']}" if s_.get("search") else "")
-               for k, s_ in enumerate(plan["scenes"]) if s_.get("need_own")]
-        if own:  # ⚡ ฉากที่ต้องใส่ภาพเองใน CapCut พร้อมเวลาในคลิป
-            P.TTS_NOTES.append(f"📌 ใส่ภาพเองใน CapCut {len(own)} ฉาก: " + " · ".join(own))
         save(jid, status="done", step="done", progress=100, message="เสร็จแล้ว!",
              output_duration=P.probe(out)["duration"], warn=" • ".join(P.TTS_NOTES))
     except Exception as e:
@@ -624,6 +619,11 @@ def do_render_story(jid: str) -> None:
             tmp.replace(out)
         shutil.rmtree(work, ignore_errors=True)
         _make_post(jid)
+        own = [f"ฉาก {k + 1} ({int(s_.get('t') or 0) // 60}:{int(s_.get('t') or 0) % 60:02d})"
+               + (f" {s_['search']}" if s_.get("search") else "")
+               for k, s_ in enumerate(plan["scenes"]) if s_.get("need_own")]
+        if own:  # ⚡ ฉากที่ต้องใส่ภาพเองใน CapCut พร้อมเวลาในคลิป
+            P.TTS_NOTES.append(f"📌 ใส่ภาพเองใน CapCut {len(own)} ฉาก: " + " · ".join(own))
         save(jid, status="done", step="done", progress=100, message="เสร็จแล้ว!",
              output_duration=P.probe(out)["duration"], warn=" • ".join(P.TTS_NOTES))
     except Exception as e:
