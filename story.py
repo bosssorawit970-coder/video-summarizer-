@@ -125,6 +125,11 @@ MOOD_STYLE = {
 }
 
 
+def _badge_rules() -> str:
+    import sfxlib as SL
+    return BADGE_RULES + SL.ai_rules()
+
+
 def _badges(v: dict, narr: str = "") -> dict:
     """ป้ายวันที่/สถานที่ + คำพูดดัง จากคำตอบ AI (ตัดให้สั้น ไม่มีอีโมจิ)
     ปี/ตัวเลขในป้ายต้องมีอยู่ในบทฉากนั้นจริง — AI ชอบเดาปีผิด (เช่น ป้าย "1823" ในฉากที่พูดถึงปี 1990)"""
@@ -138,7 +143,10 @@ def _badges(v: dict, narr: str = "") -> dict:
     amb = str(v.get("amb") or "").strip().lower()
     fx = str(v.get("fx") or "").strip().lower()
     return {"badge": b, "quote": q, "real": bool(v.get("real") or b),
-            "amb": amb if amb in G.AMB else "", "fx": fx if fx in G.FX_NAMES else ""}
+            "amb": amb if amb in G.AMB else "", "fx": fx if fx in G.FX_NAMES else "",
+            # หมวดจากคลังเสียงของบอส (finish_sound แปลงเป็นไฟล์จริง)
+            "sfx_cat": re.sub(r"[^\w\-ก-๙ ]", "", str(v.get("sfx") or ""))[:40].strip(),
+            "amb_cat": re.sub(r"[^\w\-ก-๙ ]", "", str(v.get("sfx_amb") or ""))[:40].strip()}
 
 
 # AI ไม่ได้เลือกเสียงประกอบ → เดาจากคำในบท (ลำดับสำคัญ: ตัวแรกที่เจอชนะ)
@@ -173,8 +181,25 @@ LIB_VOL = {"whoosh": 0.32, "hit": 0.45, "boom": 0.5, "riser": 0.35, "ding": 0.3}
 def finish_sound(scenes: list[dict]) -> None:
     """ทุกฉากมีเสียงบรรยากาศ (ถ้าเข้ากัน) — ฉากที่ยังไม่ได้เลือก เดาจากบท / ใช้ของฉากก่อนหน้าถ้าเป็นเรื่องเดียวกัน
     เสียงแหลม/ซ่า (สัญญาณ นาฬิกา ฝน ไฟ หัวใจ) ใช้ได้ไม่เกิน 1 ฉากติดกัน · เอฟเฟกต์พิเศษไม่เกิน 1 ใน 3 ฉาก"""
+    import sfxlib as SL
     prev, last_fx = "", -9
+    used: dict = {}
+    has_lib = bool(SL.auto_categories("fx") or SL.auto_categories("amb"))
     for k, s in enumerate(scenes):
+        if has_lib:  # 🔊 คลังเสียงของบอส: AI เลือกหมวดมา / เดาจากบท → ไฟล์จริง (บอสเปลี่ยนเองได้ในหน้าตรวจบท)
+            narr = s.get("narration", "")
+            if not s.get("fx_user") and not str(s.get("fx") or "").startswith("lib:"):
+                ai_soon = any(x.get("sfx_cat") or x.get("fx") for x in scenes[k + 1:k + 3])  # อย่าให้การเดาไปบังเสียงที่ AI เลือกฉากถัดไป
+                cat = s.pop("sfx_cat", "") or ("" if s.get("fx") or ai_soon or k - last_fx < 3 else SL.guess("fx", narr))
+                ref = SL.resolve("fx", cat, used) if cat else ""
+                if ref:
+                    s["fx"] = ref
+            if not s.get("amb_user") and not s.get("amb"):
+                cat = s.pop("amb_cat", "") or SL.guess("amb", narr)
+                ref = SL.resolve("amb", cat, used) if cat else ""
+                if ref:
+                    s["amb"] = ref
+        s.pop("sfx_cat", None); s.pop("amb_cat", None)
         if "amb" not in s or s.get("amb") is None:
             s["amb"] = guess_amb(s.get("narration", "")) or (prev if prev in ("space", "war", "waves", "wind", "night") else "")
         if s.get("amb") in HARSH_AMB and s.get("amb") == prev and not s.get("amb_user"):
@@ -571,7 +596,7 @@ def fill_visuals(plan: dict, provider: str, one_by_one: bool = True) -> None:
     scenes = plan["scenes"]
     topic = characters = ""
     try:
-        data = _ask(provider, VISUAL_PROMPT.format(n=len(scenes), graphic_rules=_graphic_rules(), mood_rules=MOOD_RULES, badge_rules=BADGE_RULES, scenes="\n".join(
+        data = _ask(provider, VISUAL_PROMPT.format(n=len(scenes), graphic_rules=_graphic_rules(), mood_rules=MOOD_RULES, badge_rules=_badge_rules(), scenes="\n".join(
             f"Scene {i + 1}: {s['narration']}" for i, s in enumerate(scenes))))
         topic = str(data.get("topic") or "")[:300]
         characters = str(data.get("characters") or "")[:300]
@@ -658,7 +683,7 @@ def _rewrite_once(text: str, provider: str, target: float, extra: str = "") -> d
     n = max(3, min(15, round(target / 7)))
     budget = speech_budget(target)
     try:
-        prompt = STORY_PROMPT.format(target=int(target), n=n, text=text, graphic_rules=_graphic_rules(), mood_rules=MOOD_RULES, badge_rules=BADGE_RULES,
+        prompt = STORY_PROMPT.format(target=int(target), n=n, text=text, graphic_rules=_graphic_rules(), mood_rules=MOOD_RULES, badge_rules=_badge_rules(),
                                      extra=extra, budget=budget, per_scene=max(40, min(110, budget // n)))
         raw = P.ask_ai(provider, prompt)
         data = P._parse_json(raw)
@@ -1724,7 +1749,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
                 bed = (f, 0.3) if f.is_file() else None
             elif amb.startswith("lib:"):  # บรรยากาศจากคลังเสียงของบอส (ปรับความดังไว้ -24 LUFS แล้ว)
                 import sfxlib as SL
-                f = SL.path(amb)
+                f = SL.path(amb) if (brand or {}).get("sfx_lib", True) or scene.get("amb_user") else None
                 bed = (f, 0.55 if not scene.get("pause") else 0.4) if f else None
             else:
                 f = G.make_amb(workdir, amb)
@@ -1745,6 +1770,8 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     if cues:  # 🔊 คลังเสียงของบอส: เสียงที่เลือกเอง (lib:) + ใช้ไฟล์จริงแทนเสียงสังเคราะห์ (ฟิ้ว ตึ้ง ไต่ขึ้น …)
         import sfxlib as SL
         use_lib = (brand or {}).get("sfx_lib", True)
+        if not use_lib and not scene.get("fx_user"):  # ปิด "ใช้ชุดเสียงของฉัน" → ไม่ใช้เสียงคลังที่ AI เลือก
+            cues = [c for c in cues if not c[1].startswith("lib:")]
         for _, nm in cues:
             if nm in sounds and not (use_lib and nm in SUB_LIB):
                 continue

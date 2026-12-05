@@ -183,3 +183,78 @@ def clear() -> None:
 def pick_random(kind: str = "fx", seed: int = 0) -> Path | None:
     files = sorted((ROOT / kind).glob("*/*.m4a"))
     return random.Random(seed).choice(files) if files else None
+
+
+# ---- ให้ AI/โปรแกรมเลือกหมวดเสียงจากคลังของบอสตามเนื้อหา ----
+HINTS = {  # คำอธิบายหมวดให้ AI เข้าใจ (หมวดที่ไม่อยู่ในนี้ส่งแค่ชื่อ)
+    "money": "money, prices, buying, profit, rich", "cartoon": "funny, silly, comedic moment",
+    "typing": "typing, chat, messages", "keyboard": "computer, hacking, coding", "glitch": "error, hack, system failure",
+    "medical": "hospital, doctor, heartbeat monitor", "footsteps": "walking, sneaking", "paper": "letters, documents",
+    "stationery": "writing, school work", "pop": "cute pop-in, small surprise", "ui": "app, phone, notification",
+    "infographic": "numbers, stats, charts", "text": "text appearing, titles", "sting": "short dramatic sting",
+    "cinematic": "epic cinematic hit", "impacts": "hard hit, impact", "transition": "big scene change",
+    "whoosh": "fast movement", "instruments": "music, instruments", "market": "market, shop", "money_": "",
+    "human": "people reacting (gasp, laugh)", "street": "city street", "unboxing": "opening a box/package",
+    "cafe": "cafe, coffee shop", "school": "school, classroom", "alarm": "alarm, siren, warning", "ambience": "general room tone",
+}
+KEYWORDS = {  # ไม่มี AI / AI ไม่ได้เลือก → เดาจากคำในบท (ตัวแรกที่เจอชนะ)
+    "fx": [("glitch", r"แฮ็?ก|ระบบล่ม|ผิดพลาด|ไวรัส|บั๊ก|error"),
+           ("keyboard", r"คอมพิวเตอร์|เขียนโค้ด|โปรแกรมเมอร์"),
+           ("typing", r"พิมพ์|แชท|ส่งข้อความ|ทวีต|โพสต์"),
+           ("money", r"เงิน|บาท|ดอลลาร์|ล้าน|รวย|ราคา|กำไร|ขาดทุน|หุ้น|ร่ำรวย|จ่าย"),
+           ("medical", r"โรงพยาบาล|หมอ|ผ่าตัด|คนไข้|ชีพจร"),
+           ("unboxing", r"แกะกล่อง|พัสดุ|เปิดกล่อง"),
+           ("paper", r"จดหมาย|เอกสาร|สัญญา|กระดาษ"),
+           ("footsteps", r"เดินย่อง|ย่อง|ฝีเท้า|เสียงเดิน"),
+           ("cartoon", r"ตลก|ฮา|ขำ|เปิ่น|ป่วง")],
+    "amb": [("cafe", r"ร้านกาแฟ|คาเฟ่"), ("school", r"โรงเรียน|ห้องเรียน|นักเรียน"),
+            ("street", r"ถนน|รถติด|กลางเมือง|ในเมือง"), ("alarm", r"ไซเรน|สัญญาณเตือนภัย")],
+}
+
+
+AMB_AUTO = {"cafe", "school", "street", "market", "ambience"}  # บรรยากาศที่คลอทั้งฉากได้ไม่รำคาญ (ไซเรน/เสียงแอปไม่เอา)
+
+
+def auto_categories(kind: str = "fx") -> list[str]:
+    base = ROOT / kind
+    if not base.is_dir():
+        return []
+    ok = lambda n: n not in MANUAL_ONLY and (kind != "amb" or n in AMB_AUTO)
+    return sorted(d.name for d in base.iterdir() if d.is_dir() and ok(d.name) and any(d.glob("*.m4a")))
+
+
+def ai_rules() -> str:
+    """ต่อท้าย prompt แบ่งฉาก — ส่งเฉพาะชื่อหมวด (ไม่กี่สิบคำ ไม่เพิ่มค่า API แทบเลย)"""
+    fx, amb = auto_categories("fx"), auto_categories("amb")
+    if not fx and not amb:
+        return ""
+    desc = lambda cs: ", ".join(f'"{c}"' + (f" ({HINTS[c]})" if HINTS.get(c) else "") for c in cs)
+    out = []
+    if fx:
+        out.append(f'- "sfx": the creator\'s OWN sound library. When a scene clearly matches one of these categories, give its name '
+                   f'(it plays once at the scene start and replaces "fx"), else "": {desc(fx)}. '
+                   'Match the actual content (talk about money → "money", a joke → "cartoon"). At most a third of the scenes, never two in a row.')
+    if amb:
+        out.append(f'- "sfx_amb": background sound from the same library when the scene happens in such a place, else "": {desc(amb)}.')
+    return "\n" + "\n".join(out)
+
+
+def guess(kind: str, text: str) -> str:
+    cats = set(auto_categories(kind))
+    for c, pat in KEYWORDS.get(kind, []):
+        if c in cats and re.search(pat, text or "", re.I):
+            return c
+    return ""
+
+
+def resolve(kind: str, cat: str, used: dict) -> str:
+    """หมวด → "lib:<kind>/<หมวด>/<ไฟล์>" สลับไฟล์ไม่ให้ซ้ำในคลิปเดียว"""
+    if cat not in auto_categories(kind):
+        return ""
+    files = sorted(f.name for f in (ROOT / kind / cat).glob("*.m4a"))
+    if not files:
+        return ""
+    k = used.get((kind, cat), 0)
+    used[(kind, cat)] = k + 1
+    start = int(hashlib.md5(cat.encode()).hexdigest(), 16)
+    return f"lib:{kind}/{cat}/{files[(start + k) % len(files)]}"
