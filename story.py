@@ -314,6 +314,26 @@ def thai_ratio(text: str) -> float:
     return sum(1 for c in letters if "ก" <= c <= "๙") / len(letters) if letters else 1.0
 
 
+LABEL_RE = re.compile(r"^\s*[\[(【]?\s*(ชื่อเรื่อง|หัวข้อ|ชื่อคลิป|title|บทพูด|บทพากย์|สคริปต์|script|ฮุก|hook|เนื้อหา|ตอนจบ|ปิดท้าย|"
+                      r"ฉากที่\s*\d+|ช็อตที่\s*\d+|scene\s*\d+)\s*[\])】]?\s*[:：\-–]\s*", re.I)
+
+
+def strip_labels(text: str) -> tuple[str, str]:
+    """บทที่วางมามักมีป้ายกำกับ เช่น "ชื่อเรื่อง: …" "ฮุก: …" "ฉากที่ 1: …" — ไม่ใช่คำที่ต้องพากย์
+    คืน (บทที่ตัดป้ายออกแล้ว, ชื่อเรื่องถ้ามีบรรทัดชื่อเรื่อง) · บรรทัดชื่อเรื่องไม่ถูกพากย์ (ไปเป็นชื่อคลิปแทน)"""
+    title, out = "", []
+    for line in text.splitlines():
+        m = LABEL_RE.match(line)
+        if m:
+            label, rest = m.group(1).lower(), line[m.end():].strip()
+            if label in ("ชื่อเรื่อง", "หัวข้อ", "ชื่อคลิป", "title") and not title:
+                title = rest.strip(" \"'“”")[:80]
+                continue
+            line = rest
+        out.append(line)
+    return "\n".join(out).strip(), title
+
+
 def make_story_plan(text: str, provider: str, target: float, mode: str = "verbatim",
                     graphics: bool = True, extra: str = "", strict: bool = False, longform: bool = False) -> dict:
     """mode="verbatim": อ่านตามบทที่ใส่ทุกคำ (AI แค่คิดภาพ+หัวข้อ) · "rewrite": ให้ AI เรียบเรียงใหม่
@@ -343,9 +363,10 @@ def make_story_plan(text: str, provider: str, target: float, mode: str = "verbat
                                + " — ลองกดสร้างใหม่อีกครั้ง หรือเปลี่ยน AI (ถ้าโควตา Gemini หมด รอสักพักหรือพรุ่งนี้)")
     if foreign:
         raise RuntimeError("ข้อความเป็นภาษาอื่น ต้องเลือก AI (Gemini ฟรี) เพื่อแปลเป็นไทยก่อน")
+    text, given_title = strip_labels(text)
     narrs = split_script(text)
     scenes = [{"narration": n_, "headline": "", "img": "", "image": "", "search": ""} for n_ in narrs]
-    plan = {"title": narrs[0][:40] if narrs else "", "summary": "", "scenes": scenes}
+    plan = {"title": given_title or (narrs[0][:40] if narrs else ""), "summary": "", "scenes": scenes}
     if provider != "none":
         fill_visuals(plan, provider)
     cta = plan.pop("cta", "")
