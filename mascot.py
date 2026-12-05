@@ -16,7 +16,8 @@ MOODS = ("hook", "calm", "info", "exciting", "shock", "sad", "happy")
 FALLBACK = {"hook": ["shock", "exciting", "happy"], "calm": ["info", "happy"], "info": ["calm"],
             "exciting": ["happy", "hook"], "shock": ["hook", "sad"], "sad": ["calm"], "happy": ["exciting", "calm"]}
 
-POSITIONS = {"top_right": "มุมขวาบน", "bottom_left": "มุมซ้ายล่าง", "bottom_right": "มุมขวาล่าง"}
+POSITIONS = {"top_right": "มุมขวาบน", "bottom_left": "มุมซ้ายล่าง", "bottom_right": "มุมขวาล่าง",
+             "stand": "ยืนบนเงาซับ (ซ้ายล่าง)"}
 
 
 def _main_only(im):

@@ -1511,6 +1511,12 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
 
     # ข้อความไทยทั้งหมด (หัวข้อ, ชื่อช่อง, ซับ) วาดด้วย libass ให้สระ/วรรณยุกต์ถูกตำแหน่ง
     ass = P.Ass(W, H)
+    stand = bool(extras and vertical and (brand or {}).get("mascot_pos") == "stand"
+                 and (brand or {}).get("mascot_pack") and not toon and not hyb)
+    if stand:  # 🧍 มาสคอตยืนซ้ายล่าง → ซับขยับไปอยู่กลางพื้นที่ฝั่งขวาของมาสคอต
+        ml = int(W * 0.31)
+        ass.styles = [re.sub(r"^(Style: (?:Pop|Sub),(?:[^,]*,){18})\d+,", lambda m_: m_.group(1) + f"{ml},", st)
+                      for st in ass.styles]
     head = (scene.get("headline") or "").strip() if extras else ""
     # ตัวหนังสือน้อย: มีซับแล้ว → ไม่ใส่ป้ายหัวข้อ/ป้ายคำเด่นซ้ำ (เหลือซับ + กราฟิกตัวเลข/รายการที่ให้ข้อมูลเพิ่ม)
     sub_on = bool(subtitles and narr and scene.get("narration"))
@@ -1614,6 +1620,21 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     else:
         parts.append(motion)
         parts.append(f"[mv]{','.join(vf)},format=yuv420p[v]")
+    if stand:  # เงาดำไล่จางใต้ซับ (ไม่ใช่กล่องทึบ) = พื้นให้มาสคอตยืน · ใส่ก่อนตัวหนังสือ
+        gh = int(H * 0.22)
+        gp = workdir / f"standgrad_{W}x{gh}.png"
+        if not gp.exists():
+            from PIL import Image
+            col = Image.new("L", (1, gh))
+            for y_ in range(gh):
+                col.putpixel((0, y_), int(min(1.0, y_ / (gh * 0.55)) ** 1.4 * 175))
+            g_ = Image.new("RGBA", (W, gh), (10, 10, 16, 0))
+            g_.putalpha(col.resize((W, gh)))
+            g_.save(gp)
+        inputs += ["-loop", "1", "-t", f"{D:.3f}", "-i", str(gp)]; ig = n_in; n_in += 1
+        parts[parts.index(motion)] = motion.replace("[mv]", "[mv_]")
+        parts.insert(parts.index(motion.replace("[mv]", "[mv_]")) + 1,
+                     f"[{ig}:v]format=rgba[gr];[mv_][gr]overlay=0:{int(H * 0.635)}:format=auto[mv]")
     msc = None
     if extras and not toon and not hyb and brand.get("mascot_pack") and "*" not in brand["mascot_pack"]:  # ชุดมาสคอต: ท่าตามอารมณ์ฉาก โผล่ที่มุมจอทุกฉาก
         import mascot as MS
@@ -1623,15 +1644,22 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         pos = brand.get("mascot_pos", "top_right")
         try:
             import cartoon as CT
-            mh, bx, by = MS._box(W, H, pos)
-            mh = int(mh * 1.5)  # ใหญ่ขึ้น ให้เห็นปากขยับชัด
             from PIL import Image
-            with Image.open(msc) as im0:
-                mw = max(2, int(im0.width * mh / im0.height))
-            msc_clip, pad = CT._mascot_clip(Path(msc), mw, D, narr, LEAD, workdir, i)
-            m_ = int(W * 0.03)
-            xm = (W - mw - m_ if bx < 0 else bx) - pad
-            ym = (by - (mh - MS._box(W, H, pos)[0]) if pos != "top_right" else by) - pad
+            if stand:  # ยืนบนเงาซับ: เท้า (ขอบที่ถูกตัด) จมในเงาเข้ม ไม่ลอย
+                mw = int(W * 0.28)
+                with Image.open(msc) as im0:
+                    mh = int(im0.height * mw / im0.width)
+                msc_clip, pad = CT._mascot_clip(Path(msc), mw, D, narr, LEAD, workdir, i)
+                xm, ym = int(W * 0.025) - pad, int(H * 0.775) - mh - pad
+            else:
+                mh, bx, by = MS._box(W, H, pos)
+                mh = int(mh * 1.5)  # ใหญ่ขึ้น ให้เห็นปากขยับชัด
+                with Image.open(msc) as im0:
+                    mw = max(2, int(im0.width * mh / im0.height))
+                msc_clip, pad = CT._mascot_clip(Path(msc), mw, D, narr, LEAD, workdir, i)
+                m_ = int(W * 0.03)
+                xm = (W - mw - m_ if bx < 0 else bx) - pad
+                ym = (by - (mh - MS._box(W, H, pos)[0]) if pos != "top_right" else by) - pad
             inputs += ["-i", str(msc_clip)]; im_ = n_in; n_in += 1
             last = parts[-1]
             parts[-1] = last[:last.rindex("[v]")] + "[v0]"
