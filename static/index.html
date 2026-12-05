@@ -551,9 +551,10 @@ video{border-radius:14px}
         </div>
         <div>
           <label class="f">🔊 เสียงประกอบของฉัน <span class="hint">(ไม่บังคับ)</span></label>
-          <div class="urlrow"><select id="sfx0"></select><button data-up="sfx">+ เพิ่มเสียง</button></div>
-          <div class="urlrow" style="margin-top:6px;align-items:center"><button id="sfxLibBtn" type="button">🔊 + เพิ่มชุดเสียงประกอบ (.zip)</button><span class="hint" id="sfxLibInfo" style="margin-left:6px"></span></div>
-          <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:4px"><input type="checkbox" id="sfxLib0" checked> ใช้ชุดเสียงของฉันแทนเสียงในตัว (ฟิ้ว ตึ้ง ไต่ขึ้น ฯลฯ) + เลือกเองรายฉากได้ในหน้าตรวจบท</label>
+          <div class="urlrow"><select id="sfxList0"></select><button data-up="sfx">+ เพิ่มเสียง</button></div>
+          <button id="sfxLibBtn" type="button" style="display:block;width:100%;margin-top:8px;white-space:nowrap">🔊 เพิ่มชุดเสียง (.zip)</button>
+          <div class="hint" id="sfxLibInfo" style="margin-top:4px"></div>
+          <label class="hint" style="display:flex;gap:6px;align-items:flex-start;margin-top:4px"><input type="checkbox" id="sfxLib0" checked style="margin-top:3px"> <span>ใช้ชุดเสียงของฉันแทนเสียงในตัว</span></label>
           <input type="file" id="sfxLibFile" accept=".zip" hidden>
           <div class="hint">โปรแกรมมีเสียงบรรยากาศให้แล้ว 12 แบบ (อวกาศ วิทยุ ฝน ทะเล สงคราม ฯลฯ) — อัปเสียงเพิ่มได้ เช่น เสียงคนเชียร์ เสียงเมือง จากเว็บเสียงฟรี (pixabay.com/sound-effects) แล้วเลือกใช้รายฉากในหน้าตรวจบท</div>
         </div>
@@ -1179,7 +1180,7 @@ const store = {get(k, d) { try { const v = localStorage.getItem("sc_" + k); retu
 let assets = {music: [], logo: [], mascot: [], sfx: []};
 function fillAssets() {
   const opt = (list, none) => `<option value="">${none}</option>` + list.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
-  { const el = $("#sfx0"); el.innerHTML = (assets.sfx || []).length ? assets.sfx.map(n => `<option>${esc(n)}</option>`).join("") : `<option value="">ยังไม่มี — ใช้เสียงในตัวโปรแกรม</option>`; }
+  { const el = $("#sfxList0"); el.innerHTML = (assets.sfx || []).length ? `<option value="">มีแล้ว ${assets.sfx.length} ไฟล์ — เลือกใช้รายฉาก</option>` + assets.sfx.map(n => `<option>${esc(n)}</option>`).join("") : `<option value="">ยังไม่มีไฟล์เสียงเดี่ยว</option>`; }
   for (const id of ["music0", "music"]) { const el = $("#" + id), v = el.value; el.innerHTML = opt(assets.music, "ไม่ใส่เพลง"); el.value = assets.music.includes(v) ? v : ""; }
   const l = $("#logo0"), lv = l.value; l.innerHTML = opt(assets.logo, "ไม่ใส่โลโก้"); l.value = assets.logo.includes(lv) ? lv : "";
   for (const id of ["mascot0", "mascot"]) { const m = $("#" + id), mv = m.value;
