@@ -1869,9 +1869,14 @@ def _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe=None):
                         progress, total=30)
         for i in todo:
             outs[i] = sub[i]
-        if len(P.TTS_NOTES) == before:  # ไม่มีการถอยไปเสียงสำรอง
+        # เก็บแคชทุกท่อนที่ได้ "เสียงที่เลือก" จริง (เดิม: มีท่อนเดียวพลาด → ไม่เก็บสักท่อน
+        # กดสร้างใหม่ทีไรเสียค่าเสียง Paxa ทั้งคลิปใหม่หมด)
+        used = list(P.LAST_TTS_USED) if len(P.LAST_TTS_USED) == len(texts) else None
+        if used is not None or len(P.TTS_NOTES) == before:
             cache.mkdir(parents=True, exist_ok=True)
             for i in todo:
+                if used is not None and used[i] != voice:
+                    continue
                 if outs[i] and Path(outs[i]).exists():
                     shutil.copy(outs[i], cache / f"narr_{keys[i]}.mp3")
                     _backup(cache / f"narr_{keys[i]}.mp3", safe)

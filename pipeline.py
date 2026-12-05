@@ -1093,6 +1093,9 @@ VOICE_NAMES = {"th-TH-PremwadeeNeural": "เปรมวดี", "th-TH-NiwatNeu
 GEMINI_BATCH = True   # รวดเดียว + เทียบคำด้วย Whisper (ไม่แน่ใจ → ทีละท่อนเอง)
 
 
+LAST_TTS_USED: list[str] = []  # เสียงที่ใช้จริงของแต่ละท่อนในรอบล่าสุด (ไว้เก็บแคชเฉพาะท่อนที่ได้เสียงที่เลือก)
+
+
 def tts_all(texts: list[str], workdir: Path, voice: str, rate: int, tone: str,
             progress: Progress, total: float = 100) -> list[Path | None]:
     """สร้างเสียงพากย์ทุกท่อนก่อนตัดต่อ — ทั้งคลิปต้องเป็นเสียงเดียวกันเสมอ:
@@ -1115,6 +1118,7 @@ def tts_all(texts: list[str], workdir: Path, voice: str, rate: int, tone: str,
             for i, f in zip(idx, files):
                 _tidy_voice(f)
                 outs[i] = f
+            LAST_TTS_USED[:] = [voice if t else "" for t in texts]
             return outs
         except Exception as e:
             print("สร้างเสียง Gemini รวดเดียวไม่ได้ → ทำทีละท่อน:", e)
@@ -1171,6 +1175,7 @@ def tts_all(texts: list[str], workdir: Path, voice: str, rate: int, tone: str,
     if want != voice:
         _note(f"ทั้งคลิปใช้เสียง{VOICE_NAMES.get(want, want)}แทน{VOICE_NAMES.get(voice, '')} "
               "เพราะเสียงที่เลือกสร้างไม่ได้ช่วงนี้ — เสียงไม่สลับกลางคลิป")
+    LAST_TTS_USED[:] = [u if outs[k] and Path(outs[k]).exists() else "" for k, u in enumerate(used)]
     return outs
 
 
