@@ -192,7 +192,7 @@ def build(img: Path, scene: dict, i: int, W: int, H: int, D: float, workdir: Pat
     vertical = H > W
     u = min(W, H) / 1080
     m = MOOD.get(mood, MOOD["calm"])
-    band_y = int(H * (0.76 if vertical else 0.80))
+    band_y = int(H * (0.70 if vertical else 0.80))  # แนวตั้ง: ล่างสุด ~300px โดนชื่อช่อง/คำอธิบายของ Shorts บัง → ซับต้องอยู่เหนือนั้น
     # พื้น: แสงพุ่งสีตามอารมณ์ + แถบซับดำ + เส้นแดงคั่น
     bg = _burst(W, band_y, m[0], m[1], W // 2, int(band_y * 0.55))
     full = Image.new("RGB", (W, H), (22, 20, 30))
@@ -276,7 +276,7 @@ def build(img: Path, scene: dict, i: int, W: int, H: int, D: float, workdir: Pat
     narr = (scene.get("narration") or "").strip()
     if subtitles and narr and narr_dur > 0:
         size = (150 if vertical else 84) * s
-        cy = band_y + (H - band_y) * 0.42
+        cy = band_y + (H - band_y) * (0.30 if vertical else 0.42)  # แนวตั้ง ≈ y 1520 (พ้นโซน UI ล่างของ Shorts)
         prefer = [w for w in re.split(r"[\s,]+", " ".join(
             str(x) for x in (scene.get("headline"), (scene.get("graphic") or {}).get("text"), scene.get("search")) if x)) if len(w) >= 2]
         for t0, t1, chunk in P.sub_chunks(narr, narr_start, narr_dur, 18 if vertical else 30):
