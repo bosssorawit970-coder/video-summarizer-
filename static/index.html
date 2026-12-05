@@ -317,6 +317,7 @@ video{border-radius:14px}
       <div class="seg hidden" id="refSeg" style="margin-top:6px">
         <label><input type="radio" name="ref_use" value="direct" checked> 🖼 ใช้รูปที่ส่งในคลิปเลย</label>
         <label><input type="radio" name="ref_use" value="similar"> 🎨 ทำภาพใหม่ให้คล้ายรูป (รูปเดิมยังอยู่ในตัวเลือก)</label>
+        <label id="refOnlyLbl"><input type="checkbox" id="refOnly"> 🔁 ใช้แต่รูปของฉัน — รูปไม่ครบทุกฉากก็ไม่วาดเพิ่ม (ใช้รูปซ้ำ สลับมุมกล้อง)</label>
       </div>
       <label class="f" id="scriptLbl">ใช้ข้อความยังไง</label>
       <div class="seg" id="scriptSeg">
@@ -1319,7 +1320,7 @@ function commonFields(fd) {
 }
 $("#refImgs").onchange = () => {
   const fs = [...$("#refImgs").files], nv = fs.filter(f => f.type.startsWith("video/")).length, n = fs.length - nv;
-  $("#refSeg").classList.toggle("hidden", !n);
+  $("#refSeg").classList.toggle("hidden", !fs.length);
   $("#refHint").textContent = fs.length ? `เลือกแล้ว${n ? ` ${Math.min(n, 10)} รูป` : ""}${nv ? ` ${Math.min(nv, 5)} คลิป (คลิปยาวจะถูกตัดเป็นช่วงละ ~8 วิ แล้ววางในฉากที่เนื้อหาตรงกัน)` : ""} — AI จะจับคู่กับฉากที่เนื้อหาตรงกัน${cfg.vision ? "" : " (ไม่มีคีย์ Gemini: จะเรียงตามลำดับเรื่องแทน)"}`
     : 'ส่งรูปที่ "อยากได้ประมาณนี้" มาพร้อมบท — AI จะดูว่ารูปไหนตรงกับฉากไหน แล้วใช้รูปนั้นเป็นแนวให้ฉากนั้นเอง';
 };
@@ -1364,6 +1365,7 @@ $("#go").onclick = async () => {
       if (refs.length) {
         fd.append("ref_ids", (await up(refs, "รูปตัวอย่าง")).join(","));
         fd.append("ref_use", document.querySelector("input[name=ref_use]:checked").value);
+        if ($("#refOnly").checked && document.querySelector("input[name=ref_use]:checked").value === "direct") fd.append("ref_only", "1");
       }
       if ($("#research").checked) fd.append("research", "1");
       if ($("#longform").checked) { fd.set("longform", "1"); fd.set("layout", "original"); if ($("#quick").checked) fd.set("quick", "1"); }

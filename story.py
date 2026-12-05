@@ -1458,10 +1458,51 @@ def full_frame_ok(img: Path, W: int, H: int) -> bool:
         return False
 
 
+CAMS = ("zoom_in", "pan_right", "zoom_out", "pan_left", "pan_up", "pan_down")
+
+
 def scene_style(scene: dict, i: int) -> dict:
     mood = scene.get("mood") if scene.get("mood") in MOOD_STYLE else "calm"
     st = MOOD_STYLE[mood]
-    return {**st, "mood": mood, "cam": st["cam"][i % len(st["cam"])]}
+    cam = scene.get("cam") if scene.get("cam") in CAMS else st["cam"][i % len(st["cam"])]  # รูปซ้ำ → บังคับมุมกล้องไม่ซ้ำ
+    return {**st, "mood": mood, "cam": cam}
+
+
+def fill_with_refs(plan: dict, scene_dir: Path) -> int:
+    """🖼 ใช้แต่รูปของบอส: ฉากที่ยังไม่มีรูป → ใช้รูปของฉากใกล้ที่สุดซ้ำ (ไม่วาด/ไม่หาภาพเพิ่ม)
+    กล้องสลับมุม (ซูมเข้า/เลื่อนขวา/ซูมออก/…) ต่างจากฉากที่ใช้รูปเดียวกัน คนดูจะไม่รู้สึกว่าภาพซ้ำ"""
+    scenes = plan["scenes"]
+    has = [i for i, s in enumerate(scenes) if s.get("img") and (scene_dir / s["img"]).exists()]
+    if not has:
+        return 0
+    used: dict[str, int] = {}
+    for i in has:
+        used[scenes[i]["img"]] = used.get(scenes[i]["img"], 0) + 1
+    n = 0
+    for i, s in enumerate(scenes):
+        if s.get("img") and (scene_dir / s["img"]).exists():
+            continue
+        # ฉากก่อนหน้าที่ใกล้ที่สุด (เล่าต่อเนื่องจากภาพเดิม) ถ้าไม่มีค่อยเอาฉากถัดไป
+        src = min(has, key=lambda j: (abs(j - i) + (0.5 if j > i else 0)))
+        img = scenes[src]["img"]
+        k = used.get(img, 1)
+        used[img] = k + 1
+        s["img"], s["options"] = img, [img]
+        s.update(img_locked=True, ref=scenes[src].get("ref"), ref_direct=True, ref_reuse=True)
+        s["_rot"] = k
+        for f_ in ("own_video",):
+            if scenes[src].get(f_):
+                s[f_] = True
+        s.pop("need_own", None)
+        n += 1
+    for i, s in enumerate(scenes):  # มุมกล้องไม่ซ้ำกับฉากข้างๆ ที่ใช้รูปเดียวกัน
+        if "_rot" not in s:
+            continue
+        k = s.pop("_rot")
+        near = {scene_style(scenes[j], j)["cam"] for j in (i - 1, i + 1) if 0 <= j < len(scenes)
+                and scenes[j].get("img") == s["img"] and (j < i or "_rot" not in scenes[j])}
+        s["cam"] = next(c for r in range(len(CAMS)) if (c := CAMS[(k + i + r) % len(CAMS)]) not in near)
+    return n
 
 
 def _video_layout(video: Path, W: int, H: int) -> str:

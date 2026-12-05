@@ -327,6 +327,10 @@ def analyze_story(jid: str) -> dict:
         return n_
     if refs and direct:  # 🖼 ใช้รูปของบอสตรงๆ → ใส่ก่อน แล้วค่อยหา/วาดภาพเฉพาะฉากที่ยังไม่มีรูป (เดิมวาดทุกฉากก่อนแล้วทิ้ง)
         nr = _refs(20)
+        if nr and o.get("ref_only"):  # ใช้แต่รูปของบอส → ฉากที่เหลือใช้รูปเดิมซ้ำ (สลับมุมกล้อง) ไม่วาดเลย
+            nre = ST.fill_with_refs(plan, d / "scenes")
+            if nre:
+                plan["note"] = ((plan.get("note") or "") + f" · 🔁 ใช้รูปของบอสซ้ำใน {nre} ฉาก (สลับมุมกล้องไม่ให้ดูซ้ำ)").strip(" ·")
     ok = ST.draw_images(plan, d / "scenes", o["render"].get("layout", "vertical_crop"), o.get("style", "cinematic"),
                         lambda pct, msg: save(jid, step="images", progress=25 + pct * 0.65, message=msg),
                         source=o.get("image_source", "ai"), quick=bool(o.get("quick")))
@@ -1291,6 +1295,7 @@ async def create_job(req: Request):
                     shutil.move(str(part), ref_dir / f"ref_{k:02}.jpg")
             opts["ref_dir"] = str(ref_dir)
             opts["ref_use"] = "similar" if form.get("ref_use") == "similar" else "direct"
+            opts["ref_only"] = opts["ref_use"] == "direct" and _bool(form.get("ref_only"), False)
         return JSONResponse({"id": new_job(name, "", None, opts)})
     if url:
         m = re.search(r"https?://\S+", url)  # รองรับข้อความที่แชร์มาแล้วมีลิงก์ปนอยู่
@@ -1566,7 +1571,8 @@ async def render_job(req: Request):
                                **({"pause": max(0.0, min(3.0, _num(s.get("pause"), 0)))} if s.get("pause") else {}),
                                **({"chapter": str(s["chapter"])[:60], "chapter_no": int(_num(s.get("chapter_no"), 0))}
                                   if s.get("chapter") else {}),
-                               **({k_: True for k_ in ("img_locked", "own_video", "ref_direct") if s.get(k_)}),
+                               **({k_: True for k_ in ("img_locked", "own_video", "ref_direct", "ref_reuse") if s.get(k_)}),
+                               **({"cam": s["cam"]} if s.get("cam") in ST.CAMS else {}),
                                "graphic": G2.clean(s.get("graphic"), "", strict=False) if isinstance(s.get("graphic"), dict)
                                and not s["graphic"].get("off") else None})
         if not scenes:
