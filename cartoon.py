@@ -114,6 +114,22 @@ def _mascot_clip(mascot: Path, mw: int, D: float, narr: Path | None, start: floa
     from PIL import Image
     sp = Image.open(mascot).convert("RGBA")
     sp = sp.resize((mw, int(sp.height * mw / sp.width)), Image.LANCZOS)
+    # ภาพคู่ของท่านี้ (ถ้ามี): _talk = ปากเปิด · _blink = หลับตา · _talk_blink = ทั้งสองอย่าง
+    # ปรับให้ขนาดเท่าภาพหลักเป๊ะ → สลับภาพแล้วไม่กระตุก
+    var = {}
+    for k in ("talk", "blink", "talk_blink"):
+        f = mascot.with_name(f"{mascot.stem}_{k}.png")
+        if f.exists():
+            try:
+                var[k] = Image.open(f).convert("RGBA").resize(sp.size, Image.LANCZOS)
+            except Exception:
+                pass
+    import random
+    rnd = random.Random(i * 31 + 7)
+    blinks, tb = [], rnd.uniform(0.8, 2.0)
+    while tb < D:  # กะพริบตาทุก 2-4.5 วิ (สุ่ม) ครั้งละ ~0.13 วิ
+        blinks.append(tb)
+        tb += rnd.uniform(2.0, 4.5)
     pad = int(mw * 0.12)
     bw, bh = mw + 2 * pad, sp.height + 2 * pad
     env = _envelope(narr, D, start)
@@ -132,7 +148,11 @@ def _mascot_clip(mascot: Path, mw: int, D: float, narr: Path | None, start: floa
         rot = 3.0 * math.sin(t * 2.1 + i) + 4.0 * e * math.sin(t * 9 + i)
         hop = 22 * e * abs(math.sin(t * 7.5))
         w2, h2 = max(1, int(mw * sx)), max(1, int(sp.height * sy))
-        fr = sp.resize((w2, h2), Image.BILINEAR).rotate(rot, Image.BICUBIC, expand=True)
+        talk = "talk" in var and (e > 0.45 or (e > 0.18 and (f // 3) % 2 == 0))  # ปากขยับตามพยางค์
+        blink = any(b <= t < b + 0.13 for b in blinks)
+        base = (var.get("talk_blink") if talk and blink else None) or (var.get("talk") if talk else None) \
+            or (var.get("blink") if blink else None) or sp
+        fr = base.resize((w2, h2), Image.BILINEAR).rotate(rot, Image.BICUBIC, expand=True)
         canvas = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
         x = (bw - fr.width) // 2
         y = bh - pad - fr.height + int((fr.height - h2) / 2) - int(hop)  # ยึดเท้าไว้ที่ขอบล่าง

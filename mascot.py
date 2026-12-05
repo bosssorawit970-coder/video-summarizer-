@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pipeline as P
@@ -98,6 +99,8 @@ def load_pack(path: Path | None) -> dict[str, list[Path]]:
         return {"*": [path]}
     pack: dict[str, list[Path]] = {}
     for f in sorted(path.glob("*.png")):
+        if re.search(r"_(talk|blink|talk_blink)$", f.stem, re.I):  # ภาพปากเปิด/หลับตา = ส่วนของท่าหลัก ไม่ใช่ท่าใหม่
+            continue
         mood = f.stem.split("_")[0].lower()
         pack.setdefault(mood if mood in MOODS else "other", []).append(f)
     return pack
