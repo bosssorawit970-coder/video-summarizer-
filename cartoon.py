@@ -250,7 +250,7 @@ def build(img: Path, scene: dict, i: int, W: int, H: int, D: float, workdir: Pat
     # ป้ายหัวข้อมุมซ้ายบน: อังกฤษแดง + ไทย
     th = (scene.get("headline") or scene.get("chapter") or (plan_title if i == 0 else "") or "").strip()
     th = re.sub(r"\s+", " ", th)[:34]
-    en = ("WAIT WHAT! EP." if i == 0 else m[2])
+    en = ("WAIT WHAT!" if i == 0 else m[2])
     if i == n_scenes - 1 and n_scenes > 2:
         en = "TO BE CONTINUED?"
     fs1, fs2 = (72, 60) if vertical else (54, 46)
@@ -285,18 +285,16 @@ def build(img: Path, scene: dict, i: int, W: int, H: int, D: float, workdir: Pat
             while G.text_w(chunk, sz) > W * 0.88 and sz > 60 * s:
                 sz *= 0.92
             hl = _keyword(chunk, prefer)
-            tw = G.text_w(chunk, sz)
-            x0 = (W - tw) / 2
-            if hl:
-                pre, kw, _ = hl
-                kx = x0 + G.text_w(pre, sz) - 14 * s
-                kw_w = G.text_w(kw, sz) + 28 * s
-                bh = sz * 1.45
-                dr.shape(4, t0, t1, kx, cy - bh / 2, G._rect(kw_w, bh, 14 * s), RED, 0,
-                         "\\fscx70\\fscy70\\t(0,140,\\fscx100\\fscy100)")
-            body = P.ass_text(chunk)
-            dr.ev(5, t0, t1, f"\\an4\\pos({int(x0)},{int(cy)})\\fn{font}\\fs{int(sz)}\\b1\\bord{max(2, int(3 * s))}"
-                             f"\\3c{G._c('000000')}\\shad0\\1c{G._c('FFFFFF')}", body)
+            nb = max(2, int(3 * s))
+            norm = f"\\3c{G._c('000000')}\\bord{nb}\\fscx100\\fscy100"
+            if hl:  # คำสำคัญ: ขอบแดงหนาๆ รอบตัวอักษร = กล่องแดงที่อยู่ตรงคำเป๊ะ (libass วางให้เอง ไม่ต้องกะความกว้าง)
+                pre, kw, post = hl
+                big = max(8, int(sz * 0.2))
+                body = (P.ass_text(pre) + "{\\3c" + G._c(RED) + f"\\bord{big}\\fscx85\\fscy85\\t(0,140,\\fscx100\\fscy100)}}"
+                        + P.ass_text(kw) + "{" + norm + "}" + P.ass_text(post))
+            else:
+                body = P.ass_text(chunk)
+            dr.ev(5, t0, t1, f"\\an5\\pos({W // 2},{int(cy)})\\fn{font}\\fs{int(sz)}\\b1{norm}\\shad0\\1c{G._c('FFFFFF')}", body)
     chain = f"[{last}]fps=30"
     if ass.write(workdir / f"ct{i}.ass"):
         chain += "," + P.ass_filter(f"ct{i}.ass")
