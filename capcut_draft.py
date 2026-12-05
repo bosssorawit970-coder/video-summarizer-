@@ -15,6 +15,7 @@ from pathlib import Path
 
 TPL = json.loads((Path(__file__).with_name("capcut_template.json")).read_text(encoding="utf-8"))
 US = 1_000_000  # CapCut นับเวลาเป็นไมโครวินาที
+VIDEO_EXT = (".mp4", ".mov", ".m4v", ".webm", ".mkv")
 W, H = 1920, 1080
 
 
@@ -60,6 +61,13 @@ def _seg(kind: str, mid: str, start: int, dur: int, mats: dict, src: bool = True
              extra_material_refs=_extras(kind, mats))
     s.update(kw)
     return s
+
+
+def _probe(p: Path) -> dict:
+    import pipeline as P
+    info = P.probe(p)
+    return {"duration": float(info.get("duration") or 0) or 5.0,
+            "width": int(info.get("width") or W), "height": int(info.get("height") or H)}
 
 
 def _cover16x9(src: Path, out: Path) -> None:
@@ -124,10 +132,31 @@ def build(shots: list[dict], audio: Path, total: float, name: str, root: Path,
     for i, s in enumerate(body):
         a, b = starts[i], max(starts[i + 1], starts[i] + 100_000)
         progress(20 + 60 * i / len(body), f"วางช็อต {i + 1}/{len(body)} ลงไทม์ไลน์")
+        src = images.get(i)
+        if src and src.suffix.lower() in VIDEO_EXT:  # 🎬 คลิปของบอส: ปิดเสียงคลิป · สั้นกว่าช็อต = เล่นวนจนเต็มช็อต
+            try:
+                clip = media / f"shot_{i + 1:03}{src.suffix.lower()}"
+                shutil.copy(src, clip)
+                info = _probe(clip)
+                cd = max(200_000, int(info["duration"] * US))
+                m = copy.deepcopy(TPL["mat"]["photo"])
+                m.update(id=_id(), type="video", duration=cd, path=str(clip).replace("\\", "/"), material_name=clip.name,
+                         width=info["width"], height=info["height"], has_audio=True)
+                mats["videos"].append(m)
+                t = a
+                while t < b:
+                    seg_d = min(cd, b - t)
+                    vtrack["segments"].append(_seg("video", m["id"], t, seg_d, mats, render_index=0, track_render_index=0,
+                                                   volume=0.0, last_nonzero_volume=1.0))
+                    t += seg_d
+                continue
+            except Exception as e:
+                print("ใส่คลิปของบอสไม่ได้ ใช้การ์ดแทน:", e)
+                src = None
         pic = media / f"shot_{i + 1:03}.jpg"
         try:
-            if i in images:
-                _cover16x9(images[i], pic)
+            if src:
+                _cover16x9(src, pic)
             else:
                 shot_card(pic, i + 1, s, title)
         except Exception as e:

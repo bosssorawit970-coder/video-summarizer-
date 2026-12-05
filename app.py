@@ -630,6 +630,61 @@ def do_render_story(jid: str) -> None:
         fail_job(jid, e)
 
 
+VID_EXT = (".mp4", ".mov", ".m4v", ".webm", ".mkv")
+
+
+def _save_own(part: Path, folder: Path, stem: str) -> Path | None:
+    """ไฟล์ที่บอสอัปโหลด → folder/stem.jpg (รูป) หรือ stem.mp4 + stem.png ภาพตัวอย่าง (คลิป)"""
+    from PIL import Image, ImageOps
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        if _is_video_file(part):
+            out = folder / f"{stem}.mp4"
+            shutil.move(str(part), out)
+            P.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", "0.5", "-i", str(out), "-frames:v", "1",
+                   "-vf", "scale=640:-2", str(out.with_suffix(".png"))])
+            return out
+        out = folder / f"{stem}.jpg"
+        im = ImageOps.exif_transpose(Image.open(part)).convert("RGB")
+        im.thumbnail((2560, 2560))
+        im.save(out, quality=92)
+        part.unlink(missing_ok=True)
+        return out
+    except Exception as e:
+        print("ใช้ไฟล์ประกอบไม่ได้:", str(e)[-200:])
+        part.unlink(missing_ok=True)
+        return None
+
+
+def _shots_public(sh: list[dict]) -> list[dict]:
+    return [{k: x.get(k, "") for k in ("start", "end", "text", "chapter", "head", "type", "show", "search", "onscreen", "own")}
+            for x in sh]
+
+
+def _match_own(sh: list[dict], ref_dir: Path, d: Path, prog) -> int:
+    """จับคู่รูป/คลิปของบอสกับช็อต (AI ดูภาพ+ประโยค · AI ไม่ว่าง = เรียงตามลำดับชื่อไฟล์) → shot["own"]"""
+    import story as ST
+    own = d / "own"
+    own.mkdir(parents=True, exist_ok=True)
+    refs = []
+    for f in sorted(ref_dir.iterdir()):
+        if f.suffix.lower() in (".jpg",) + VID_EXT:
+            dst = own / f.name
+            shutil.move(str(f), dst)
+            if f.with_suffix(".png").exists():
+                shutil.move(str(f.with_suffix(".png")), dst.with_suffix(".png"))
+            refs.append(dst)
+    shutil.rmtree(ref_dir, ignore_errors=True)
+    body = [x for x in sh if not x.get("head")]
+    if not refs or not body:
+        return 0
+    prog(97, f"🖼 จับคู่รูป/คลิปของบอส {len(refs)} ไฟล์กับประโยค")
+    pairs = ST.match_refs([{"narration": x["text"]} for x in body], refs, "")
+    for i, k in pairs.items():
+        body[i]["own"] = refs[k].name
+    return len(pairs)
+
+
 def do_shots(jid: str) -> None:
     """📋 แบ่งช็อตตามเสียงจริง + AI แนะนำภาพ → ไฟล์ให้บอสไปตัดต่อเองใน CapCut"""
     import shots as SH
@@ -647,12 +702,16 @@ def do_shots(jid: str) -> None:
         prog(2, f"แบ่งบทได้ {len([x for x in sh if not x.get('head')])} ช็อต — กำลังหาเวลาของแต่ละช็อต")
         total = SH.align(sh, audio, d, prog)
         n = SH.suggest(sh, o.get("provider", "gemini"), o.get("title", ""), prog)
+        if o.get("ref_dir") and Path(o["ref_dir"]).is_dir():
+            try:
+                _match_own(sh, Path(o["ref_dir"]), d, prog)
+            except Exception as e:
+                print("จับคู่รูปของบอสไม่ได้:", e)
         info = SH.write_outputs(sh, total, d, o.get("title", ""))
         SH.guide_video(sh, audio, total, d / "guide.mp4", d, prog)
         warn = "" if n or o.get("provider") == "none" else "AI แนะนำภาพไม่ได้ (โควตาหมด/ไม่มีคีย์) — ได้ตารางช็อต+เวลา+ซับครบ แต่ช่องภาพที่แนะนำว่าง"
         save(jid, status="done", step="done", progress=100, message="เสร็จแล้ว!", output_duration=total,
-             shots=[{k: x.get(k, "") for k in ("start", "end", "text", "chapter", "head", "type", "show", "search", "onscreen")}
-                    for x in sh], shots_info=info, warn=warn)
+             shots=_shots_public(sh), shots_info=info, warn=warn)
     except Exception as e:
         traceback.print_exc()
         save(jid, status="error", message=P.error_text(e), detail=traceback.format_exc()[-2000:])
@@ -676,8 +735,12 @@ def do_ccdraft(jid: str, photos: bool) -> None:
         pics, work = {}, _work(d, "work_ccd")
         shutil.rmtree(work, ignore_errors=True)
         work.mkdir(parents=True, exist_ok=True)
+        for i, s in enumerate(body):  # รูป/คลิปของบอสมาก่อนเสมอ
+            if s.get("own") and (d / "own" / s["own"]).exists():
+                pics[i] = d / "own" / s["own"]
+        mine = len(pics)
         if photos:
-            want = [(i, s) for i, s in enumerate(body) if s.get("search") and s.get("type") != "graphic"]
+            want = [(i, s) for i, s in enumerate(body) if s.get("search") and s.get("type") != "graphic" and i not in pics]
             done = [0]
 
             def one(item):
@@ -696,11 +759,71 @@ def do_ccdraft(jid: str, photos: bool) -> None:
         folder = CC.build(shots, d / j["source"], float(j.get("output_duration") or body[-1]["end"]),
                           title, root, pics, title, prog)
         shutil.rmtree(work, ignore_errors=True)
-        save(jid, ccd={"status": "done", "progress": 100, "name": folder.name, "found": len(pics), "shots": len(body),
+        save(jid, ccd={"status": "done", "progress": 100, "name": folder.name, "found": len(pics) - mine, "mine": mine, "shots": len(body),
                        "message": "พร้อมแล้ว"})
     except Exception as e:
         traceback.print_exc()
         save(jid, ccd={"status": "error", "progress": 0, "message": P.error_text(e)})
+
+
+def _set_own(jid: str, idx: int, name: str) -> list[dict]:
+    d = job_dir(jid)
+    sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+    if not (0 <= idx < len(sh)) or sh[idx].get("head"):
+        raise ValueError("ไม่พบช็อตนี้")
+    old = sh[idx].get("own")
+    if old and old != name and not any(x.get("own") == old for k, x in enumerate(sh) if k != idx):
+        (d / "own" / old).unlink(missing_ok=True)  # ไฟล์เก่าที่ไม่มีช็อตไหนใช้แล้ว
+        if old.lower().endswith(VID_EXT):
+            (d / "own" / old).with_suffix(".png").unlink(missing_ok=True)
+    if name:
+        sh[idx]["own"] = name
+    else:
+        sh[idx].pop("own", None)
+    (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
+    pub = _shots_public(sh)
+    save(jid, shots=pub)
+    return pub
+
+
+async def shot_own(req: Request):
+    """📎 ใส่/เปลี่ยน/เอาออก รูปหรือคลิปของบอสในช็อตเดียว"""
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    idx = int(req.path_params["idx"])
+    try:
+        if req.method == "DELETE":
+            return JSONResponse({"shots": await asyncio.to_thread(_set_own, jid, idx, "")})
+        form = await req.form()
+        up = form.get("file")
+        if up is None or not getattr(up, "filename", ""):
+            return JSONResponse({"error": "เลือกรูปหรือคลิป"}, status_code=400)
+        UPLOADS.mkdir(parents=True, exist_ok=True)
+        part = UPLOADS / uuid.uuid4().hex
+        with open(part, "wb") as f:
+            shutil.copyfileobj(up.file, f, 1024 * 1024)
+        got = await asyncio.to_thread(_save_own, part, job_dir(jid) / "own", f"s{idx:03}_{uuid.uuid4().hex[:6]}")
+        if not got:
+            return JSONResponse({"error": "เปิดไฟล์นี้ไม่ได้ ลองรูป JPG/PNG หรือคลิป MP4"}, status_code=400)
+        return JSONResponse({"shots": await asyncio.to_thread(_set_own, jid, idx, got.name)})
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=404)
+
+
+async def own_file(req: Request):
+    """ภาพตัวอย่างของรูป/คลิปที่บอสใส่ (คลิป → ภาพนิ่ง .png)"""
+    j, err = _get(req.path_params["jid"])
+    if err:
+        return err
+    name = Path(req.path_params["name"]).name
+    f = job_dir(j["id"]) / "own" / name
+    if f.suffix.lower() in VID_EXT:
+        f = f.with_suffix(".png")
+    if not f.exists():
+        return JSONResponse({"error": "ไม่พบไฟล์"}, status_code=404)
+    return FileResponse(f)
 
 
 async def ccdraft_export(req: Request):
@@ -1095,6 +1218,17 @@ async def create_job(req: Request):
         title = str(form.get("title") or "").strip()[:80] or re.sub(r"\s+", " ", re.sub(r"^#+\s*", "", text))[:40]
         opts = {"mode": "shots", "text": text, "title": title,
                 "provider": str(form.get("provider") or "gemini") if form.get("provider") in ("gemini", "claude", "ollama", "none") else "gemini"}
+        rids = [u for u in str(form.get("ref_ids") or "").split(",") if u][:80]
+        if rids:  # 🖼 รูป/คลิปประกอบของบอส → AI จับคู่กับประโยค (ไม่ตัดคลิป ใช้ทั้งไฟล์)
+            ref_dir = UPLOADS / f"refs_{uuid.uuid4().hex}"
+            ref_dir.mkdir(parents=True, exist_ok=True)
+            names = str(form.get("ref_names") or "").split("\n")
+            for k, rid in enumerate(rids):
+                rp = _upload_part(rid)
+                if rp:
+                    nm = names[k] if k < len(names) else ""
+                    await asyncio.to_thread(_save_own, rp, ref_dir, f"{k + 1:03}_" + re.sub(r"[^\w.-]", "_", Path(nm).stem)[:40])
+            opts["ref_dir"] = str(ref_dir)
         return JSONResponse({"id": new_job("📋 " + title + ext, "", part, opts)})
     if form.get("mode") == "story":
         text = str(form.get("text") or "").strip()
@@ -2574,6 +2708,8 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/facebook", facebook_export, methods=["POST"]),
     Route("/api/jobs/{jid}/files/{name}", shot_file),
     Route("/api/jobs/{jid}/ccdraft", ccdraft_export, methods=["POST"]),
+    Route("/api/jobs/{jid}/shots/{idx:int}/own", shot_own, methods=["POST", "DELETE"]),
+    Route("/api/jobs/{jid}/own/{name}", own_file),
     Route("/api/phone", phone_info),
     Route("/api/autostart", autostart, methods=["GET", "POST"]),
     Route("/api/power", power, methods=["GET", "POST"]),

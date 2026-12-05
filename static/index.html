@@ -396,6 +396,9 @@ video{border-radius:14px}
       <textarea id="shText" rows="9" maxlength="60000" placeholder="## เปิดเรื่อง&#10;ลองนึกภาพตามนะครับ…&#10;&#10;## จุดเริ่มต้น&#10;…"></textarea>
       <label class="f">ไฟล์เสียง <span class="hint">(mp3 / wav / m4a)</span></label>
       <input type="file" id="shAudio" accept="audio/*,.wav,.mp3,.m4a">
+      <label class="f">รูป/คลิปประกอบของบอส <span class="hint">(ไม่บังคับ · เลือกหลายไฟล์ได้ สูงสุด 80)</span></label>
+      <input type="file" id="shRefs" accept="image/*,video/*" multiple>
+      <div class="hint" id="shRefsHint" style="margin-top:4px">AI จะดูรูปแล้วจับคู่กับประโยคที่ตรงให้ · ตั้งชื่อไฟล์เรียงตามเรื่อง (01, 02, 03…) จะยิ่งแม่น · ใส่/เปลี่ยนทีละช็อตทีหลังได้</div>
       <label class="f">ให้ AI แนะนำภาพแต่ละช็อต</label>
       <select id="shAI"><option value="gemini">Gemini (ฟรี)</option><option value="claude">Claude</option><option value="none">ไม่ต้อง — เอาแค่แบ่งช็อต+เวลา+ซับ</option></select>
       <p class="hint" style="margin:10px 2px">ได้ 4 ไฟล์ไปตัดต่อใน CapCut: <b>วิดีโอไกด์</b> (เสียงของบอส + บนจอบอกเลขช็อตและภาพที่ควรใส่ — ลากเป็นแทร็กล่างสุด แล้ววางภาพทับทีละช็อต) · <b>ซับ .srt</b> สะกดตามบท · <b>ตารางช็อต</b> (เปิดใน Excel/Google Sheets) · <b>บทในคลิป</b> ไว้วางในคำอธิบาย YouTube</p>
@@ -690,6 +693,8 @@ video{border-radius:14px}
       <a id="shDlCsv"><button>⬇️ ตารางช็อต (.csv)</button></a>
       <a id="shDlCh"><button>⬇️ บทในคลิป (YouTube)</button></a>
     </div>
+    <input type="file" id="ownFile" accept="image/*,video/*" hidden>
+    <div class="hint" id="shOwnInfo" style="margin:0 0 8px"></div>
     <div id="ccdBox" style="background:#f4f6ff;border-radius:12px;padding:12px 14px;margin:0 0 12px">
       <b>🎬 ส่งออกเป็นโปรเจกต์ CapCut</b>
       <div class="hint" style="margin:4px 0 8px">เปิด CapCut แล้วเจอโปรเจกต์ที่วางไว้ให้แล้ว: เสียงพากย์ + ซับตามบท + ภาพทุกช็อตตรงเวลา (หาภาพจริงไม่เจอ = การ์ดบอกว่าต้องใส่อะไร) แค่ลากภาพของบอสมาทับช็อตที่ไม่ชอบ</div>
@@ -1928,6 +1933,12 @@ $("#shGo").onclick = async () => {
     const fd = new FormData();
     fd.append("mode", "shots"); fd.append("text", $("#shText").value.trim()); fd.append("title", $("#shTitle").value.trim());
     fd.append("upload_id", uid); fd.append("filename", f.name || "voice.mp3"); fd.append("provider", $("#shAI").value);
+    const refs = [...$("#shRefs").files].slice(0, 80), rids = [], rnames = [];
+    for (let k = 0; k < refs.length; k++) {
+      rids.push(await uploadFile(refs[k], pct => { $("#msg").textContent = `อัปโหลดรูป/คลิปประกอบ ${k + 1}/${refs.length} — ${pct.toFixed(0)}%`; }));
+      rnames.push(refs[k].name || "");
+    }
+    if (rids.length) { fd.append("ref_ids", rids.join(",")); fd.append("ref_names", rnames.join("\n")); }
     const r = await api("/api/jobs", {method: "POST", body: fd}); location.hash = r.id; openJob(r.id);
   } catch (e) { fail(e.message); }
 };
@@ -1943,21 +1954,49 @@ function enterShots() {
   $("#shVid").src = base + "guide.mp4";
   const ts = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
   const KIND = {clip: "🎬 คลิป", photo: "🖼 ภาพ", graphic: "🔤 กราฟิก"};
-  let k = 0;
-  $("#shotTbl").innerHTML = "<tr><th>#</th><th>เวลา</th><th>ประโยคที่พูด</th><th>ใส่อะไร</th></tr>" + sh.map(x => x.head
-    ? `<tr class="ch"><td></td><td class="t">${ts(x.start)}</td><td colspan="2">บท: ${esc(x.chapter)}</td></tr>`
-    : `<tr data-t="${x.start}"><td>${++k}</td><td class="t">${ts(x.start)}<br><span class="s">${(x.end - x.start).toFixed(1)} วิ</span></td><td>${esc(x.text)}</td>
-       <td>${x.show ? `<b>${KIND[x.type] || ""}</b> ${esc(x.show)}` : '<span class="s">—</span>'}${x.search ? `<div class="s">🔍 ${esc(x.search)}</div>` : ""}${x.onscreen ? `<div class="s">📝 ${esc(x.onscreen)}</div>` : ""}</td></tr>`).join("");
+  shotTable();
   ccdView(job.ccd); if (job.ccd?.status === "working") watchCcd();
-  $("#shotTbl").onclick = e => { const tr = e.target.closest("tr[data-t]"); if (tr) { $("#shVid").currentTime = +tr.dataset.t; $("#shVid").play(); } };
 }
+function shotTable() {
+  const sh = job.shots || [], ts = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+  const KIND = {clip: "🎬 คลิป", photo: "🖼 ภาพ", graphic: "🔤 กราฟิก"};
+  const mine = sh.filter(x => x.own).length;
+  $("#shOwnInfo").textContent = mine ? `🖼 ใส่รูป/คลิปของบอสแล้ว ${mine} ช็อต — ส่งเข้า CapCut จะใช้ของบอสก่อนเสมอ` : "กด 📎 ในแต่ละช็อตเพื่อใส่รูป/คลิปของบอสเอง";
+  let k = 0;
+  $("#shotTbl").innerHTML = "<tr><th>#</th><th>เวลา</th><th>ประโยคที่พูด</th><th>ใส่อะไร</th><th>ของบอส</th></tr>" + sh.map((x, i) => x.head
+    ? `<tr class="ch"><td></td><td class="t">${ts(x.start)}</td><td colspan="3">บท: ${esc(x.chapter)}</td></tr>`
+    : `<tr data-t="${x.start}"><td>${++k}</td><td class="t">${ts(x.start)}<br><span class="s">${(x.end - x.start).toFixed(1)} วิ</span></td><td>${esc(x.text)}</td>
+       <td>${x.show ? `<b>${KIND[x.type] || ""}</b> ${esc(x.show)}` : '<span class="s">—</span>'}${x.search ? `<div class="s">🔍 ${esc(x.search)}</div>` : ""}${x.onscreen ? `<div class="s">📝 ${esc(x.onscreen)}</div>` : ""}</td>
+       <td class="own" data-i="${i}">${x.own ? `<img src="/api/jobs/${job.id}/own/${encodeURIComponent(x.own)}" style="width:72px;height:41px;object-fit:cover;border-radius:6px;display:block">${/\.(mp4|mov|m4v|webm|mkv)$/i.test(x.own) ? '<span class="s">🎬 คลิป</span>' : ""}<div style="display:flex;gap:4px;margin-top:3px"><button class="ownUp" style="padding:2px 6px;font-size:12px">เปลี่ยน</button><button class="ownDel" style="padding:2px 6px;font-size:12px">✕</button></div>` : `<button class="ownUp" style="padding:4px 8px;font-size:13px">📎</button>`}</td></tr>`).join("");
+}
+let ownIdx = -1;
+$("#shotTbl").onclick = async e => {
+  const cell = e.target.closest("td.own");
+  if (cell) {
+    const i = +cell.dataset.i;
+    if (e.target.closest(".ownUp")) { ownIdx = i; $("#ownFile").value = ""; $("#ownFile").click(); }
+    else if (e.target.closest(".ownDel")) {
+      try { const r = await api(`/api/jobs/${job.id}/shots/${i}/own`, {method: "DELETE"}); job.shots = r.shots; shotTable(); } catch (er) { alert(er.message); }
+    }
+    return;
+  }
+  const tr = e.target.closest("tr[data-t]"); if (tr) { $("#shVid").currentTime = +tr.dataset.t; $("#shVid").play(); }
+};
+$("#ownFile").onchange = async () => {
+  const f = $("#ownFile").files[0]; if (!f || ownIdx < 0) return;
+  const cell = document.querySelector(`#shotTbl td.own[data-i="${ownIdx}"]`); if (cell) cell.innerHTML = '<span class="s">⏳ กำลังใส่…</span>';
+  try {
+    const fd = new FormData(); fd.append("file", f);
+    const r = await api(`/api/jobs/${job.id}/shots/${ownIdx}/own`, {method: "POST", body: fd}); job.shots = r.shots; shotTable();
+  } catch (er) { alert(er.message); shotTable(); }
+};
 let ccdPoll = null;
 function ccdView(c) {
   const st = c?.status, m = $("#ccdMsg"), b = $("#ccdBtn");
   b.disabled = st === "working";
   b.textContent = st === "done" ? "ส่งเข้า CapCut อีกรอบ" : st === "error" ? "ลองใหม่" : "ส่งเข้า CapCut";
   m.innerHTML = st === "working" ? `⏳ ${c.progress || 0}% · ${esc(c.message || "")}`
-    : st === "done" ? `✅ เสร็จแล้ว — เปิด CapCut จะเจอโปรเจกต์ <b>${esc(c.name)}</b> (หาภาพจริงเจอ ${c.found}/${c.shots} ช็อต) · ถ้ายังไม่เห็น ให้ปิด CapCut แล้วเปิดใหม่`
+    : st === "done" ? `✅ เสร็จแล้ว — เปิด CapCut จะเจอโปรเจกต์ <b>${esc(c.name)}</b> (ของบอส ${c.mine || 0} · หาภาพจริงเจอ ${c.found} · จากทั้งหมด ${c.shots} ช็อต) · ถ้ายังไม่เห็น ให้ปิด CapCut แล้วเปิดใหม่`
     : st === "error" ? `<span class="err">ทำไม่สำเร็จ: ${esc(c.message)}</span>` : "";
 }
 async function watchCcd() {
