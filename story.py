@@ -1597,12 +1597,32 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     if extras and not toon and not hyb and brand.get("mascot_pack") and "*" not in brand["mascot_pack"]:  # ชุดมาสคอต: ท่าตามอารมณ์ฉาก โผล่ที่มุมจอทุกฉาก
         import mascot as MS
         msc = MS.pick(brand["mascot_pack"], sty["mood"], i)
-    if msc is not None:
-        mf, mxy = MS.scene_overlay(msc, W, H, brand.get("mascot_pos", "top_right"), i)
-        inputs += ["-loop", "1", "-t", f"{D:.3f}", "-i", str(msc)]; im_ = n_in; n_in += 1
-        last = parts[-1]
-        parts[-1] = last[:last.rindex("[v]")] + "[v0]"
-        parts.append(f"[{im_}:v]{mf}[msc];[v0][msc]overlay={mxy}:shortest=1:format=auto,format=yuv420p[v]")
+    msc_clip = None
+    if msc is not None:  # มาสคอตประจำฉาก: ขยับปากตามเสียง + กะพริบตา (ถ้าชุดมี _talk/_blink) + เด้งเบาๆ
+        pos = brand.get("mascot_pos", "top_right")
+        try:
+            import cartoon as CT
+            mh, bx, by = MS._box(W, H, pos)
+            mh = int(mh * 1.5)  # ใหญ่ขึ้น ให้เห็นปากขยับชัด
+            from PIL import Image
+            with Image.open(msc) as im0:
+                mw = max(2, int(im0.width * mh / im0.height))
+            msc_clip, pad = CT._mascot_clip(Path(msc), mw, D, narr, LEAD, workdir, i)
+            m_ = int(W * 0.03)
+            xm = (W - mw - m_ if bx < 0 else bx) - pad
+            ym = (by - (mh - MS._box(W, H, pos)[0]) if pos != "top_right" else by) - pad
+            inputs += ["-i", str(msc_clip)]; im_ = n_in; n_in += 1
+            last = parts[-1]
+            parts[-1] = last[:last.rindex("[v]")] + "[v0]"
+            parts.append(f"[{im_}:v]format=rgba[msc];[v0][msc]overlay={xm}:{ym}:eof_action=repeat:format=auto,format=yuv420p[v]")
+        except Exception as e:  # ทำท่าขยับไม่ได้ → ภาพนิ่งแบบเดิม
+            print("มาสคอตขยับปากไม่ได้ ใช้ภาพนิ่ง:", str(e)[-200:])
+            msc_clip = None
+            mf, mxy = MS.scene_overlay(msc, W, H, pos, i)
+            inputs += ["-loop", "1", "-t", f"{D:.3f}", "-i", str(msc)]; im_ = n_in; n_in += 1
+            last = parts[-1]
+            parts[-1] = last[:last.rindex("[v]")] + "[v0]"
+            parts.append(f"[{im_}:v]{mf}[msc];[v0][msc]overlay={mxy}:shortest=1:format=auto,format=yuv420p[v]")
     if hyb_m is not None:  # มาสคอตขยับ (คลิปพื้นใส) มุมซ้ายล่าง
         inputs += ["-i", str(hyb_m[0])]; ih = n_in; n_in += 1
         last = parts[-1]
@@ -1695,6 +1715,8 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
            "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2", out.name], cwd=workdir)
     if hyb_m is not None:
         Path(hyb_m[0]).unlink(missing_ok=True)  # คลิปมาสคอต (ใหญ่) ใช้เสร็จแล้วลบ
+    if msc_clip is not None:
+        Path(msc_clip).unlink(missing_ok=True)
     return D
 
 
