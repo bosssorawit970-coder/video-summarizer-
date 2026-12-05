@@ -313,20 +313,28 @@ def analyze_story(jid: str) -> dict:
         for s_ in plan["scenes"]:
             s_["real"] = True
     save(jid, plan=plan, step="images", progress=20, message=f"ได้บท {len(plan['scenes'])} ฉาก — เริ่มหาภาพ")
-    ok = ST.draw_images(plan, d / "scenes", o["render"].get("layout", "vertical_crop"), o.get("style", "cinematic"),
-                        lambda pct, msg: save(jid, step="images", progress=20 + pct * 0.7, message=msg),
-                        source=o.get("image_source", "ai"), quick=bool(o.get("quick")))
     refs = sorted(r for r in Path(o["ref_dir"]).glob("ref_*")  # ไม่นับภาพตัวอย่าง .png ของคลิป
                   if not (r.suffix == ".png" and r.with_suffix(".mp4").exists())) if o.get("ref_dir") else []
-    if refs:  # 🎯 รูปตัวอย่าง → จับคู่กับฉาก แล้วใช้ตรงๆ หรือทำภาพให้คล้าย
-        nr = ST.apply_refs(plan, refs, d / "scenes", o["render"].get("layout", "vertical_crop"),
+    direct = o.get("ref_use", "direct") == "direct"
+    nr = 0
+
+    def _refs(p0: float) -> int:
+        n_ = ST.apply_refs(plan, refs, d / "scenes", o["render"].get("layout", "vertical_crop"),
                            o.get("style", "cinematic"), o.get("ref_use", "direct"),
-                           lambda pct, msg: save(jid, step="images", progress=90 + pct * 0.05, message=msg),
+                           lambda pct, msg: save(jid, step="images", progress=p0 + pct * 0.05, message=msg),
                            want_video=bool(o.get("videos")))
         ST.dedupe_images(plan, d / "scenes")
-        if nr:
-            plan["note"] = ((plan.get("note") or "") + f" · 🎯 ใช้รูปตัวอย่างใน {nr} ฉาก (ฉากที่มี 🎯)").strip(" ·")
-            ok = max(ok, 1)
+        return n_
+    if refs and direct:  # 🖼 ใช้รูปของบอสตรงๆ → ใส่ก่อน แล้วค่อยหา/วาดภาพเฉพาะฉากที่ยังไม่มีรูป (เดิมวาดทุกฉากก่อนแล้วทิ้ง)
+        nr = _refs(20)
+    ok = ST.draw_images(plan, d / "scenes", o["render"].get("layout", "vertical_crop"), o.get("style", "cinematic"),
+                        lambda pct, msg: save(jid, step="images", progress=25 + pct * 0.65, message=msg),
+                        source=o.get("image_source", "ai"), quick=bool(o.get("quick")))
+    if refs and not direct:  # 🎨 ทำภาพให้คล้ายรูป: ต้องมีภาพฉากก่อน
+        nr = _refs(90)
+    if nr:
+        plan["note"] = ((plan.get("note") or "") + f" · 🎯 ใช้รูปของบอสใน {nr} ฉาก (ฉากที่มี 🎯)").strip(" ·")
+        ok = max(ok, 1)
     if o.get("longform") and not o.get("verify") and not o.get("quick") and ST.vision_ready():
         # คลิปยาว: ตรวจเฉพาะฉากเสี่ยง (ภาพจากคลังภาพฟรี มักเป็นภาพกว้างๆ ไม่ตรงเรื่อง) — ประหยัดโควตา
         risky = [i for i, sc in enumerate(plan["scenes"]) if sc.get("auto_photo") and not sc.get("img_locked")]
