@@ -228,7 +228,7 @@ def build(img: Path, scene: dict, i: int, W: int, H: int, D: float, workdir: Pat
     if mascot and Path(mascot).exists():
         mw = int(W * (0.36 if vertical else 0.2))
         mx = int(W * 0.02) if left else W - mw - int(W * 0.02)
-        ICON_AT[i] = mx + (mw * 0.9 if left else mw * 0.1), band_y - mw * 1.05
+        ICON_AT[i] = mx + (mw * 1.08 if left else -mw * 0.08), band_y - mw * 1.22  # เหนือหัว เยื้องออกด้านข้าง ไม่ทับหน้า
         try:
             clip, pad = _mascot_clip(Path(mascot), mw, D, narr, narr_start, workdir, i)
             ins += ["-i", str(clip)]
@@ -269,7 +269,7 @@ def build(img: Path, scene: dict, i: int, W: int, H: int, D: float, workdir: Pat
     # ไอคอนอารมณ์เด้งข้างหัวมาสคอต
     if m[3] and mascot:
         ix, iy = (int(v) for v in ICON_AT.get(i, (W * 0.5, band_y * 0.5)))
-        dr.ev(3, 0.45, D, f"\\an5\\pos({ix},{iy})\\fn{font}\\fs{int(300 * s)}\\b1\\bord{int(7 * s)}\\3c{G._c('18181E')}"
+        dr.ev(3, 0.45, D, f"\\an5\\pos({ix},{iy})\\fn{font}\\fs{int(160 * s)}\\b1\\bord{int(7 * s)}\\3c{G._c('18181E')}"
                           f"\\shad0\\1c{G._c(RED if m[3] == '!' else YEL)}\\fscx0\\fscy0\\t(0,180,\\fscx120\\fscy120)"
                           f"\\t(180,300,\\fscx100\\fscy100)", P.ass_text(m[3]))
     # แถบซับ: ท่อนตามเสียง · คำสำคัญอยู่ในกล่องแดงเด้ง
