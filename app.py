@@ -717,7 +717,7 @@ def do_shots(jid: str) -> None:
         save(jid, status="error", message=P.error_text(e), detail=traceback.format_exc()[-2000:])
 
 
-def do_ccdraft(jid: str, photos: bool) -> None:
+def do_ccdraft(jid: str, photos: bool, videos: bool = True) -> None:
     """🎬 ช็อตลิสต์ → โปรเจกต์ CapCut ในเครื่อง (ภาพจริงที่หาเจอ / การ์ดบอกว่าต้องใส่อะไร + ซับ + เสียงพากย์)"""
     import capcut_draft as CC
     import imagegen as IG
@@ -745,21 +745,29 @@ def do_ccdraft(jid: str, photos: bool) -> None:
 
             def one(item):
                 i, s = item
+                if videos and s.get("type") == "clip":  # 🎬 ช็อตที่ AI แนะนำว่าเป็นคลิป → หาวิดีโอฟรีก่อน
+                    try:
+                        got = IG.search_videos(s["search"], [work / f"v{i:03}.mp4"])
+                        if got:
+                            pics[i] = got[0]
+                    except Exception as e:
+                        print(f"ช็อต {i + 1} หาคลิปไม่ได้:", str(e)[:120])
                 out = work / f"p{i:03}.png"
                 try:
-                    if IG.search_photos(s["search"], [out]):
+                    if i not in pics and IG.search_photos(s["search"], [out]):
                         pics[i] = out
                 except Exception as e:
                     print(f"ช็อต {i + 1} หาภาพไม่ได้:", str(e)[:120])
                 done[0] += 1
-                prog(2 + 16 * done[0] / max(1, len(want)), f"หาภาพจริงให้แต่ละช็อต {done[0]}/{len(want)}")
+                prog(2 + 16 * done[0] / max(1, len(want)), f"หาภาพ/คลิปให้แต่ละช็อต {done[0]}/{len(want)}")
             with ThreadPoolExecutor(3) as ex:
                 list(ex.map(one, want))
         title = (j.get("opts") or {}).get("title") or "คลิปยาว"
         folder = CC.build(shots, d / j["source"], float(j.get("output_duration") or body[-1]["end"]),
                           title, root, pics, title, prog)
         shutil.rmtree(work, ignore_errors=True)
-        save(jid, ccd={"status": "done", "progress": 100, "name": folder.name, "found": len(pics) - mine, "mine": mine, "shots": len(body),
+        save(jid, ccd={"status": "done", "progress": 100, "name": folder.name, "found": len(pics) - mine, "mine": mine,
+                       "clips": sum(1 for i, f in pics.items() if f.suffix.lower() in VID_EXT and f.parent == work), "shots": len(body),
                        "message": "พร้อมแล้ว"})
     except Exception as e:
         traceback.print_exc()
@@ -840,7 +848,7 @@ async def ccdraft_export(req: Request):
     except Exception:
         body = {}
     save(jid, ccd={"status": "working", "progress": 0, "message": "รอคิว"})
-    executor.submit(do_ccdraft, jid, bool(body.get("photos", True)))
+    executor.submit(do_ccdraft, jid, bool(body.get("photos", True)), bool(body.get("videos", True)))
     return JSONResponse({"ok": True})
 
 
