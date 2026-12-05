@@ -1075,7 +1075,9 @@ def job_opts(form) -> dict:
         opts["style"] = str(form.get("style") or "") if form.get("style") in imagegen.STYLES else "cinematic"
         opts["script_mode"] = "rewrite" if form.get("script_mode") == "rewrite" or opts.get("source_url") \
             else "verbatim"
-        opts["image_source"] = "photo" if form.get("image_source") in ("photo", "editorial") else "ai"
+        opts["image_source"] = "photo" if form.get("image_source") in ("photo", "editorial", "cartoon") else "ai"
+        if form.get("image_source") == "cartoon":
+            opts["cartoon"] = True
         if form.get("image_source") == "editorial":
             opts["editorial"] = True
         opts["graphics"] = _bool(form.get("graphics"), True)
@@ -1094,6 +1096,8 @@ def job_opts(form) -> dict:
     opts["render"] = _render_opts(form, opts["mode"])
     if opts.get("editorial"):
         opts["render"]["frame"] = "editorial"
+    if opts.get("cartoon"):  # 🧸 การ์ตูนซีรีส์ (เลือกจากหน้าแรก — ใช้กับ "ทำให้เสร็จอัตโนมัติ" ได้)
+        opts["render"]["frame"] = "cartoon"
     if opts.get("longform"):
         opts["render"]["layout"] = "original"  # 16:9
     if opts["mode"] == "game":
