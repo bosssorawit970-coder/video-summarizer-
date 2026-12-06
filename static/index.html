@@ -707,6 +707,18 @@ video{border-radius:14px}
     </div>
     <input type="file" id="ownFile" accept="image/*,video/*" hidden>
     <div class="hint" id="shOwnInfo" style="margin:0 0 8px"></div>
+    <div id="cutBox" style="background:#fff4ec;border-radius:12px;padding:12px 14px;margin:0 0 12px">
+      <b>🎬 ตัดต่อให้เสร็จทั้งคลิป</b>
+      <div class="hint" style="margin:4px 0 8px">ได้ไฟล์วิดีโอพร้อมอัปเลย: รูป/คลิปของบอสตรงช็อต · กล้องขยับ · ทรานซิชัน · ซับตามเสียง · กราฟิกตัวเลข · เสียงประกอบ · เสียงพากย์ของบอสทั้งไฟล์ (ไม่ตัดเสียงเลย ตรงเวลาเป๊ะ)</div>
+      <div class="hint">ช็อตที่ยังไม่มีรูป:</div>
+      <label class="hint"><input type="radio" name="cutFill" value="reuse" checked> 🔁 ใช้รูปของบอสซ้ำ สลับมุมกล้อง</label><br>
+      <label class="hint"><input type="radio" name="cutFill" value="photos"> 📷 หาภาพฟรีให้ (ต้องมีคีย์ Pexels/Pixabay) ที่เหลือใช้รูปของบอสซ้ำ</label><br>
+      <label class="hint"><input type="checkbox" id="cutSubs" checked> ซับตามเสียง</label>
+      <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutSfx" checked> เสียงประกอบ/เอฟเฟกต์</label><br>
+      <label class="hint">🎵 เพลงประกอบ <select id="cutMusic" style="max-width:220px"></select></label>
+      <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="cutBtn">ตัดต่อเลย</button><span class="hint" id="cutMsg"></span></div>
+      <video id="cutVid" class="hidden" controls playsinline preload="metadata" style="width:100%;border-radius:12px;background:#000;margin-top:8px"></video>
+    </div>
     <div id="ccdBox" style="background:#f4f6ff;border-radius:12px;padding:12px 14px;margin:0 0 12px">
       <b>🎬 ส่งออกเป็นโปรเจกต์ CapCut</b>
       <div class="hint" style="margin:4px 0 8px">เปิด CapCut แล้วเจอโปรเจกต์ที่วางไว้ให้แล้ว: เสียงพากย์ + ซับตามบท + ภาพทุกช็อตตรงเวลา (หาภาพจริงไม่เจอ = การ์ดบอกว่าต้องใส่อะไร) แค่ลากภาพของบอสมาทับช็อตที่ไม่ชอบ</div>
@@ -2012,7 +2024,36 @@ function enterShots() {
   const KIND = {clip: "🎬 คลิป", photo: "🖼 ภาพ", graphic: "🔤 กราฟิก"};
   shotTable();
   ccdView(job.ccd); if (job.ccd?.status === "working") watchCcd();
+  $("#cutMusic").innerHTML = `<option value="">ไม่ใส่เพลง</option>` + (assets.music || []).map(n => `<option>${esc(n)}</option>`).join("");
+  cutView(job.cut); if (job.cut?.status === "working") watchCut();
 }
+let cutPoll = null;
+function cutView(c) {
+  const st = c?.status, m = $("#cutMsg"), b = $("#cutBtn"), v = $("#cutVid");
+  b.disabled = st === "working";
+  b.textContent = st === "done" ? "ตัดต่อใหม่อีกรอบ" : st === "error" ? "ลองใหม่" : "ตัดต่อเลย";
+  const mm = t => `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, "0")}`;
+  m.innerHTML = st === "working" ? `⏳ ${c.progress || 0}% · ${esc(c.message || "")}`
+    : st === "done" ? `✅ เสร็จแล้ว ${c.scenes} ฉาก · ยาว ${mm(c.duration || 0)} (รูปของบอส ${c.mine}${c.found ? ` · หาภาพเจอ ${c.found}` : ""}${c.reused ? ` · ใช้รูปซ้ำ ${c.reused}` : ""}) · <a href="/api/jobs/${job.id}/files/final.mp4?download=1">⬇️ ดาวน์โหลดคลิป</a>`
+    : st === "error" ? `<span class="err">ทำไม่สำเร็จ: ${esc(c.message)}</span>` : "";
+  v.classList.toggle("hidden", st !== "done");
+  if (st === "done" && !v.src.includes("final.mp4")) v.src = `/api/jobs/${job.id}/files/final.mp4?v=${Date.now()}`;
+}
+async function watchCut() {
+  clearTimeout(cutPoll);
+  const j = await api(`/api/jobs/${job.id}`).catch(() => null);
+  if (!j || j.id !== job?.id) return;
+  job.cut = j.cut; $("#cutVid").removeAttribute("src"); cutView(j.cut);
+  if (j.cut?.status === "working") cutPoll = setTimeout(watchCut, 2000);
+}
+$("#cutBtn").onclick = async () => {
+  try {
+    await api(`/api/jobs/${job.id}/autocut`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
+      fill: document.querySelector("input[name=cutFill]:checked").value, subtitles: $("#cutSubs").checked, sfx: $("#cutSfx").checked,
+      music: $("#cutMusic").value})});
+    watchCut();
+  } catch (e) { alert(e.message); }
+};
 function shotTable() {
   const sh = job.shots || [], ts = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
   const KIND = {clip: "🎬 คลิป", photo: "🖼 ภาพ", graphic: "🔤 กราฟิก"};

@@ -1533,6 +1533,11 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     vertical = H > W
     nd = P.probe(narr)["duration"] if narr else 0.0
     D = max(2.5, nd + LEAD + TAIL + float(scene.get("pause") or 0))  # คลิปยาว: เว้นจังหวะหายใจ/จบบท
+    # 🎬 ตัดต่อตามเสียงพากย์ของบอส: ความยาวฉากตายตัวตามเสียงจริง · ไม่ใส่เสียงพากย์ในฉาก (ปูเสียงเต็มทีหลัง ไม่เลื่อน)
+    lead = float(scene["_lead"]) if "_lead" in scene else LEAD
+    novoice = bool(scene.get("_novoice"))
+    if scene.get("_D"):
+        D = float(scene["_D"])
     ed = False
     if frame == "editorial" and not img.name.startswith("anim_") and not is_video(img.name) \
             and not scene.get("need_own"):  # คลิปจริงเล่นเต็มจอ · ฉากรอใส่ภาพเองไม่ต้องจัดหน้า  # 📰 สารคดีนิตยสาร → ทำภาพเคลื่อนไหวของฉากก่อน
@@ -1555,7 +1560,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
             pack = (brand or {}).get("mascot_pack") or {}
             sty0 = scene_style(scene, i)
             msc = MS.pick(pack, sty0["mood"], i) if extras and pack else None
-            img = CT.build(img, scene, i, W, H, D, workdir, narr_start=LEAD, narr_dur=nd, mood=sty0["mood"],
+            img = CT.build(img, scene, i, W, H, D, workdir, narr_start=lead, narr_dur=nd, mood=sty0["mood"],
                            mascot=msc, subtitles=bool(subtitles and extras), plan_title=scene.get("_title", ""), narr=narr,
                            n_scenes=int(scene.get("_n") or 0))
             toon = ed = True
@@ -1580,6 +1585,10 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
 
     # ข้อความไทยทั้งหมด (หัวข้อ, ชื่อช่อง, ซับ) วาดด้วย libass ให้สระ/วรรณยุกต์ถูกตำแหน่ง
     ass = P.Ass(W, H)
+    if scene.get("_subscale"):  # 🎬 ตัดต่อคลิปยาวให้: ซับใหญ่ขึ้น อ่านง่ายบนมือถือ (ไม่กระทบโหมดอื่น)
+        k_ = float(scene["_subscale"])
+        ass.styles = [re.sub(r"^(Style: Sub,[^,]*,)([\d.]+)", lambda m_: m_.group(1) + f"{float(m_.group(2)) * k_:.1f}", st)
+                      for st in ass.styles]
     stand = bool(extras and vertical and (brand or {}).get("mascot_pos") == "stand"
                  and (brand or {}).get("mascot_pack") and not toon and not hyb)
     if stand:  # 🧍 มาสคอตยืนซ้ายล่าง → ซับขยับไปอยู่กลางพื้นที่ฝั่งขวาของมาสคอต
@@ -1662,21 +1671,21 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         mp = MS.pick(pack, sty["mood"], i) if pack else None
         if mp is not None:
             try:
-                hyb_m = CT.hybrid_mascot(mp, W, H, D, narr, LEAD, workdir, i)
+                hyb_m = CT.hybrid_mascot(mp, W, H, D, narr, lead, workdir, i)
                 CT.draw_icon(dr_, hyb_m[3], hyb_m[4], sty["mood"], D)
             except Exception as e:
                 print("ทำมาสคอตแบบผสมไม่ได้:", str(e)[-200:])
     if text:
         ass.brand(text, D, x=(40 + 96 + 18) if logo else 40)
     if extras and subtitles and narr and scene.get("narration") and not toon:  # การ์ตูน: ซับอยู่ในแถบล่างแล้ว
-        ass.subs(scene["narration"], LEAD, nd, 22 if vertical else 40, pop=subtitles == "pop")
+        ass.subs(scene["narration"], lead, nd, 22 if vertical else 40, pop=subtitles == "pop")
     if ass.write(workdir / f"text_{i}.ass"):
         vf.append(P.ass_filter(f"text_{i}.ass"))
 
     inputs = (["-stream_loop", "-1", "-t", f"{D:.3f}", "-i", str(img)] if video  # วิดีโอสั้นกว่าฉาก → วนซ้ำ
               else ["-loop", "1", "-framerate", "30", "-t", f"{D:.3f}", "-i", str(img)])
     parts, n_in = [], 1
-    if narr:
+    if narr and not novoice:
         inputs += ["-i", str(narr)]; ia = n_in; n_in += 1
     else:
         inputs += ["-f", "lavfi", "-t", f"{D:.3f}", "-i", "anullsrc=r=44100:cl=stereo"]; ia = n_in; n_in += 1
@@ -1718,14 +1727,14 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
                 mw = int(W * 0.28)
                 with Image.open(msc) as im0:
                     mh = int(im0.height * mw / im0.width)
-                msc_clip, pad = CT._mascot_clip(Path(msc), mw, D, narr, LEAD, workdir, i)
+                msc_clip, pad = CT._mascot_clip(Path(msc), mw, D, narr, lead, workdir, i)
                 xm, ym = int(W * 0.025) - pad, int(H * 0.775) - mh - pad
             else:
                 mh, bx, by = MS._box(W, H, pos)
                 mh = int(mh * 1.5)  # ใหญ่ขึ้น ให้เห็นปากขยับชัด
                 with Image.open(msc) as im0:
                     mw = max(2, int(im0.width * mh / im0.height))
-                msc_clip, pad = CT._mascot_clip(Path(msc), mw, D, narr, LEAD, workdir, i)
+                msc_clip, pad = CT._mascot_clip(Path(msc), mw, D, narr, lead, workdir, i)
                 m_ = int(W * 0.03)
                 xm = (W - mw - m_ if bx < 0 else bx) - pad
                 ym = (by - (mh - MS._box(W, H, pos)[0]) if pos != "top_right" else by) - pad
@@ -1779,7 +1788,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
                      f"y='{cy:.0f}-h/2+14*sin(t*2.1)+max(0,0.45-t)*500':"
                      f"eof_action=pass:format=auto[mv]")
     norm = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
-    d = int(LEAD * 1000)
+    d = int(lead * 1000)
     delay = f",adelay={d}|{d}" if narr else ""
     bed = None
     amb = scene.get("amb") or ""

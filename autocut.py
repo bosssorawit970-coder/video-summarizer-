@@ -1,0 +1,165 @@
+"""🎬 ตัดต่อคลิปยาวให้เสร็จทั้งคลิป: บท + เสียงพากย์ของบอส + รูป/คลิปของบอส → วิดีโอพร้อมอัป
+ใช้ช็อตลิสต์ที่จับเวลากับเสียงจริงแล้ว (shots.align) → แต่ละช็อต = 1 ฉาก
+  ภาพ: รูป/คลิปของบอสก่อน → (เลือกได้) หาภาพฟรีให้ช็อตที่ว่าง → ที่เหลือใช้รูปของบอสซ้ำ สลับมุมกล้อง
+  ฉาก: กล้องเคลื่อนตามอารมณ์ · ทรานซิชัน · ซับตามเสียง · กราฟิกตัวเลข · เสียงประกอบ (คลังเสียงของบอส)
+  เสียงพากย์: ปูไฟล์ต้นฉบับเต็มทั้งไฟล์ทีหลัง (ไม่ตัดต่อเสียงพากย์เลย → ตรงเวลาเป๊ะ ไม่มีสะดุด)"""
+from __future__ import annotations
+
+import shutil
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pipeline as P
+import story as ST
+
+MIN_SHOT = 1.2  # ช็อตสั้นกว่านี้ (วิ) รวมกับช็อตก่อนหน้า ภาพไม่กระพริบเร็วเกิน
+GROUP = 20      # ให้ตรงกับ story.join_xfade (คลิปยาวต่อทีละ 20 ฉาก แล้วต่อชุดแบบไม่มีทรานซิชัน)
+
+
+def _scenes(shots: list[dict], total: float) -> list[dict]:
+    """ช็อตลิสต์ → ฉาก (start = เริ่มพูด · a/b = ช่วงเวลาของฉากบนไทม์ไลน์ ไม่มีช่องว่าง)"""
+    body = [dict(s) for s in shots if not s.get("head") and (s.get("text") or "").strip()]
+    out: list[dict] = []
+    for s in body:
+        if out and (float(s["end"]) - float(s["start"]) < MIN_SHOT
+                    or float(out[-1]["end"]) - float(out[-1]["start"]) < MIN_SHOT) and not (s.get("own") and out[-1].get("own")):
+            prev = out[-1]  # รวมเข้าฉากก่อนหน้า
+            prev["text"] = (prev["text"] + " " + s["text"]).strip()
+            prev["end"] = s["end"]
+            prev["own"] = prev.get("own") or s.get("own")
+            prev["search"] = prev.get("search") or s.get("search")
+            continue
+        out.append(s)
+    for k, s in enumerate(out):
+        s["a"] = 0.0 if k == 0 else float(s["start"])
+        s["b"] = float(out[k + 1]["start"]) if k + 1 < len(out) else float(total)
+    return [s for s in out if s["b"] - s["a"] > 0.05]
+
+
+def _cut(voice: Path, t0: float, t1: float, out: Path) -> None:
+    """ท่อนเสียงของฉาก (ใช้จับเวลาซับ/ปากมาสคอตเท่านั้น) — ตัดความเงียบท้ายออก ซับจะได้ไม่ค้างตอนเงียบ"""
+    P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t0:.3f}", "-to", f"{t1:.3f}", "-i", str(voice),
+           "-af", "areverse,silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.08,areverse",
+           "-ac", "1", "-ar", "24000", str(out)])
+
+
+def _channels(f: Path) -> int:
+    import subprocess
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=channels",
+                            "-of", "csv=p=0", str(f)], capture_output=True, text=True, timeout=30)
+        return int(r.stdout.strip().splitlines()[0])
+    except Exception:
+        return 2
+
+
+def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: Path, out: Path, *,
+          fill: str = "reuse", subtitles: bool = True, sfx: bool = True, brand: dict | None = None,
+          music: Path | None = None, music_volume: float = 0.2, progress=lambda p, m: None) -> dict:
+    import imagegen as IG
+    workdir = workdir.resolve()
+    shutil.rmtree(workdir, ignore_errors=True)
+    sd = workdir / "scenes"
+    sd.mkdir(parents=True)
+    sc = _scenes(shots, total)
+    if not sc:
+        raise RuntimeError("ไม่มีช็อตให้ตัดต่อ")
+    n = len(sc)
+    progress(2, f"เตรียมภาพ {n} ฉาก")
+    scenes, mine, found = [], 0, 0
+    for i, s in enumerate(sc):
+        x = {"narration": s["text"]}
+        src = own_dir / s["own"] if s.get("own") else None
+        if src and src.exists():
+            dst = sd / f"own_{i:03}{src.suffix.lower()}"
+            shutil.copy(src, dst)
+            x.update(img=dst.name, options=[dst.name], img_locked=True, ref_direct=True)
+            if ST.is_video(dst.name):
+                x["own_video"] = True
+            mine += 1
+        scenes.append(x)
+    if fill == "photos":  # หาภาพฟรีให้ช็อตที่ยังว่าง (ใช้คำค้นที่ AI แนะนำไว้ในช็อตลิสต์)
+        want = [i for i, x in enumerate(scenes) if not x.get("img") and sc[i].get("search")]
+        done = [0]
+
+        def one(i):
+            f = sd / f"p{i:03}.png"
+            try:
+                if IG.search_photos(sc[i]["search"], [f]):
+                    scenes[i].update(img=f.name, options=[f.name])
+            except Exception as e:
+                print(f"ฉาก {i + 1} หาภาพไม่ได้:", str(e)[:120])
+            done[0] += 1
+            progress(2 + 10 * done[0] / max(1, len(want)), f"หาภาพให้ช็อตที่ว่าง {done[0]}/{len(want)}")
+        with ThreadPoolExecutor(3) as ex:
+            list(ex.map(one, want))
+        found = sum(1 for i in want if scenes[i].get("img"))
+    reused = ST.fill_with_refs({"scenes": scenes}, sd)
+    if not any(x.get("img") for x in scenes):
+        raise RuntimeError("ยังไม่มีภาพเลย — ใส่รูป/คลิปของบอสในช็อตอย่างน้อย 1 รูป (กด 📎) หรือติ๊ก \"หาภาพฟรีให้ช็อตที่ว่าง\"")
+    ST.finish_graphics(scenes)  # อารมณ์ฉาก (กล้อง/ทรานซิชัน) + เสียงประกอบ + กราฟิกตัวเลข
+
+    # ความยาวฉาก: ช่วงเวลาบนไทม์ไลน์เสียง + เผื่อทรานซิชันที่ซ้อนกับฉากถัดไป (ยกเว้นฉากสุดท้ายของแต่ละชุด 20 ฉาก)
+    grouped = n > 24
+    for k, (x, s) in enumerate(zip(scenes, sc)):
+        last_in_group = k == n - 1 or (grouped and k % GROUP == GROUP - 1)
+        x["_D"] = (s["b"] - s["a"]) + (0 if last_in_group else ST.XF)
+        x["_lead"] = max(0.0, float(s["start"]) - s["a"])
+        x["_novoice"] = True
+        x["_subscale"] = 1.3
+    narrs: list[Path | None] = []
+    for k, s in enumerate(sc):
+        f = workdir / f"narr_{k:03}.wav"
+        try:
+            _cut(voice, float(s["start"]), s["b"], f)
+            narrs.append(f if P.probe(f)["duration"] > 0.2 else None)
+        except Exception:
+            narrs.append(None)
+
+    files: list[Path | None] = [None] * n
+    durs: list[float] = [0.0] * n
+    local = threading.local()
+    count = [0]
+
+    def scene(k: int) -> None:
+        if not hasattr(local, "wd"):  # ไฟล์ชั่วคราวของแต่ละเธรดแยกกัน
+            local.wd = workdir / f"w{threading.get_ident()}"
+            local.wd.mkdir(exist_ok=True)
+        x = scenes[k]
+        f = local.wd / f"scene_{k:03}.mp4"  # render_scene เขียนไฟล์ในโฟลเดอร์ทำงานของมัน
+        try:
+            d = ST.render_scene(sd / x["img"], x, k, narrs[k], f, local.wd, "original", subtitles,
+                                True, brand, sfx=sfx, ambience=sfx)
+        except Exception as e:
+            print(f"ฉาก {k + 1} แบบเต็มไม่สำเร็จ ลองแบบเรียบ:", str(e)[-300:])
+            d = ST.render_scene(sd / x["img"], x, k, narrs[k], f, local.wd, "original", False, False, None)
+        dst = workdir / f.name  # ต่อฉากอ่านไฟล์จากโฟลเดอร์เดียวกัน
+        shutil.move(str(f), dst)
+        files[k], durs[k] = dst, d
+        count[0] += 1
+        progress(14 + 76 * count[0] / n, f"ตัดต่อฉาก {count[0]}/{n}")
+    with ThreadPoolExecutor(3) as ex:
+        list(ex.map(scene, range(n)))
+
+    progress(91, "ต่อฉากพร้อมทรานซิชัน")
+    joined = workdir / "joined.mp4"
+    ST.join_xfade([f for f in files if f], durs, joined, workdir, [ST.scene_style(x, k)["tr"] for k, x in enumerate(scenes)])
+
+    progress(95, "ปูเสียงพากย์ของบอส + เสียงประกอบ")
+    norm = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
+    mono = _channels(voice) == 1  # เสียงโมโน → ก๊อปไปทั้งสองข้างเต็มระดับ (แปลงอัตโนมัติจะเบาลง 3 dB)
+    vin = "pan=stereo|c0=c0|c1=c0," if mono else ""
+    mixed = workdir / "mixed.mp4"
+    P.run(["ffmpeg", "-y", "-hide_banner", "-i", str(joined), "-i", str(voice), "-filter_complex",
+           f"[1:a]{vin}{norm}[v];[0:a]{norm}[e];[v][e]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+           f"alimiter=limit=0.95[a]",
+           "-map", "0:v", "-map", "[a]", "-c:v", "copy", *P.FINAL_AUDIO, "-t", f"{total:.3f}",
+           "-movflags", "+faststart", str(mixed)])
+    if music and Path(music).exists():
+        progress(98, "ใส่เพลงประกอบ (เบาลงเองตอนพูด)")
+        P.add_music(mixed, Path(music), music_volume, out)
+    else:
+        shutil.move(str(mixed), out)
+    vd = P.probe(out)["duration"]
+    return {"scenes": n, "mine": mine, "found": found, "reused": reused, "duration": vd, "drift": round(vd - total, 2)}

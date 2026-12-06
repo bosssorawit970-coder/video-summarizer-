@@ -101,7 +101,7 @@ class JobCancelled(Exception):
 
 def save(jid: str, **changes) -> None:
     # ผู้ใช้กดยกเลิก → หยุดงานตรงจุดรายงานความคืบหน้าถัดไป
-    if jobs.get(jid, {}).get("cancel") and not ({"status", "capcut", "fb", "ccd", "preview_progress", "cancel"} & changes.keys()):
+    if jobs.get(jid, {}).get("cancel") and not ({"status", "capcut", "fb", "ccd", "cut", "preview_progress", "cancel"} & changes.keys()):
         raise JobCancelled()
     with lock:  # มีหลายเธรดเขียนพร้อมกัน (ถอดเสียง + วิดีโอตัวอย่าง)
         jobs[jid].update(changes, updated=time.time())
@@ -135,6 +135,8 @@ def load_existing() -> None:
             j["fb"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
         if (j.get("ccd") or {}).get("status") == "working":
             j["ccd"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
+        if (j.get("cut") or {}).get("status") == "working":
+            j["cut"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
         jobs[j["id"]] = j
 
 
@@ -786,6 +788,50 @@ def do_ccdraft(jid: str, photos: bool, videos: bool = True) -> None:
         save(jid, ccd={"status": "error", "progress": 0, "message": P.error_text(e)})
 
 
+def do_autocut(jid: str, o: dict) -> None:
+    """🎬 ตัดต่อคลิปยาวให้เสร็จทั้งคลิป จากช็อตลิสต์ + เสียงพากย์ + รูปของบอส → final.mp4"""
+    import autocut as AC
+    d, j = job_dir(jid), jobs[jid]
+
+    def prog(pct, msg):
+        save(jid, cut={"status": "working", "progress": round(pct), "message": msg})
+    try:
+        shots = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+        total = float(j.get("output_duration") or 0) or P.probe(d / j["source"])["duration"]
+        tmp = d / "final.part.mp4"
+        r = AC.build(shots, d / j["source"], total, d / "own", _work(d, "work_cut"), tmp,
+                     fill=o.get("fill", "reuse"), subtitles=o.get("subtitles", True), sfx=o.get("sfx", True),
+                     brand={"sfx_lib": True}, music=asset_path("music", o.get("music") or ""),
+                     music_volume=o.get("music_volume", 0.2), progress=prog)
+        tmp.replace(d / "final.mp4")
+        shutil.rmtree(_work(d, "work_cut"), ignore_errors=True)
+        save(jid, cut={"status": "done", "progress": 100, "message": "เสร็จแล้ว", **r})
+    except Exception as e:
+        traceback.print_exc()
+        save(jid, cut={"status": "error", "progress": 0, "message": P.error_text(e)})
+
+
+async def autocut_export(req: Request):
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    if j["status"] != "done" or (j.get("opts") or {}).get("mode") != "shots":
+        return JSONResponse({"error": "ใช้ได้กับช็อตลิสต์ (โหมดคลิปยาว) ที่ทำเสร็จแล้ว"}, status_code=409)
+    if (j.get("cut") or {}).get("status") == "working":
+        return JSONResponse({"ok": True})
+    try:
+        body = await req.json()
+    except Exception:
+        body = {}
+    o = {"fill": "photos" if body.get("fill") == "photos" else "reuse",
+         "subtitles": _bool(body.get("subtitles"), True), "sfx": _bool(body.get("sfx"), True),
+         "music": str(body.get("music") or ""), "music_volume": max(0.0, min(1.0, _num(body.get("music_volume"), 0.2)))}
+    save(jid, cut={"status": "working", "progress": 0, "message": "รอคิว"})
+    executor.submit(do_autocut, jid, o)
+    return JSONResponse({"ok": True})
+
+
 def _set_own(jid: str, idx: int, name: str) -> list[dict]:
     d = job_dir(jid)
     sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
@@ -864,7 +910,7 @@ async def ccdraft_export(req: Request):
     return JSONResponse({"ok": True})
 
 
-SHOT_FILES = {"guide.mp4": "วิดีโอไกด์.mp4", "subtitles.srt": "ซับ.srt", "shots.csv": "ตารางช็อต.csv",
+SHOT_FILES = {"final.mp4": "คลิปตัดต่อเสร็จ.mp4", "guide.mp4": "วิดีโอไกด์.mp4", "subtitles.srt": "ซับ.srt", "shots.csv": "ตารางช็อต.csv",
               "chapters.txt": "บทในคลิป_YouTube.txt"}
 
 
@@ -994,7 +1040,7 @@ def do_capcut(jid: str) -> None:
 def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
-            "shots", "shots_info", "ccd")
+            "shots", "shots_info", "ccd", "cut")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
     out["thumb"] = (job_dir(j["id"]) / "thumb.jpg").exists()
@@ -2785,6 +2831,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/facebook", facebook_export, methods=["POST"]),
     Route("/api/jobs/{jid}/files/{name}", shot_file),
     Route("/api/jobs/{jid}/ccdraft", ccdraft_export, methods=["POST"]),
+    Route("/api/jobs/{jid}/autocut", autocut_export, methods=["POST"]),
     Route("/api/jobs/{jid}/shots/{idx:int}/own", shot_own, methods=["POST", "DELETE"]),
     Route("/api/jobs/{jid}/own/{name}", own_file),
     Route("/api/phone", phone_info),
