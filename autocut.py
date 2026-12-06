@@ -151,11 +151,21 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     mono = _channels(voice) == 1  # เสียงโมโน → ก๊อปไปทั้งสองข้างเต็มระดับ (แปลงอัตโนมัติจะเบาลง 3 dB)
     vin = "pan=stereo|c0=c0|c1=c0," if mono else ""
     mixed = workdir / "mixed.mp4"
-    P.run(["ffmpeg", "-y", "-hide_banner", "-i", str(joined), "-i", str(voice), "-filter_complex",
-           f"[1:a]{vin}{norm}[v];[0:a]{norm}[e];[v][e]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
-           f"alimiter=limit=0.95[a]",
-           "-map", "0:v", "-map", "[a]", "-c:v", "copy", *P.FINAL_AUDIO, "-t", f"{total:.3f}",
-           "-movflags", "+faststart", str(mixed)])
+    # เข้ารหัสภาพใหม่เป็นสเปกมาตรฐาน (yuv420p) — ภาพจากรูป PNG ทำให้ได้ 4:4:4 ซึ่งมือถือเล่นไม่ได้
+    base = ["ffmpeg", "-y", "-hide_banner", "-i", str(joined), "-i", str(voice), "-filter_complex",
+            f"[0:v]format=yuv420p,setsar=1[vo];[1:a]{vin}{norm}[v];[0:a]{norm}[e];"
+            f"[v][e]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[a]",
+            "-map", "[vo]", "-map", "[a]", "-r", "30"]
+    tail = [*P.FINAL_AUDIO, "-t", f"{total:.3f}", "-movflags", "+faststart", str(mixed)]
+    done = False
+    if P._has_nvenc():
+        try:
+            P.run(base + P._final_video_args(True) + tail)
+            done = True
+        except RuntimeError as e:
+            print("เข้ารหัสด้วยการ์ดจอไม่ได้ ใช้ CPU แทน:", str(e)[-200:])
+    if not done:
+        P.run(base + P._final_video_args(False) + tail)
     if music and Path(music).exists():
         progress(98, "ใส่เพลงประกอบ (เบาลงเองตอนพูด)")
         P.add_music(mixed, Path(music), music_volume, out)
