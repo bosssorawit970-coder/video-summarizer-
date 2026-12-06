@@ -1792,6 +1792,8 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     delay = f",adelay={d}|{d}" if narr else ""
     bed = None
     amb = scene.get("amb") or ""
+    if amb and not ((brand or {}).get("amb_bed") or scene.get("amb_user")):
+        amb = ""  # ปิดเสียงคลอทั้งฉากเป็นค่าเริ่มต้น — เปิดได้ในหน้าตรวจบท หรือเลือกเองรายฉาก
     if ambience and amb:  # เสียงบรรยากาศเบาๆ คลอทั้งฉาก
         try:
             if amb.startswith("file:") and sound_dir:

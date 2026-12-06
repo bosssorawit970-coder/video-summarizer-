@@ -440,7 +440,8 @@ def _brand(r: dict) -> dict:
     return {"text": r.get("channel") or "", "logo": asset_path("logo", r.get("logo") or ""),
             "mascot": asset_path("mascot", r.get("mascot") or ""), "mascot_pos": r.get("mascot_pos") or "top_right",
             "mascot_pack": MS.load_pack(asset_path("mascot", r.get("mascot") or "")),
-            "top": r.get("toptext") or "", "sfx_lib": r.get("sfx_lib", True)}
+            "top": r.get("toptext") or "", "sfx_lib": r.get("sfx_lib", True),
+            "amb_bed": r.get("amb_bed", False)}  # เสียงบรรยากาศคลอทั้งฉาก: ปิดเป็นค่าเริ่มต้น (บอสบอกว่ารำคาญ)
 
 
 def _best_clip(clips: list[dict]) -> dict:
@@ -801,7 +802,7 @@ def do_autocut(jid: str, o: dict) -> None:
         tmp = d / "final.part.mp4"
         r = AC.build(shots, d / j["source"], total, d / "own", _work(d, "work_cut"), tmp,
                      fill=o.get("fill", "reuse"), subtitles=o.get("subtitles", True), sfx=o.get("sfx", True),
-                     brand={"sfx_lib": True}, music=asset_path("music", o.get("music") or ""),
+                     brand={"sfx_lib": True, "amb_bed": False}, music=asset_path("music", o.get("music") or ""),
                      music_volume=o.get("music_volume", 0.2), progress=prog)
         tmp.replace(d / "final.mp4")
         shutil.rmtree(_work(d, "work_cut"), ignore_errors=True)
@@ -1513,6 +1514,7 @@ def _render_opts(body, mode: str = "talk") -> dict:
         "fx": _bool(body.get("fx"), game),
         "gfx_sfx": _bool(body.get("gfx_sfx"), True),
         "ambience": _bool(body.get("ambience"), True),
+        "amb_bed": _bool(body.get("amb_bed"), False),
         "sfx_lib": _bool(body.get("sfx_lib"), True),
         "ai_motion": _bool(body.get("ai_motion"), False),
         "frame": body.get("frame") if body.get("frame") in ("square", "card", "editorial", "cartoon", "hybrid") else "full",
@@ -1529,7 +1531,7 @@ def _render_opts(body, mode: str = "talk") -> dict:
     }
 
 
-RENDER_KEYS = ("voice", "tone", "rate", "orig_volume", "orig_mode", "layout", "subtitles", "sub_style", "gfx_sfx", "ambience", "ai_motion", "frame", "less_text", "fx", "cover", "music",
+RENDER_KEYS = ("voice", "tone", "rate", "orig_volume", "orig_mode", "layout", "subtitles", "sub_style", "gfx_sfx", "ambience", "amb_bed", "ai_motion", "frame", "less_text", "fx", "cover", "music",
                "music_volume", "channel", "logo", "toptext", "cover_text", "mascot", "mascot_pos")
 
 
