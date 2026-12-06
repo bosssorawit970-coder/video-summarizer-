@@ -44,6 +44,77 @@ def _cut(voice: Path, t0: float, t1: float, out: Path) -> None:
            "-ac", "1", "-ar", "24000", str(out)])
 
 
+MAX_RUN = 2  # รูปเดียวกันติดกันได้ไม่เกิน 2 ช็อต (เดิมช็อตว่างหลายช็อตติดกัน → ภาพค้าง 12 วิ)
+
+
+def _pool(own_dir: Path) -> list[Path]:
+    """รูป/คลิปทั้งหมดที่บอสอัปโหลด (รวมที่ AI ไม่ได้จับคู่กับช็อตไหน) เรียงตามชื่อ = ลำดับเรื่อง"""
+    if not own_dir.is_dir():
+        return []
+    out = []
+    for f in sorted(own_dir.iterdir()):
+        ext = f.suffix.lower()
+        if ext == ".png" and f.with_suffix(".mp4").exists():
+            continue  # ภาพตัวอย่างของคลิป
+        if ext in (".jpg", ".jpeg", ".png", ".webp", ".mp4", ".mov", ".webm"):
+            out.append(f)
+    return out
+
+
+def _fill_gaps(scenes: list[dict], sc: list[dict], own_dir: Path, sd: Path) -> int:
+    """ช็อตที่ยังไม่มีภาพ: ใช้ภาพฉากข้างๆ ต่อได้ไม่เกิน MAX_RUN ช็อต — เกินแล้วหยิบรูปของบอสรูปอื่น
+    (ที่ยังไม่ได้ใช้ก่อน เลือกตามตำแหน่งในเรื่อง แล้วค่อยรูปที่ใช้น้อยสุดและไม่ซ้ำฉากข้างๆ)"""
+    pool = _pool(own_dir)
+    n = len(scenes)
+    src_of: dict[str, str] = {}  # ชื่อไฟล์ในโฟลเดอร์ฉาก → ไฟล์ต้นฉบับ (นับว่ารูปไหนใช้ไปแล้ว)
+    for i, x in enumerate(scenes):
+        if x.get("img") and sc[i].get("own"):
+            src_of[x["img"]] = sc[i]["own"]
+    used: dict[str, int] = {}
+    for v in src_of.values():
+        used[v] = used.get(v, 0) + 1
+    filled = 0
+
+    def run_len(i: int, img: str) -> int:
+        k, j = 0, i - 1
+        while j >= 0 and scenes[j].get("img") == img:
+            k, j = k + 1, j - 1
+        return k
+
+    def put(i: int, f: Path) -> None:
+        dst = sd / f"fill_{i:03}{f.suffix.lower()}"
+        shutil.copy(f, dst)
+        scenes[i].update(img=dst.name, options=[dst.name], img_locked=True, ref_direct=True, ref_reuse=True)
+        if ST.is_video(dst.name):
+            scenes[i]["own_video"] = True
+        src_of[dst.name] = f.name
+        used[f.name] = used.get(f.name, 0) + 1
+
+    for i, x in enumerate(scenes):
+        if x.get("img"):
+            continue
+        prev = scenes[i - 1].get("img") if i else None
+        nxt = next((scenes[j].get("img") for j in range(i + 1, n) if scenes[j].get("img")), None)
+        if prev and run_len(i, prev) < MAX_RUN:  # ภาพก่อนหน้ายังใช้ต่อได้ (เล่าเรื่องเดียวกันต่อ)
+            x.update(img=prev, options=[prev], img_locked=True, ref_direct=True, ref_reuse=True,
+                     own_video=scenes[i - 1].get("own_video", False))
+            filled += 1
+            continue
+        near = {src_of.get(prev or ""), src_of.get(nxt or "")}
+        cand = [f for f in pool if f.name not in near]
+        if not cand:
+            continue  # ให้ fill_with_refs จัดการ
+        fresh = [f for f in cand if not used.get(f.name)]
+        if fresh:  # รูปที่ยังไม่ได้ใช้: เลือกตัวที่ลำดับในเรื่องใกล้ตำแหน่งช็อตนี้ที่สุด
+            pos = i / max(1, n - 1)
+            f = min(fresh, key=lambda f_: abs(pool.index(f_) / max(1, len(pool) - 1) - pos))
+        else:
+            f = min(cand, key=lambda f_: (used.get(f_.name, 0), abs(pool.index(f_) - i * len(pool) / n)))
+        put(i, f)
+        filled += 1
+    return filled
+
+
 def _channels(f: Path) -> int:
     import subprocess
     try:
@@ -95,7 +166,13 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         with ThreadPoolExecutor(3) as ex:
             list(ex.map(one, want))
         found = sum(1 for i in want if scenes[i].get("img"))
-    reused = ST.fill_with_refs({"scenes": scenes}, sd)
+    reused = _fill_gaps(scenes, sc, own_dir, sd)
+    reused += ST.fill_with_refs({"scenes": scenes}, sd)
+    for k in range(1, n):  # ภาพเดียวกันติดกัน → มุมกล้องต่างกัน
+        x = scenes[k]
+        if x.get("img") == scenes[k - 1].get("img") and not x.get("cam"):
+            pc = ST.scene_style(scenes[k - 1], k - 1)["cam"]
+            x["cam"] = next(c for r in range(len(ST.CAMS)) if (c := ST.CAMS[(k + r) % len(ST.CAMS)]) != pc)
     if not any(x.get("img") for x in scenes):
         raise RuntimeError("ยังไม่มีภาพเลย — ใส่รูป/คลิปของบอสในช็อตอย่างน้อย 1 รูป (กด 📎) หรือติ๊ก \"หาภาพฟรีให้ช็อตที่ว่าง\"")
     ST.finish_graphics(scenes)  # อารมณ์ฉาก (กล้อง/ทรานซิชัน) + เสียงประกอบ + กราฟิกตัวเลข
@@ -107,7 +184,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         x["_D"] = (s["b"] - s["a"]) + (0 if last_in_group else ST.XF)
         x["_lead"] = max(0.0, float(s["start"]) - s["a"])
         x["_novoice"] = True
-        x["_subscale"] = 1.3
+        x["_subscale"] = 1.5
     narrs: list[Path | None] = []
     for k, s in enumerate(sc):
         f = workdir / f"narr_{k:03}.wav"
@@ -154,7 +231,8 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     # เข้ารหัสภาพใหม่เป็นสเปกมาตรฐาน (yuv420p) — ภาพจากรูป PNG ทำให้ได้ 4:4:4 ซึ่งมือถือเล่นไม่ได้
     base = ["ffmpeg", "-y", "-hide_banner", "-i", str(joined), "-i", str(voice), "-filter_complex",
             f"[0:v]format=yuv420p,setsar=1[vo];[1:a]{vin}{norm}[v];[0:a]{norm}[e];"
-            f"[v][e]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[a]",
+            f"[v][e]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+            f"loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100[a]",  # ความดังมาตรฐาน YouTube เหมือนโหมดอื่น
             "-map", "[vo]", "-map", "[a]", "-r", "30"]
     tail = [*P.FINAL_AUDIO, "-t", f"{total:.3f}", "-movflags", "+faststart", str(mixed)]
     done = False
