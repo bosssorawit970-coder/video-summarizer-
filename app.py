@@ -2426,6 +2426,11 @@ async def power(req: Request):
         elif act == "now":
             POWER["pending"] = "now"
             _shutdown_now()
+        elif act == "restart":  # 🔄 รีสตาร์ทคอม → เปิดโปรแกรมเอง + อัปเดตจาก GitHub (ต้องติ๊ก "เปิดโปรแกรมเองทุกครั้งที่เปิดคอม")
+            import subprocess
+            POWER["pending"] = "restart"
+            print("\n  🔄 สั่งรีสตาร์ทคอมจากหน้าโปรแกรม — รีสตาร์ทใน 15 วินาที (ยกเลิก: shutdown /a)\n")
+            subprocess.run(["shutdown", "/r", "/t", "15", "/c", "Sarup Clip: restarting to update"], check=False)
         elif act == "after_jobs":
             if POWER["pending"] != "after_jobs":
                 POWER["pending"] = "after_jobs"

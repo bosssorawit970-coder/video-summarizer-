@@ -259,6 +259,7 @@ video{border-radius:14px}
     <p>ถอดเสียง → AI เลือกไฮไลต์ → พากย์เสียงไทย → ได้คลิปสั้นพร้อมใช้</p>
     <span style="margin-left:auto;display:flex;gap:8px">
       <button id="phoneBtn" class="ghost hidden" style="padding:7px 14px;font-size:14px">📱 เปิดในมือถือ</button>
+      <button id="restartBtn" class="ghost hidden" style="padding:7px 10px;font-size:14px">🔄 อัปเดต</button>
       <button id="powerBtn" class="ghost hidden" style="padding:7px 14px;font-size:14px">⏻ ปิดคอม</button>
     </span>
   </header>
@@ -888,7 +889,7 @@ async function powerCheck() {
   try {
     const p = await api("/api/power");
     const b = $("#powerBtn");
-    b.classList.toggle("hidden", !p.ok);
+    b.classList.toggle("hidden", !p.ok); $("#restartBtn").classList.toggle("hidden", !p.ok);
     b.textContent = p.pending === "after_jobs" ? "⏻ จะปิดคอมเมื่องานเสร็จ (กดยกเลิก)" : p.pending === "now" ? "⏻ กำลังปิดคอม (กดยกเลิก)" : "⏻ ปิดคอม";
     b.onclick = async () => {
       const cur = await api("/api/power");
@@ -901,6 +902,13 @@ async function powerCheck() {
       if (r.pending === "now") alert("สั่งปิดคอมแล้ว ✓ — รอประมาณ 1-2 นาทีให้คอมดับ แล้วค่อยกดปิดปลั๊กในแอป Tapo");
       else if (r.pending === "after_jobs") alert("ตั้งแล้ว ✓ — คอมจะปิดเองเมื่องานทั้งหมดเสร็จ");
       powerCheck();
+$("#restartBtn").onclick = async () => {
+  const p = await api("/api/power").catch(() => null); if (!p) return;
+  if (p.busy) { alert("มีงานกำลังทำอยู่ — รอให้เสร็จก่อนค่อยกดอัปเดต"); return; }
+  if (!confirm("รีสตาร์ทคอมเพื่ออัปเดตโปรแกรม?\n\nคอมจะรีสตาร์ทใน 15 วินาที แล้วเปิดโปรแกรมเอง (ต้องติ๊ก \"เปิดโปรแกรมเองทุกครั้งที่เปิดคอม\" ไว้)\nลิงก์จะเปลี่ยน — รอ 2-3 นาที แล้วเปิดลิงก์ใหม่จากหน้า ntfy ที่บุ๊กมาร์กไว้")) return;
+  await api("/api/power", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action: "restart"})});
+  alert("สั่งรีสตาร์ทแล้ว ✓ — รอ 2-3 นาที แล้วเปิดลิงก์ใหม่จากหน้า ntfy");
+};
     };
   } catch {}
 }
