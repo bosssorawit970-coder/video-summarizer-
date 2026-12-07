@@ -21,7 +21,10 @@ STORY_PROMPT = """คุณเป็นครีเอเตอร์คลิ�
   ถ้าข้อมูลยาว ให้สรุปเฉพาะประเด็นที่น่าสนใจที่สุด ไม่ต้องเล่าทุกรายละเอียด
 - ฉากแรกต้องเปิดแรง ดึงความสนใจทันที (ตั้งคำถาม/ประโยคน่าตกใจ/สัญญาว่าจะได้อะไร)
 - เล่าต่อเนื่อง ภาษาพูดเป็นกันเอง กระชับ
-- ฉากสุดท้ายต้องจบด้วยคำถามสั้นๆ 1 ข้อที่เกี่ยวกับเรื่องนี้ ชวนคนดูตอบในคอมเมนต์ (เช่น "แล้วคุณล่ะ เคยเจอแบบนี้ไหม? คอมเมนต์บอกหน่อย")
+- ฉากสุดท้ายปิดด้วย 2 อย่างสั้นๆ (รวมไม่เกิน 2 ประโยค):
+  (1) เหตุผลที่ควรกดติดตาม โดยทิ้งปมเรื่องที่เกี่ยวข้องให้อยากรู้ต่อ (เช่น "ยังมีตัวละครที่แข็งแกร่งกว่านี้อีก กดติดตามไว้ เดี๋ยวมาเล่า")
+  (2) คำถามสั้นๆ ชวนคอมเมนต์ (เช่น "คุณว่าใครชนะ? คอมเมนต์บอกหน่อย")
+  ห้ามใช้ประโยคเหมาๆ อย่าง "ฝากกดไลก์ กดแชร์ กดติดตาม กดกระดิ่ง" และอย่าสัญญาเรื่องที่ไม่มีในข้อมูลแบบระบุรายละเอียด
 - ยึดตามข้อมูลที่ให้มา ห้ามแต่งข้อเท็จจริง ตัวเลข หรือชื่อที่ไม่มีในข้อมูล
 - ถ้าข้อมูลเป็นภาษาอื่น (เช่น อังกฤษ) ให้แปลและเล่าเป็นภาษาไทยที่เป็นธรรมชาติ ไม่แข็งแบบแปลตรงตัว ชื่อคน/สถานที่/แบรนด์ให้ทับศัพท์
 {extra}
@@ -66,8 +69,10 @@ Step 2 — for EACH scene write:
 {graphic_rules}
 {mood_rules}
 {badge_rules}
-Also write "cta": ONE short, natural spoken Thai question (max 70 characters) about this topic that invites viewers to answer
-in the comments, ending with something like "คอมเมนต์บอกหน่อย" (e.g. "แล้วคุณล่ะ มีเพื่อนเป็นแฝดไหม? คอมเมนต์บอกหน่อย"). No emoji.
+Also write "cta": a short natural spoken Thai ending (max 110 characters, 2 short sentences, no emoji):
+first a REASON to follow the channel that teases a related topic (e.g. "ยังมีตัวละครที่แข็งแกร่งกว่านี้อีก กดติดตามไว้ เดี๋ยวมาเล่า"),
+then a short question that invites comments (e.g. "คุณว่าใครชนะ? คอมเมนต์บอกหน่อย").
+Never use generic lines like "ฝากกดไลก์ กดแชร์ กดติดตาม กดกระดิ่ง". Vary the wording to fit this story.
 
 Reply with JSON only:
 {{"topic": "one English sentence: what the story is about", "characters": "English description of main characters, or empty", "cta": "...",
@@ -611,7 +616,7 @@ def fill_visuals(plan: dict, provider: str, one_by_one: bool = True) -> None:
                 s.update(_badges(v, s["narration"]))
         plan["title"] = str(data.get("title") or plan["title"])
         plan["summary"] = str(data.get("summary") or "")
-        cta = P.clean_text(str(data.get("cta") or ""))[:90]
+        cta = P.clean_text(str(data.get("cta") or ""))[:130]
         if cta and thai_ratio(cta) > 0.5:
             plan["cta"] = cta
     except Exception as e:

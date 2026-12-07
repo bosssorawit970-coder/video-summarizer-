@@ -720,6 +720,12 @@ video{border-radius:14px}
       <label class="hint">🎵 เพลงประกอบ <select id="cutMusic" style="max-width:220px"></select></label>
       <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="cutBtn">ตัดต่อเลย</button><span class="hint" id="cutMsg"></span></div>
       <video id="cutVid" class="hidden" controls playsinline preload="metadata" style="width:100%;border-radius:12px;background:#000;margin-top:8px"></video>
+      <div style="border-top:1px dashed #f0c9ad;margin-top:12px;padding-top:10px">
+        <b>✂️ ตัด Shorts จากคลิปนี้</b>
+        <div class="hint" style="margin:4px 0 8px">AI เลือกช่วงที่เด็ดที่สุด 3 ช่วง (ช่วงละ 25-58 วิ เปิดด้วยประโยคที่ดึงคน) → ได้ Shorts แนวตั้ง 3 ตัว ใช้เสียงพากย์กับรูปเดิม ไม่เสียค่าพากย์เพิ่ม · ตอนอัป Shorts ให้ตั้ง "วิดีโอที่เกี่ยวข้อง" เป็นคลิปเต็มนี้ คนดูจะกดไปดูคลิปยาวต่อ</div>
+        <div class="row" style="gap:8px;align-items:center"><button class="primary" id="scutBtn">ตัด Shorts 3 ตัว</button><span class="hint" id="scutMsg"></span></div>
+        <div id="scutList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:8px"></div>
+      </div>
     </div>
     <div id="ccdBox" style="background:#f4f6ff;border-radius:12px;padding:12px 14px;margin:0 0 12px">
       <b>🎬 ส่งออกเป็นโปรเจกต์ CapCut</b>
@@ -2037,7 +2043,40 @@ function enterShots() {
   ccdView(job.ccd); if (job.ccd?.status === "working") watchCcd();
   $("#cutMusic").innerHTML = `<option value="">ไม่ใส่เพลง</option>` + (assets.music || []).map(n => `<option>${esc(n)}</option>`).join("");
   cutView(job.cut); if (job.cut?.status === "working") watchCut();
+  scutView(job.scut); if (job.scut?.status === "working") watchScut();
 }
+let scutPoll = null;
+function scutView(c) {
+  const st = c?.status, b = $("#scutBtn");
+  b.disabled = st === "working";
+  b.textContent = st === "done" ? "ตัดใหม่อีกรอบ" : st === "error" ? "ลองใหม่" : "ตัด Shorts 3 ตัว";
+  $("#scutMsg").innerHTML = st === "working" ? `⏳ ${c.progress || 0}% · ${esc(c.message || "")}`
+    : st === "done" ? `✅ ได้ ${c.items.length} ตัว` : st === "error" ? `<span class="err">ทำไม่สำเร็จ: ${esc(c.message)}</span>` : "";
+  const mm = t => `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, "0")}`;
+  $("#scutList").innerHTML = st === "done" ? c.items.map(x => `<div style="background:#fff;border-radius:10px;padding:6px">
+    <video src="/api/jobs/${job.id}/files/${x.file}?v=${Date.now()}" controls playsinline preload="metadata" style="width:100%;aspect-ratio:9/16;border-radius:8px;background:#000"></video>
+    <div style="font-size:13px;font-weight:600;margin:4px 0">${esc(x.title)}</div>
+    <div class="hint">ช่วง ${mm(x.start)}–${mm(x.end)} · ${Math.round(x.duration)} วิ</div>
+    <div class="row" style="gap:6px;margin-top:4px"><a class="ghost" style="padding:4px 8px;font-size:13px" href="/api/jobs/${job.id}/files/${x.file}?download=1">⬇️ โหลด</a>
+    <button class="ghost cpT" data-t="${esc(x.title)}" style="padding:4px 8px;font-size:13px">📋 ชื่อ</button></div></div>`).join("") : "";
+}
+async function watchScut() {
+  clearTimeout(scutPoll);
+  const j = await api(`/api/jobs/${job.id}`).catch(() => null);
+  if (!j || j.id !== job?.id) return;
+  job.scut = j.scut; if (j.scut?.status !== "done") scutView(j.scut); else scutView(j.scut);
+  if (j.scut?.status === "working") scutPoll = setTimeout(watchScut, 2500);
+}
+$("#scutBtn").onclick = async () => {
+  try {
+    await api(`/api/jobs/${job.id}/autoshorts`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({n: 3, music: $("#cutMusic").value})});
+    watchScut();
+  } catch (e) { alert(e.message); }
+};
+document.addEventListener("click", e => {
+  const b = e.target.closest(".cpT"); if (!b) return;
+  navigator.clipboard?.writeText(b.dataset.t).then(() => { b.textContent = "✓ ก๊อปแล้ว"; setTimeout(() => b.textContent = "📋 ชื่อ", 1500); });
+});
 let cutPoll = null;
 function cutView(c) {
   const st = c?.status, m = $("#cutMsg"), b = $("#cutBtn"), v = $("#cutVid");

@@ -127,7 +127,8 @@ def _channels(f: Path) -> int:
 
 def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: Path, out: Path, *,
           fill: str = "reuse", subtitles: bool = True, sfx: bool = True, brand: dict | None = None,
-          music: Path | None = None, music_volume: float = 0.2, progress=lambda p, m: None) -> dict:
+          music: Path | None = None, music_volume: float = 0.2, progress=lambda p, m: None,
+          layout: str = "original") -> dict:
     import imagegen as IG
     workdir = workdir.resolve()
     shutil.rmtree(workdir, ignore_errors=True)
@@ -184,7 +185,8 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         x["_D"] = (s["b"] - s["a"]) + (0 if last_in_group else ST.XF)
         x["_lead"] = max(0.0, float(s["start"]) - s["a"])
         x["_novoice"] = True
-        x["_subscale"] = 1.5
+        if layout == "original":
+            x["_subscale"] = 1.5  # คลิปแนวนอน: ซับใหญ่ขึ้น (แนวตั้งใช้ขนาดเดิมของ Shorts)
     narrs: list[Path | None] = []
     for k, s in enumerate(sc):
         f = workdir / f"narr_{k:03}.wav"
@@ -206,11 +208,11 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         x = scenes[k]
         f = local.wd / f"scene_{k:03}.mp4"  # render_scene เขียนไฟล์ในโฟลเดอร์ทำงานของมัน
         try:
-            d = ST.render_scene(sd / x["img"], x, k, narrs[k], f, local.wd, "original", subtitles,
+            d = ST.render_scene(sd / x["img"], x, k, narrs[k], f, local.wd, layout, subtitles,
                                 True, brand, sfx=sfx, ambience=sfx)
         except Exception as e:
             print(f"ฉาก {k + 1} แบบเต็มไม่สำเร็จ ลองแบบเรียบ:", str(e)[-300:])
-            d = ST.render_scene(sd / x["img"], x, k, narrs[k], f, local.wd, "original", False, False, None)
+            d = ST.render_scene(sd / x["img"], x, k, narrs[k], f, local.wd, layout, False, False, None)
         dst = workdir / f.name  # ต่อฉากอ่านไฟล์จากโฟลเดอร์เดียวกัน
         shutil.move(str(f), dst)
         files[k], durs[k] = dst, d
@@ -251,3 +253,85 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         shutil.move(str(mixed), out)
     vd = P.probe(out)["duration"]
     return {"scenes": n, "mine": mine, "found": found, "reused": reused, "duration": vd, "drift": round(vd - total, 2)}
+
+
+# ---------------- ✂️ ตัด Shorts จากคลิปยาว ----------------
+PICK_PROMPT = """You are a YouTube Shorts editor. Below is a Thai long-video script split into numbered shots with times (seconds).
+Choose up to {n} SEPARATE ranges of consecutive shots that each work as a stand-alone vertical Short of {lo}-{hi} seconds:
+- the FIRST shot of each range must hook on its own (a surprising fact, a question, a bold claim) and must not depend on earlier context
+  (avoid starting with words like "แล้ว", "ดังนั้น", "ต่อมา", "เขา" when it's unclear who)
+- the range should end on a satisfying point (a reveal, a punchline or a conclusion)
+- ranges must not overlap; prefer the most interesting parts of the video
+Reply with JSON only: {{"shorts": [{{"start": <first shot number>, "end": <last shot number>, "title": "Thai title for the Short, max 60 chars, 1 emoji ok"}}]}}
+
+Shots:
+{shots}"""
+
+
+def pick_segments(sc: list[dict], provider: str, n: int = 3, lo: float = 25, hi: float = 58) -> list[dict]:
+    """ช่วงที่ดีที่สุดสำหรับทำ Shorts → [{"i0", "i1", "title"}] (AI เลือก ถ้าไม่ได้ใช้ช่วงต้นบท/ต้นช่วงเท่าๆ กัน)"""
+    dur = lambda a, b: sc[b]["b"] - sc[a]["start"]
+    out: list[dict] = []
+    if provider and provider != "none":
+        try:
+            lines = "\n".join(f"{k + 1}. [{s['start']:.0f}-{s['b']:.0f}s] {s['text'][:160]}" for k, s in enumerate(sc))
+            data = P._parse_json(P.ask_ai(provider, PICK_PROMPT.format(n=n, lo=int(lo), hi=int(hi), shots=lines)))
+            used: set[int] = set()
+            for v in (data.get("shorts") or [])[:n]:
+                a, b = int(v.get("start", 0)) - 1, int(v.get("end", 0)) - 1
+                if not (0 <= a <= b < len(sc)) or used & set(range(a, b + 1)):
+                    continue
+                while b > a and dur(a, b) > hi + 5:  # ยาวเกิน → ตัดท้าย
+                    b -= 1
+                while b + 1 < len(sc) and dur(a, b) < lo and not (used & {b + 1}):  # สั้นเกิน → ต่อท้าย
+                    b += 1
+                if dur(a, b) < lo * 0.7:
+                    continue
+                used |= set(range(a, b + 1))
+                out.append({"i0": a, "i1": b, "title": P.clean_text(str(v.get("title") or ""))[:80]})
+        except Exception as e:
+            print("AI เลือกช่วงทำ Shorts ไม่ได้ ใช้แบบแบ่งเท่าๆ กัน:", str(e)[:200])
+    if not out:  # สำรอง: เริ่มที่ต้นคลิป แล้วกระจายจุดเริ่มเท่าๆ กันตลอดคลิป
+        starts = [round(k * len(sc) / n) for k in range(n)]
+        last = -1
+        for a in starts:
+            a = max(a, last + 1)
+            if a >= len(sc):
+                break
+            b = a
+            while b + 1 < len(sc) and dur(a, b + 1) <= hi:
+                b += 1
+            if dur(a, b) >= lo * 0.7:
+                out.append({"i0": a, "i1": b, "title": ""})
+                last = b
+    return sorted(out, key=lambda x: x["i0"])
+
+
+def make_shorts(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: Path, outdir: Path, *,
+                provider: str = "none", n: int = 3, music: Path | None = None, music_volume: float = 0.2,
+                progress=lambda p, m: None) -> list[dict]:
+    """คลิปยาว → Shorts แนวตั้ง n ตัว (ใช้เสียงพากย์ + รูปเดิม ไม่ต้องพากย์ใหม่)"""
+    sc = _scenes(shots, total)
+    progress(2, "ให้ AI เลือกช่วงที่เหมาะทำ Shorts")
+    segs = pick_segments(sc, provider, n)
+    if not segs:
+        raise RuntimeError("คลิปสั้นเกินไป หาช่วงทำ Shorts ไม่ได้")
+    workdir = workdir.resolve()
+    workdir.mkdir(parents=True, exist_ok=True)
+    res = []
+    for k, sg in enumerate(segs):
+        t0 = max(0.0, float(sc[sg["i0"]]["start"]) - 0.12)
+        t1 = float(sc[sg["i1"]]["b"])
+        cut = workdir / f"voice_{k}.wav"
+        P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t0:.3f}", "-to", f"{t1:.3f}", "-i", str(voice), str(cut)])
+        sub = [{**{x: y for x, y in s.items() if x not in ("a", "b")},
+                "start": float(s["start"]) - t0, "end": float(s["end"]) - t0}
+               for s in sc[sg["i0"]:sg["i1"] + 1]]
+        out = outdir / f"short_{k + 1}.mp4"
+        base = 5 + 95 * k / len(segs)
+        build(sub, cut, t1 - t0, own_dir, workdir / f"s{k}", out, layout="vertical", music=music, music_volume=music_volume,
+              brand={"sfx_lib": True, "amb_bed": False},
+              progress=lambda p, m, base=base, k=k: progress(base + p * 0.95 / len(segs), f"Short {k + 1}/{len(segs)}: {m}"))
+        res.append({"file": out.name, "title": sg["title"] or sc[sg["i0"]]["text"][:60], "start": round(t0, 1),
+                    "end": round(t1, 1), "duration": round(t1 - t0, 1)})
+    return res
