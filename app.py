@@ -331,6 +331,15 @@ def analyze_story(jid: str) -> dict:
                            want_video=bool(o.get("videos")))
         ST.dedupe_images(plan, d / "scenes")
         return n_
+    if o.get("foot_auto") and ST.vision_ready():  # 🤖 ให้ AI ค้นคลิปจาก YouTube เอง
+        try:
+            import footage as FT
+            o["foot_urls"] = list(o.get("foot_urls") or []) + FT.auto_urls(
+                [x.get("narration", "") for x in plan["scenes"]], plan.get("title", ""), "gemini",
+                progress=lambda p, m: save(jid, step="images", progress=20, message=m))
+        except Exception as e:
+            print("AI หาคลิปเองไม่ได้:", e)
+            P.TTS_NOTES.append(f"AI หาคลิปจาก YouTube ไม่ได้: {P.error_text(e)[:150]}")
     if o.get("foot_urls"):  # 🎬 ลิงก์คลิปต้นฉบับ → AI หาช่วงที่ตรงกับแต่ละฉาก (ใส่ก่อน แล้วค่อยหาภาพฉากที่เหลือ)
         try:
             import footage as FT
@@ -853,7 +862,13 @@ def do_footage(jid: str, o: dict) -> None:
     def prog(pct, msg):
         save(jid, foot={"status": "working", "progress": round(pct), "message": msg})
     try:
-        vids = FT.fetch(o["urls"], d / "footage", lambda p, m: prog(p * 0.3, m))
+        urls = list(o["urls"])
+        if o.get("auto"):  # 🤖 ให้ AI ค้น YouTube เอง
+            sh0 = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+            urls += FT.auto_urls([x.get("text", "") for x in sh0 if not x.get("head")], j["opts"].get("title") or "",
+                                 "gemini", progress=lambda p, m: prog(p * 0.1, m))
+            save(jid, foot_found=urls)
+        vids = FT.fetch(urls, d / "footage", lambda p, m: prog(10 + p * 0.2, m))
         if not vids:
             raise RuntimeError("โหลดคลิปจากลิงก์ไม่ได้เลย — ลองลิงก์อื่น หรือดาวน์โหลดแล้วอัปเป็นไฟล์ผ่าน 📎 แทน")
         sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
@@ -891,12 +906,13 @@ async def footage_export(req: Request):
         return JSONResponse({"ok": True})
     body = await req.json()
     urls = _urls(str(body.get("urls") or ""))
-    if not urls:
-        return JSONResponse({"error": "วางลิงก์คลิปอย่างน้อย 1 ลิงก์"}, status_code=400)
+    auto = bool(body.get("auto"))
+    if not urls and not auto:
+        return JSONResponse({"error": "วางลิงก์คลิปอย่างน้อย 1 ลิงก์ หรือกด \"ให้ AI หาคลิปให้\""}, status_code=400)
     if not ST.vision_ready():
         return JSONResponse({"error": "ต้องตั้งค่าคีย์ Gemini ก่อน (AI ต้องดูภาพในคลิป)"}, status_code=400)
     save(jid, foot={"status": "working", "progress": 0, "message": "รอคิว"})
-    executor.submit(do_footage, jid, {"urls": urls, "replace": bool(body.get("replace"))})
+    executor.submit(do_footage, jid, {"urls": urls, "replace": bool(body.get("replace")), "auto": auto})
     return JSONResponse({"ok": True})
 
 
@@ -1170,7 +1186,7 @@ def do_capcut(jid: str) -> None:
 def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
-            "shots", "shots_info", "ccd", "cut", "scut", "foot")
+            "shots", "shots_info", "ccd", "cut", "scut", "foot", "foot_found")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
     out["thumb"] = (job_dir(j["id"]) / "thumb.jpg").exists()
@@ -1475,6 +1491,8 @@ async def create_job(req: Request):
         fu = _urls(str(form.get("foot_urls") or ""))
         if fu:  # 🎬 ลิงก์คลิปต้นฉบับ ให้ AI หาช่วงที่ตรงกับแต่ละฉาก
             opts["foot_urls"] = fu
+        if _bool(form.get("foot_auto"), False):
+            opts["foot_auto"] = True
         return JSONResponse({"id": new_job(name, "", None, opts)})
     if url:
         m = re.search(r"https?://\S+", url)  # รองรับข้อความที่แชร์มาแล้วมีลิงก์ปนอยู่

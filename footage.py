@@ -163,3 +163,61 @@ def cut(video: Path, t: float, length: float, out: Path) -> Path:
     P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{min(1.0, length / 2):.2f}", "-i", str(out), "-frames:v", "1",
            "-vf", "scale=640:-2", str(out.with_suffix(".png"))])
     return out
+
+
+# ---------------- 🤖 ให้ AI หาคลิปจาก YouTube เอง ----------------
+QUERY_PROMPT = """A Thai creator needs real source footage (movie/trailer/game/documentary clips) for a video.
+Write {n} different YouTube search queries (mostly English, the words people use in video titles) that would find videos
+SHOWING the things in this script: the exact characters, scenes, events or places (e.g. "Hulk vs Doomsday animated fight",
+"Bruce Banner gamma transformation scene"). Prefer queries for clip compilations, trailers, official scenes or gameplay.
+Reply JSON only: {{"queries": ["...", "..."]}}
+
+Title: {title}
+Script:
+{script}"""
+
+
+def _search(query: str, n: int = 6) -> list[dict]:
+    import yt_dlp
+    opts = {"quiet": True, "no_warnings": True, "extract_flat": True, "skip_download": True}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(f"ytsearch{n}:{query}", download=False)
+    out = []
+    for e in (info or {}).get("entries") or []:
+        url = e.get("url") or e.get("webpage_url") or ""
+        if url and not url.startswith("http"):
+            url = f"https://www.youtube.com/watch?v={e.get('id') or url}"
+        out.append({"url": url, "title": e.get("title") or "", "duration": float(e.get("duration") or 0)})
+    return out
+
+
+def auto_urls(lines: list[str], title: str = "", provider: str = "gemini", n_videos: int = 4,
+              progress=lambda p, m: None) -> list[str]:
+    """ให้ AI คิดคำค้น → ค้น YouTube → เลือกคลิปยาว 1-15 นาที ไม่ซ้ำกัน (ไม่เอา Shorts/ไลฟ์/คลิปยาวเป็นชั่วโมง)"""
+    script = "\n".join(x[:160] for x in lines if x)[:3500]
+    queries: list[str] = []
+    try:
+        progress(2, "AI คิดคำค้นหาคลิป")
+        data = P._parse_json(P.ask_ai(provider, QUERY_PROMPT.format(n=3, title=title or "-", script=script)))
+        queries = [str(q).strip()[:100] for q in data.get("queries") or [] if str(q).strip()][:3]
+    except Exception as e:
+        print("AI คิดคำค้นไม่ได้ ใช้ชื่อเรื่องแทน:", str(e)[:200])
+    if not queries and title:
+        queries = [title]
+    if not queries:
+        raise RuntimeError("ไม่มีข้อมูลพอให้ค้นหาคลิป — ใส่ชื่อเรื่อง หรือวางลิงก์เอง")
+    picked: list[str] = []
+    per = max(1, -(-n_videos // len(queries)))  # ปัดขึ้น
+    for k, q in enumerate(queries):
+        progress(5 + 20 * k / len(queries), f"ค้น YouTube: {q}")
+        try:
+            res = _search(q)
+        except Exception as e:
+            print("ค้น YouTube ไม่ได้:", str(e)[:200])
+            continue
+        good = [r for r in res if 45 <= r["duration"] <= 900 and r["url"] not in picked
+                and "/shorts/" not in r["url"]]
+        picked += [r["url"] for r in good[:per]]
+    if not picked:
+        raise RuntimeError("ค้น YouTube ไม่เจอคลิปที่เหมาะ — ลองวางลิงก์เอง")
+    return picked[:n_videos]

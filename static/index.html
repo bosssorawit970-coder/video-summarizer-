@@ -343,6 +343,7 @@ details.adv[open] summary{margin-bottom:8px}
       </div>
       <label class="f">🎬 ลิงก์คลิปต้นฉบับ <span class="hint">(ไม่บังคับ · สูงสุด 5 ลิงก์ · ต้องมีคีย์ Gemini)</span></label>
       <textarea id="footUrls" rows="2" placeholder="วางลิงก์ YouTube/TikTok ฯลฯ บรรทัดละลิงก์ เช่น ตัวอย่างหนัง คลิปเกม — AI จะหาช่วงที่ตรงกับแต่ละฉากแล้วตัดมาใส่ให้"></textarea>
+      <label class="hint" style="display:flex;gap:6px;align-items:center;margin:6px 2px 0"><input type="checkbox" id="footAuto"> 🤖 ให้ AI ค้นคลิปจาก YouTube ให้เอง (ไม่ต้องวางลิงก์ · ช้าขึ้น 2-5 นาที)</label>
       <div class="hint" style="margin:4px 2px 10px">⚠️ คลิปหนัง/การ์ตูนมีลิขสิทธิ์อาจโดนเคลม — โปรแกรมใช้ช่วงสั้นๆ ไม่มีเสียงต้นฉบับ ช่วยลดความเสี่ยงแต่ไม่รับประกัน · คลิปเกมปลอดภัยกว่า</div>
       <label class="f" id="scriptLbl">ใช้ข้อความยังไง</label>
       <div class="seg" id="scriptSeg">
@@ -743,7 +744,7 @@ details.adv[open] summary{margin-bottom:8px}
       <div class="hint" style="margin:4px 0 8px">วางลิงก์คลิปต้นฉบับ (ตัวอย่างหนัง คลิปเกม ฯลฯ) → AI ดูคลิปแล้วหาช่วงที่ตรงกับแต่ละประโยค ตัดมาใส่ช็อตให้ (ไม่มีเสียงต้นฉบับ) · ตรวจ/เปลี่ยนในตารางช็อตได้ แล้วค่อยกด "ตัดต่อเลย" · ⚠️ คลิปที่มีลิขสิทธิ์อาจโดนเคลม</div>
       <textarea id="footUrls2" rows="2" placeholder="ลิงก์ YouTube/TikTok ฯลฯ บรรทัดละลิงก์ (สูงสุด 5)"></textarea>
       <label class="hint" style="display:block;margin-top:6px"><input type="checkbox" id="footReplace"> แทนที่รูป/คลิปที่ใส่ไว้แล้วด้วย (ปกติใส่เฉพาะช็อตที่ยังว่าง)</label>
-      <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="footBtn">หาช่วงจากคลิป</button><span class="hint" id="footMsg"></span></div>
+      <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="footBtn">หาช่วงจากคลิป</button><button id="footAutoBtn">🤖 ให้ AI หาคลิปให้</button><span class="hint" id="footMsg"></span></div>
     </div>
     <div id="cutBox" style="background:#fff4ec;border-radius:12px;padding:12px 14px;margin:0 0 12px">
       <b>🎬 ตัดต่อให้เสร็จทั้งคลิป</b>
@@ -1433,6 +1434,7 @@ $("#go").onclick = async () => {
         if ($("#refOnly").checked && document.querySelector("input[name=ref_use]:checked").value === "direct") fd.append("ref_only", "1");
       }
       if ($("#footUrls").value.trim()) fd.append("foot_urls", $("#footUrls").value);
+      if ($("#footAuto").checked) fd.append("foot_auto", "1");
       if ($("#research").checked) fd.append("research", "1");
       if ($("#longform").checked) { fd.set("longform", "1"); fd.set("layout", "original"); if ($("#quick").checked) fd.set("quick", "1"); }
       const r = await api("/api/jobs", {method: "POST", body: fd});
@@ -2086,9 +2088,9 @@ function enterShots() {
 let footPoll = null;
 function footView(c) {
   const st = c?.status;
-  $("#footBtn").disabled = st === "working";
+  $("#footBtn").disabled = $("#footAutoBtn").disabled = st === "working";
   $("#footMsg").innerHTML = st === "working" ? `⏳ ${c.progress || 0}% · ${esc(c.message || "")}`
-    : st === "done" ? `✅ ใส่คลิปให้ ${c.matched}/${c.total} ช็อต (ช็อตที่ AI ไม่มั่นใจปล่อยไว้ตามเดิม) — ดูในตารางช็อตด้านล่าง`
+    : st === "done" ? `✅ ใส่คลิปให้ ${c.matched}/${c.total} ช็อต (ช็อตที่ AI ไม่มั่นใจปล่อยไว้ตามเดิม) — ดูในตารางช็อตด้านล่าง` + ((job.foot_found || []).length ? `<br>คลิปที่ AI หาเจอ: ${job.foot_found.map((u, i) => `<a href="${esc(u)}" target="_blank">${i + 1}</a>`).join(" · ")}` : "")
     : st === "error" ? `<span class="err">ทำไม่สำเร็จ: ${esc(c.message)}</span>` : "";
 }
 async function watchFoot() {
@@ -2100,13 +2102,15 @@ async function watchFoot() {
   if (was === "working" && j.foot?.status === "done") { job = j; enterShots(); return; }  // โหลดตารางช็อตใหม่ (มีคลิปแล้ว)
   footView(j.foot);
 }
-$("#footBtn").onclick = async () => {
+async function footGo(auto) {
   try {
     await api(`/api/jobs/${job.id}/footage`, {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({urls: $("#footUrls2").value, replace: $("#footReplace").checked})});
+      body: JSON.stringify({urls: $("#footUrls2").value, replace: $("#footReplace").checked, auto})});
     job.foot = {status: "working", progress: 0, message: "รอคิว"}; watchFoot();
   } catch (e) { alert(e.message); }
-};
+}
+$("#footBtn").onclick = () => footGo(false);
+$("#footAutoBtn").onclick = () => footGo(true);
 let scutPoll = null;
 function scutView(c) {
   const st = c?.status, b = $("#scutBtn");
