@@ -101,7 +101,7 @@ class JobCancelled(Exception):
 
 def save(jid: str, **changes) -> None:
     # ผู้ใช้กดยกเลิก → หยุดงานตรงจุดรายงานความคืบหน้าถัดไป
-    if jobs.get(jid, {}).get("cancel") and not ({"status", "capcut", "fb", "ccd", "cut", "scut", "preview_progress", "cancel"} & changes.keys()):
+    if jobs.get(jid, {}).get("cancel") and not ({"status", "capcut", "fb", "ccd", "cut", "scut", "foot", "preview_progress", "cancel"} & changes.keys()):
         raise JobCancelled()
     with lock:  # มีหลายเธรดเขียนพร้อมกัน (ถอดเสียง + วิดีโอตัวอย่าง)
         jobs[jid].update(changes, updated=time.time())
@@ -139,6 +139,8 @@ def load_existing() -> None:
             j["cut"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
         if (j.get("scut") or {}).get("status") == "working":
             j["scut"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
+        if (j.get("foot") or {}).get("status") == "working":
+            j["foot"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
         jobs[j["id"]] = j
 
 
@@ -329,6 +331,28 @@ def analyze_story(jid: str) -> dict:
                            want_video=bool(o.get("videos")))
         ST.dedupe_images(plan, d / "scenes")
         return n_
+    if o.get("foot_urls"):  # 🎬 ลิงก์คลิปต้นฉบับ → AI หาช่วงที่ตรงกับแต่ละฉาก (ใส่ก่อน แล้วค่อยหาภาพฉากที่เหลือ)
+        try:
+            import footage as FT
+            vids = FT.fetch(o["foot_urls"], d / "footage",
+                            lambda p, m: save(jid, step="images", progress=20 + p * 0.03, message=m))
+            if vids:
+                sd = d / "scenes"
+                sd.mkdir(parents=True, exist_ok=True)
+                m = FT.match([x.get("narration", "") for x in plan["scenes"]], vids, _work(d, "work_foot"),
+                             topic=plan.get("title", ""),
+                             progress=lambda p, msg: save(jid, step="images", progress=23 + p * 0.03, message=msg))
+                for i, r in m.items():
+                    x = plan["scenes"][i]
+                    out = sd / f"foot_{i:03}.mp4"
+                    FT.cut(r["video"], r["t"], len(x.get("narration", "")) / 11 + 1.5, out)
+                    x.update(img=out.name, options=[out.name], img_locked=True, ref_direct=True, footage=True)
+                shutil.rmtree(_work(d, "work_foot"), ignore_errors=True)
+                if m:
+                    plan["note"] = ((plan.get("note") or "") + f" · 🎬 ใช้คลิปจากลิงก์ใน {len(m)} ฉาก").strip(" ·")
+        except Exception as e:
+            print("ใช้คลิปจากลิงก์ไม่ได้:", e)
+            P.TTS_NOTES.append(f"ใช้คลิปจากลิงก์ไม่ได้: {P.error_text(e)[:150]}")
     if refs and direct:  # 🖼 ใช้รูปของบอสตรงๆ → ใส่ก่อน แล้วค่อยหา/วาดภาพเฉพาะฉากที่ยังไม่มีรูป (เดิมวาดทุกฉากก่อนแล้วทิ้ง)
         nr = _refs(20)
         if nr and o.get("ref_only"):  # ใช้แต่รูปของบอส → ฉากที่เหลือใช้รูปเดิมซ้ำ (สลับมุมกล้อง) ไม่วาดเลย
@@ -816,6 +840,66 @@ def do_autocut(jid: str, o: dict) -> None:
         save(jid, cut={"status": "error", "progress": 0, "message": P.error_text(e)})
 
 
+def _urls(text: str, n: int = 5) -> list[str]:
+    import re as _re
+    return list(dict.fromkeys(_re.findall(r"https?://\S+", text or "")))[:n]
+
+
+def do_footage(jid: str, o: dict) -> None:
+    """🎬 ลิงก์คลิปต้นฉบับ → AI หาช่วงที่ตรงกับแต่ละช็อต → ใส่เป็นคลิปประกอบของช็อตนั้น"""
+    import footage as FT
+    d, j = job_dir(jid), jobs[jid]
+
+    def prog(pct, msg):
+        save(jid, foot={"status": "working", "progress": round(pct), "message": msg})
+    try:
+        vids = FT.fetch(o["urls"], d / "footage", lambda p, m: prog(p * 0.3, m))
+        if not vids:
+            raise RuntimeError("โหลดคลิปจากลิงก์ไม่ได้เลย — ลองลิงก์อื่น หรือดาวน์โหลดแล้วอัปเป็นไฟล์ผ่าน 📎 แทน")
+        sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+        body = [k for k, x in enumerate(sh) if not x.get("head") and (x.get("text") or "").strip()]
+        want = [k for k in body if o.get("replace") or not sh[k].get("own")]
+        if not want:
+            raise RuntimeError("ทุกช็อตมีรูป/คลิปของบอสแล้ว — ติ๊ก \"แทนที่ของเดิม\" ถ้าอยากให้ใช้คลิปจากลิงก์แทน")
+        m = FT.match([sh[k]["text"] for k in want], vids, _work(d, "work_foot"),
+                     topic=j["opts"].get("title") or "", progress=lambda p, msg: prog(30 + p * 0.55, msg))
+        (d / "own").mkdir(exist_ok=True)
+        for n, (li, r) in enumerate(sorted(m.items())):
+            k = want[li]
+            prog(85 + 15 * n / max(1, len(m)), f"ตัดคลิป {n + 1}/{len(m)}")
+            ln = float(sh[k].get("end", 0)) - float(sh[k].get("start", 0)) + 0.8
+            out = d / "own" / f"foot_{k:03}.mp4"
+            FT.cut(r["video"], r["t"], ln, out)
+            sh[k]["own"] = out.name
+        (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
+        shutil.rmtree(_work(d, "work_foot"), ignore_errors=True)
+        save(jid, shots=_shots_public(sh),
+             foot={"status": "done", "progress": 100, "message": "เสร็จแล้ว", "matched": len(m), "total": len(want)})
+    except Exception as e:
+        traceback.print_exc()
+        save(jid, foot={"status": "error", "progress": 0, "message": P.error_text(e)})
+
+
+async def footage_export(req: Request):
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    if j["status"] != "done" or (j.get("opts") or {}).get("mode") != "shots":
+        return JSONResponse({"error": "ใช้ได้กับช็อตลิสต์ (โหมดคลิปยาว) ที่ทำเสร็จแล้ว"}, status_code=409)
+    if (j.get("foot") or {}).get("status") == "working":
+        return JSONResponse({"ok": True})
+    body = await req.json()
+    urls = _urls(str(body.get("urls") or ""))
+    if not urls:
+        return JSONResponse({"error": "วางลิงก์คลิปอย่างน้อย 1 ลิงก์"}, status_code=400)
+    if not ST.vision_ready():
+        return JSONResponse({"error": "ต้องตั้งค่าคีย์ Gemini ก่อน (AI ต้องดูภาพในคลิป)"}, status_code=400)
+    save(jid, foot={"status": "working", "progress": 0, "message": "รอคิว"})
+    executor.submit(do_footage, jid, {"urls": urls, "replace": bool(body.get("replace"))})
+    return JSONResponse({"ok": True})
+
+
 def do_autoshorts(jid: str, o: dict) -> None:
     """✂️ คลิปยาว → Shorts แนวตั้ง 3 ตัว (ใช้เสียงพากย์ + รูปของบอสเดิม)"""
     import autocut as AC
@@ -1086,7 +1170,7 @@ def do_capcut(jid: str) -> None:
 def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
-            "shots", "shots_info", "ccd", "cut", "scut")
+            "shots", "shots_info", "ccd", "cut", "scut", "foot")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
     out["thumb"] = (job_dir(j["id"]) / "thumb.jpg").exists()
@@ -1388,6 +1472,9 @@ async def create_job(req: Request):
             opts["ref_dir"] = str(ref_dir)
             opts["ref_use"] = "similar" if form.get("ref_use") == "similar" else "direct"
             opts["ref_only"] = opts["ref_use"] == "direct" and _bool(form.get("ref_only"), False)
+        fu = _urls(str(form.get("foot_urls") or ""))
+        if fu:  # 🎬 ลิงก์คลิปต้นฉบับ ให้ AI หาช่วงที่ตรงกับแต่ละฉาก
+            opts["foot_urls"] = fu
         return JSONResponse({"id": new_job(name, "", None, opts)})
     if url:
         m = re.search(r"https?://\S+", url)  # รองรับข้อความที่แชร์มาแล้วมีลิงก์ปนอยู่
@@ -2886,6 +2973,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/ccdraft", ccdraft_export, methods=["POST"]),
     Route("/api/jobs/{jid}/autocut", autocut_export, methods=["POST"]),
     Route("/api/jobs/{jid}/autoshorts", autoshorts_export, methods=["POST"]),
+    Route("/api/jobs/{jid}/footage", footage_export, methods=["POST"]),
     Route("/api/jobs/{jid}/shots/{idx:int}/own", shot_own, methods=["POST", "DELETE"]),
     Route("/api/jobs/{jid}/own/{name}", own_file),
     Route("/api/phone", phone_info),
