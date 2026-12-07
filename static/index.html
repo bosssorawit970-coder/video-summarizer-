@@ -100,8 +100,8 @@ video{width:100%;border-radius:10px;background:#000;display:block}
 .brow.cmp{background:var(--accent-soft);border-radius:10px;padding:10px;border:0}
 #storyText{font-size:16px;line-height:1.6;min-height:150px}
 .seg.mode{flex-wrap:wrap}
-#s-upload.motion > :not(#modeSeg):not(#modeHint):not(.motionOnly){display:none!important}
-#s-upload.shots > :not(#modeSeg):not(#modeHint):not(.shotsOnly){display:none!important}
+#s-upload.motion > :not(#modeSeg):not(#modeHint):not(.modeQ):not(.motionOnly){display:none!important}
+#s-upload.shots > :not(#modeSeg):not(#modeHint):not(.modeQ):not(.shotsOnly){display:none!important}
 #shotTbl{width:100%;border-collapse:collapse;font-size:13.5px}#shotTbl td,#shotTbl th{border-bottom:1px solid var(--line);padding:7px 6px;vertical-align:top;text-align:left}
 #shotTbl tr.ch td{background:rgba(255,197,49,.12);font-weight:700}#shotTbl .t{white-space:nowrap;color:#888;font-variant-numeric:tabular-nums}#shotTbl .s{color:#888;font-size:12px}
 .mthumbs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.mthumbs img{width:64px;height:64px;object-fit:cover;border-radius:8px}
@@ -219,7 +219,7 @@ button.ghost:hover{background:color-mix(in srgb,var(--err) 10%,transparent)}
 .seg.mode label{border:0;border-radius:14px;padding:14px 10px;font-size:14.5px;font-weight:500;background:transparent;text-align:center;line-height:1.35;flex-direction:column;gap:2px}
 .seg.mode label input{position:absolute;opacity:0;pointer-events:none}
 .seg.mode label:has(input:checked){background:var(--card);box-shadow:var(--shadow),0 0 0 1.5px var(--accent) inset;font-weight:600}
-@media(max-width:820px){.seg.mode{grid-template-columns:repeat(2,1fr)}.seg.mode label:last-child{grid-column:1/-1}}
+@media(max-width:820px){.seg.mode{grid-template-columns:repeat(2,1fr)}}
 /* อื่นๆ */
 .drop{border:1.5px dashed color-mix(in srgb,var(--muted) 45%,var(--line));border-radius:16px;background:var(--field)}
 .drop:hover,.drop.over{border-color:var(--accent);background:var(--accent-soft)}
@@ -250,6 +250,26 @@ video{border-radius:14px}
   .wrap{padding:0 12px 70px} header{margin:0 calc(50% - 50vw) 14px;padding:10px 16px} header h1{font-size:21px} header p{display:none}
   .card{padding:18px;border-radius:16px}
 }
+
+/* ---- หน้าแรกแบบใหม่: การ์ดเลือกโหมด + ตั้งค่าพับเก็บ + ปุ่มเริ่มติดล่างจอ ---- */
+.modeQ{margin:0 2px 10px;font-size:19px}
+.seg.mode{display:grid!important;grid-template-columns:repeat(3,1fr);gap:10px}
+.seg.mode label{flex-direction:column!important;align-items:flex-start!important;justify-content:flex-start!important;gap:2px!important;
+  padding:12px 12px 13px!important;border:2px solid var(--line)!important;border-radius:16px!important;min-height:104px;text-align:left;font-weight:400!important}
+.seg.mode label:has(input:checked){border-color:var(--accent)!important;background:var(--accent-soft);box-shadow:0 4px 14px color-mix(in srgb,var(--accent) 18%,transparent)}
+.seg.mode input{position:absolute;opacity:0;pointer-events:none}
+.seg.mode .mi{font-size:26px;line-height:1.2}
+.seg.mode .mt{font-family:"Kanit","Anuphan",sans-serif;font-weight:600;font-size:15px}
+.seg.mode .md{font-size:12px;color:var(--muted,#777);line-height:1.35}
+.newTag{display:inline-block;font-size:10px;background:#16a34a;color:#fff;border-radius:6px;padding:1px 6px;margin-left:2px;vertical-align:middle;font-family:inherit}
+@media(max-width:600px){.seg.mode{grid-template-columns:1fr 1fr}}
+details.adv{margin-top:12px;border:1px solid var(--line);border-radius:14px;padding:10px 14px;background:var(--card)}
+details.adv summary{cursor:pointer;font-weight:600;font-size:15px}
+details.adv[open] summary{margin-bottom:8px}
+.goBar{position:sticky;bottom:0;z-index:20;padding:10px 12px calc(10px + env(safe-area-inset-bottom));margin:0 -12px -10px;
+  background:var(--card,#fff);border-top:1px solid var(--line);box-shadow:0 -6px 16px rgba(0,0,0,.06);border-radius:0 0 16px 16px}
+.goBar button.primary{min-width:220px;padding:14px 22px;font-size:16px}
+@media(max-width:600px){.goBar button.primary{flex:1}.goBar #provHint{display:none}}
 </style>
 </head>
 <body>
@@ -281,13 +301,14 @@ video{border-radius:14px}
 
   <!-- 1. อัปโหลด -->
   <section id="s-upload" class="card">
+    <h2 class="modeQ">วันนี้จะทำคลิปแบบไหน?</h2>
     <div class="seg mode" id="modeSeg">
-      <label><input type="radio" name="mode" value="talk" checked> 🗣️ คลิปพูด / ทั่วไป</label>
-      <label><input type="radio" name="mode" value="game"> 🎮 ไฮไลต์เกม MLBB</label>
-      <label><input type="radio" name="mode" value="story"> 📝 ข้อความ → คลิป</label>
-      <label><input type="radio" name="mode" value="product"> 🛒 ป้ายยาสินค้า</label>
-      <label><input type="radio" name="mode" value="motion"> 🎞️ ภาพนิ่ง → ภาพเคลื่อนไหว</label>
-      <label><input type="radio" name="mode" value="shots"> 📋 คลิปยาว: บท+เสียง → ช็อตลิสต์</label>
+      <label><input type="radio" name="mode" value="story"><span class="mi">📝</span><span class="mt">บท → Shorts</span><span class="md">วางบท/ข้อมูล ได้คลิปพร้อมพากย์ ภาพ ซับ</span></label>
+      <label><input type="radio" name="mode" value="shots"><span class="mi">🎬</span><span class="mt">คลิปยาว <span class="newTag">ใหม่</span></span><span class="md">บท + เสียงของฉัน + รูป → ตัดต่อเสร็จ + ตัด Shorts</span></label>
+      <label><input type="radio" name="mode" value="talk" checked><span class="mi">🔗</span><span class="mt">สรุปจากลิงก์</span><span class="md">วางลิงก์/อัปคลิป ได้คลิปสรุปพากย์ไทย</span></label>
+      <label><input type="radio" name="mode" value="game"><span class="mi">🎮</span><span class="mt">ไฮไลต์ MLBB</span><span class="md">อัปคลิปเกม ตัดช่วงมันส์ให้</span></label>
+      <label><input type="radio" name="mode" value="product"><span class="mi">🛒</span><span class="mt">ป้ายยาสินค้า</span><span class="md">ข้อมูลสินค้า → คลิปขายของ</span></label>
+      <label><input type="radio" name="mode" value="motion"><span class="mi">✨</span><span class="mt">ภาพนิ่ง → ขยับ</span><span class="md">ทำรูปให้เคลื่อนไหว</span></label>
     </div>
     <div class="hint" id="modeHint" style="margin:8px 2px 16px"></div>
     <div class="storyOnly hidden">
@@ -411,7 +432,7 @@ video{border-radius:14px}
       <label class="f">ให้ AI แนะนำภาพแต่ละช็อต</label>
       <select id="shAI"><option value="gemini">Gemini (ฟรี)</option><option value="claude">Claude</option><option value="none">ไม่ต้อง — เอาแค่แบ่งช็อต+เวลา+ซับ</option></select>
       <p class="hint" style="margin:10px 2px">🎬 <b>ใหม่: ตัดต่อให้เสร็จทั้งคลิป</b> — แบ่งช็อตเสร็จแล้วกดปุ่ม "ตัดต่อเลย" ในหน้าผลลัพธ์ ได้วิดีโอพร้อมอัป (รูปของบอส + กล้องขยับ + ทรานซิชัน + ซับ + เสียงประกอบ + เสียงพากย์)<br>หรือเอาไฟล์ไปตัดเองใน CapCut: <b>วิดีโอไกด์</b> (เสียงของบอส + บนจอบอกเลขช็อตและภาพที่ควรใส่ — ลากเป็นแทร็กล่างสุด แล้ววางภาพทับทีละช็อต) · <b>ซับ .srt</b> สะกดตามบท · <b>ตารางช็อต</b> (เปิดใน Excel/Google Sheets) · <b>บทในคลิป</b> ไว้วางในคำอธิบาย YouTube</p>
-      <div class="row"><span class="spacer"></span><button class="primary" id="shGo" disabled>แบ่งช็อตจากเสียง</button></div>
+      <div class="row goBar"><span class="spacer"></span><button class="primary" id="shGo" disabled>แบ่งช็อตจากเสียง</button></div>
     </div>
     <div class="motionOnly hidden">
       <h2>1. เลือกรูป</h2>
@@ -444,7 +465,7 @@ video{border-radius:14px}
         <label><input type="checkbox" id="mLoop"> 🔁 วนลูปเนียน (ไป-กลับ เหมาะทำพื้นหลัง/สติกเกอร์)</label>
         <label><input type="checkbox" id="mGif"> 🖼️ ทำไฟล์ GIF ด้วย</label>
       </div>
-      <div class="row" style="margin-top:16px">
+      <div class="row goBar" style="margin-top:16px">
         <span class="hint" id="mInfo"></span><span class="spacer"></span>
         <button class="primary" id="mGo" disabled>🎞️ ทำภาพเคลื่อนไหว</button>
       </div>
@@ -478,6 +499,19 @@ video{border-radius:14px}
         <label class="f">เสียงพากย์</label>
         <select id="voice0"></select>
       </div>
+      <div class="gameOnly hidden">
+        <label class="f">ฮีโร่ที่ใช้ / รายละเอียดเพิ่ม (ไม่บังคับ)</label>
+        <input type="text" id="note" maxlength="200" placeholder="เช่น เล่น Ling ป่า, แรงค์ Mythic">
+        <label class="f">เสียงพากย์</label>
+        <div class="seg">
+          <label><input type="radio" name="narrate" value="1" checked> 🎙️ พากย์แบบแคสเตอร์</label>
+          <label><input type="radio" name="narrate" value="0"> 🎮 ไม่พากย์ — ตัดไฮไลต์ + เอฟเฟกต์ล้วน (เสียงเกมเต็ม)</label>
+        </div>
+      </div>
+    </div>
+    <details class="adv" id="advBox">
+      <summary>⚙️ ตั้งค่าเพิ่มเติม <span class="hint">· ความเร็วพูด, เสียงประกอบ, สัดส่วน, การถอดเสียง</span></summary>
+      <div class="opts">
       <div>
         <label class="f">ความเร็วการพูด</label>
         <select id="rate0">
@@ -498,15 +532,6 @@ video{border-radius:14px}
         <label class="f">สัดส่วนวิดีโอ</label>
         <select id="layout0"></select>
       </div>
-      <div class="gameOnly hidden">
-        <label class="f">ฮีโร่ที่ใช้ / รายละเอียดเพิ่ม (ไม่บังคับ)</label>
-        <input type="text" id="note" maxlength="200" placeholder="เช่น เล่น Ling ป่า, แรงค์ Mythic">
-        <label class="f">เสียงพากย์</label>
-        <div class="seg">
-          <label><input type="radio" name="narrate" value="1" checked> 🎙️ พากย์แบบแคสเตอร์</label>
-          <label><input type="radio" name="narrate" value="0"> 🎮 ไม่พากย์ — ตัดไฮไลต์ + เอฟเฟกต์ล้วน (เสียงเกมเต็ม)</label>
-        </div>
-      </div>
       <div>
         <label class="f talkOnly">ความแม่นยำการถอดเสียง <span class="tag" id="gpuTag">ไม่มีการ์ดจอ</span></label>
         <select id="whisper" class="talkOnly">
@@ -515,7 +540,8 @@ video{border-radius:14px}
           <option value="large-v3-turbo">แม่นสุด (large-v3-turbo) — ควรมีการ์ดจอ</option>
         </select>
       </div>
-    </div>
+      </div>
+    </details>
     <div id="batchBox" class="batchbox hidden">
       <b id="batchCount"></b>
       <div class="seg" style="margin-top:8px">
@@ -583,7 +609,7 @@ video{border-radius:14px}
       <label style="flex:1"><input type="checkbox" id="auto" checked>
         <span><b>ทำให้เสร็จอัตโนมัติ</b><br><span class="hint">ข้ามขั้นตรวจบท ได้วิดีโอเลย (แก้บทแล้วสร้างใหม่ภายหลังได้)</span></span></label>
     </div>
-    <div class="row" style="margin-top:16px">
+    <div class="row goBar" style="margin-top:16px">
       <span class="hint" id="provHint"></span><span class="spacer"></span>
       <button class="primary" id="go" disabled>เริ่มสรุปคลิป</button>
     </div>
