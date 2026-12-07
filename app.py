@@ -2506,6 +2506,7 @@ def _start_phone_link(port: int) -> None:
         except Exception as e:
             PHONE["status"] = f"เปิดตัวทำลิงก์มือถือไม่ได้: {e}"
             return
+        PHONE["proc"] = proc
         for line in proc.stderr:
             m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
             if m and m.group(0) != PHONE["url"]:
@@ -2566,6 +2567,44 @@ def _shutdown_after_jobs() -> None:
         time.sleep(15)
 
 
+def _self_update() -> dict:
+    """ดึงเวอร์ชันใหม่จาก GitHub (update.py) → ลงไลบรารีใหม่ถ้ามี → เปิดโปรแกรมใหม่ในหน้าต่างใหม่ แล้วปิดตัวเดิม"""
+    import subprocess
+    import sys
+    r = subprocess.run([sys.executable, str(BASE / "update.py")], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=300, cwd=str(BASE))
+    out = (r.stdout or "") + (r.stderr or "")
+    print(out)
+    if "อัปเดตแล้ว" not in out:
+        msg = "เป็นเวอร์ชันล่าสุดแล้ว ✓" if "ล่าสุดแล้ว" in out else ("อัปเดตไม่ได้: " + out.strip()[-200:])
+        return {"ok": True, "updated": False, "message": msg}
+    if not (BASE / ".venv" / "installed.ok").exists():  # มีไลบรารีใหม่
+        pip = subprocess.run([sys.executable, "-m", "pip", "install", "-r", str(BASE / "requirements.txt")],
+                             capture_output=True, text=True, timeout=1500, cwd=str(BASE))
+        if pip.returncode == 0 and (BASE / ".venv").is_dir():
+            (BASE / ".venv" / "installed.ok").write_text("ok")
+
+    def relaunch():
+        time.sleep(1.5)  # ให้คำตอบส่งถึงมือถือก่อน
+        try:
+            if PHONE.get("proc"):
+                PHONE["proc"].terminate()  # ตัวทำลิงก์มือถือเก่า (ตัวใหม่จะสร้างลิงก์ใหม่ + แจ้งใน ntfy)
+        except Exception:
+            pass
+        if os.name == "nt":
+            cmd = f'title Sarup Clip & timeout /t 4 /nobreak >nul & "{sys.executable}" app.py & pause'
+            subprocess.Popen(["cmd", "/c", cmd], cwd=str(BASE), creationflags=0x00000010)  # หน้าต่างใหม่
+            try:  # ปิดหน้าต่างดำเดิม (run.bat) ไม่ให้ค้าง "Press any key"
+                subprocess.run(["taskkill", "/PID", str(os.getppid()), "/F"], capture_output=True, timeout=10)
+            except Exception:
+                pass
+        else:
+            subprocess.Popen([sys.executable, "app.py"], cwd=str(BASE), start_new_session=True)
+        os._exit(0)
+    threading.Thread(target=relaunch, daemon=True).start()
+    return {"ok": True, "updated": True, "message": "อัปเดตแล้ว — กำลังเปิดโปรแกรมใหม่"}
+
+
 async def power(req: Request):
     """⏻ ปิดคอมจากมือถือ (ก่อนกดปิดปลั๊กอัจฉริยะ) — ปิดเลย / ปิดเมื่องานเสร็จ / ยกเลิก"""
     if os.name != "nt":
@@ -2584,6 +2623,10 @@ async def power(req: Request):
             POWER["pending"] = "restart"
             print("\n  🔄 สั่งรีสตาร์ทคอมจากหน้าโปรแกรม — รีสตาร์ทใน 15 วินาที (ยกเลิก: shutdown /a)\n")
             subprocess.run(["shutdown", "/r", "/t", "15", "/c", "Sarup Clip: restarting to update"], check=False)
+        elif act == "update":  # 🔄 อัปเดตโปรแกรมเอง ไม่ต้องรีสตาร์ทคอม
+            if _busy():
+                return JSONResponse({"ok": False, "error": "มีงานกำลังทำอยู่ — รอให้เสร็จก่อนค่อยกดอัปเดต"})
+            return JSONResponse(await asyncio.to_thread(_self_update))
         elif act == "after_jobs":
             if POWER["pending"] != "after_jobs":
                 POWER["pending"] = "after_jobs"

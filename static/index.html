@@ -946,17 +946,26 @@ async function powerCheck() {
       if (r.pending === "now") alert("สั่งปิดคอมแล้ว ✓ — รอประมาณ 1-2 นาทีให้คอมดับ แล้วค่อยกดปิดปลั๊กในแอป Tapo");
       else if (r.pending === "after_jobs") alert("ตั้งแล้ว ✓ — คอมจะปิดเองเมื่องานทั้งหมดเสร็จ");
       powerCheck();
-$("#restartBtn").onclick = async () => {
-  const p = await api("/api/power").catch(() => null); if (!p) return;
-  if (p.busy) { alert("มีงานกำลังทำอยู่ — รอให้เสร็จก่อนค่อยกดอัปเดต"); return; }
-  if (!confirm("รีสตาร์ทคอมเพื่ออัปเดตโปรแกรม?\n\nคอมจะรีสตาร์ทใน 15 วินาที แล้วเปิดโปรแกรมเอง (ต้องติ๊ก \"เปิดโปรแกรมเองทุกครั้งที่เปิดคอม\" ไว้)\nลิงก์จะเปลี่ยน — รอ 2-3 นาที แล้วเปิดลิงก์ใหม่จากหน้า ntfy ที่บุ๊กมาร์กไว้")) return;
-  await api("/api/power", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action: "restart"})});
-  alert("สั่งรีสตาร์ทแล้ว ✓ — รอ 2-3 นาที แล้วเปิดลิงก์ใหม่จากหน้า ntfy");
-};
+
     };
   } catch {}
 }
 powerCheck();
+$("#restartBtn").onclick = async () => {  // 🔄 อัปเดตโปรแกรม (ไม่ต้องรีสตาร์ทคอม)
+  const b = $("#restartBtn");
+  if (!confirm("อัปเดตโปรแกรมเป็นเวอร์ชันล่าสุด?\n\nไม่ต้องรีสตาร์ทคอม ใช้เวลาประมาณ 30-60 วินาที\nลิงก์มือถือจะเปลี่ยน — เปิดลิงก์ใหม่จากหน้า ntfy ที่บุ๊กมาร์กไว้")) return;
+  b.disabled = true; b.textContent = "⏳ กำลังอัปเดต…";
+  try {
+    const r = await api("/api/power", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action: "update"})});
+    if (!r.ok) alert(r.error || "อัปเดตไม่ได้");
+    else if (!r.updated) alert(r.message);
+    else {
+      alert("อัปเดตแล้ว ✓ โปรแกรมกำลังเปิดใหม่\n\nเปิดในคอม: รอ 20 วินาที แล้วกดรีเฟรชหน้านี้\nเปิดในมือถือ: รอ 1 นาที แล้วเปิดลิงก์ใหม่จากหน้า ntfy");
+      return;
+    }
+  } catch (e) { alert(e.message); }
+  b.disabled = false; b.textContent = "🔄 อัปเดต";
+};
 async function init() {
   cfg = await api("/api/config"); setTimeout(sfxImportWatch, 0);
   const names = {claude: ["Claude AI", "สรุปดีที่สุด (ต้องมี API key)"], gemini: ["Gemini", "ฟรี (มีโควตา) เข้าใจภาษาไทยดี ไม่ใช้การ์ดจอ"], ollama: ["Ollama", "ฟรี รันในเครื่อง"], none: ["ไม่ใช้ AI", "เลือกช่วงอัตโนมัติ แล้วเขียนบทเอง"]};
