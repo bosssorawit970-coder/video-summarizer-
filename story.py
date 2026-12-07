@@ -1055,6 +1055,7 @@ def apply_refs(plan: dict, refs: list[Path], scene_dir: Path, layout: str, style
     scene_dir.mkdir(parents=True, exist_ok=True)
     progress(0, "🎯 AI กำลังจับคู่รูปตัวอย่างกับฉาก")
     pairs = match_refs(scenes, refs, plan.get("title") or "")
+    pairs = {i: k for i, k in pairs.items() if not scenes[i].get("footage")}  # ฉากที่ได้คลิปจากลิงก์แล้ว ไม่แทนที่
     topic = plan.get("title") or ""
     for m, (i, k) in enumerate(sorted(pairs.items())):
         s = scenes[i]

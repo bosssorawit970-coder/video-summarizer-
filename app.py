@@ -331,6 +331,10 @@ def analyze_story(jid: str) -> dict:
                            want_video=bool(o.get("videos")))
         ST.dedupe_images(plan, d / "scenes")
         return n_
+    def _fnote(t: str) -> None:
+        plan["note"] = ((plan.get("note") or "") + " · " + t).strip(" ·")
+    if (o.get("foot_auto") or o.get("foot_urls")) and not ST.vision_ready():
+        _fnote("🎬 ใช้คลิปจากลิงก์ไม่ได้: ต้องใส่คีย์ Gemini ก่อน (AI ต้องดูภาพในคลิป)")
     if o.get("foot_auto") and ST.vision_ready():  # 🤖 ให้ AI ค้นคลิปจาก YouTube เอง
         try:
             import footage as FT
@@ -339,8 +343,8 @@ def analyze_story(jid: str) -> dict:
                 progress=lambda p, m: save(jid, step="images", progress=20, message=m))
         except Exception as e:
             print("AI หาคลิปเองไม่ได้:", e)
-            P.TTS_NOTES.append(f"AI หาคลิปจาก YouTube ไม่ได้: {P.error_text(e)[:150]}")
-    if o.get("foot_urls"):  # 🎬 ลิงก์คลิปต้นฉบับ → AI หาช่วงที่ตรงกับแต่ละฉาก (ใส่ก่อน แล้วค่อยหาภาพฉากที่เหลือ)
+            _fnote(f"🤖 AI หาคลิปจาก YouTube ไม่ได้: {P.error_text(e)[:150]}")
+    if o.get("foot_urls") and ST.vision_ready():  # 🎬 ลิงก์คลิปต้นฉบับ → AI หาช่วงที่ตรงกับแต่ละฉาก (ใส่ก่อน แล้วค่อยหาภาพฉากที่เหลือ)
         try:
             import footage as FT
             vids = FT.fetch(o["foot_urls"], d / "footage",
@@ -357,11 +361,14 @@ def analyze_story(jid: str) -> dict:
                     FT.cut(r["video"], r["t"], len(x.get("narration", "")) / 11 + 1.5, out)
                     x.update(img=out.name, options=[out.name], img_locked=True, ref_direct=True, footage=True)
                 shutil.rmtree(_work(d, "work_foot"), ignore_errors=True)
-                if m:
-                    plan["note"] = ((plan.get("note") or "") + f" · 🎬 ใช้คลิปจากลิงก์ใน {len(m)} ฉาก").strip(" ·")
+                n_sc = len(plan["scenes"])
+                _fnote(f"🎬 ใช้คลิปจากลิงก์ใน {len(m)}/{n_sc} ฉาก" if m else
+                       f"🎬 AI ดูคลิปจากลิงก์แล้ว ({len(vids)} คลิป) แต่ไม่เจอช่วงที่ตรงกับฉากไหนพอ — ลองลิงก์ที่มีภาพตรงเรื่องกว่านี้")
+            else:
+                _fnote("🎬 โหลดคลิปจากลิงก์ไม่ได้ — ลิงก์อาจเป็นส่วนตัว/ถูกบล็อก ลองลิงก์อื่น")
         except Exception as e:
             print("ใช้คลิปจากลิงก์ไม่ได้:", e)
-            P.TTS_NOTES.append(f"ใช้คลิปจากลิงก์ไม่ได้: {P.error_text(e)[:150]}")
+            _fnote(f"🎬 ใช้คลิปจากลิงก์ไม่ได้: {P.error_text(e)[:150]}")
     if refs and direct:  # 🖼 ใช้รูปของบอสตรงๆ → ใส่ก่อน แล้วค่อยหา/วาดภาพเฉพาะฉากที่ยังไม่มีรูป (เดิมวาดทุกฉากก่อนแล้วทิ้ง)
         nr = _refs(20)
         if nr and o.get("ref_only"):  # ใช้แต่รูปของบอส → ฉากที่เหลือใช้รูปเดิมซ้ำ (สลับมุมกล้อง) ไม่วาดเลย
@@ -676,6 +683,8 @@ def do_render_story(jid: str) -> None:
                for k, s_ in enumerate(plan["scenes"]) if s_.get("need_own")]
         if own:  # ⚡ ฉากที่ต้องใส่ภาพเองใน CapCut พร้อมเวลาในคลิป
             P.TTS_NOTES.append(f"📌 ใส่ภาพเองใน CapCut {len(own)} ฉาก: " + " · ".join(own))
+        fnotes = [x.strip() for x in (plan.get("note") or "").split("·") if x.strip().startswith(("🎬", "🤖"))]
+        P.TTS_NOTES.extend(fnotes)  # ผลการใช้คลิปจากลิงก์ ให้เห็นในหน้าเสร็จด้วย (โหมดทำให้เสร็จอัตโนมัติไม่ผ่านหน้าตรวจบท)
         save(jid, status="done", step="done", progress=100, message="เสร็จแล้ว!",
              output_duration=P.probe(out)["duration"], warn=" • ".join(P.TTS_NOTES))
     except Exception as e:
@@ -1273,6 +1282,18 @@ def job_opts(form) -> dict:
     if form.get("mode") == "story":
         opts["mode"] = "story"
         opts["text"] = str(form.get("text") or "")[:50000]
+        # 🎬 ลิงก์คลิป (ช่องลิงก์คลิปต้นฉบับ + ลิงก์ YouTube/TikTok ที่วางปนในบท) = ฟุตเทจประกอบ ไม่ใช่บทความให้อ่าน
+        foot = _urls(str(form.get("foot_urls") or ""))
+        vid_re = r"https?://(?:www\.|m\.)?(?:youtube\.com|youtu\.be|tiktok\.com|vt\.tiktok\.com|vimeo\.com|dailymotion\.com|bilibili\.com|(?:facebook\.com|fb\.watch)/\S*(?:watch|reel|videos)|instagram\.com/(?:reel|p)/)\S*"
+        in_text = re.findall(vid_re, opts["text"])
+        rest = re.sub(vid_re, " ", opts["text"]).strip()
+        if in_text and len(rest) >= 10:
+            foot += [u for u in in_text if u not in foot]
+            opts["text"] = rest
+        if foot:
+            opts["foot_urls"] = foot[:5]
+        if _bool(form.get("foot_auto"), False):
+            opts["foot_auto"] = True
         src_url = SRC.find_url(opts["text"])
         if src_url:  # วางลิงก์โพสต์/ข่าว → อ่าน แปล เรียบเรียงเป็นคลิปไทย (ข้อความอื่นที่พิมพ์มา = คำสั่งเพิ่ม)
             opts["source_url"] = src_url
@@ -1466,9 +1487,9 @@ async def create_job(req: Request):
         if len(text) < 10:
             return JSONResponse({"error": "ใส่ข้อความอย่างน้อย 1-2 ประโยค"}, status_code=400)
         name = re.sub(r"\s+", " ", text)[:40] + ("…" if len(text) > 40 else "")
-        if SRC.find_url(text):
-            name = "🔗 " + urllib.parse.urlparse(SRC.find_url(text)).netloc.replace("www.", "")
         opts = job_opts(form)
+        if opts.get("source_url"):
+            name = "🔗 " + urllib.parse.urlparse(opts["source_url"]).netloc.replace("www.", "")
         rids = [u for u in str(form.get("ref_ids") or "").split(",") if u][:15]
         if rids:  # 🎯 รูป/คลิปประกอบที่ส่งมาพร้อมบท
             ref_dir = UPLOADS / f"refs_{uuid.uuid4().hex}"
@@ -1488,11 +1509,6 @@ async def create_job(req: Request):
             opts["ref_dir"] = str(ref_dir)
             opts["ref_use"] = "similar" if form.get("ref_use") == "similar" else "direct"
             opts["ref_only"] = opts["ref_use"] == "direct" and _bool(form.get("ref_only"), False)
-        fu = _urls(str(form.get("foot_urls") or ""))
-        if fu:  # 🎬 ลิงก์คลิปต้นฉบับ ให้ AI หาช่วงที่ตรงกับแต่ละฉาก
-            opts["foot_urls"] = fu
-        if _bool(form.get("foot_auto"), False):
-            opts["foot_auto"] = True
         return JSONResponse({"id": new_job(name, "", None, opts)})
     if url:
         m = re.search(r"https?://\S+", url)  # รองรับข้อความที่แชร์มาแล้วมีลิงก์ปนอยู่
