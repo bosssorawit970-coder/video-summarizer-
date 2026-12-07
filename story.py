@@ -402,12 +402,7 @@ def make_story_plan(text: str, provider: str, target: float, mode: str = "verbat
     plan = {"title": given_title or (narrs[0][:40] if narrs else ""), "summary": "", "scenes": scenes}
     if provider != "none":
         fill_visuals(plan, provider)
-    cta = plan.pop("cta", "")
-    if cta and scenes and not re.search(r"คอมเมน|คอมเม้น|ติดตาม|กดไลก์|กดไลค์|กดแชร์", scenes[-1]["narration"]):
-        # บทของผู้ใช้ไม่มีคำชวนคอมเมนต์ → เพิ่มฉากปิดท้ายสั้นๆ (ลบ/แก้ได้ในหน้าตรวจบท)
-        last = scenes[-1]
-        scenes.append({"narration": cta, "headline": "", "img": "", "image": last.get("image", ""),
-                       "search": last.get("search", ""), "graphic": None, "mood": "happy", "cta": True})
+    plan.pop("cta", "")  # บทของบอสเอง: ไม่แทรกฉากชวนติดตาม/คอมเมนต์เพิ่ม (บอสเขียนปิดท้ายเองอยู่แล้ว)
     for i, s in enumerate(scenes):  # AI คิดภาพให้ไม่ได้จริงๆ → ใช้ภาพทั่วไป แต่ทำเครื่องหมายเตือนไว้
         if not s["image"]:
             s["image"], s["generic"] = GENERIC_IMAGES[i % len(GENERIC_IMAGES)], True
