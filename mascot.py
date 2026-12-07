@@ -153,15 +153,17 @@ def _box(W: int, H: int, pos: str) -> tuple[int, int, int]:
     return mh, -1, int(H * (0.12 if vertical else 0.05))  # top_right
 
 
-def overlay(video: Path, mascot: Path, out: Path, pos: str = "top_right") -> None:
-    """ใส่มาสคอตทั้งคลิป: เลื่อนเข้ามาตอน 0.5 วิ แล้วโยกเบาๆ (เสียงไม่แปลงใหม่)"""
+def overlay(video: Path, mascot: Path, out: Path, pos: str = "top_right", end_only: bool = False) -> None:
+    """ใส่มาสคอตทั้งคลิป: เลื่อนเข้ามาตอน 0.5 วิ แล้วโยกเบาๆ (เสียงไม่แปลงใหม่)
+    end_only = โผล่เฉพาะ 3 วิสุดท้ายของคลิป"""
     info = P.probe(video)
+    t0 = max(0.5, float(info["duration"]) - 3.0) if end_only else 0.5
     W, H = int(info["width"]), int(info["height"])
     mh, x, y = _box(W, H, pos)
     m = int(W * 0.03)
     right = x < 0
     # เลื่อนเข้าจากขอบ 0.5→0.8 วิ (ช้า-เร็ว-ช้า) · โยกขึ้นลง + ส่ายซ้ายขวานิดๆ
-    p = "min(max((t-0.5)/0.3,0),1)"
+    p = f"min(max((t-{t0:.2f})/0.3,0),1)"
     slide = f"(1-{p})*(1-{p})*(w+{m})"
     xs = f"W-w-{m}+{slide}" if right else f"{x}-{slide}"
     ys = f"{y}+6*sin(t*2.4)"

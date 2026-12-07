@@ -566,6 +566,7 @@ video{border-radius:14px}
           <div class="urlrow" style="margin-top:6px"><select id="mascotPos0">
             <option value="top_right">ในคลิป: มุมขวาบน</option><option value="bottom_left">ในคลิป: มุมซ้ายล่าง</option>
             <option value="bottom_right">ในคลิป: มุมขวาล่าง</option><option value="stand">ในคลิป: ยืนบนเงาซับ (ไม่ลอย · แนะนำ)</option></select></div>
+          <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mascotEnd"> 🐾 โผล่เฉพาะตอนท้ายคลิป (ฉากสุดท้าย เด้งขึ้นมา) — ระหว่างคลิปไม่มีมาสคอต ภาพเต็มตา</label>
           <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mascotClean" checked> ตอนอัป: ลบของประกอบรอบตัว (หลอดไฟ เครื่องหมาย ฯลฯ) เก็บเฉพาะตัวการ์ตูน</label>
           <div class="hint">ลอยมุมจอตลอดคลิป · รูปพื้นขาวได้ โปรแกรมลบพื้นหลังให้ · ไฟล์ .zip = ชุดหลายท่า เปลี่ยนท่าตามอารมณ์ฉาก (ชื่อไฟล์ขึ้นต้นด้วย hook_ calm_ info_ exciting_ shock_ sad_ happy_)</div>
         </div>
@@ -1213,6 +1214,7 @@ async function loadAssets() {
   $("#logo0").value = assets.logo.includes(store.get("logo", "")) ? store.get("logo", "") : "";
   $("#mascot0").value = (assets.mascot || []).includes(store.get("mascot", "")) ? store.get("mascot", "") : "";
   $("#mascotPos0").value = store.get("mascotPos", "top_right");
+  $("#mascotEnd").checked = store.get("mascotEnd", "0") === "1"; $("#mascotEnd").onchange = () => store.set("mascotEnd", $("#mascotEnd").checked ? "1" : "0");
   $("#sfxLib0").checked = store.get("sfxLib", "1") === "1"; $("#sfxLib0").onchange = () => store.set("sfxLib", $("#sfxLib0").checked ? "1" : "0");
   decorSummary();
 }
@@ -1334,6 +1336,7 @@ function commonFields(fd) {
   if (mode() === "talk" || mode() === "game") fd.append("toptext", $("#toptext0").value.trim());
   fd.append("logo", $("#logo0").value);
   fd.append("mascot", $("#mascot0").value); fd.append("mascot_pos", $("#mascotPos0").value);
+  fd.append("mascot_end", $("#mascotEnd").checked ? "1" : "0");
   fd.append("sfx_lib", $("#sfxLib0").checked ? "1" : "0");
   fd.append("cover", $("#cover0").checked ? "1" : "");
   return fd;

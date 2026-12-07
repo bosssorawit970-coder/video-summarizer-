@@ -441,7 +441,7 @@ def _brand(r: dict) -> dict:
             "mascot": asset_path("mascot", r.get("mascot") or ""), "mascot_pos": r.get("mascot_pos") or "top_right",
             "mascot_pack": MS.load_pack(asset_path("mascot", r.get("mascot") or "")),
             "top": r.get("toptext") or "", "sfx_lib": r.get("sfx_lib", True),
-            "amb_bed": r.get("amb_bed", False)}  # เสียงบรรยากาศคลอทั้งฉาก: ปิดเป็นค่าเริ่มต้น (บอสบอกว่ารำคาญ)
+            "amb_bed": r.get("amb_bed", False), "mascot_end": bool(r.get("mascot_end"))}  # เสียงบรรยากาศคลอทั้งฉาก: ปิดเป็นค่าเริ่มต้น (บอสบอกว่ารำคาญ)
 
 
 def _best_clip(clips: list[dict]) -> dict:
@@ -507,7 +507,8 @@ def do_render(jid: str) -> None:
             save(jid, progress=97, message="ใส่มาสคอต")
             try:
                 tmp = d / "output_mascot.mp4"
-                MS.overlay(out, MS.pick(brand["mascot_pack"], "info"), tmp, brand.get("mascot_pos", "top_right"))
+                MS.overlay(out, MS.pick(brand["mascot_pack"], "info"), tmp, brand.get("mascot_pos", "top_right"),
+                           end_only=brand.get("mascot_end", False))
                 tmp.replace(out)
             except Exception as e:
                 print("ใส่มาสคอตไม่ได้:", str(e)[-300:])
@@ -621,7 +622,8 @@ def do_render_story(jid: str) -> None:
             save(jid, progress=97, message="ใส่มาสคอต")
             try:
                 tmp = d / "output_mascot.mp4"
-                MS.overlay(out, MS.pick(brand["mascot_pack"], "info"), tmp, brand.get("mascot_pos", "top_right"))
+                MS.overlay(out, MS.pick(brand["mascot_pack"], "info"), tmp, brand.get("mascot_pos", "top_right"),
+                           end_only=brand.get("mascot_end", False))
                 tmp.replace(out)
             except Exception as e:
                 print("ใส่มาสคอตไม่ได้:", str(e)[-300:])
@@ -1528,11 +1530,12 @@ def _render_opts(body, mode: str = "talk") -> dict:
         "logo": str(body.get("logo") or "") if asset_path("logo", str(body.get("logo") or "")) else "",
         "mascot": str(body.get("mascot") or "") if asset_path("mascot", str(body.get("mascot") or "")) else "",
         "mascot_pos": body.get("mascot_pos") if body.get("mascot_pos") in MS.POSITIONS else "top_right",
+        "mascot_end": _bool(body.get("mascot_end"), False),
     }
 
 
 RENDER_KEYS = ("voice", "tone", "rate", "orig_volume", "orig_mode", "layout", "subtitles", "sub_style", "gfx_sfx", "ambience", "amb_bed", "ai_motion", "frame", "less_text", "fx", "cover", "music",
-               "music_volume", "channel", "logo", "toptext", "cover_text", "mascot", "mascot_pos")
+               "music_volume", "channel", "logo", "toptext", "cover_text", "mascot", "mascot_pos", "mascot_end")
 
 
 def _subs(r: dict):

@@ -1589,7 +1589,10 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         k_ = float(scene["_subscale"])
         ass.styles = [re.sub(r"^(Style: Sub,[^,]*,)([\d.]+)", lambda m_: m_.group(1) + f"{float(m_.group(2)) * k_:.1f}", st)
                       for st in ass.styles]
-    stand = bool(extras and vertical and (brand or {}).get("mascot_pos") == "stand"
+    # 🐾 มาสคอตโผล่เฉพาะฉากสุดท้าย (ตัวเลือก) — ฉากอื่นไม่มีมาสคอต และซับอยู่ตำแหน่งปกติ
+    m_end = bool((brand or {}).get("mascot_end"))
+    m_here = not m_end or bool(scene.get("_last"))
+    stand = bool(extras and m_here and vertical and (brand or {}).get("mascot_pos") == "stand"
                  and (brand or {}).get("mascot_pack") and not toon and not hyb)
     if stand:  # 🧍 มาสคอตยืนซ้ายล่าง → ซับขยับไปอยู่กลางพื้นที่ฝั่งขวาของมาสคอต
         ml = int(W * 0.31)
@@ -1714,7 +1717,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         parts.insert(parts.index(motion.replace("[mv]", "[mv_]")) + 1,
                      f"[{ig}:v]format=rgba[gr];[mv_][gr]overlay=0:{int(H * 0.635)}:format=auto[mv]")
     msc = None
-    if extras and not toon and not hyb and brand.get("mascot_pack") and "*" not in brand["mascot_pack"]:  # ชุดมาสคอต: ท่าตามอารมณ์ฉาก โผล่ที่มุมจอทุกฉาก
+    if extras and m_here and not toon and not hyb and brand.get("mascot_pack") and "*" not in brand["mascot_pack"]:  # ชุดมาสคอต: ท่าตามอารมณ์ฉาก โผล่ที่มุมจอทุกฉาก
         import mascot as MS
         msc = MS.pick(brand["mascot_pack"], sty["mood"], i)
     msc_clip = None
@@ -1741,7 +1744,8 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
             inputs += ["-i", str(msc_clip)]; im_ = n_in; n_in += 1
             last = parts[-1]
             parts[-1] = last[:last.rindex("[v]")] + "[v0]"
-            parts.append(f"[{im_}:v]format=rgba[msc];[v0][msc]overlay={xm}:{ym}:eof_action=repeat:format=auto,format=yuv420p[v]")
+            yexp = f"'{ym}+({H}-{ym})*pow(max(0\\,1-t/0.45)\\,2)'" if m_end else str(ym)  # ท้ายคลิป: เด้งขึ้นจากขอบล่าง
+            parts.append(f"[{im_}:v]format=rgba[msc];[v0][msc]overlay={xm}:{yexp}:eof_action=repeat:format=auto,format=yuv420p[v]")
         except Exception as e:  # ทำท่าขยับไม่ได้ → ภาพนิ่งแบบเดิม
             print("มาสคอตขยับปากไม่ได้ ใช้ภาพนิ่ง:", str(e)[-200:])
             msc_clip = None
@@ -2079,6 +2083,8 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
         progress(30 + (k + 0.5) / n * 65, f"ทำแอนิเมชันฉากที่ {k + 1}/{n} ({MOODS.get(s.get('mood'), '')})")
         f = workdir / f"scene_{k:03}.mp4"
         sc = {**s, "narration": text}
+        if k == len(scenes) - 1:
+            sc["_last"] = True  # มาสคอตแบบ "โผล่ตอนท้าย"
         src = moving.get(k) or scene_dir / s["img"]
         key = _scene_key(sc, i, src, narr, layout, subtitles, clean, brand, sfx, frame, less_text, ambience)
         hit = cache / f"scene_{key}.mp4"
