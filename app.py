@@ -2539,6 +2539,24 @@ def _startup_file() -> Path | None:
     return Path(appdata) / "Microsoft/Windows/Start Menu/Programs/Startup/SarupClip.bat" if os.name == "nt" and appdata else None
 
 
+def _write_startup(f: Path) -> None:
+    bat = f'@echo off\r\ncd /d "{BASE}"\r\nstart "Sarup Clip" /min cmd /c run.bat\r\n'
+    f.write_text(bat, encoding="ascii" if bat.isascii() else "mbcs")  # path ภาษาไทย → รหัสภาษาของ Windows (cmd อ่านได้)
+
+
+def _fix_startup() -> None:
+    """ย้ายโฟลเดอร์โปรแกรม (เช่น C: → D:) → ไฟล์เปิดเองตอนเปิดคอมยังชี้ที่เดิม: แก้ให้ชี้ที่อยู่ใหม่เอง"""
+    f = _startup_file()
+    try:
+        if f and f.exists():
+            old = f.read_bytes().decode("mbcs" if os.name == "nt" else "utf-8", errors="replace")
+            if str(BASE) not in old:
+                _write_startup(f)
+                print(f"  ✓ อัปเดตการเปิดโปรแกรมเองตอนเปิดคอม → {BASE}")
+    except Exception as e:
+        print("  แก้ไฟล์เปิดเองตอนเปิดคอมไม่ได้:", e)
+
+
 async def autostart(req: Request):
     """เปิดโปรแกรมเองทุกครั้งที่เปิดคอม/คอมรีสตาร์ต (ไฟล์ในโฟลเดอร์ Startup ของ Windows) — กดปิดได้"""
     f = _startup_file()
@@ -2547,9 +2565,8 @@ async def autostart(req: Request):
     if req.method == "POST":
         on = bool((await req.json()).get("on"))
         try:
-            if on:  # path ภาษาไทย → เขียนด้วยรหัสภาษาของ Windows (cmd อ่านได้)
-                bat = f'@echo off\r\ncd /d "{BASE}"\r\nstart "Sarup Clip" /min cmd /c run.bat\r\n'
-                f.write_text(bat, encoding="ascii" if bat.isascii() else "mbcs")
+            if on:
+                _write_startup(f)
             else:
                 f.unlink(missing_ok=True)
         except Exception as e:
@@ -3096,6 +3113,7 @@ def _no_quickedit() -> None:
 if __name__ == "__main__":
     import uvicorn
     _no_quickedit()
+    _fix_startup()
     _fetch_fonts()
     ok = [n for n, k in (("Gemini", "GEMINI_API_KEY"), ("Claude", "ANTHROPIC_API_KEY"), ("ElevenLabs", "ELEVENLABS_API_KEY"), ("Paxa", "PAXA_API_KEY"),
                          ("ภาพฟรี Pixabay/Pexels", "PEXELS_API_KEY")) if os.environ.get(k)]
