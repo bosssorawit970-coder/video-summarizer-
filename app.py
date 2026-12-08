@@ -1273,7 +1273,8 @@ def _capcut_game(jid: str, out_dir: Path, work: Path, prog) -> None:
                       "mark": (float(mark) - a) if mark is not None and a <= float(mark) <= b else None,
                       "narrated": bool(texts[i - 1])})
     draft, note = None, ""
-    root = CC.drafts_root()
+    # ปิดไว้ก่อน: โปรเจกต์ที่สร้างเองทำให้ CapCut บางรุ่นเปิดไม่ขึ้น (บอสเจอ 8 ธ.ค.) — ส่งเป็นไฟล์อย่างเดียว
+    root = CC.drafts_root() if os.environ.get("CAPCUT_GAME_DRAFT") == "1" else None
     if root:
         prog(85, "สร้างโปรเจกต์ใน CapCut")
         try:
@@ -1285,7 +1286,8 @@ def _capcut_game(jid: str, out_dir: Path, work: Path, prog) -> None:
             traceback.print_exc()
             note = f"สร้างโปรเจกต์ CapCut ไม่สำเร็จ ({P.error_text(e)}) — ใช้ไฟล์ด้านล่างลากเข้า CapCut เองแทน"
     else:
-        note = "ไม่เจอ CapCut ในคอมเครื่องนี้ — ดาวน์โหลดไฟล์ด้านล่างแล้วลากเข้า CapCut เรียงตามเลข"
+        note = (f"ไฟล์อยู่ในโฟลเดอร์ {out_dir} — เปิด CapCut → โปรเจกต์ใหม่ → ลากไฟล์ทั้งหมดเข้าไป"
+                " (เรียงตามเลข 01, 02, … ให้เอง) หรือกดดาวน์โหลดด้านล่าง")
     shutil.rmtree(work, ignore_errors=True)
     save(jid, capcut={"status": "done", "progress": 100, "files": names, "game": True,
                       "draft": draft.name if draft else "",
