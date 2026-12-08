@@ -486,3 +486,80 @@ def make_game_plan(clips: list[dict], provider: str, note: str, game: str = "mlb
     return {"title": f"{best.title()} ในเกม {gi['short']} 🔥" if best else f"ไฮไลต์เกม {gi['short']} 🔥",
             "summary": f"ไฮไลต์เกมนี้: {', '.join(dict.fromkeys(found)) or 'ไฟต์เดือดๆ'}\n" + gi["tags"],
             "clips": clips}
+
+
+# ───────── 💬 ข้อความในใจ (เกมเพียว ไม่มีเสียงพูด) + 🎣 ฮุกเปิดคลิป ─────────
+CAPTION_PROMPT = """คุณคือคนเล่นเกม {game} ที่กำลังตัดคลิปเกมของตัวเองลง YouTube (ไม่ได้เปิดไมค์)
+ด้านล่างคือภาพจากแต่ละช็อตในคลิป (ช็อตละ 2 ภาพ: ต้นช็อต / กลางช็อต) พร้อมเหตุการณ์ที่ระบบจับได้
+เขียน "ข้อความในใจ" ภาษาไทยสั้นๆ ขึ้นจอ ช็อตละ 1 ข้อความ เหมือนคนเล่นพูดกับคนดู สไตล์วัยรุ่นเล่นเกม ขำๆ กวนๆ
+- ยาวไม่เกิน 28 ตัวอักษร ใช้คำพูดธรรมชาติ เช่น "แกงค์มาแล้วว…", "ไม่รอดดด 555", "ตัวตึงของเกม", "ฟาร์มไปก่อน เดี๋ยวค่อยลุย"
+- ห้ามเดาชื่อตัวละคร/สกอร์ที่ไม่เห็นชัด ห้ามคำหยาบรุนแรง อีโมจิได้ไม่เกิน 1 ตัว
+- ช็อตธรรมดาที่ไม่มีอะไร ให้ข้อความว่าง "" ได้ (ไม่ต้องมีทุกช็อต ประมาณครึ่งหนึ่งพอ)
+- hook: ข้อความเปิดคลิป 1 ข้อความ ชวนดูต่อ เช่น "ดูจบจะรู้ว่าทำไมแรงก์ขึ้น 🔥" (ไม่เกิน 32 ตัวอักษร)
+ตอบ JSON เท่านั้น: {{"hook": "...", "captions": [{{"id": 1, "text": "..."}}, ...]}}"""
+
+
+def ai_captions(src_of, clips: list[dict], workdir: Path, game: str = "mlbb", progress=None) -> dict:
+    """ให้ Gemini ดูภาพแต่ละช็อตแล้วเขียนข้อความขึ้นจอ → {"hook": str, "captions": [{"t", "d", "text"}]}
+    t = เวลาในไฟล์ต้นฉบับ (คงอยู่แม้แก้ช่วงคลิปภายหลัง)"""
+    import base64
+    import os
+    if not (os.environ.get("GEMINI_API_KEY") or "").strip() or not clips:
+        return {}
+    gi = game_info(game)
+    workdir.mkdir(parents=True, exist_ok=True)
+    caps, hook = [], ""
+    for g in range(0, len(clips), 12):
+        group = clips[g:g + 12]
+        if progress:
+            progress(f"AI เขียนข้อความขึ้นจอ ช็อต {g + 1}-{g + len(group)} จาก {len(clips)}")
+        parts = []
+        for k, c in enumerate(group, 1):
+            a, b = float(c["start"]), float(c["end"])
+            ev = ", ".join(c.get("events") or []) or c.get("label") or c.get("desc") or "-"
+            parts.append({"text": f"ช็อต {k}: เหตุการณ์ {ev}"})
+            for t in (a + 1.0, (a + b) / 2):
+                f = workdir / f"cap_{g + k}_{int(t * 10)}.jpg"
+                try:
+                    P.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", str(src_of(c)),
+                           "-frames:v", "1", "-vf", "scale='min(560,iw)':-2", "-q:v", "6", str(f)])
+                    parts.append({"inline_data": {"mime_type": "image/jpeg",
+                                                  "data": base64.b64encode(f.read_bytes()).decode()}})
+                except Exception:
+                    pass
+                finally:
+                    f.unlink(missing_ok=True)
+        try:
+            data = P._parse_json(P._ask_gemini(CAPTION_PROMPT.format(game=gi["name"]), parts))
+        except Exception as e:
+            print("AI เขียนข้อความขึ้นจอไม่ได้:", e)
+            break
+        hook = hook or P.clean_text(str(data.get("hook") or ""))[:40]
+        for m in data.get("captions") or []:
+            try:
+                k = int(m.get("id")) - 1
+            except (TypeError, ValueError):
+                continue
+            txt = P.clean_text(str(m.get("text") or ""))[:34]
+            if 0 <= k < len(group) and txt:
+                c = group[k]
+                a, b = float(c["start"]), float(c["end"])
+                t0 = a + min(1.0, (b - a) * 0.15)
+                caps.append({"t": round(t0, 2), "d": round(min(2.8, b - t0 - 0.2), 2), "text": txt})
+    return {"hook": hook, "captions": caps}
+
+
+def pick_hook(clips: list[dict], length: float = 4.0) -> dict | None:
+    """ช็อตเด็ดที่สุดของเกม → วางเปิดคลิป 3-5 วิ (ก่อนจังหวะคิลนิดหน่อย จนหลังคิล)"""
+    cands = [c for c in clips if c.get("label") and c.get("mark") is not None]
+    if not cands:
+        return None
+    best = max(cands, key=lambda c: (LABEL_SCORE.get(c["label"], 0), float(c.get("score") or 0)))
+    m = float(best["mark"])
+    a = max(float(best["start"]), m - length * 0.7)
+    out = {"start": round(a, 2), "end": round(min(float(best["end"]), a + length), 2),
+           "label": best["label"], "mark": round(m, 2), "events": [best["label"]], "desc": "ฮุก", "narration": "",
+           "hook": True}
+    if best.get("src"):
+        out["src"] = best["src"]
+    return out if out["end"] - out["start"] >= 1.5 else None

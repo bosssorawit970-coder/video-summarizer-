@@ -426,6 +426,25 @@ def build_preview(jid: str, src: Path, duration: float) -> None:
 
 
 def analyze_game(jid: str, src: Path, info: dict) -> dict:
+    """วิเคราะห์เกม + 🎣 ฮุกเปิดคลิป + 💬 ข้อความในใจ (AI เขียนขึ้นจอ สำหรับเกมเพียวไม่มีเสียงพูด)"""
+    plan = _analyze_game_core(jid, src, info)
+    o = jobs[jid]["opts"]
+    if o.get("hook"):
+        plan["hook"] = G.pick_hook(plan["clips"])
+    if o.get("aicap") and not o.get("talk") and not o.get("narrate", True):
+        save(jid, step="plan", progress=95, message="AI กำลังเขียนข้อความขึ้นจอ")
+        try:
+            res = G.ai_captions(lambda c: _resolve(c["src"]) if c.get("src") else src, plan["clips"],
+                                job_dir(jid) / "capwork", o.get("game", "mlbb"),
+                                lambda m: save(jid, step="plan", progress=95, message=m))
+            plan["captions"], plan["hook_text"] = res.get("captions") or [], res.get("hook") or ""
+        except Exception as e:
+            print("AI เขียนข้อความขึ้นจอไม่ได้:", e)
+        shutil.rmtree(job_dir(jid) / "capwork", ignore_errors=True)
+    return plan
+
+
+def _analyze_game_core(jid: str, src: Path, info: dict) -> dict:
     d, j = job_dir(jid), jobs[jid]
     if not info["has_audio"]:
         raise RuntimeError("คลิปนี้ไม่มีเสียง โหมดเกมต้องใช้เสียงเกมในการหาช็อตเด็ด "
@@ -527,6 +546,36 @@ def _brand(r: dict) -> dict:
             "amb_bed": r.get("amb_bed", False), "mascot_end": bool(r.get("mascot_end"))}  # เสียงบรรยากาศคลอทั้งฉาก: ปิดเป็นค่าเริ่มต้น (บอสบอกว่ารำคาญ)
 
 
+def _game_clips(j: dict) -> list[dict]:
+    """ช็อตที่จะตัดจริงของงานเกม: (🎣 ฮุก) + ช็อตในแผน พร้อมซับในช็อต (cues) คิดใหม่ทุกครั้งจากเวลาในต้นฉบับ
+    — คำพูดของบอส (โหมด 🎙️) และ 💬 ข้อความในใจที่ AI เขียน · แก้ช่วงคลิปแล้วซับยังตรง"""
+    import copy as _cp
+    o, plan = j.get("opts") or {}, j.get("plan") or {}
+    clips = [_cp.deepcopy(c) for c in plan.get("clips") or [] if float(c["end"]) > float(c["start"])]
+    if o.get("mode") != "game":
+        return clips
+    segs = []
+    if o.get("talk"):
+        segs += [x for x in (j.get("transcript") or []) if (x.get("text") or "").strip() and not G.ANNOUNCER.search(x["text"])]
+    segs += [{"start": float(x["t"]), "end": float(x["t"]) + float(x["d"]), "text": x["text"]}
+             for x in plan.get("captions") or [] if x.get("text")]
+    for c in clips:
+        if o.get("talk"):
+            c["plain"] = True
+        a, b = float(c["start"]), float(c["end"])
+        c["cues"] = [[round(max(0.0, x["start"] - a), 2), round(min(b, x["end"]) - a, 2), x["text"].strip()]
+                     for x in segs if x["end"] > a + 0.2 and x["start"] < b - 0.2]
+    h = plan.get("hook")
+    if h and o.get("hook", True):
+        h = _cp.deepcopy(h)
+        ht = plan.get("hook_text") or ""
+        h["cues"] = [[0.2, max(1.0, float(h["end"]) - float(h["start"]) - 0.2), ht]] if ht else []
+        if o.get("talk"):
+            h["plain"] = True
+        clips.insert(0, h)
+    return clips
+
+
 def _out_fps(j: dict, src: Path) -> int:
     """โหมดเกม: ส่งออก 60fps ถ้าต้นฉบับ 60 (เกมเพลย์ 30fps ดูกระตุก) · โหมดอื่น 30fps เหมือนเดิม"""
     if (j.get("opts") or {}).get("mode") != "game":
@@ -558,7 +607,7 @@ def do_render(jid: str) -> None:
         work = _work(d)
         shutil.rmtree(work, ignore_errors=True)
         out = d / "output.mp4"
-        clips = j["plan"]["clips"]
+        clips = _game_clips(j)
         brand = _brand(r)
         src = _resolve(j["source"]) if j.get("multi") else d / j["source"]
         # ภาพปก: เฟรมจังหวะเด็ดที่สุด + ชื่อคลิป
@@ -591,7 +640,7 @@ def do_render(jid: str) -> None:
                 print("ทำภาพปกไม่ได้:", e2)
         P.render(src, clips, work, out,
                  voice=r["voice"], tone=r.get("tone", "natural"), rate=r["rate"], orig_volume=r["orig_volume"], orig_mode=r.get("orig_mode", "all"),
-                 subtitles=_subs(r), layout=r.get("layout", "original"),
+                 subtitles=_subs(r) or any(c.get("cues") for c in clips), layout=r.get("layout", "original"),
                  fx=r.get("fx", False), brand=brand,
                  cover=thumb if r.get("cover") and thumb.exists() else None,
                  src_resolver=_resolve, fps=_out_fps(j, src),
@@ -1256,6 +1305,14 @@ async def facebook_file(req: Request):
     return FileResponse(f, filename=name if dl else None, content_disposition_type="attachment" if dl else "inline")
 
 
+def _slow_split(c: dict):
+    """ช่วงสโลว์ในโปรเจกต์ CapCut (เวลาในต้นฉบับ) หรือ None"""
+    a, b, m = float(c["start"]), float(c["end"]), c.get("mark")
+    if (c.get("label") or "") in P.SLOW_LABELS and m is not None and not c.get("plain") and not c.get("hook") and a + 1.6 < float(m) < b - 0.6:
+        return float(m) - P.SLOW_BEFORE, float(m) + P.SLOW_AFTER
+    return None
+
+
 def _capcut_source(src: Path) -> Path:
     """ไฟล์ต้นฉบับให้ CapCut เปิดได้แน่: .mkv/.webm → เปลี่ยนกล่องเป็น .mp4 (ไม่เข้ารหัสใหม่ เร็ว ภาพเท่าเดิม)"""
     if src.suffix.lower() in (".mp4", ".mov", ".m4v"):
@@ -1278,7 +1335,7 @@ def _capcut_game(jid: str, out_dir: Path, work: Path, prog) -> None:
     d, j = job_dir(jid), jobs[jid]
     r = j["render_opts"]
     work.mkdir(parents=True, exist_ok=True)
-    clips = [c for c in j["plan"]["clips"] if float(c["end"]) > float(c["start"])]
+    clips = _game_clips(j)
     texts = [P.clean_text(c.get("narration", "")) for c in clips]
     voices = P.tts_all(texts, work, r["voice"], r["rate"], r.get("tone", "natural"),
                        lambda pct, m: prog(round(pct * 0.2), m), total=100) if any(texts) else [None] * len(clips)
@@ -1310,22 +1367,25 @@ def _capcut_game(jid: str, out_dir: Path, work: Path, prog) -> None:
         items.append({"file": out_dir / name, "label": c.get("label") or "",
                       "mark": (float(mark) - a) if mark is not None and a <= float(mark) <= b else None,
                       "narrated": bool(texts[i - 1])})
-    rows = []
-    if (j.get("opts") or {}).get("talk"):  # 🎙️ ซับคำพูดของบอสตามเวลาบนไทม์ไลน์ CapCut (คลิปต่อกันตามลำดับ)
-        segs = [x for x in (j.get("transcript") or []) if (x.get("text") or "").strip() and not G.ANNOUNCER.search(x["text"])]
-        rows, off = [], 0.0
-        for it, c in zip(items, clips):
-            a, b = float(c["start"]), float(c["end"])
-            dur = (b - a) if not any(texts) else (P.probe(it["file"])["duration"] or (b - a))
-            for x in segs:
-                if x["end"] > a + 0.2 and x["start"] < b - 0.2:
-                    rows.append((off + max(0.0, x["start"] - a), off + min(dur, x["end"] - a), x["text"].strip()))
-            off += dur
+    rows, off = [], 0.0  # ซับ/ข้อความในช็อต → เวลาบนไทม์ไลน์ CapCut (คลิปต่อกันตามลำดับ · ท่อนสโลว์ยืดเวลา)
+    for it, c in zip(items, clips):
+        a, b = float(c["start"]), float(c["end"])
+        dur = (b - a) if not any(texts) else (P.probe(it["file"])["duration"] or (b - a))
+        sl = _slow_split(c) if not any(texts) else None
 
+        def tl(r, a=a, sl=sl):
+            if not sl:
+                return r
+            p1, p2 = sl[0] - a, sl[1] - a
+            return r if r <= p1 else (p1 + (r - p1) / P.SLOW if r <= p2 else r + (p2 - p1) * (1 / P.SLOW - 1))
+        for c0, c1, tx in c.get("cues") or []:
+            rows.append((off + tl(float(c0)), off + tl(min(dur, float(c1))), str(tx)))
+        off += tl(dur)
+    if rows:
         def ts(t):
             ms = int(round(t * 1000))
             return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
-        if rows:
+        if True:
             (out_dir / "00_ซับคำพูด.srt").write_text("\n".join(f"{k}\n{ts(t0)} --> {ts(t1)}\n{tx}\n" for k, (t0, t1, tx)
                                                             in enumerate(rows, 1)), encoding="utf-8")
             names.insert(0, "00_ซับคำพูด.srt")
@@ -1342,10 +1402,9 @@ def _capcut_game(jid: str, out_dir: Path, work: Path, prog) -> None:
                 for c in clips:
                     src = _resolve(c["src"]) if c.get("src") else (_resolve(j["source"]) if j.get("multi") else d / j["source"])
                     f, a, b = _capcut_source(src), float(c["start"]), float(c["end"])
-                    m = c.get("mark")
-                    if (c.get("label") or "") in P.SLOW_LABELS and m is not None and not c.get("plain") and a + 1.6 < float(m) < b - 0.6:
-                        # ช็อตเก็บหลายคิล: แบ่ง 3 ท่อน ปกติ → สโลว์ 0.5x รอบจังหวะคิล → ปกติ
-                        sa, sb = float(m) - P.SLOW_BEFORE, float(m) + P.SLOW_AFTER
+                    sl = _slow_split(c)
+                    if sl:  # ช็อตเก็บหลายคิล: แบ่ง 3 ท่อน ปกติ → สโลว์ 0.5x รอบจังหวะคิล → ปกติ
+                        sa, sb = sl
                         parts += [{"file": f, "start": a, "dur": sa - a, "copy": False},
                                   {"file": f, "start": sa, "dur": sb - sa, "copy": False, "speed": P.SLOW},
                                   {"file": f, "start": sb, "dur": b - sb, "copy": False}]
@@ -1569,6 +1628,8 @@ def job_opts(form) -> dict:
         opts["narrate"] = _bool(form.get("narrate"), True)
         opts["game"] = form.get("game") if form.get("game") in G.GAMES else "mlbb"
         opts["talk"] = str(form.get("series") or "") == "2"  # 🎙️ เกมเพลย์ + เสียงพูดของฉัน
+        opts["hook"] = _bool(form.get("hook"), str(form.get("series") or "0") != "0")  # 🎣 ฮุกเปิดคลิป
+        opts["aicap"] = _bool(form.get("aicap"), False)  # 💬 AI เขียนข้อความในใจ
         opts["series"] = opts["talk"] or _bool(form.get("series"), False)
         if opts["talk"]:  # เสียงเกม+ไมค์เต็ม ไม่พากย์ ซับจากคำพูดจริง ไม่สโลว์/ไม่มีป้าย
             opts["narrate"] = False

@@ -1773,7 +1773,7 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
     FPS = int(clip.get("_fps") or 30)
     slow = None
     # สโลว์/ภาพค้างเฉพาะช็อตเก็บหลายคิลจริงๆ — ช่วงไฟต์/ฟาร์มทั่วไปห้ามสโลว์ (เดิมสโลว์มั่ว ไม่ตรงจังหวะ)
-    if fx and mark_rel is not None and (clip.get("label") or "") in SLOW_LABELS:
+    if fx and mark_rel is not None and (clip.get("label") or "") in SLOW_LABELS and not clip.get("hook"):
         sa = max(0.25, mark_rel - SLOW_BEFORE)
         sb = min(src_len - 0.15, mark_rel + SLOW_AFTER)
         if sb - sa >= 0.5:
