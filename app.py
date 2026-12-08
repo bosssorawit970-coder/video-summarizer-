@@ -1258,12 +1258,18 @@ def _capcut_game(jid: str, out_dir: Path, work: Path, prog) -> None:
         name = f"{i:02}_ช็อต{i}{'_' + tag if tag else ''}.mp4"
         prog(20 + round(60 * (i - 1) / len(clips)), f"ตัดคลิปดิบ {i}/{len(clips)} ({fps}fps)")
         a, b = float(c["start"]), float(c["end"])
+        v = voices[i - 1] if voices else None
+        mix = []
+        if v and Path(v).exists() and P.probe(src)["has_audio"]:  # พากย์ฝังในคลิปเลย (เสียงเกมเบาลงใต้เสียงพากย์)
+            ov = float(r.get("orig_volume", 0.3) or 0.3)
+            mix = ["-i", str(v), "-filter_complex",
+                   f"[0:a]volume={ov}[g];[1:a]adelay=250|250,aresample=48000[n];[g][n]amix=inputs=2:normalize=0:duration=first[a]",
+                   "-map", "0:v:0", "-map", "[a]"]
         P.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{a:.3f}", "-i", str(src),
-               "-t", f"{b - a:.3f}", "-map", "0:v:0", "-map", "0:a:0?", "-r", str(fps),
+               *(mix[:2]), "-t", f"{b - a:.3f}", *(mix[2:] or ["-map", "0:v:0", "-map", "0:a:0?"]), "-r", str(fps),
                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
                "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", str(out_dir / name)])
         names.append(name)
-        v = voices[i - 1] if voices else None
         if v and Path(v).exists():
             vn = f"{i:02}_เสียงพากย์{i}{Path(v).suffix}"
             shutil.copy(v, out_dir / vn)
@@ -1273,21 +1279,22 @@ def _capcut_game(jid: str, out_dir: Path, work: Path, prog) -> None:
                       "mark": (float(mark) - a) if mark is not None and a <= float(mark) <= b else None,
                       "narrated": bool(texts[i - 1])})
     draft, note = None, ""
-    # ปิดไว้ก่อน: โปรเจกต์ที่สร้างเองทำให้ CapCut บางรุ่นเปิดไม่ขึ้น (บอสเจอ 8 ธ.ค.) — ส่งเป็นไฟล์อย่างเดียว
-    root = CC.drafts_root() if os.environ.get("CAPCUT_GAME_DRAFT") == "1" else None
-    if root:
+    root = CC.drafts_root()
+    tpl = CC.template_v9(root, ASSETS / "capcut9_tpl.json") if root else None
+    if root and tpl:
         prog(85, "สร้างโปรเจกต์ใน CapCut")
         try:
-            draft = CC.build_game(items, j["plan"].get("title") or Path(j.get("name", "")).stem, root,
-                                  voice_files=voices, orig_volume=float(r.get("orig_volume", 0.3) or 0.3),
-                                  top=r.get("toptext", ""), vertical=str(r.get("layout", "")).startswith("vertical"),
-                                  progress=prog)
+            draft = CC.build_v9(tpl, [it["file"] for it in items],
+                                j["plan"].get("title") or Path(j.get("name", "")).stem, root,
+                                fps=max(P.game_fps(P.probe(it["file"])) for it in items[:1]),
+                                vertical=str(r.get("layout", "")).startswith("vertical"), progress=prog)
         except Exception as e:
             traceback.print_exc()
-            note = f"สร้างโปรเจกต์ CapCut ไม่สำเร็จ ({P.error_text(e)}) — ใช้ไฟล์ด้านล่างลากเข้า CapCut เองแทน"
-    else:
-        note = (f"ไฟล์อยู่ในโฟลเดอร์ {out_dir} — เปิด CapCut → โปรเจกต์ใหม่ → ลากไฟล์ทั้งหมดเข้าไป"
-                " (เรียงตามเลข 01, 02, … ให้เอง) หรือกดดาวน์โหลดด้านล่าง")
+            note = f"สร้างโปรเจกต์ CapCut ไม่สำเร็จ ({P.error_text(e)}) — ลากไฟล์เข้า CapCut เองแทน"
+    if not draft and not note:
+        note = (("ยังไม่มีโปรเจกต์ CapCut ในเครื่องให้ใช้เป็นแบบ — เปิด CapCut สร้างโปรเจกต์ใส่คลิปสัก 1 คลิปก่อน แล้วกดส่งออกใหม่ · "
+                 if root else "") +
+                f"ไฟล์อยู่ในโฟลเดอร์ {out_dir} — เปิด CapCut → โปรเจกต์ใหม่ → ลากไฟล์ทั้งหมดเข้าไป (เรียงตามเลขให้เอง)")
     shutil.rmtree(work, ignore_errors=True)
     save(jid, capcut={"status": "done", "progress": 100, "files": names, "game": True,
                       "draft": draft.name if draft else "",

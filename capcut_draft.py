@@ -334,3 +334,170 @@ def build_game(clips: list[dict], name: str, root: Path, *, voice_files: list[Pa
     except Exception:
         pass
     return folder
+
+
+# ───────── CapCut 9.x (โครงหลายไทม์ไลน์: Timelines/<id>/…) ─────────
+# ไม่เก็บแม่แบบไว้ใน GitHub (มีรหัสเครื่องของ CapCut) — อ่านจากโปรเจกต์ที่บอสสร้างเองในเครื่องตอนใช้งานครั้งแรก
+# แล้วเก็บสำเนาไว้ใน jobs/_assets (ไม่ขึ้น GitHub)
+SMALL = ["attachment_pc_common.json", "draft_agency_config.json", "performance_opt_info.json",
+         "common_attachment/attachment_pc_timeline.json"]
+TL_SMALL = ["attachment_editing.json", "attachment_pc_common.json", "common_attachment/attachment_action_scene.json",
+            "common_attachment/attachment_gen_ai_info.json", "common_attachment/attachment_pc_timeline.json",
+            "common_attachment/attachment_plugin_draft.json", "common_attachment/attachment_script_video.json"]
+EMPTY_DIRS = ["adjust_mask", "matting", "qr_upload", "smart_crop", "subdraft", "Resources/audioAlg",
+              "Resources/videoAlg", "Resources/combination", "Resources/restore_lut"]
+
+
+def _cid() -> str:
+    """รูปแบบ id แบบที่ CapCut 9 เขียนเอง (กลุ่มที่ 3-4 ตัวเล็ก)"""
+    p = str(uuid.uuid4()).upper().split("-")
+    return "-".join([p[0], p[1], p[2].lower(), p[3], p[4]])
+
+
+def template_v9(root: Path, cache: Path) -> dict | None:
+    """หาโปรเจกต์ CapCut 9 ในเครื่องที่มีคลิปวิดีโออย่างน้อย 1 คลิป → ดึงโครงไฟล์มาเป็นแม่แบบ"""
+    cands = sorted((p for p in root.iterdir() if (p / "Timelines" / "project.json").exists()),
+                   key=lambda p: p.stat().st_mtime, reverse=True) if root and root.is_dir() else []
+    for p in cands:
+        try:
+            c = json.loads((p / "draft_content.json").read_text(encoding="utf-8"))
+            vt = next(t for t in c["tracks"] if t["type"] == "video" and t["segments"])
+            seg = vt["segments"][0]
+            mat = next(m for m in c["materials"]["videos"] if m["id"] == seg["material_id"] and m["type"] == "video")
+            extras = {}
+            for r in seg["extra_material_refs"]:
+                for k, v in c["materials"].items():
+                    x = next((x for x in v if isinstance(x, dict) and x.get("id") == r), None) if isinstance(v, list) else None
+                    if x:
+                        extras[k] = x
+            meta = json.loads((p / "draft_meta_info.json").read_text(encoding="utf-8"))
+            entry = next(e for g in meta["draft_materials"] if g["type"] == 0 for e in g["value"] if e.get("metetype") == "video")
+            tl = p / "Timelines" / json.loads((p / "Timelines" / "project.json").read_text(encoding="utf-8"))["main_timeline_id"]
+            files = {f: (p / f).read_text(encoding="utf-8") for f in SMALL if (p / f).exists()}
+            tfiles = {f: (tl / f).read_text(encoding="utf-8") for f in TL_SMALL if (tl / f).exists()}
+            skel = copy.deepcopy(c)
+            for k, v in skel["materials"].items():
+                if isinstance(v, list):
+                    skel["materials"][k] = []
+            track = copy.deepcopy(vt)
+            track["segments"] = []
+            skel["tracks"] = []
+            tpl = {"content": skel, "track": track, "seg": seg, "mat": mat, "extras": extras, "meta": meta,
+                   "entry": entry, "files": files, "tfiles": tfiles,
+                   "project": json.loads((p / "Timelines" / "project.json").read_text(encoding="utf-8")),
+                   "from": p.name}
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text(json.dumps(tpl, ensure_ascii=False), encoding="utf-8")
+            return tpl
+        except Exception:
+            continue
+    if cache.exists():
+        try:
+            return json.loads(cache.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return None
+
+
+def build_v9(tpl: dict, files: list[Path], name: str, root: Path, *, fps: float = 60.0,
+             vertical: bool = False, progress=lambda p, m: None) -> Path:
+    """คลิปเรียงต่อกันบนไทม์ไลน์เดียว ในโครงไฟล์เดียวกับที่ CapCut ของบอสเขียนเอง"""
+    safe = re.sub(r'[\\/:*?"<>|]', "", name).strip()[:60] or "คลิปเกม"
+    folder, k = root / safe, 2
+    while folder.exists():
+        folder, k = root / f"{safe} ({k})", k + 1
+    media = folder / "media"
+    media.mkdir(parents=True)
+    tid = _cid()
+    c = copy.deepcopy(tpl["content"])
+    mats = c["materials"]
+    track = copy.deepcopy(tpl["track"])
+    track.update(id=_cid(), segments=[])
+    meta_entries, t = [], 0
+    now_s = int(time.time())
+    for i, f0 in enumerate(files):
+        progress(85 + 10 * i / max(1, len(files)), f"วางคลิป {i + 1}/{len(files)} ลงโปรเจกต์ CapCut")
+        f = media / Path(f0).name
+        shutil.copy(f0, f)
+        info = _probe(f)
+        d = max(100_000, int(info["duration"] * US))
+        path = str(f).replace("\\", "/")
+        m = copy.deepcopy(tpl["mat"])
+        m.update(id=_cid(), duration=d, path=path, material_name=f.name, width=info["width"], height=info["height"],
+                 has_audio=True, local_material_id="", media_path="")
+        mats.setdefault("videos", []).append(m)
+        refs = []
+        for kind, x0 in tpl["extras"].items():
+            x = copy.deepcopy(x0)
+            x["id"] = _cid()
+            mats.setdefault(kind, []).append(x)
+            refs.append(x["id"])
+        s = copy.deepcopy(tpl["seg"])
+        s.update(id=_cid(), material_id=m["id"], extra_material_refs=refs,
+                 source_timerange={"start": 0, "duration": d}, target_timerange={"start": t, "duration": d},
+                 volume=1.0, last_nonzero_volume=1.0, speed=1.0)
+        track["segments"].append(s)
+        e = copy.deepcopy(tpl["entry"])
+        e.update(create_time=now_s, import_time=now_s, import_time_ms=int(time.time() * 1000), duration=d,
+                 extra_info=f.name, file_Path=path, width=info["width"], height=info["height"],
+                 id=str(uuid.uuid4()), roughcut_time_range={"duration": d, "start": 0})
+        meta_entries.append(e)
+        t += d
+    c.update(id=tid, duration=t, fps=float(fps), tracks=[track])
+    c["canvas_config"] = {"ratio": "9:16" if vertical else "16:9", "width": 1080 if vertical else 1920,
+                          "height": 1920 if vertical else 1080, "background": None}
+    data = json.dumps(c, ensure_ascii=False, separators=(",", ":"))
+    tl = folder / "Timelines" / tid
+    for d_ in EMPTY_DIRS:
+        (folder / d_).mkdir(parents=True, exist_ok=True)
+    (tl / "common_attachment").mkdir(parents=True, exist_ok=True)
+    for p in (folder / "draft_content.json", folder / "draft_content.json.bak",
+              tl / "draft_content.json", tl / "draft_content.json.bak"):
+        p.write_text(data, encoding="utf-8")
+    for fn, txt in tpl["files"].items():
+        (folder / fn).parent.mkdir(parents=True, exist_ok=True)
+        (folder / fn).write_text(txt, encoding="utf-8")
+    for fn, txt in tpl["tfiles"].items():
+        (tl / fn).write_text(txt, encoding="utf-8")
+    (tl / "attachment" / "patch").mkdir(parents=True, exist_ok=True)
+    (tl / "attachment" / "patch" / "patch.json").write_text('{"patch_data":[]}', encoding="utf-8")
+    idmap = json.dumps({"id_mapping": {"mapping": [{"short_id": str(1002 + i), "uuid": s["id"]}
+                                                    for i, s in enumerate(track["segments"])]}})
+    (folder / "common_attachment" / "attachment_id_mapping.json").write_text(idmap, encoding="utf-8")
+    (tl / "common_attachment" / "attachment_id_mapping.json").write_text(idmap, encoding="utf-8")
+    (folder / "draft_biz_config.json").write_text("", encoding="utf-8")
+    now = int(time.time() * US)
+    pj = copy.deepcopy(tpl["project"])
+    pj.update(create_time=now, update_time=now, id=_cid(), main_timeline_id=tid,
+              timelines=[{"create_time": now, "id": tid, "is_marked_delete": False, "name": "Timeline 01", "update_time": now}])
+    for fn in ("project.json", "project.json.bak"):
+        (folder / "Timelines" / fn).write_text(json.dumps(pj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    (folder / "timeline_layout.json").write_text(json.dumps(
+        {"dockItems": [{"dockIndex": 0, "ratio": 1, "timelineIds": [tid], "timelineNames": ["Timeline 01"]}],
+         "layoutOrientation": 1}), encoding="utf-8")
+    (folder / "draft_settings").write_text(
+        f"[General]\ndraft_create_time={now_s}\ndraft_last_edit_time={now_s}\nreal_edit_seconds=0\nreal_edit_keys=0\n",
+        encoding="utf-8")
+    meta = copy.deepcopy(tpl["meta"])
+    groups = []
+    for g in meta.get("draft_materials", []):
+        groups.append({"type": g["type"], "value": meta_entries if g["type"] == 0 else []})
+    meta.update(draft_materials=groups, draft_fold_path=str(folder).replace("\\", "/"), draft_id=_cid(),
+                draft_name=folder.name, draft_root_path=str(root), tm_draft_create=now, tm_draft_modified=now,
+                tm_duration=t, draft_timeline_materials_size_=sum(x.stat().st_size for x in media.iterdir()),
+                draft_segment_extra_info=[], draft_materials_copied_info=[], draft_cover="draft_cover.jpg")
+    (folder / "draft_meta_info.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    (folder / "draft_virtual_store.json").write_text(json.dumps({"draft_materials": [], "draft_virtual_store": [
+        {"type": 0, "value": [{"creation_time": 0, "display_name": "", "filter_type": 0, "id": "", "import_time": 0,
+                               "import_time_us": 0, "material_color_tag": "", "sort_sub_type": 0, "sort_type": 0,
+                               "subdraft_filter_type": 0}]},
+        {"type": 1, "value": [{"child_id": e["id"], "parent_id": ""} for e in meta_entries]},
+        {"type": 2, "value": []}]}, ensure_ascii=False), encoding="utf-8")
+    try:
+        import pipeline as P
+        P.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", "1", "-i", str(files[0]),
+               "-frames:v", "1", "-vf", "scale=640:-2", str(folder / "draft_cover.jpg")])
+        shutil.copy(folder / "draft_cover.jpg", tl / "draft_cover.jpg")
+    except Exception:
+        pass
+    return folder
