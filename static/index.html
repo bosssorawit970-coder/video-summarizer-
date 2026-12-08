@@ -1000,7 +1000,17 @@ async function init() {
     return `<label class="${ok ? "" : "dis"}"><input type="radio" name="prov" value="${k}" ${ok ? "" : "disabled"}> ${n} <span class="tag ${ok ? "ok" : ""}">${ok ? "พร้อม" : "ยังไม่ตั้งค่า"}</span></label>`;
   }).join("");
   document.querySelector(`input[name=prov][value=${first}]`).checked = true;
-  const hint = () => { const k = document.querySelector("input[name=prov]:checked").value; $("#provHint").textContent = names[k][1]; };
+  const hint = () => {
+    const k = document.querySelector("input[name=prov]:checked").value; $("#provHint").textContent = names[k][1];
+    let w = $("#noAiWarn");
+    if (!w) { w = document.createElement("div"); w.id = "noAiWarn";
+      w.style.cssText = "background:#fff1ee;color:#b42318;border:1px solid #f5b5a8;border-radius:10px;padding:8px 12px;margin-top:6px;font-size:13px";
+      $("#providers").after(w); }
+    const anyAi = ["claude", "gemini", "ollama"].some(p => cfg.providers[p]);
+    w.innerHTML = !anyAi ? "⚠️ <b>ยังไม่มีคีย์ AI</b> — โปรแกรมจะ <b>ไม่สรุปเนื้อหา</b> (แค่ตัดช่วงกระจายทั่วคลิป ใช้คำพูดเดิมเป็นบท) · ใส่ GEMINI_API_KEY ในไฟล์ settings.txt ในโฟลเดอร์โปรแกรม แล้วเปิดโปรแกรมใหม่"
+      : k === "none" ? "⚠️ เลือก \"ไม่ใช้ AI\" อยู่ — คลิปจะไม่ถูกสรุป (แค่ตัดช่วงกระจายทั่วคลิป ใช้คำพูดเดิม)" : "";
+    w.classList.toggle("hidden", !w.innerHTML);
+  };
   $("#providers").onchange = hint; hint();
   $("#noGpu").classList.toggle("hidden", !!cfg.gpu);
   if (!cfg.gpu) $("#whisper").value = "small";  // ไม่มีการ์ดจอ → รุ่นเล็ก เร็วและไม่กิน RAM
@@ -1434,6 +1444,10 @@ $("#refImgs").onchange = () => {
     : 'ส่งรูปที่ "อยากได้ประมาณนี้" มาพร้อมบท — AI จะดูว่ารูปไหนตรงกับฉากไหน แล้วใช้รูปนั้นเป็นแนวให้ฉากนั้นเอง';
 };
 $("#go").onclick = async () => {
+  const prov = document.querySelector("input[name=prov]:checked")?.value;
+  const md = document.querySelector("input[name=mode]:checked")?.value;
+  if (prov === "none" && (md === "talk" || md === "game") &&
+      !confirm("ยังไม่ได้ใช้ AI สรุป — คลิปจะเป็นแค่ช่วงที่ตัดกระจายทั่วคลิปพร้อมคำพูดเดิม ไม่ใช่การสรุปเรื่อง\n\nทำต่อแบบนี้ไหม? (ถ้าอยากได้สรุปจริง กดยกเลิก แล้วใส่คีย์ Gemini ใน settings.txt)")) return;
   job = null;
   const urls = links(), n = urls.length + files.length;
   show("s-progress"); $("#errRow").classList.add("hidden"); $("#bar").style.width = "0";
