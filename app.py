@@ -2029,6 +2029,31 @@ async def sfxlib_api(req: Request):
     return JSONResponse({"library": SL.library(), "import": SFX_IMPORT})
 
 
+async def sound_preview(req: Request):
+    """▶ ฟังตัวอย่างเสียงในหน้าตรวจบท: เสียงในตัวโปรแกรม (สังเคราะห์) · บรรยากาศ · ไฟล์ที่อัปเอง · ชุดเสียงของฉัน"""
+    ref = req.query_params.get("ref", "")
+    if ref.startswith("lib:"):
+        f = SL.path(ref)
+    elif ref.startswith("file:"):
+        name = ref[5:]
+        f = ASSETS / "sfx" / name if name and "/" not in name and "\\" not in name and not name.startswith(".") else None
+    else:
+        prev = ASSETS / "_preview"
+        prev.mkdir(parents=True, exist_ok=True)
+        try:
+            if ref in G2.SFX:
+                f = (await asyncio.to_thread(G2.make_sfx, prev))[ref][0]
+            elif ref in G2.AMB:
+                f = await asyncio.to_thread(G2.make_amb, prev, ref)
+            else:
+                f = None
+        except Exception as e:
+            return JSONResponse({"error": f"สร้างเสียงตัวอย่างไม่ได้: {e}"[:200]}, status_code=500)
+    if not f or not Path(f).is_file():
+        return JSONResponse({"error": "ไม่พบเสียงนี้"}, status_code=404)
+    return FileResponse(f)
+
+
 async def sfxlib_file(req: Request):
     f = SL.path(req.query_params.get("ref", ""))
     if not f:
@@ -3098,6 +3123,7 @@ app = Starlette(routes=[
     Route("/api/paxa", paxa_key, methods=["POST"]),
     Route("/api/paxa", paxa_info, methods=["GET"]),
     Route("/api/sfxlib/file", sfxlib_file, methods=["GET"]),
+    Route("/api/sound/preview", sound_preview, methods=["GET"]),
     Route("/api/sfxlib", sfxlib_api, methods=["GET", "POST", "DELETE"]),
     Route("/api/uploads", start_upload, methods=["POST"]),
     Route("/api/uploads/{uid}", put_chunk, methods=["PUT"]),
