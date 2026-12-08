@@ -1775,11 +1775,11 @@ async def render_job(req: Request):
         scenes = []
         for s in body.get("scenes", []):
             img = str(s.get("img") or "")
-            if not re.fullmatch(r"scene_\d+(_v\d+)?\.(png|mp4)", img) or not (job_dir(jid) / "scenes" / img).exists():
+            if not re.fullmatch(SCENE_FILE, img) or not (job_dir(jid) / "scenes" / img).exists():
                 img = ""
             narr = str(s.get("narration") or "").strip()
             opts_ = [o for o in (s.get("options") or [])[:24]
-                     if isinstance(o, str) and re.fullmatch(r"scene_\d+(_v\d+)?\.(png|mp4)", o)
+                     if isinstance(o, str) and re.fullmatch(SCENE_FILE, o)
                      and (job_dir(jid) / "scenes" / o).exists()]
             if narr or img:
                 scenes.append({"narration": narr[:300], "headline": str(s.get("headline") or "")[:40],
@@ -1797,7 +1797,8 @@ async def render_job(req: Request):
                                **({"pause": max(0.0, min(3.0, _num(s.get("pause"), 0)))} if s.get("pause") else {}),
                                **({"chapter": str(s["chapter"])[:60], "chapter_no": int(_num(s.get("chapter_no"), 0))}
                                   if s.get("chapter") else {}),
-                               **({k_: True for k_ in ("img_locked", "own_video", "ref_direct", "ref_reuse") if s.get(k_)}),
+                               **({k_: True for k_ in ("img_locked", "own_video", "ref_direct", "ref_reuse", "footage")
+                                   if s.get(k_)}),
                                **({"cam": s["cam"]} if s.get("cam") in ST.CAMS else {}),
                                "graphic": G2.clean(s.get("graphic"), "", strict=False) if isinstance(s.get("graphic"), dict)
                                and not s["graphic"].get("off") else None})
@@ -1920,6 +1921,9 @@ async def capcut_zip(req: Request):
 
 
 ASSETS = JOBS_DIR / "_assets"
+# ชื่อไฟล์ภาพ/คลิปของฉากที่ยอมรับ: ภาพที่โปรแกรมทำ (scene_) + คลิปจากลิงก์ (foot_) — เดิมรับแค่ scene_
+# ทำให้กด "แก้บทแล้วสร้างใหม่" แล้วคลิปจากลิงก์หาย โปรแกรมหาภาพใหม่มาแทน (ภาพเพี้ยน)
+SCENE_FILE = r"(?:scene_\d+(?:_v\d+)?|foot_\d+)\.(?:png|mp4)"
 P.VOICE_DIR = ASSETS / "voice"
 import sfxlib as SL  # noqa: E402
 SL.ROOT = ASSETS / "sfxlib"
@@ -2177,7 +2181,7 @@ async def scene_image(req: Request):
         return err
     name = req.path_params["name"]
     f = job_dir(j["id"]) / "scenes" / name
-    if not re.fullmatch(r"scene_\d+(_v\d+)?\.(png|mp4)", name) or not f.exists():
+    if not re.fullmatch(SCENE_FILE, name) or not f.exists():
         return JSONResponse({"error": "ไม่พบภาพ"}, status_code=404)
     return FileResponse(f)
 
