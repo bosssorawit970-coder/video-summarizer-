@@ -270,7 +270,8 @@ def pick_clips(events: list[dict], loud, hop: float, duration: float,
             if total >= budget or loud[i] < base + 3:
                 break
             t = float(i) * hop
-            a, b = max(0.0, t - 5), min(duration, t + 3)
+            pre, post = (10, 6) if target > 300 else (5, 3)  # คลิปยาว: ไฟต์เห็นต้นจนจบ
+            a, b = max(0.0, t - pre), min(duration, t + post)
             if t < duration * 0.06 or any(a < c["end"] + 3 and b > c["start"] - 3 for c in chosen):
                 continue
             chosen.append({"start": a, "end": b, "label": "", "mark": t, "score": 0, "events": [],
@@ -299,9 +300,10 @@ def _add_flow(chosen: list[dict], loud, hop: float, duration: float, target: flo
         chosen.append({"start": a, "end": duration, "label": "", "mark": a, "score": 0, "events": [], "desc": "จบเกม"})
         total += duration - a
     # ช่วงฟาร์ม: แบ่งเกมเป็นช่วงๆ เลือกจุดเสียงปกติ (ไม่ใช่ไฟต์) ในช่วงที่ยังไม่มีช็อต — ข้ามหน้าโหลด 6% แรก
+    flen = max(FARM_LEN, min(25.0, target * 0.3 / 8))  # คลิปยาว (เช่น 11 นาที) → ช่วงฟาร์มยาวขึ้น ไม่ตัดถี่
     lo, hi = duration * 0.06, duration - 15
-    n = max(1, int((target - total) // FARM_LEN))
-    if hi - lo < FARM_LEN * 2:
+    n = max(1, int((target - total) // flen))
+    if hi - lo < flen * 2:
         return
     base = float(np.median(loud)) if len(loud) else 0.0
     edges = np.linspace(lo, hi, n + 1)
@@ -309,19 +311,19 @@ def _add_flow(chosen: list[dict], loud, hop: float, duration: float, target: flo
         if total >= target:
             break
         best = None
-        for t in np.arange(x, max(x + 0.1, y - FARM_LEN), 2.0):
-            if not free(t, t + FARM_LEN):
+        for t in np.arange(x, max(x + 0.1, y - flen), 2.0):
+            if not free(t, t + flen):
                 continue
-            i, j = int(t / hop), int((t + FARM_LEN) / hop)
+            i, j = int(t / hop), int((t + flen) / hop)
             seg = loud[i:j] if len(loud) else []
             d = abs(float(np.mean(seg)) - base) if len(seg) else 0.0  # ใกล้เสียงปกติ = เดินเลน/ฟาร์ม
             if best is None or d < best[0]:
                 best = (d, float(t))
         if best:
             t = best[1]
-            chosen.append({"start": t, "end": min(duration, t + FARM_LEN), "label": "", "mark": t,
+            chosen.append({"start": t, "end": min(duration, t + flen), "label": "", "mark": t,
                            "score": 0, "events": [], "desc": "ช่วงฟาร์ม/เดินเกม"})
-            total += FARM_LEN
+            total += flen
 
 
 GAME_PROMPT = """คุณเป็นแคสเตอร์เกม {game} ชาวไทย พากย์มันส์ ใช้ศัพท์เกมเมอร์ไทยเป็นธรรมชาติ

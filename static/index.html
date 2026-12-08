@@ -1175,6 +1175,7 @@ function modeChanged() {
   if (cfg) $("#layout0").value = g ? "vertical_blur" : st ? "vertical_crop" : "original";
   if ($("#longform")) $("#longform").checked = false;
   Object.assign($("#target"), {min: 20, max: 300, step: 10});
+  { const s0 = document.querySelector("input[name=series][value='0']"); if (s0) s0.checked = true; const sb = $("#seriesBox"); if (sb) sb.style.display = "none"; }
   $("#target").value = g ? 45 : pr ? 30 : st ? 40 : 60; $("#tgtV").textContent = $("#target").value + " วินาที";
 }
 $("#modeSeg").onchange = modeChanged;
@@ -2516,6 +2517,12 @@ init();
 document.querySelectorAll("input[name=series]").forEach(r => r.addEventListener("change", () => {
   const on = document.querySelector("input[name=series]:checked")?.value === "1";
   document.getElementById("seriesBox").style.display = on ? "" : "none";
+  // ซีรีส์ไต่แรงก์ = เกมเพลย์ยาวลง YouTube: ให้ตั้งได้ถึง 20 นาที + ภาพแนวนอน 16:9
+  const t = $("#target");
+  if (on) { t.min = 60; t.max = 1200; t.step = 30; if (+t.value < 300) t.value = 660; }
+  else { const big = +t.value > 300; t.min = 20; t.max = 300; t.step = 10; if (big) t.value = 45; }
+  $("#tgtV").textContent = tgtText(+t.value);
+  if (cfg) $("#layout0").value = on ? "original" : "vertical_blur";
   if (on && !document.getElementById("ep").value) {
     try { const m = JSON.parse(localStorage.getItem("sc_series") || "{}"); if (m.ep) document.getElementById("ep").value = m.ep; if (m.rank) document.getElementById("rank").value = m.rank; } catch (e) {}
   }
