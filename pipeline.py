@@ -884,6 +884,13 @@ def make_plan(segs: list[dict], provider: str, target: float,
         if cur["start"] < prev["end"]:
             prev["end"] = cur["start"]
     clips = [c for c in clips if c["end"] - c["start"] >= 1]
+    for _ in range(2):  # AI มักเลือกช่วง/เขียนบทน้อยกว่าเวลาที่ตั้ง (ตั้ง 3 นาที ได้ 1 นาที) → ขอเพิ่มช่วงที่ยังไม่ได้ใช้
+        try:
+            if not top_up_clips(clips, segs, provider, target, video_duration, data.get("title", "")):
+                break
+        except Exception as e:
+            print("เพิ่มช่วงให้ครบเวลาไม่ได้:", e)
+            break
     main_model = LAST_GEMINI_MODEL[0] or ""  # รุ่นที่เขียนบทหลัก (ก่อนขั้นขยายบทเรียกรุ่นอื่นทับ)
     try:  # บทสั้นกว่าเวลาภาพมาก → ให้ AI เขียนบทแต่ละช่วงให้ยาวเต็มเวลา (คลิปได้ความยาวตามที่ตั้ง)
         expand_narration(clips, provider, data.get("title", ""))
@@ -900,6 +907,75 @@ def make_plan(segs: list[dict], provider: str, target: float,
         plan["note"] = ("⚠️ บทนี้เขียนด้วย Gemini รุ่นเล็ก (lite) เพราะรุ่นหลักไม่ว่าง/โควตาหมด — สรุปอาจไม่ดีเท่าปกติ "
                         "ถ้าไม่พอใจ กด 🔁 ลองใหม่ ตอนบ่าย-หัวค่ำ (Gemini ว่างกว่า และโควตารีเซ็ตบ่าย 3 โมง)")
     return plan
+
+
+def est_seconds(clips: list[dict]) -> float:
+    """ความยาวคลิปสรุปโดยประมาณ (ช่วงพากย์ = ยาวเท่าบท ~11 ตัวอักษร/วิ, ช่วงเสียงต้นฉบับ = ยาวเท่าช่วง)"""
+    t = 0.0
+    for c in clips:
+        n = len(re.sub(r"\s", "", c.get("narration", "")))
+        t += (c["end"] - c["start"]) if c.get("keep_audio") or not n else max(2.0, n / 11.0 + 0.75)
+    return t
+
+
+TOPUP_PROMPT = """คุณเป็นบรรณาธิการคลิปสรุปเรื่อง คลิปสรุปตอนนี้สั้นเกินไป: ได้ประมาณ {have} วินาที แต่ต้องการ {target} วินาที
+ต้องเพิ่มอีกประมาณ {need} วินาที โดยเลือก "ท่อนที่ยังไม่ได้ใช้" จากคำถอดเสียงด้านล่าง (ท่อนที่มี * ใช้ไปแล้ว ห้ามเลือกซ้ำ)
+เลือกเหตุการณ์ที่ช่วยให้เรื่องเข้าใจครบขึ้น เช่นที่มาของเรื่อง เหตุการณ์ระหว่างทาง ปมขัดแย้ง ตอนคลี่คลาย
+ห้ามเลือกเพลงเปิด/ปิด เครดิต และตัวอย่างตอนหน้า
+บทพากย์: ผู้บรรยายเล่าเรื่องแบบบุรุษที่ 3 ต่อเนื่องกับบทเดิม ยาวประมาณ 11 ตัวอักษรต่อวินาทีของช่วง ห้ามคัดลอกบทพูดตัวละคร ห้ามอีโมจิ
+เรื่อง: {title}
+บทที่มีอยู่แล้ว (เรียงตามเวลา):
+{story}
+
+ตอบ JSON อย่างเดียว: {{"clips": [{{"start_seg": 10, "end_seg": 12, "narration": "..."}}]}}
+
+คำถอดเสียง:
+{transcript}"""
+
+
+def top_up_clips(clips: list[dict], segs: list[dict], provider: str, target: float,
+                 video_duration: float, title: str = "") -> bool:
+    """คลิปสรุปสั้นกว่าเวลาที่ตั้งมาก → ให้ AI เลือกช่วงที่ยังไม่ได้ใช้เพิ่ม (เรียก AI เพิ่ม 1 ครั้ง) คืน True ถ้าเพิ่มได้"""
+    have = est_seconds(clips)
+    if provider == "none" or have >= target * 0.85:
+        return False
+    used = [(c["start"], c["end"]) for c in clips]
+    def is_used(sg):
+        return any(sg["start"] < b and sg["end"] > a for a, b in used)
+    free = [sg for sg in segs if not is_used(sg)]
+    if sum(sg["end"] - sg["start"] for sg in free) < 5:
+        return False  # ใช้ต้นฉบับเกือบหมดแล้ว (ต้นฉบับสั้นกว่าที่ตั้ง)
+    lines = "\n".join(f"[{i}]{'*' if is_used(sg) else ''} {sg['start']:.1f}-{sg['end']:.1f}: {sg['text']}"
+                      for i, sg in enumerate(segs))
+    story = "\n".join(f"- {P_fmt(c['start'])}: {c.get('narration') or '(เสียงต้นฉบับ)'}" for c in clips)
+    raw = ask_ai(provider, TOPUP_PROMPT.format(have=int(have), target=int(target), need=int(target - have),
+                                               title=title, story=story, transcript=lines))
+    added = 0
+    for c in _parse_json(raw).get("clips", []):
+        try:
+            a = max(0, min(int(c["start_seg"]), len(segs) - 1))
+            b = max(a, min(int(c.get("end_seg", a)), len(segs) - 1))
+        except (KeyError, ValueError, TypeError):
+            continue
+        st, en = segs[a]["start"], min(segs[b]["end"] + 0.3, video_duration)
+        narr = clean_text(str(c.get("narration", "")))
+        if en - st < 1 or not narr or any(st < y and en > x for x, y in used):
+            continue
+        clips.append({"start": st, "end": en, "narration": narr,
+                      "_src": " ".join(sg["text"] for sg in segs[a:b + 1])[:600]})
+        used.append((st, en))
+        added += 1
+    clips.sort(key=lambda c: c["start"])
+    for prev, cur in zip(clips, clips[1:]):
+        if cur["start"] < prev["end"]:
+            prev["end"] = cur["start"]
+    clips[:] = [c for c in clips if c["end"] - c["start"] >= 1]
+    print(f"คลิปสั้นไป ({have:.0f}/{target:.0f} วิ) → เพิ่มอีก {added} ช่วง ได้ ~{est_seconds(clips):.0f} วิ")
+    return added > 0
+
+
+def P_fmt(t: float) -> str:
+    return f"{int(t) // 60}:{int(t) % 60:02}"
 
 
 EXPAND_PROMPT = """คุณเป็นนักพากย์สรุปเรื่อง (เช่น สรุปอนิเมะ/หนัง) ด้านล่างคือช่วงคลิปที่เลือกไว้แล้ว เรียงตามเวลา
