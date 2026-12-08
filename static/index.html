@@ -810,6 +810,7 @@ details.adv[open] summary{margin-bottom:8px}
     <video id="outVid" controls></video>
     <div class="row" style="margin:14px 0">
       <a id="dl"><button class="primary">ดาวน์โหลดวิดีโอ</button></a>
+      <button id="toCapcut" type="button">✂️ ส่งออก CapCut</button>
       <button id="shareBtn" class="hidden">บันทึกลงคลังภาพ / แชร์</button>
       <button id="editAgain">แก้บทแล้วสร้างใหม่</button>
       <span class="spacer"></span><button id="newClip">เริ่มคลิปใหม่</button>
@@ -863,14 +864,15 @@ details.adv[open] summary{margin-bottom:8px}
       </div>
     </div>
 
-    <div class="capcut">
+    <div class="capcut" id="ccBox">
       <div class="row"><b>✂️ แต่งต่อใน CapCut</b><span class="spacer"></span>
         <button id="ccBtn">ส่งออกสำหรับ CapCut</button></div>
       <p class="hint" id="ccHint">ได้วิดีโอไม่มีซับ + ไฟล์แยกทีละช็อต (ไม่มีป้าย ไม่เฟด) ไปใส่ซับสวยๆ เพลง และทรานซิชันใน CapCut เอง</p>
       <div id="ccProg" class="hidden"><div class="bar"><i id="ccBar"></i></div><div class="msg" id="ccMsg"></div></div>
       <div id="ccDone" class="hidden">
         <button class="primary" id="ccShare">แชร์ไปที่ CapCut</button>
-        <div class="row" style="margin-top:10px"><a id="ccZip"><button>ดาวน์โหลดทั้งหมด (.zip)</button></a></div>
+        <div class="row" style="margin-top:10px"><a id="ccZip"><button>ดาวน์โหลดทั้งหมด (.zip)</button></a>
+          <button id="ccAgain" class="ghost">🔁 ส่งออกใหม่</button></div>
         <div class="jobs" id="ccFiles" style="margin-top:8px"></div>
         <ol class="hint cctips">
           <li>แตะ <b>แชร์ไปที่ CapCut</b> แล้วเลือกแอป CapCut (หรือบันทึกลงคลังภาพ แล้วเปิด CapCut → โปรเจกต์ใหม่)</li>
@@ -2448,6 +2450,8 @@ $("#ccBtn").onclick = async () => {
   try { await api(`/api/jobs/${job.id}/capcut`, {method: "POST"}); ccBlobs = null; watchCapcut(); }
   catch (e) { alert(e.message); }
 };
+$("#toCapcut").onclick = () => $("#ccBox").scrollIntoView({behavior: "smooth", block: "center"});
+$("#ccAgain").onclick = () => { if (confirm("ส่งออกสำหรับ CapCut ใหม่? (ปิด CapCut ก่อน)")) $("#ccBtn").onclick(); };
 $("#thumbShare").onclick = async () => {
   try {
     const blob = await (await fetch(`/api/jobs/${job.id}/thumb.jpg`)).blob();
