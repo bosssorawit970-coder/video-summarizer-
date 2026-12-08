@@ -354,6 +354,31 @@ def _cid() -> str:
     return "-".join([p[0], p[1], p[2].lower(), p[3], p[4]])
 
 
+def _text_template(projects: list[Path]) -> dict | None:
+    """ข้อความแบบที่บอสแต่งเอง (ฟอนต์/สี/ขอบ/เงา/ตำแหน่ง/แอนิเมชันเข้า-ออก) จากโปรเจกต์ล่าสุดที่มีข้อความ"""
+    for p in projects:
+        try:
+            c = json.loads((p / "draft_content.json").read_text(encoding="utf-8"))
+            tt = next(t for t in c["tracks"] if t["type"] == "text" and t["segments"])
+            seg = tt["segments"][0]
+            mat = next(m for m in c["materials"]["texts"] if m["id"] == seg["material_id"])
+            anims, anim_mat = [], None
+            for sg in tt["segments"]:
+                for r in sg.get("extra_material_refs") or []:
+                    a = next((x for x in c["materials"].get("material_animations", []) if x.get("id") == r), None)
+                    if a:
+                        anim_mat = anim_mat or a
+                        for an in a.get("animations") or []:
+                            if an.get("type") not in [x.get("type") for x in anims]:  # เข้า 1 + ออก 1
+                                anims.append(an)
+            track = copy.deepcopy(tt)
+            track["segments"] = []
+            return {"track": track, "seg": seg, "mat": mat, "anim_mat": anim_mat, "anims": anims, "from": p.name}
+        except Exception:
+            continue
+    return None
+
+
 def template_v9(root: Path, cache: Path) -> dict | None:
     """หาโปรเจกต์ CapCut 9 ในเครื่องที่มีคลิปวิดีโออย่างน้อย 1 คลิป → ดึงโครงไฟล์มาเป็นแม่แบบ"""
     cands = sorted((p for p in root.iterdir() if (p / "Timelines" / "project.json").exists()),
@@ -386,6 +411,13 @@ def template_v9(root: Path, cache: Path) -> dict | None:
                    "entry": entry, "files": files, "tfiles": tfiles,
                    "project": json.loads((p / "Timelines" / "project.json").read_text(encoding="utf-8")),
                    "from": p.name}
+            old_text = None
+            if cache.exists():
+                try:
+                    old_text = json.loads(cache.read_text(encoding="utf-8")).get("text")
+                except Exception:
+                    pass
+            tpl["text"] = _text_template(cands) or old_text
             cache.parent.mkdir(parents=True, exist_ok=True)
             cache.write_text(json.dumps(tpl, ensure_ascii=False), encoding="utf-8")
             return tpl
@@ -400,7 +432,7 @@ def template_v9(root: Path, cache: Path) -> dict | None:
 
 
 def build_v9(tpl: dict, files: list, name: str, root: Path, *, fps: float = 60.0,
-             vertical: bool = False, progress=lambda p, m: None) -> Path:
+             vertical: bool = False, texts: list | None = None, progress=lambda p, m: None) -> Path:
     """คลิปเรียงต่อกันบนไทม์ไลน์เดียว ในโครงไฟล์เดียวกับที่ CapCut ของบอสเขียนเอง
     files: Path (ใช้ทั้งไฟล์) หรือ {"file": Path, "start": วินาที, "dur": วินาที, "copy": False}
       แบบหลัง = ช่วงหนึ่งของไฟล์ต้นฉบับทั้งไฟล์ → ใน CapCut ลากขอบคลิปยืดออกได้ (ฟุตเทจไม่ขาด)"""
@@ -460,7 +492,36 @@ def build_v9(tpl: dict, files: list, name: str, root: Path, *, fps: float = 60.0
                  volume=1.0, last_nonzero_volume=1.0, speed=sp)
         track["segments"].append(s)
         t += int(d / sp)
-    c.update(id=tid, duration=t, fps=float(fps), tracks=[track])
+    tracks = [track]
+    tt = tpl.get("text")
+    if texts and tt:  # ซับคำพูด = ข้อความ CapCut สไตล์เดียวกับตัวอย่างของบอส (แก้ทีละบรรทัดได้)
+        ttrack = copy.deepcopy(tt["track"])
+        ttrack.update(id=_cid(), segments=[])
+        for t0, t1, txt in texts:
+            a, b = int(float(t0) * US), min(t, int(float(t1) * US))
+            txt = _clean(str(txt))
+            if not txt or b - a < 100_000:
+                continue
+            m = copy.deepcopy(tt["mat"])
+            body = json.loads(m["content"])
+            st = (body.get("styles") or [{}])[0]
+            st["range"] = [0, len(txt)]
+            body.update(text=txt, styles=[st])
+            m.update(id=_cid(), content=json.dumps(body, ensure_ascii=False))
+            mats.setdefault("texts", []).append(m)
+            refs = []
+            if tt.get("anim_mat"):
+                am = copy.deepcopy(tt["anim_mat"])
+                am.update(id=_cid(), animations=copy.deepcopy(tt.get("anims") or []))
+                mats.setdefault("material_animations", []).append(am)
+                refs.append(am["id"])
+            sg = copy.deepcopy(tt["seg"])
+            sg.update(id=_cid(), material_id=m["id"], extra_material_refs=refs,
+                      target_timerange={"start": a, "duration": b - a})
+            ttrack["segments"].append(sg)
+        if ttrack["segments"]:
+            tracks.append(ttrack)
+    c.update(id=tid, duration=t, fps=float(fps), tracks=tracks)
     c["canvas_config"] = {"ratio": "9:16" if vertical else "16:9", "width": 1080 if vertical else 1920,
                           "height": 1920 if vertical else 1080, "background": None}
     data = json.dumps(c, ensure_ascii=False, separators=(",", ":"))

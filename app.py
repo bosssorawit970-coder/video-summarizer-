@@ -1310,6 +1310,7 @@ def _capcut_game(jid: str, out_dir: Path, work: Path, prog) -> None:
         items.append({"file": out_dir / name, "label": c.get("label") or "",
                       "mark": (float(mark) - a) if mark is not None and a <= float(mark) <= b else None,
                       "narrated": bool(texts[i - 1])})
+    rows = []
     if (j.get("opts") or {}).get("talk"):  # 🎙️ ซับคำพูดของบอสตามเวลาบนไทม์ไลน์ CapCut (คลิปต่อกันตามลำดับ)
         segs = [x for x in (j.get("transcript") or []) if (x.get("text") or "").strip() and not G.ANNOUNCER.search(x["text"])]
         rows, off = [], 0.0
@@ -1350,8 +1351,9 @@ def _capcut_game(jid: str, out_dir: Path, work: Path, prog) -> None:
                                   {"file": f, "start": sb, "dur": b - sb, "copy": False}]
                     else:
                         parts.append({"file": f, "start": a, "dur": b - a, "copy": False})
+            caps = [x for t0, t1, tx in rows for x in P.sub_chunks(tx, t0, max(0.4, t1 - t0), 24)] if not any(texts) else []
             draft = CC.build_v9(tpl, parts,
-                                j["plan"].get("title") or Path(j.get("name", "")).stem, root,
+                                j["plan"].get("title") or Path(j.get("name", "")).stem, root, texts=caps,
                                 fps=max(P.game_fps(P.probe(it["file"])) for it in items[:1]),
                                 vertical=str(r.get("layout", "")).startswith("vertical"), progress=prog)
         except Exception as e:
