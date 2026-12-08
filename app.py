@@ -332,6 +332,9 @@ def analyze_story(jid: str) -> dict:
                            want_video=bool(o.get("videos")))
         ST.dedupe_images(plan, d / "scenes")
         return n_
+    if refs and direct:  # 🖼 รูปของบอสได้ลงฉากก่อนเสมอ (เดิมคลิปจากลิงก์ลงก่อนจนรูปของบอสไม่มีที่ลง)
+        nr = _refs(20)
+
     def _fnote(t: str) -> None:
         plan["note"] = ((plan.get("note") or "") + " · " + t).strip(" ·")
     if (o.get("foot_auto") or o.get("foot_urls")) and not ST.vision_ready():
@@ -353,9 +356,11 @@ def analyze_story(jid: str) -> dict:
             if vids:
                 sd = d / "scenes"
                 sd.mkdir(parents=True, exist_ok=True)
-                m = FT.match([x.get("narration", "") for x in plan["scenes"]], vids, _work(d, "work_foot"),
-                             topic=plan.get("title", ""),
-                             progress=lambda p, msg: save(jid, step="images", progress=23 + p * 0.03, message=msg))
+                free = [i for i, x in enumerate(plan["scenes"]) if not x.get("img")]  # ฉากที่รูปของบอสยังไม่ได้ลง
+                m0 = FT.match([plan["scenes"][i].get("narration", "") for i in free], vids, _work(d, "work_foot"),
+                              topic=plan.get("title", ""),
+                              progress=lambda p, msg: save(jid, step="images", progress=23 + p * 0.03, message=msg)) if free else {}
+                m = {free[k]: r for k, r in m0.items()}
                 for i, r in m.items():
                     x = plan["scenes"][i]
                     out = sd / f"foot_{i:03}.mp4"
@@ -370,12 +375,10 @@ def analyze_story(jid: str) -> dict:
         except Exception as e:
             print("ใช้คลิปจากลิงก์ไม่ได้:", e)
             _fnote(f"🎬 ใช้คลิปจากลิงก์ไม่ได้: {P.error_text(e)[:150]}")
-    if refs and direct:  # 🖼 ใช้รูปของบอสตรงๆ → ใส่ก่อน แล้วค่อยหา/วาดภาพเฉพาะฉากที่ยังไม่มีรูป (เดิมวาดทุกฉากก่อนแล้วทิ้ง)
-        nr = _refs(20)
-        if nr and o.get("ref_only"):  # ใช้แต่รูปของบอส → ฉากที่เหลือใช้รูปเดิมซ้ำ (สลับมุมกล้อง) ไม่วาดเลย
-            nre = ST.fill_with_refs(plan, d / "scenes")
-            if nre:
-                plan["note"] = ((plan.get("note") or "") + f" · 🔁 ใช้รูปของบอสซ้ำใน {nre} ฉาก (สลับมุมกล้องไม่ให้ดูซ้ำ)").strip(" ·")
+    if nr and o.get("ref_only"):  # ใช้แต่รูปของบอส → ฉากที่เหลือ (ที่ไม่มีคลิปจากลิงก์) ใช้รูปเดิมซ้ำ สลับมุมกล้อง ไม่วาดเลย
+        nre = ST.fill_with_refs(plan, d / "scenes")
+        if nre:
+            plan["note"] = ((plan.get("note") or "") + f" · 🔁 ใช้รูปของบอสซ้ำใน {nre} ฉาก (สลับมุมกล้องไม่ให้ดูซ้ำ)").strip(" ·")
     ok = ST.draw_images(plan, d / "scenes", o["render"].get("layout", "vertical_crop"), o.get("style", "cinematic"),
                         lambda pct, msg: save(jid, step="images", progress=25 + pct * 0.65, message=msg),
                         source=o.get("image_source", "ai"), quick=bool(o.get("quick")))
