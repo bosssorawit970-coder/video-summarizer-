@@ -1662,6 +1662,11 @@ const GFX = {
   list: ["✅ หัวข้อย่อย", "คั่นด้วยจุลภาค เช่น ไม่มีฝน, ไม่มีพืช, คล้ายดาวอังคาร"],
   keyword: ["💬 คำสำคัญ", "เช่น แห้งแล้งที่สุดในโลก"],
   score: ["🏆 ป้ายสกอร์", "ทีม 3 - 0 ทีม เช่น บาร์ซ่า 3 - 0 ลิเวอร์พูล"],
+  vs: ["⚔️ ปะทะ VS", "ชื่อ vs ชื่อ เช่น ฮัลค์ vs ดูมส์เดย์"],
+  timeline: ["🕰 เส้นเวลา", "ปี เหตุการณ์, ปี เหตุการณ์ เช่น 1962 ฮัลค์เปิดตัว, 1992 ดูมส์เดย์เปิดตัว"],
+  percent: ["🍩 วงแหวน %", "ตัวเลข | คำอธิบาย เช่น 70 | ของโลกปกคลุมด้วยน้ำ"],
+  verdict: ["✅ จริง / ❌ ไม่จริง", "จริง หรือ ไม่จริง | ข้อความ เช่น ไม่จริง | ไม่จริง!"],
+  rank: ["🥇 อันดับ 1-2-3", "คั่นด้วยจุลภาค อันดับ 1 ก่อน เช่น ฮัลค์, ธอร์, ซูเปอร์แมน"],
 };
 function gfxText(g) {
   if (!g) return "";
@@ -1669,6 +1674,11 @@ function gfxText(g) {
   if (g.type === "compare") return (g.items || []).map(x => `${x.label} ${x.value}`).join(", ") + (g.unit ? ` | ${g.unit}` : "");
   if (g.type === "list") return (g.items || []).join(", ");
   if (g.type === "score") return `${g.left} ${g.a} - ${g.b} ${g.right}`;
+  if (g.type === "vs") return `${g.left} vs ${g.right}`;
+  if (g.type === "timeline") return (g.items || []).map(x => `${x.when} ${x.text}`).join(", ");
+  if (g.type === "percent") return `${g.value}` + (g.label ? ` | ${g.label}` : "");
+  if (g.type === "verdict") return (g.ok ? "จริง" : "ไม่จริง") + ` | ${g.text || ""}`;
+  if (g.type === "rank") return (g.items || []).join(", ");
   return g.text || "";
 }
 function gfxParse(type, t) {
@@ -1678,6 +1688,11 @@ function gfxParse(type, t) {
   if (type === "compare") return {type, unit: b, items: a.split(",").map(x => { const m = x.trim().match(/^(.*?)\s*([\d.,]+)$/); return m ? {label: m[1], value: +m[2].replace(/,/g, "")} : null; }).filter(Boolean)};
   if (type === "list") return {type, items: a.split(",").map(x => x.trim()).filter(Boolean)};
   if (type === "score") { const m = a.match(/^(.*?)\s*(\d+)\s*[-–:]\s*(\d+)\s*(.*)$/); return m ? {type, left: m[1], a: +m[2], b: +m[3], right: m[4]} : null; }
+  if (type === "vs") { const m = a.split(/\s+(?:vs\.?|VS|ปะทะ)\s+/); return {type, left: (m[0] || "").trim(), right: (m[1] || "").trim()}; }
+  if (type === "timeline") return {type, items: a.split(",").map(x => { const m = x.trim().match(/^(\S+)\s+(.+)$/); return m ? {when: m[1], text: m[2]} : null; }).filter(Boolean)};
+  if (type === "percent") return {type, value: (a.match(/[\d.]+/) || [""])[0], label: b};
+  if (type === "verdict") return {type, ok: !/ไม่|false|ผิด|❌/i.test(a), text: b || a};
+  if (type === "rank") return {type, items: a.split(",").map(x => x.trim()).filter(Boolean).slice(0, 3)};
   return {type, text: a};
 }
 $("#clips").addEventListener("change", e => {

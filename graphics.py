@@ -46,7 +46,12 @@ GRAPHIC_RULES = """- "graphic": an optional small motion graphic that helps view
   {"type":"compare","unit":"มม.","items":[{"label":"อาตากามา","value":1},{"label":"กรุงเทพฯ","value":1500}]}   (2-4 numbers stated in the narration)
   {"type":"list","items":["ไม่มีฝน","ไม่มีพืช","คล้ายดาวอังคาร"]}   (2-4 points, 2-5 words each)
   {"type":"keyword","text":"แห้งแล้งที่สุดในโลก"}   (one key phrase, 2-6 words)
-  {"type":"score","left":"บาร์ซ่า","right":"ลิเวอร์พูล","a":3,"b":0}   (a match/vote result stated in the narration, short side names)"""
+  {"type":"score","left":"บาร์ซ่า","right":"ลิเวอร์พูล","a":3,"b":0}   (a match/vote result stated in the narration, short side names)
+  {"type":"vs","left":"ฮัลค์","right":"ดูมส์เดย์"}   (two characters/teams/things pitted against each other: "A ปะทะ B", "ใครจะชนะ")
+  {"type":"timeline","items":[{"when":"1962","text":"ฮัลค์เปิดตัว"},{"when":"1992","text":"ดูมส์เดย์เปิดตัว"}]}   (2-4 dated/ordered events from the narration, years copied exactly)
+  {"type":"percent","value":"70","label":"ของโลกปกคลุมด้วยน้ำ"}   (ONE percentage stated in the narration, 0-100)
+  {"type":"verdict","ok":false,"text":"ไม่จริง!"}   (the narration settles a myth/claim: ok=true for true/correct, ok=false for false/myth; text 1-3 words)
+  {"type":"rank","items":["ฮัลค์","ธอร์","ซูเปอร์แมน"]}   (a top-3/ranking stated in the narration, #1 first, 2-3 short names)"""
 
 
 def _num(v) -> float | None:
@@ -97,6 +102,36 @@ def clean(g, narration: str = "", strict: bool = True) -> dict | None:
         if strict and not ({f"{a:g}", f"{b:g}"} <= nums | {"0"}):
             return None  # สกอร์ไม่มีในบท = AI แต่งเอง
         return {"type": "score", "left": left, "right": right, "a": int(a), "b": int(b)}
+    if t == "vs":
+        left, right = txt(g.get("left"), 16), txt(g.get("right"), 16)
+        return {"type": "vs", "left": left, "right": right} if left and right else None
+    if t == "timeline":
+        items = []
+        for it in (g.get("items") or [])[:4]:
+            if not isinstance(it, dict):
+                continue
+            when, what = txt(it.get("when"), 12), txt(it.get("text"), 22)
+            if not when or not what:
+                continue
+            if strict and re.search(r"\d", when) and not (_digits(when) <= nums):
+                continue  # ปี/เวลาที่ไม่มีในบท = AI แต่งเอง
+            items.append({"when": when, "text": what})
+        return {"type": "timeline", "items": items} if len(items) >= 2 else None
+    if t == "percent":
+        v = _num(str(g.get("value") or "").replace("%", ""))
+        if v is None or not 0 <= v <= 100:
+            return None
+        if strict and re.sub(r"\.0$", "", f"{v:g}") not in {re.sub(r"\.0$", "", n) for n in nums}:
+            return None
+        return {"type": "percent", "value": f"{v:g}", "label": txt(g.get("label"), 30)}
+    if t == "verdict":
+        ok = g.get("ok")
+        ok = ok if isinstance(ok, bool) else str(ok).lower() in ("true", "1", "yes", "จริง")
+        text = txt(g.get("text"), 14) or ("จริง!" if ok else "ไม่จริง!")
+        return {"type": "verdict", "ok": ok, "text": text}
+    if t == "rank":
+        items = [txt(x, 16) for x in (g.get("items") or [])[:3] if txt(x)]
+        return {"type": "rank", "items": items} if len(items) >= 2 else None
     return None
 
 
@@ -139,6 +174,8 @@ def guess(narration: str) -> dict | None:
         label = "".join(before[-2:])
         if len(label) > 18:  # ตัดคำไม่ได้ (ไม่มีตัวตัดคำ) → ไม่ใส่คำอธิบาย ดีกว่าตัดกลางคำ
             label = ""
+        if unit.startswith(("%", "เปอร์เซ็นต์")) and (_num(value) or 0) <= 100:
+            return {"type": "percent", "value": value.replace(",", ""), "label": label}
         return {"type": "stat", "value": value, "unit": unit[:14], "label": label}
     return None
 
@@ -155,6 +192,16 @@ def summary(g: dict | None) -> str:
         return " · ".join(g.get("items", []))
     if t == "score":
         return f"{g.get('left')} {g.get('a')} - {g.get('b')} {g.get('right')}"
+    if t == "vs":
+        return f"{g.get('left')} VS {g.get('right')}"
+    if t == "timeline":
+        return " → ".join(f"{i['when']} {i['text']}" for i in g.get("items", []))
+    if t == "percent":
+        return f"{g.get('value')}% {g.get('label', '')}".strip()
+    if t == "verdict":
+        return ("✅ " if g.get("ok") else "❌ ") + g.get("text", "")
+    if t == "rank":
+        return " · ".join(f"#{k + 1} {x}" for k, x in enumerate(g.get("items", [])))
     return g.get("text", "")
 
 
@@ -436,8 +483,170 @@ def render(ass: "P.Ass", g: dict | None, t0: float, t1: float, bottom: float = 0
             cues.append((a, "pop"))
         d.pill(3, t0 + 0.45, t1, cx - 30 * s, cy + 92 * s, 60 * s, 14 * s, TRACK, 0, fade)
         cues.append((t0 + 1.2, "ding"))
+    elif t == "vs":
+        _vs(d, g, t0, t1, fade, cues)
+    elif t == "timeline":
+        _timeline(d, g, t0, t1, fade, cues)
+    elif t == "percent":
+        _percent(d, g, t0, t1, fade, cues)
+    elif t == "verdict":
+        _verdict(d, g, t0, t1, fade, cues, bottom)
+    elif t == "rank":
+        _rank(d, g, t0, t1, fade, cues)
     return [(round(max(0.0, c), 3), n) for c, n in cues if c < t1 - 0.1]
 
+
+
+# ───────────────────────── กราฟิกชุดใหม่ ─────────────────────────
+
+def _org(x, y) -> str:
+    return "\\org(%d,%d)" % (int(x), int(y))
+
+
+def _vs(d, g, t0, t1, fade, cues) -> None:
+    """⚔️ ปะทะ: ป้ายสองฝั่งพุ่งเข้าหากัน แล้ว VS กระแทกตรงกลาง"""
+    s = d.s
+    x0, y0, w, h = d.card(250)
+    cy = y0 + h / 2 + 8 * s
+    pw, ph = w * 0.4, 128 * s
+    a = t0 + 0.15
+    for k, (name, color) in enumerate(((g["left"], ACCENTS[0]), (g["right"], ACCENTS[1]))):
+        px = x0 + 36 * s if k == 0 else x0 + w - 36 * s - pw
+        frm = px - 160 * s if k == 0 else px + 160 * s
+        d.shape(2, a, t1, 0, 0, _rect(pw, ph, 26 * s), color, 0x10,
+                "\\move(%d,%d,%d,%d,0,260)" % (frm, cy - ph / 2, px, cy - ph / 2) + fade)
+        size = 72 if len(name) <= 6 else 58 if len(name) <= 9 else 46
+        d.clean(3, a, t1, 0, 0, name, size, DARK, 5,
+                "\\move(%d,%d,%d,%d,0,260)\\shad0" % (frm + pw / 2, cy, px + pw / 2, cy) + fade)
+    cues.append((a, "whoosh"))
+    a = t0 + 0.45
+    cx = x0 + w / 2
+    hit = "\\fscx0\\fscy0\\t(0,200,0.5,\\fscx115\\fscy115)\\t(200,320,\\fscx100\\fscy100)"
+    d.shape(3, a, t1, cx - 64 * s, cy - 64 * s, _rect(128 * s, 128 * s, 64 * s), DARK, 0, _org(cx, cy) + hit + fade)
+    d.clean(4, a, t1, cx, cy, "VS", 70, WHITE, 5, "\\frz-8" + hit + fade)
+    cues.append((a, "hit"))
+
+
+def _timeline(d, g, t0, t1, fade, cues) -> None:
+    """🕰 เส้นเวลา: เส้นค่อยๆ ยาวออก จุดขึ้นทีละจุด ปีอยู่บน เหตุการณ์อยู่ล่าง"""
+    s = d.s
+    items = g["items"][:4]
+    x0, y0, w, h = d.card(330)
+    cues.append((t0, "whoosh"))
+    pad = 110 * s
+    ly = y0 + 160 * s
+    span = w - 2 * pad
+    d.pill(2, t0 + 0.2, t1, x0 + pad, ly - 4 * s, span, 8 * s, TRACK, 0x20,
+           "\\fscx0\\t(0,%d,\\fscx100)" % (300 + 350 * len(items)) + fade)
+    for k, it in enumerate(items):
+        a = t0 + 0.35 + 0.4 * k
+        x = x0 + pad + (span * k / (len(items) - 1) if len(items) > 1 else span / 2)
+        color = ACCENTS[k % len(ACCENTS)]
+        dot = 34 * s
+        d.shape(3, a, t1, x - dot / 2, ly - dot / 2, _rect(dot, dot, dot / 2), color, 0,
+                _org(x, ly) + "\\fscx0\\fscy0\\t(0,200,0.5,\\fscx100\\fscy100)" + fade)
+        d.clean(4, a, t1, x, ly - 60 * s, it["when"], 58, color, 5, fade)
+        slot = span / max(1, len(items) - 1) if len(items) > 1 else span
+        size = 46
+        while size > 28 and text_w(it["text"], size * s) > min(slot * 0.95, 340 * s):
+            size -= 2
+        d.clean(4, a + 0.1, t1, x, ly + 72 * s, it["text"], size, WHITE, 5,
+                "\\move(%d,%d,%d,%d,0,260)" % (x, ly + 92 * s, x, ly + 72 * s) + fade)
+        cues.append((a, "pop"))
+
+
+def _arc(cx, cy, r, frac, thick=0.28, segs=48) -> str:
+    """วงแหวนหนา เริ่ม 12 นาฬิกา หมุนตามเข็ม frac = 0..1"""
+    import math
+    n = max(2, int(segs * frac) + 1)
+    ri = r * (1 - thick)
+    ang = [2 * math.pi * frac * i / (n - 1) for i in range(n)]
+    pts = [(cx + r * math.sin(t), cy - r * math.cos(t)) for t in ang] + \
+          [(cx + ri * math.sin(t), cy - ri * math.cos(t)) for t in reversed(ang)]
+    return "m %d %d l " % pts[0] + " ".join("%d %d" % p for p in pts[1:])
+
+
+def _percent(d, g, t0, t1, fade, cues) -> None:
+    """🍩 วงแหวนเปอร์เซ็นต์: วงค่อยๆ เต็มพร้อมเลขนับขึ้น + คำอธิบายข้างๆ"""
+    s = d.s
+    x0, y0, w, h = d.card(300)
+    cues.append((t0, "whoosh"))
+    v = float(g["value"])
+    r = 112 * s
+    has_label = bool(g.get("label"))
+    cx = (x0 + 80 * s + r) if has_label else (x0 + w / 2)
+    cy = y0 + h / 2 + 6 * s
+    d.shape(2, t0 + 0.2, t1, 0, 0, _arc(cx, cy, r, 0.9999), TRACK, 0x20, fade)
+    steps, dur = 14, 0.9
+    for k in range(steps):
+        p = 1 - (1 - (k + 1) / steps) ** 3
+        a = t0 + 0.25 + dur * k / steps
+        b = t0 + 0.25 + dur * (k + 1) / steps if k < steps - 1 else t1
+        end = fade if k == steps - 1 else ""
+        if v > 0:
+            d.shape(3, a, b, 0, 0, _arc(cx, cy, r, max(0.01, v / 100 * p)), ACCENTS[0], 0, end)
+        d.clean(4, a, b, cx, cy, f"{v * p:.0f}%", 62, WHITE, 5, end)
+    cues.append((t0 + 0.25 + dur, "ding"))
+    if has_label:
+        tx = cx + r + 50 * s
+        maxw = x0 + w - 40 * s - tx
+        size = 60
+        while size > 30 and text_w(g["label"], size * s) > maxw:
+            size -= 2
+        d.clean(4, t0 + 0.5, t1, tx, cy, g["label"], size, WHITE, 4,
+                "\\move(%d,%d,%d,%d,0,300)" % (tx + 30 * s, cy, tx, cy) + fade)
+
+
+def _verdict(d, g, t0, t1, fade, cues, bottom) -> None:
+    """✅/❌ ตราประทับ: ใหญ่ เอียง กระแทกลงมาแล้วเด้งนิดๆ"""
+    s = d.s
+    ok = bool(g.get("ok"))
+    color = "22C55E" if ok else "EF4444"
+    cx = d.W / 2 if d.vertical else d.W - 440 * s
+    cy = d.H * ((bottom - 0.1) if d.vertical else 0.62)
+    label = ("✓ " if ok else "✗ ") + g["text"]
+    size = 96 if len(g["text"]) <= 6 else 76
+    tw = text_w(label, size * s)
+    pw, ph = tw + 110 * s, size * s * 1.7
+    a = t0 + 0.2
+    stamp = (_org(cx, cy) + "\\frz-7\\fscx260\\fscy260\\t(0,170,\\fscx100\\fscy100)"
+             "\\t(170,260,\\fscx108\\fscy108)\\t(260,340,\\fscx100\\fscy100)")
+    d.shape(1, a, t1, cx - pw / 2, cy - ph / 2 + 14 * s, _rect(pw, ph, 22 * s), "000000", 0x60,
+            "\\blur%d" % int(18 * s) + stamp + fade)
+    d.shape(2, a, t1, cx - pw / 2, cy - ph / 2, _rect(pw, ph, 22 * s), "FFFFFF", 0x10, stamp + fade)
+    m = 10 * s
+    d.shape(3, a, t1, cx - pw / 2 + m, cy - ph / 2 + m, _rect(pw - 2 * m, ph - 2 * m, 16 * s), color, 0, stamp + fade)
+    d.clean(4, a, t1, cx, cy, label, size, WHITE, 5, "\\shad0" + stamp + fade)
+    cues.append((a + 0.12, "hit"))
+
+
+def _rank(d, g, t0, t1, fade, cues) -> None:
+    """🥇 อันดับ: แท่นโพเดียม (2-1-3) ขึ้นจากอันดับท้ายไปที่ 1 ชื่ออยู่บนแท่น"""
+    s = d.s
+    items = g["items"][:3]
+    x0, y0, w, h = d.card(400)
+    cues.append((t0, "whoosh"))
+    medal = ["FFD54A", "CBD5E1", "E08A3C"]
+    order = [1, 0, 2] if len(items) == 3 else [1, 0]
+    cw = (w - 80 * s) / len(order)
+    base = y0 + h - 34 * s
+    heights = {0: 180, 1: 135, 2: 100}
+    for slot, idx in enumerate(order):
+        a = t0 + 0.3 + 0.4 * (len(items) - 1 - idx)
+        ph = heights[idx] * s
+        px = x0 + 40 * s + cw * slot + 10 * s
+        pw = cw - 20 * s
+        d.shape(2, a, t1, px, base - ph, _rect(pw, ph, 14 * s), medal[idx], 0,
+                _org(px, base) + "\\fscy0\\t(0,280,0.5,\\fscy100)" + fade)
+        d.clean(3, a + 0.2, t1, px + pw / 2, base - ph / 2, f"#{idx + 1}", 60, DARK, 5, "\\shad0" + fade)
+        name = items[idx]
+        size = 54
+        while size > 30 and text_w(name, size * s) > cw * 0.98:
+            size -= 2
+        ny = base - ph - 42 * s
+        d.clean(4, a + 0.25, t1, px + pw / 2, ny, name, size, WHITE, 5,
+                "\\move(%d,%d,%d,%d,0,260)" % (px + pw / 2, ny + 24 * s, px + pw / 2, ny) + fade)
+        cues.append((a, "ding" if idx == 0 else "pop"))
 
 def badge(ass: "P.Ass", text: str, x: float, y: float, t0: float, t1: float, u: float) -> None:
     """ป้ายวันที่·สถานที่ แบบเม็ดยาเข้ม + จุดสีเหลือง เลื่อนเข้าจากซ้าย (มุมบนซ้ายของภาพ)"""
