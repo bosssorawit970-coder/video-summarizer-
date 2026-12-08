@@ -433,15 +433,16 @@ def analyze_game(jid: str, src: Path, info: dict) -> dict:
     wav = d / "audio.wav"
     P.extract_audio(src, wav)
     # เสียงประกาศในเกมเป็นภาษาอังกฤษชัดๆ ใช้โมเดล small ก็พอ และเร็วกว่ามาก
+    game = j["opts"].get("game", "mlbb")
     events = G.detect_events(wav, "small", info["duration"], lambda pct, msg: save(
-        jid, step="transcribe", progress=5 + pct * 0.75, message=msg))
+        jid, step="transcribe", progress=5 + pct * 0.75, message=msg), game=game)
     loud, hop = G.loudness(wav)
     wav.unlink(missing_ok=True)
     seen = []
     if j["opts"].get("vision", True) and provider_available("gemini"):
         try:
             seen = G.vision_moments(src, loud, hop, info["duration"], events, d / "vision",
-                                    lambda m: save(jid, step="plan", progress=81, message=m))
+                                    lambda m: save(jid, step="plan", progress=81, message=m), game=game)
         except Exception as e:
             print("AI ดูภาพเกมไม่ได้:", e)
         shutil.rmtree(d / "vision", ignore_errors=True)
@@ -456,11 +457,11 @@ def analyze_game(jid: str, src: Path, info: dict) -> dict:
          message=f"พบ: {found} — " + ("กำลังเขียนบทพากย์" if narrate else "ตัดไฮไลต์ (ไม่พากย์)"))
     clips = G.pick_clips(events, loud, hop, info["duration"], j["opts"]["target_seconds"], seen)
     if not narrate:  # ไม่พากย์: ใช้ชื่อคลิป/สรุปแบบพื้นฐาน ไม่เรียก AI เขียนบท
-        plan = G.make_game_plan(clips, "none", j["opts"].get("note", ""))
+        plan = G.make_game_plan(clips, "none", j["opts"].get("note", ""), game)
         for c in plan["clips"]:
             c["narration"] = ""
         return plan
-    return G.make_game_plan(clips, j["opts"]["provider"], j["opts"].get("note", ""))
+    return G.make_game_plan(clips, j["opts"]["provider"], j["opts"].get("note", ""), game)
 
 
 def analyze_talk(jid: str, src: Path, info: dict) -> dict:
@@ -1402,6 +1403,7 @@ def job_opts(form) -> dict:
         opts["render"]["layout"] = "original"  # 16:9
     if opts["mode"] == "game":
         opts["narrate"] = _bool(form.get("narrate"), True)
+        opts["game"] = form.get("game") if form.get("game") in G.GAMES else "mlbb"
         if not opts["narrate"]:  # ไม่พากย์: เสียงเกมเต็ม + เอฟเฟกต์ ไม่มีซับบทพากย์
             opts["render"].update(orig_volume=1.0, subtitles=False, fx=True)
     if opts.get("product_info"):
@@ -1710,11 +1712,12 @@ def check_batch(bid: str) -> None:
     save(cid, status="analyzing", step="plan", progress=50,
          message=f"รวมช็อตเด็ดจาก {len(ok)} เกม — กำลังเขียนบทพากย์")
     try:
-        plan = G.make_game_plan(chosen, opts["provider"] if opts.get("narrate", True) else "none", note)
+        plan = G.make_game_plan(chosen, opts["provider"] if opts.get("narrate", True) else "none", note,
+                                opts.get("game", "mlbb"))
         if not opts.get("narrate", True):
             for c in plan["clips"]:
                 c["narration"] = ""
-        if plan["title"].startswith(tuple(lb.title() for _, lb, _ in G.EVENTS)) or plan["title"].startswith("ไฮไลต์"):
+        if plan["title"].startswith(tuple(lb.title() for _, lb, _ in (G.EVENTS + G.LOL_EVENTS))) or plan["title"].startswith("ไฮไลต์"):
             plan["title"] = f"รวมช็อตเด็ด {len(ok)} เกม 🔥"
     except Exception as e:
         fail_job(cid, e)

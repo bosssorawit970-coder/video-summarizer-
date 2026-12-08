@@ -317,7 +317,7 @@ details.adv[open] summary{margin-bottom:8px}
       <label><input type="radio" name="mode" value="story"><span class="mi">📝</span><span class="mt">บท → Shorts</span><span class="md">วางบท/ข้อมูล ได้คลิปพร้อมพากย์ ภาพ ซับ</span></label>
       <label><input type="radio" name="mode" value="shots"><span class="mi">🎬</span><span class="mt">คลิปยาว <span class="newTag">ใหม่</span></span><span class="md">บท + เสียงของฉัน + รูป → ตัดต่อเสร็จ + ตัด Shorts</span></label>
       <label><input type="radio" name="mode" value="talk" checked><span class="mi">🔗</span><span class="mt">สรุปจากลิงก์</span><span class="md">วางลิงก์/อัปคลิป ได้คลิปสรุปพากย์ไทย</span></label>
-      <label><input type="radio" name="mode" value="game"><span class="mi">🎮</span><span class="mt">ไฮไลต์ MLBB</span><span class="md">อัปคลิปเกม ตัดช่วงมันส์ให้</span></label>
+      <label><input type="radio" name="mode" value="game"><span class="mi">🎮</span><span class="mt">ไฮไลต์เกม</span><span class="md">อัปคลิปเกม ตัดช่วงมันส์ให้</span></label>
       <label><input type="radio" name="mode" value="product"><span class="mi">🛒</span><span class="mt">ป้ายยาสินค้า</span><span class="md">ข้อมูลสินค้า → คลิปขายของ</span></label>
       <label><input type="radio" name="mode" value="motion"><span class="mi">✨</span><span class="mt">ภาพนิ่ง → ขยับ</span><span class="md">ทำรูปให้เคลื่อนไหว</span></label>
     </div>
@@ -515,6 +515,12 @@ details.adv[open] summary{margin-bottom:8px}
         <select id="voice0"></select>
       </div>
       <div class="gameOnly hidden">
+        <label class="f">เกม</label>
+        <div class="seg">
+          <label><input type="radio" name="game" value="mlbb" checked> 📱 MLBB</label>
+          <label><input type="radio" name="game" value="lol"> 🖥️ League of Legends</label>
+        </div>
+        <p class="hint" id="lolHint" style="display:none">LoL: ตั้งภาษาเสียงในเกมเป็น English โปรแกรมถึงจะจับเสียงประกาศ (Penta Kill, Ace, Baron…) ได้</p>
         <label class="f">ฮีโร่ที่ใช้ / รายละเอียดเพิ่ม (ไม่บังคับ)</label>
         <input type="text" id="note" maxlength="200" placeholder="เช่น เล่น Ling ป่า, แรงค์ Mythic">
         <label class="f">เสียงพากย์</label>
@@ -1425,6 +1431,7 @@ function commonFields(fd) {
   fd.append("layout", $("#layout0").value);
   fd.append("note", $("#note").value);
   fd.append("narrate", document.querySelector("input[name=narrate]:checked")?.value ?? "1");
+  fd.append("game", document.querySelector("input[name=game]:checked")?.value ?? "mlbb");
   fd.append("fx", mode() === "game" && $("#fx0").checked ? "1" : "");
   fd.append("music", $("#music0").value);
   fd.append("music_volume", $("#mvol0").value / 100);
@@ -2491,6 +2498,13 @@ window.onhashchange = () => {
   if (h && h !== job?.id) openJob(h);
 };
 init();
+</script>
+<script>
+document.querySelectorAll("input[name=game]").forEach(r => r.addEventListener("change", () => {
+  const lol = document.querySelector("input[name=game]:checked")?.value === "lol";
+  document.getElementById("lolHint").style.display = lol ? "" : "none";
+  const n = document.getElementById("note"); if (n) n.placeholder = lol ? "เช่น เล่น Yasuo มิด, แรงค์ Gold" : "เช่น เล่น Ling ป่า, แรงค์ Mythic";
+}));
 </script>
 </body>
 </html>

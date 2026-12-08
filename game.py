@@ -1,5 +1,5 @@
 """
-โหมดเกม MLBB: หาช็อตเด็ดจากเสียงประกาศในเกม (Double Kill, Maniac, Savage …)
+โหมดเกม MLBB / LoL: หาช็อตเด็ดจากเสียงประกาศในเกม (Double Kill, Maniac, Savage …)
 ร่วมกับช่วงที่เสียงไฟต์ดังขึ้น แล้วให้ AI เขียนบทพากย์แบบแคสเตอร์
 """
 from __future__ import annotations
@@ -29,7 +29,43 @@ EVENTS = [
 
 # ป้ายสำหรับช็อตที่ AI ดูจากภาพ / ผู้ใช้กด ⭐ เอง (ไม่มีเสียงประกาศ)
 EXTRA_LABELS = [("OUTPLAY", 6), ("NICE PLAY", 5), ("ESCAPE", 5), ("TEAMFIGHT", 4), ("CLUTCH", 6)]
-LABEL_SCORE = {lb: sc for _, lb, sc in EVENTS} | dict(EXTRA_LABELS)
+# League of Legends (เสียงประกาศภาษาอังกฤษ) — Penta = เด็ดสุด
+LOL_EVENTS = [
+    (r"\bpenta\s*kill", "PENTA KILL", 10),
+    (r"\bquadra\s*kill", "QUADRA KILL", 8),
+    (r"\bace\b", "ACE", 7),
+    (r"\btriple\s*kill", "TRIPLE KILL", 6),
+    (r"\bbaron\b", "BARON", 6),
+    (r"\b(legendary|godlike|unstoppable|rampage|dominating|killing\s*spree)\b", "KILLING SPREE", 5),
+    (r"\bvictory\b", "VICTORY", 5),
+    (r"\bdouble\s*kill", "DOUBLE KILL", 4),
+    (r"\b(elder|dragon|drake)\b", "DRAGON", 4),
+    (r"\bshut\s*down\b", "SHUTDOWN", 3),
+    (r"\bfirst\s*blood\b", "FIRST BLOOD", 3),
+    (r"\binhibitor\b", "INHIBITOR", 2),
+    (r"(enemy has been slain|you have slain)", "KILL", 2),
+]
+
+GAMES = {
+    "mlbb": {"name": "Mobile Legends: Bang Bang (MLBB)", "short": "MLBB", "events": EVENTS,
+             "hint": "First Blood. Double Kill. Triple Kill. Maniac. Savage. "
+                     "An enemy has been slain. Wiped out. Shutdown. Lord. Victory.",
+             "objectives": "ปิดลอร์ด/เทอร์เทิล", "obj_labels": "LORD, TURTLE",
+             "tags": "#MLBB #MobileLegends #ไฮไลต์"},
+    "lol": {"name": "League of Legends (LoL)", "short": "LoL", "events": LOL_EVENTS,
+            "hint": "First Blood. Double Kill. Triple Kill. Quadra Kill. Penta Kill. Ace. "
+                    "An enemy has been slain. Shutdown. Legendary. Baron. Dragon. Victory.",
+            "objectives": "ปิดบารอน/มังกร", "obj_labels": "BARON, DRAGON",
+            "tags": "#LeagueOfLegends #LoL #ไฮไลต์"},
+}
+
+
+def game_info(game: str) -> dict:
+    return GAMES.get(game or "mlbb", GAMES["mlbb"])
+
+
+LABEL_SCORE = ({lb: sc for _, lb, sc in LOL_EVENTS} | {lb: sc for _, lb, sc in EVENTS}
+               | dict(EXTRA_LABELS))
 
 BEFORE, AFTER = 7.0, 2.5   # ช็อตเริ่มก่อนเสียงประกาศ (จังหวะไฟต์) และจบหลังประกาศ
 
@@ -48,25 +84,26 @@ def loudness(wav: Path, hop: float = 0.5):
     return np.convolve(db, k, mode="same"), hop
 
 
-def detect_events(wav: Path, model_name: str, duration: float, progress: P.Progress) -> list[dict]:
+def detect_events(wav: Path, model_name: str, duration: float, progress: P.Progress,
+                  game: str = "mlbb") -> list[dict]:
     """ถอดเสียงประกาศในเกม (ภาษาอังกฤษ) แล้วหาคำสำคัญพร้อมเวลา"""
     progress(0, f"กำลังโหลดโมเดลฟังเสียงเกม ({model_name})")
     try:
         model = P._load_whisper(model_name)
-        return _detect(model, wav, duration, progress)
+        return _detect(model, wav, duration, progress, game)
     except Exception as e:
         if not P.has_gpu():
             raise
         print("GPU ใช้ไม่ได้ เปลี่ยนเป็น CPU:", e)
-        return _detect(P._load_whisper(model_name, force_cpu=True), wav, duration, progress)
+        return _detect(P._load_whisper(model_name, force_cpu=True), wav, duration, progress, game)
 
 
-def _detect(model, wav: Path, duration: float, progress: P.Progress) -> list[dict]:
+def _detect(model, wav: Path, duration: float, progress: P.Progress, game: str = "mlbb") -> list[dict]:
+    gi = game_info(game)
     segments, _ = model.transcribe(
         P.load_wav(wav), language="en", vad_filter=False, word_timestamps=True,
         condition_on_previous_text=False, beam_size=5,
-        initial_prompt="First Blood. Double Kill. Triple Kill. Maniac. Savage. "
-                       "An enemy has been slain. Wiped out. Shutdown. Lord. Victory.")
+        initial_prompt=gi["hint"])
     events = []
     for s in segments:
         if duration > 0:
@@ -74,7 +111,7 @@ def _detect(model, wav: Path, duration: float, progress: P.Progress) -> list[dic
                      f"ฟังเสียงเกมแล้ว {P.fmt_time(s.end)} / {P.fmt_time(duration)}")
         words = list(s.words or [])
         text = " ".join(w.word.strip() for w in words).lower() if words else s.text.lower()
-        for pat, label, score in EVENTS:
+        for pat, label, score in gi["events"]:
             for m in re.finditer(pat, text):
                 t = s.start
                 if words:  # หาเวลาของคำที่ตรงจริงๆ
@@ -95,20 +132,21 @@ def _detect(model, wav: Path, duration: float, progress: P.Progress) -> list[dic
     return out
 
 
-VISION_PROMPT = """คุณเป็นโค้ชและแคสเตอร์เกม Mobile Legends: Bang Bang (MLBB)
+VISION_PROMPT = """คุณเป็นโค้ชและแคสเตอร์เกม {game}
 ด้านล่างคือภาพจากคลิปอัดหน้าจอของผู้เล่น ช่วงละ 3 ภาพ (ก่อน / ระหว่าง / หลังจังหวะที่เสียงไฟต์ดังที่สุด)
 ให้ดูภาพแล้วให้คะแนนว่าแต่ละช่วงน่าเอาไปทำคลิปไฮไลต์แค่ไหน
-- 8-10: ช็อตเด็ดชัดเจน เช่น เก็บคิลหลายตัว หลบสกิลสวย เลือดน้อยแล้วรอด ไฟต์ใหญ่ชนะ ปิดลอร์ด/เทอร์เทิล
+- 8-10: ช็อตเด็ดชัดเจน เช่น เก็บคิลหลายตัว หลบสกิลสวย เลือดน้อยแล้วรอด ไฟต์ใหญ่ชนะ {objectives}
 - 5-7: ไฟต์ธรรมดาที่มีลุ้น
 - 0-4: เดินเลน ฟาร์ม ไม่มีอะไร หรือภาพไม่ใช่ในเกม (หน้าเมนู โหลด)
-label เลือกจาก: OUTPLAY, NICE PLAY, ESCAPE, TEAMFIGHT, CLUTCH, KILL, LORD, TURTLE หรือ "" ถ้าไม่เด่น
+label เลือกจาก: OUTPLAY, NICE PLAY, ESCAPE, TEAMFIGHT, CLUTCH, KILL, {obj_labels} หรือ "" ถ้าไม่เด่น
 desc: อธิบายสั้นๆ ภาษาไทยว่าเกิดอะไรขึ้น (ไม่เกิน 60 ตัวอักษร ห้ามเดาชื่อฮีโร่ถ้าไม่แน่ใจ)
-ตอบ JSON เท่านั้น: {"moments": [{"id": 1, "score": 0, "label": "", "desc": ""}, ...]} ครบทุกช่วง"""
+ตอบ JSON เท่านั้น: {{"moments": [{{"id": 1, "score": 0, "label": "", "desc": ""}}, ...]}} ครบทุกช่วง"""
 
 
 def vision_moments(src: Path, loud, hop: float, duration: float, events: list[dict],
-                   workdir: Path, progress=None, max_n: int = 12) -> list[dict]:
+                   workdir: Path, progress=None, max_n: int = 12, game: str = "mlbb") -> list[dict]:
     """ให้ Gemini ดูภาพช่วงที่เสียงไฟต์ดังแต่ไม่มีเสียงประกาศ → หาช็อตเด็ดที่ระบบเสียงหาไม่เจอ"""
+    gi = game_info(game)
     import base64
     import os
     import numpy as np
@@ -148,7 +186,7 @@ def vision_moments(src: Path, loud, hop: float, duration: float, events: list[di
                 finally:
                     f.unlink(missing_ok=True)
         try:
-            data = P._parse_json(P._ask_gemini(VISION_PROMPT, parts))
+            data = P._parse_json(P._ask_gemini(VISION_PROMPT.format(game=gi["name"], objectives=gi["objectives"], obj_labels=gi["obj_labels"]), parts))
         except Exception as e:
             print("AI ดูภาพเกมไม่ได้:", e)
             break  # โควตาเต็ม/ผิดพลาด → ใช้ผลจากเสียงอย่างเดียว
@@ -230,7 +268,7 @@ def pick_clips(events: list[dict], loud, hop: float, duration: float,
              "desc": c.get("desc", ""), "narration": ""} for c in chosen]
 
 
-GAME_PROMPT = """คุณเป็นแคสเตอร์เกม Mobile Legends: Bang Bang (MLBB) ชาวไทย พากย์มันส์ ใช้ศัพท์เกมเมอร์ไทยเป็นธรรมชาติ
+GAME_PROMPT = """คุณเป็นแคสเตอร์เกม {game} ชาวไทย พากย์มันส์ ใช้ศัพท์เกมเมอร์ไทยเป็นธรรมชาติ
 ด้านล่างคือช็อตไฮไลต์จากคลิปเกมของผู้เล่น เรียงตามเวลา ระบบตรวจจับจากเสียงประกาศในเกม
 {note}
 งานของคุณ:
@@ -259,6 +297,12 @@ TEMPLATES = {
     "SHUTDOWN": "ชัตดาวน์! หยุดตัวตึงฝั่งตรงข้ามได้",
     "FIRST BLOOD": "เฟิร์สบลัด! เปิดเกมก่อนเลย",
     "TURTLE": "เก็บเต่าได้ ทีมได้ทองเพิ่ม",
+    "PENTA KILL": "เพนต้าคิล! เก็บครบห้า โหดเกินต้าน!",
+    "QUADRA KILL": "ควอดร้าคิล! สี่ศพรวด เกือบเพนต้าแล้ว!",
+    "ACE": "เอซ! ล้างบางทั้งทีม!",
+    "BARON": "ปิดบารอนได้! บัฟมาเต็ม ดันกันเลย",
+    "DRAGON": "เก็บมังกรได้ ทีมแข็งขึ้นอีกขั้น",
+    "INHIBITOR": "ทุบอินฮิบได้ ซูเปอร์มินเนียนมาแล้ว",
     "KILL": "เก็บคิลสวยๆ อีกหนึ่ง",
     "OUTPLAY": "เอาท์เพลย์! อ่านเกมขาด เล่นเหนือกว่าชัดๆ",
     "NICE PLAY": "จังหวะนี้สวยมาก ดูกันชัดๆ อีกที",
@@ -269,7 +313,8 @@ TEMPLATES = {
 }
 
 
-def make_game_plan(clips: list[dict], provider: str, note: str) -> dict:
+def make_game_plan(clips: list[dict], provider: str, note: str, game: str = "mlbb") -> dict:
+    gi = game_info(game)
     if not clips:
         raise RuntimeError("หาช็อตไฮไลต์ไม่เจอ — คลิปอาจไม่มีเสียงเกม ลองใช้โหมดทั่วไปแทน")
     found = [c["label"] for c in clips if c["label"]]
@@ -280,7 +325,7 @@ def make_game_plan(clips: list[dict], provider: str, note: str) -> dict:
             f"{('— ภาพ: ' + c['desc'] + ' ') if c.get('desc') else ''}"
             f"(บทพากย์ไม่เกิน {max(20, int((c['end'] - c['start']) * 10))} ตัวอักษร)"
             for i, c in enumerate(clips))
-        prompt = GAME_PROMPT.format(
+        prompt = GAME_PROMPT.format(game=gi["name"],
             note=f"ข้อมูลจากผู้เล่น: {note}" if note.strip() else "", n=len(clips), shots=shots)
         try:
             raw = P.ask_ai(provider, prompt)
@@ -296,6 +341,6 @@ def make_game_plan(clips: list[dict], provider: str, note: str) -> dict:
     for c in clips:
         c["narration"] = TEMPLATES.get(c["label"], TEMPLATES[""])
     best = max(found, key=lambda l: LABEL_SCORE.get(l, 0), default="")
-    return {"title": f"{best.title()} ในเกม MLBB 🔥" if best else "ไฮไลต์เกม MLBB 🔥",
-            "summary": f"ไฮไลต์เกมนี้: {', '.join(dict.fromkeys(found)) or 'ไฟต์เดือดๆ'}\n#MLBB #MobileLegends #ไฮไลต์",
+    return {"title": f"{best.title()} ในเกม {gi['short']} 🔥" if best else f"ไฮไลต์เกม {gi['short']} 🔥",
+            "summary": f"ไฮไลต์เกมนี้: {', '.join(dict.fromkeys(found)) or 'ไฟต์เดือดๆ'}\n" + gi["tags"],
             "clips": clips}
