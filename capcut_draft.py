@@ -445,18 +445,21 @@ def build_v9(tpl: dict, files: list, name: str, root: Path, *, fps: float = 60.0
         s0 = min(full - 100_000, max(0, int(float(it.get("start") or 0) * US)))
         d = int(float(it["dur"]) * US) if it.get("dur") else full - s0
         d = max(100_000, min(d, full - s0))
+        sp = float(it.get("speed") or 1.0)  # สโลว์ (0.5 = ช้าลงครึ่งหนึ่ง) — ปรับ/ลบได้ในแถบความเร็วของ CapCut
         refs = []
         for kind, x0 in tpl["extras"].items():
             x = copy.deepcopy(x0)
             x["id"] = _cid()
+            if x.get("type") == "speed":
+                x["speed"] = sp
             mats.setdefault(kind, []).append(x)
             refs.append(x["id"])
         s = copy.deepcopy(tpl["seg"])
         s.update(id=_cid(), material_id=m["id"], extra_material_refs=refs,
-                 source_timerange={"start": s0, "duration": d}, target_timerange={"start": t, "duration": d},
-                 volume=1.0, last_nonzero_volume=1.0, speed=1.0)
+                 source_timerange={"start": s0, "duration": d}, target_timerange={"start": t, "duration": int(d / sp)},
+                 volume=1.0, last_nonzero_volume=1.0, speed=sp)
         track["segments"].append(s)
-        t += d
+        t += int(d / sp)
     c.update(id=tid, duration=t, fps=float(fps), tracks=[track])
     c["canvas_config"] = {"ratio": "9:16" if vertical else "16:9", "width": 1080 if vertical else 1920,
                           "height": 1920 if vertical else 1080, "background": None}

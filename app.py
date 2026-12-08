@@ -1340,8 +1340,16 @@ def _capcut_game(jid: str, out_dir: Path, work: Path, prog) -> None:
                 parts = []
                 for c in clips:
                     src = _resolve(c["src"]) if c.get("src") else (_resolve(j["source"]) if j.get("multi") else d / j["source"])
-                    parts.append({"file": _capcut_source(src), "start": float(c["start"]),
-                                  "dur": float(c["end"]) - float(c["start"]), "copy": False})
+                    f, a, b = _capcut_source(src), float(c["start"]), float(c["end"])
+                    m = c.get("mark")
+                    if (c.get("label") or "") in P.SLOW_LABELS and m is not None and not c.get("plain") and a + 1.6 < float(m) < b - 0.6:
+                        # ช็อตเก็บหลายคิล: แบ่ง 3 ท่อน ปกติ → สโลว์ 0.5x รอบจังหวะคิล → ปกติ
+                        sa, sb = float(m) - P.SLOW_BEFORE, float(m) + P.SLOW_AFTER
+                        parts += [{"file": f, "start": a, "dur": sa - a, "copy": False},
+                                  {"file": f, "start": sa, "dur": sb - sa, "copy": False, "speed": P.SLOW},
+                                  {"file": f, "start": sb, "dur": b - sb, "copy": False}]
+                    else:
+                        parts.append({"file": f, "start": a, "dur": b - a, "copy": False})
             draft = CC.build_v9(tpl, parts,
                                 j["plan"].get("title") or Path(j.get("name", "")).stem, root,
                                 fps=max(P.game_fps(P.probe(it["file"])) for it in items[:1]),
