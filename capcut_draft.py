@@ -399,9 +399,11 @@ def template_v9(root: Path, cache: Path) -> dict | None:
     return None
 
 
-def build_v9(tpl: dict, files: list[Path], name: str, root: Path, *, fps: float = 60.0,
+def build_v9(tpl: dict, files: list, name: str, root: Path, *, fps: float = 60.0,
              vertical: bool = False, progress=lambda p, m: None) -> Path:
-    """คลิปเรียงต่อกันบนไทม์ไลน์เดียว ในโครงไฟล์เดียวกับที่ CapCut ของบอสเขียนเอง"""
+    """คลิปเรียงต่อกันบนไทม์ไลน์เดียว ในโครงไฟล์เดียวกับที่ CapCut ของบอสเขียนเอง
+    files: Path (ใช้ทั้งไฟล์) หรือ {"file": Path, "start": วินาที, "dur": วินาที, "copy": False}
+      แบบหลัง = ช่วงหนึ่งของไฟล์ต้นฉบับทั้งไฟล์ → ใน CapCut ลากขอบคลิปยืดออกได้ (ฟุตเทจไม่ขาด)"""
     safe = re.sub(r'[\\/:*?"<>|]', "", name).strip()[:60] or "คลิปเกม"
     folder, k = root / safe, 2
     while folder.exists():
@@ -415,17 +417,34 @@ def build_v9(tpl: dict, files: list[Path], name: str, root: Path, *, fps: float 
     track.update(id=_cid(), segments=[])
     meta_entries, t = [], 0
     now_s = int(time.time())
+    known: dict[str, tuple[dict, int]] = {}
     for i, f0 in enumerate(files):
         progress(85 + 10 * i / max(1, len(files)), f"วางคลิป {i + 1}/{len(files)} ลงโปรเจกต์ CapCut")
-        f = media / Path(f0).name
-        shutil.copy(f0, f)
-        info = _probe(f)
-        d = max(100_000, int(info["duration"] * US))
-        path = str(f).replace("\\", "/")
-        m = copy.deepcopy(tpl["mat"])
-        m.update(id=_cid(), duration=d, path=path, material_name=f.name, width=info["width"], height=info["height"],
-                 has_audio=True, local_material_id="", media_path="")
-        mats.setdefault("videos", []).append(m)
+        it = f0 if isinstance(f0, dict) else {"file": f0, "copy": True}
+        key = str(it["file"])
+        if key not in known:
+            if it.get("copy", True):
+                f = media / Path(it["file"]).name
+                shutil.copy(it["file"], f)
+            else:
+                f = Path(it["file"]).resolve()
+            info = _probe(f)
+            full = max(100_000, int(info["duration"] * US))
+            path = str(f).replace("\\", "/")
+            m = copy.deepcopy(tpl["mat"])
+            m.update(id=_cid(), duration=full, path=path, material_name=f.name, width=info["width"], height=info["height"],
+                     has_audio=True, local_material_id="", media_path="")
+            mats.setdefault("videos", []).append(m)
+            known[key] = (m, full)
+            e = copy.deepcopy(tpl["entry"])
+            e.update(create_time=now_s, import_time=now_s, import_time_ms=int(time.time() * 1000), duration=full,
+                     extra_info=f.name, file_Path=path, width=info["width"], height=info["height"],
+                     id=str(uuid.uuid4()), roughcut_time_range={"duration": full, "start": 0})
+            meta_entries.append(e)
+        m, full = known[key]
+        s0 = min(full - 100_000, max(0, int(float(it.get("start") or 0) * US)))
+        d = int(float(it["dur"]) * US) if it.get("dur") else full - s0
+        d = max(100_000, min(d, full - s0))
         refs = []
         for kind, x0 in tpl["extras"].items():
             x = copy.deepcopy(x0)
@@ -434,14 +453,9 @@ def build_v9(tpl: dict, files: list[Path], name: str, root: Path, *, fps: float 
             refs.append(x["id"])
         s = copy.deepcopy(tpl["seg"])
         s.update(id=_cid(), material_id=m["id"], extra_material_refs=refs,
-                 source_timerange={"start": 0, "duration": d}, target_timerange={"start": t, "duration": d},
+                 source_timerange={"start": s0, "duration": d}, target_timerange={"start": t, "duration": d},
                  volume=1.0, last_nonzero_volume=1.0, speed=1.0)
         track["segments"].append(s)
-        e = copy.deepcopy(tpl["entry"])
-        e.update(create_time=now_s, import_time=now_s, import_time_ms=int(time.time() * 1000), duration=d,
-                 extra_info=f.name, file_Path=path, width=info["width"], height=info["height"],
-                 id=str(uuid.uuid4()), roughcut_time_range={"duration": d, "start": 0})
-        meta_entries.append(e)
         t += d
     c.update(id=tid, duration=t, fps=float(fps), tracks=[track])
     c["canvas_config"] = {"ratio": "9:16" if vertical else "16:9", "width": 1080 if vertical else 1920,
@@ -495,7 +509,9 @@ def build_v9(tpl: dict, files: list[Path], name: str, root: Path, *, fps: float 
         {"type": 2, "value": []}]}, ensure_ascii=False), encoding="utf-8")
     try:
         import pipeline as P
-        P.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", "1", "-i", str(files[0]),
+        f1 = files[0] if not isinstance(files[0], dict) else files[0]["file"]
+        st = 1 if not isinstance(files[0], dict) else float(files[0].get("start") or 0) + 1
+        P.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{st:.2f}", "-i", str(f1),
                "-frames:v", "1", "-vf", "scale=640:-2", str(folder / "draft_cover.jpg")])
         shutil.copy(folder / "draft_cover.jpg", tl / "draft_cover.jpg")
     except Exception:

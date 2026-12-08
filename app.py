@@ -1256,6 +1256,21 @@ async def facebook_file(req: Request):
     return FileResponse(f, filename=name if dl else None, content_disposition_type="attachment" if dl else "inline")
 
 
+def _capcut_source(src: Path) -> Path:
+    """ไฟล์ต้นฉบับให้ CapCut เปิดได้แน่: .mkv/.webm → เปลี่ยนกล่องเป็น .mp4 (ไม่เข้ารหัสใหม่ เร็ว ภาพเท่าเดิม)"""
+    if src.suffix.lower() in (".mp4", ".mov", ".m4v"):
+        return src
+    out = src.with_name(src.stem + "_capcut.mp4")
+    if not out.exists() or out.stat().st_mtime < src.stat().st_mtime:
+        try:
+            P.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(src), "-map", "0:v:0", "-map", "0:a?",
+                   "-c", "copy", "-movflags", "+faststart", str(out)])
+        except RuntimeError:  # เสียงบางแบบใส่ mp4 ไม่ได้ → เข้ารหัสเฉพาะเสียง
+            P.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(src), "-map", "0:v:0", "-map", "0:a?",
+                   "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)])
+    return out
+
+
 def _capcut_game(jid: str, out_dir: Path, work: Path, prog) -> None:
     """🎮 เกม → CapCut: คลิปดิบทีละช็อต เฟรมเรตเดิม (60fps) ไม่ตัดต่อ ไม่สโลว์ ไม่ใส่เอฟเฟกต์
     + เสียงพากย์แยกไฟล์ (ถ้าพากย์) + สร้างโปรเจกต์ CapCut ให้เลย ถ้าเครื่องนี้มี CapCut"""
@@ -1300,7 +1315,7 @@ def _capcut_game(jid: str, out_dir: Path, work: Path, prog) -> None:
         rows, off = [], 0.0
         for it, c in zip(items, clips):
             a, b = float(c["start"]), float(c["end"])
-            dur = P.probe(it["file"])["duration"] or (b - a)
+            dur = (b - a) if not any(texts) else (P.probe(it["file"])["duration"] or (b - a))
             for x in segs:
                 if x["end"] > a + 0.2 and x["start"] < b - 0.2:
                     rows.append((off + max(0.0, x["start"] - a), off + min(dur, x["end"] - a), x["text"].strip()))
@@ -1319,7 +1334,15 @@ def _capcut_game(jid: str, out_dir: Path, work: Path, prog) -> None:
     if root and tpl:
         prog(85, "สร้างโปรเจกต์ใน CapCut")
         try:
-            draft = CC.build_v9(tpl, [it["file"] for it in items],
+            if any(texts):  # มีเสียงพากย์ฝังในคลิปดิบ → ใช้คลิปที่ตัดแล้ว
+                parts = [it["file"] for it in items]
+            else:  # ไม่มีพากย์ → อ้างอิงไฟล์ต้นฉบับทั้งเกม: ใน CapCut ลากขอบคลิปยืดออกได้ ฟุตเทจไม่ขาด
+                parts = []
+                for c in clips:
+                    src = _resolve(c["src"]) if c.get("src") else (_resolve(j["source"]) if j.get("multi") else d / j["source"])
+                    parts.append({"file": _capcut_source(src), "start": float(c["start"]),
+                                  "dur": float(c["end"]) - float(c["start"]), "copy": False})
+            draft = CC.build_v9(tpl, parts,
                                 j["plan"].get("title") or Path(j.get("name", "")).stem, root,
                                 fps=max(P.game_fps(P.probe(it["file"])) for it in items[:1]),
                                 vertical=str(r.get("layout", "")).startswith("vertical"), progress=prog)
@@ -1333,7 +1356,9 @@ def _capcut_game(jid: str, out_dir: Path, work: Path, prog) -> None:
     shutil.rmtree(work, ignore_errors=True)
     save(jid, capcut={"status": "done", "progress": 100, "files": names, "game": True,
                       "draft": draft.name if draft else "",
-                      "message": (f"สร้างโปรเจกต์ \"{draft.name}\" ใน CapCut แล้ว — เปิด CapCut จะเจอในหน้าแรก" if draft else note)})
+                      "message": (f"สร้างโปรเจกต์ \"{draft.name}\" ใน CapCut แล้ว — เปิด CapCut จะเจอในหน้าแรก"
+                                  + ("" if any(texts) else " · ลากขอบคลิปยืดออกได้ (ใช้ไฟล์เกมเต็ม) — อย่าเพิ่งลบงานนี้ในโปรแกรมจนกว่าจะตัดใน CapCut เสร็จ")
+                                  if draft else note)})
 
 
 def do_capcut(jid: str) -> None:
