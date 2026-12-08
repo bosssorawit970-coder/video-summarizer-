@@ -38,6 +38,7 @@ LOL_EVENTS = [
     (r"\bbaron\b", "BARON", 6),
     (r"\b(legendary|godlike|unstoppable|rampage|dominating|killing\s*spree)\b", "KILLING SPREE", 5),
     (r"\bvictory\b", "VICTORY", 5),
+    (r"\bdefeat\b", "DEFEAT", 3),
     (r"\bdouble\s*kill", "DOUBLE KILL", 4),
     (r"\b(elder|dragon|drake)\b", "DRAGON", 4),
     (r"\bshut\s*down\b", "SHUTDOWN", 3),
@@ -205,7 +206,7 @@ def vision_moments(src: Path, loud, hop: float, duration: float, events: list[di
 
 
 def pick_clips(events: list[dict], loud, hop: float, duration: float,
-               target: float, seen: list[dict] | None = None) -> list[dict]:
+               target: float, seen: list[dict] | None = None, series: bool = False) -> list[dict]:
     import numpy as np
     base = float(np.median(loud)) if len(loud) else 0.0
 
@@ -256,16 +257,71 @@ def pick_clips(events: list[dict], loud, hop: float, duration: float,
                 break
 
     chosen, total = [], 0.0
+    budget = target * (0.7 if series else 1.0)  # ซีรีส์ไต่แรงก์: เก็บที่ให้ช่วงฟาร์ม/เดินเกม 30%
     for c in sorted(cands, key=lambda c: -c["score"]):
-        if total >= target:
+        if total >= budget:
             break
         chosen.append(c)
         total += c["end"] - c["start"]
+    if series:
+        # ช็อตเด็ดยังไม่พอ 70% → เติมช่วงไฟต์ (เสียงดัง) ก่อน แล้วค่อยเติมช่วงฟาร์ม ~30%
+        base = float(np.median(loud)) if len(loud) else 0.0
+        for i in np.argsort(-loud):
+            if total >= budget or loud[i] < base + 3:
+                break
+            t = float(i) * hop
+            a, b = max(0.0, t - 5), min(duration, t + 3)
+            if t < duration * 0.06 or any(a < c["end"] + 3 and b > c["start"] - 3 for c in chosen):
+                continue
+            chosen.append({"start": a, "end": b, "label": "", "mark": t, "score": 0, "events": [],
+                           "desc": "ช่วงไฟต์"})
+            total += b - a
+        _add_flow(chosen, loud, hop, duration, target, total)
     chosen.sort(key=lambda c: c["start"])
     return [{"start": round(c["start"], 2), "end": round(c["end"], 2), "label": c["label"],
              "score": round(float(c["score"]), 2),
              "mark": round(c["mark"], 2), "events": [e["label"] for e in c["events"]],
              "desc": c.get("desc", ""), "narration": ""} for c in chosen]
+
+
+FARM_LEN = 7.0  # ช่วงฟาร์ม/เดินเลนสั้นๆ ให้เห็นการเล่นจริง
+
+
+def _add_flow(chosen: list[dict], loud, hop: float, duration: float, target: float, total: float) -> None:
+    """โหมดซีรีส์ไต่แรงก์: เติมช่วงฟาร์ม/เดินเกมกระจายทั้งเกม + ฉากจบเกม ให้เล่าเกมได้ครบตั้งแต่ต้นจนจบ"""
+    import numpy as np
+
+    def free(a, b):
+        return not any(a < c["end"] + 2 and b > c["start"] - 2 for c in chosen)
+    # ฉากจบเกม (ชนะ/แพ้) = 12 วิสุดท้าย
+    a = max(0.0, duration - 12)
+    if duration > 60 and free(a, duration):
+        chosen.append({"start": a, "end": duration, "label": "", "mark": a, "score": 0, "events": [], "desc": "จบเกม"})
+        total += duration - a
+    # ช่วงฟาร์ม: แบ่งเกมเป็นช่วงๆ เลือกจุดเสียงปกติ (ไม่ใช่ไฟต์) ในช่วงที่ยังไม่มีช็อต — ข้ามหน้าโหลด 6% แรก
+    lo, hi = duration * 0.06, duration - 15
+    n = max(1, int((target - total) // FARM_LEN))
+    if hi - lo < FARM_LEN * 2:
+        return
+    base = float(np.median(loud)) if len(loud) else 0.0
+    edges = np.linspace(lo, hi, n + 1)
+    for x, y in zip(edges, edges[1:]):
+        if total >= target:
+            break
+        best = None
+        for t in np.arange(x, max(x + 0.1, y - FARM_LEN), 2.0):
+            if not free(t, t + FARM_LEN):
+                continue
+            i, j = int(t / hop), int((t + FARM_LEN) / hop)
+            seg = loud[i:j] if len(loud) else []
+            d = abs(float(np.mean(seg)) - base) if len(seg) else 0.0  # ใกล้เสียงปกติ = เดินเลน/ฟาร์ม
+            if best is None or d < best[0]:
+                best = (d, float(t))
+        if best:
+            t = best[1]
+            chosen.append({"start": t, "end": min(duration, t + FARM_LEN), "label": "", "mark": t,
+                           "score": 0, "events": [], "desc": "ช่วงฟาร์ม/เดินเกม"})
+            total += FARM_LEN
 
 
 GAME_PROMPT = """คุณเป็นแคสเตอร์เกม {game} ชาวไทย พากย์มันส์ ใช้ศัพท์เกมเมอร์ไทยเป็นธรรมชาติ
@@ -292,6 +348,7 @@ TEMPLATES = {
     "TRIPLE KILL": "ทริปเปิ้ลคิล! สามศพติด สวยมาก!",
     "KILLING SPREE": "ฟอร์มร้อนแรง ไล่เก็บไม่หยุด!",
     "VICTORY": "และนี่คือชัยชนะ! จบเกมสวยๆ",
+    "DEFEAT": "เกมนี้พลาดไป แต่ไต่ต่อเกมหน้า!",
     "DOUBLE KILL": "ดับเบิ้ลคิล! เก็บสองศพในจังหวะเดียว",
     "LORD": "ปิดลอร์ดได้! ได้เปรียบเต็มๆ",
     "SHUTDOWN": "ชัตดาวน์! หยุดตัวตึงฝั่งตรงข้ามได้",
@@ -311,6 +368,10 @@ TEMPLATES = {
     "CLUTCH": "ช็อตชี้เป็นชี้ตาย! พลิกเกมได้ในจังหวะเดียว",
     "": "จังหวะไฟต์เดือด ดูกันชัดๆ",
 }
+
+
+FLOW_LINES = {"ช่วงฟาร์ม/เดินเกม": "ช่วงนี้ฟาร์มเก็บของไปก่อน เดี๋ยวได้ของแล้วลุยกัน",
+              "จบเกม": "และแล้วเกมนี้ก็จบลง ไปดูผลกันเลย"}
 
 
 def make_game_plan(clips: list[dict], provider: str, note: str, game: str = "mlbb") -> dict:
@@ -339,7 +400,7 @@ def make_game_plan(clips: list[dict], provider: str, note: str, game: str = "mlb
         except Exception as e:
             print("AI เขียนบทไม่สำเร็จ ใช้บทสำเร็จรูปแทน:", e)
     for c in clips:
-        c["narration"] = TEMPLATES.get(c["label"], TEMPLATES[""])
+        c["narration"] = TEMPLATES.get(c["label"]) or FLOW_LINES.get(c.get("desc", ""), TEMPLATES[""])
     best = max(found, key=lambda l: LABEL_SCORE.get(l, 0), default="")
     return {"title": f"{best.title()} ในเกม {gi['short']} 🔥" if best else f"ไฮไลต์เกม {gi['short']} 🔥",
             "summary": f"ไฮไลต์เกมนี้: {', '.join(dict.fromkeys(found)) or 'ไฟต์เดือดๆ'}\n" + gi["tags"],

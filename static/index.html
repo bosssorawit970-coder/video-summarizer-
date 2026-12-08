@@ -520,6 +520,15 @@ details.adv[open] summary{margin-bottom:8px}
           <label><input type="radio" name="game" value="mlbb" checked> 📱 MLBB</label>
           <label><input type="radio" name="game" value="lol"> 🖥️ League of Legends</label>
         </div>
+        <label class="f">รูปแบบคลิป</label>
+        <div class="seg">
+          <label><input type="radio" name="series" value="0" checked> 🔥 ไฮไลต์ล้วน (ช็อตเด็ด)</label>
+          <label><input type="radio" name="series" value="1"> 📈 ซีรีส์ไต่แรงก์ (ฟาร์ม + ไฟต์ + จบเกม)</label>
+        </div>
+        <div id="seriesBox" class="row" style="display:none;gap:8px;margin-top:6px">
+          <input type="text" id="ep" maxlength="4" inputmode="numeric" placeholder="EP" style="width:70px">
+          <input type="text" id="rank" maxlength="30" placeholder="แรงก์ตอนนี้ เช่น Gold IV" style="flex:1;min-width:0">
+        </div>
         <p class="hint" id="lolHint" style="display:none">LoL: ตั้งภาษาเสียงในเกมเป็น English โปรแกรมถึงจะจับเสียงประกาศ (Penta Kill, Ace, Baron…) ได้</p>
         <label class="f">ฮีโร่ที่ใช้ / รายละเอียดเพิ่ม (ไม่บังคับ)</label>
         <input type="text" id="note" maxlength="200" placeholder="เช่น เล่น Ling ป่า, แรงค์ Mythic">
@@ -1432,6 +1441,10 @@ function commonFields(fd) {
   fd.append("note", $("#note").value);
   fd.append("narrate", document.querySelector("input[name=narrate]:checked")?.value ?? "1");
   fd.append("game", document.querySelector("input[name=game]:checked")?.value ?? "mlbb");
+  { const ser = document.querySelector("input[name=series]:checked")?.value === "1";
+    fd.append("series", ser ? "1" : "0");
+    if (ser && mode() === "game") { fd.append("ep", $("#ep").value.trim()); fd.append("rank", $("#rank").value.trim());
+      try { localStorage.setItem("sc_series", JSON.stringify({ ep: (parseInt($("#ep").value) || 0) + 1, rank: $("#rank").value.trim() })); } catch (e) {} } }
   fd.append("fx", mode() === "game" && $("#fx0").checked ? "1" : "");
   fd.append("music", $("#music0").value);
   fd.append("music_volume", $("#mvol0").value / 100);
@@ -2500,6 +2513,13 @@ window.onhashchange = () => {
 init();
 </script>
 <script>
+document.querySelectorAll("input[name=series]").forEach(r => r.addEventListener("change", () => {
+  const on = document.querySelector("input[name=series]:checked")?.value === "1";
+  document.getElementById("seriesBox").style.display = on ? "" : "none";
+  if (on && !document.getElementById("ep").value) {
+    try { const m = JSON.parse(localStorage.getItem("sc_series") || "{}"); if (m.ep) document.getElementById("ep").value = m.ep; if (m.rank) document.getElementById("rank").value = m.rank; } catch (e) {}
+  }
+}));
 document.querySelectorAll("input[name=game]").forEach(r => r.addEventListener("change", () => {
   const lol = document.querySelector("input[name=game]:checked")?.value === "lol";
   document.getElementById("lolHint").style.display = lol ? "" : "none";

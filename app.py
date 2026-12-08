@@ -455,13 +455,32 @@ def analyze_game(jid: str, src: Path, info: dict) -> dict:
     narrate = j["opts"].get("narrate", True)
     save(jid, events=events, vision=seen, step="plan", progress=82,
          message=f"พบ: {found} — " + ("กำลังเขียนบทพากย์" if narrate else "ตัดไฮไลต์ (ไม่พากย์)"))
-    clips = G.pick_clips(events, loud, hop, info["duration"], j["opts"]["target_seconds"], seen)
+    clips = G.pick_clips(events, loud, hop, info["duration"], j["opts"]["target_seconds"], seen,
+                         series=bool(j["opts"].get("series")))
     if not narrate:  # ไม่พากย์: ใช้ชื่อคลิป/สรุปแบบพื้นฐาน ไม่เรียก AI เขียนบท
         plan = G.make_game_plan(clips, "none", j["opts"].get("note", ""), game)
         for c in plan["clips"]:
             c["narration"] = ""
-        return plan
-    return G.make_game_plan(clips, j["opts"]["provider"], j["opts"].get("note", ""), game)
+        return _series_title(plan, j["opts"])
+    return _series_title(G.make_game_plan(clips, j["opts"]["provider"], _series_note(j["opts"]), game), j["opts"])
+
+
+def _series_note(o: dict) -> str:
+    note = o.get("note", "")
+    if o.get("series"):
+        note += (" (คลิปนี้เป็นซีรีส์ไต่แรงก์" + (f" EP.{o['ep']}" if o.get("ep") else "")
+                 + (f" แรงก์ตอนนี้ {o['rank']}" if o.get("rank") else "")
+                 + " เล่าแบบสตรีมเมอร์เล่นไปคุยไป: ช่วงฟาร์มเล่าแผน/ของที่ออก ช่วงไฟต์มันส์ ท่อนสุดท้ายสรุปผลเกมและชวนดูตอนต่อไป)")
+    return note
+
+
+def _series_title(plan: dict, o: dict) -> dict:
+    if o.get("series"):
+        head = f"ไต่แรงก์ {G.game_info(o.get('game'))['short']}" + (f" EP.{o['ep']}" if o.get("ep") else "")
+        if not plan.get("title", "").startswith("ไต่แรงก์"):
+            plan["title"] = f"{head} | {plan.get('title', '')}".strip(" |")
+        plan["summary"] = plan.get("summary", "") + " #ไต่แรงก์"
+    return plan
 
 
 def analyze_talk(jid: str, src: Path, info: dict) -> dict:
@@ -1404,6 +1423,13 @@ def job_opts(form) -> dict:
     if opts["mode"] == "game":
         opts["narrate"] = _bool(form.get("narrate"), True)
         opts["game"] = form.get("game") if form.get("game") in G.GAMES else "mlbb"
+        opts["series"] = _bool(form.get("series"), False)
+        if opts["series"]:
+            opts["ep"] = re.sub(r"[^0-9]", "", str(form.get("ep") or ""))[:4]
+            opts["rank"] = str(form.get("rank") or "").strip()[:30]
+            if not opts["render"].get("toptext"):  # ป้ายบนจอตลอดคลิป 2 บรรทัด: ไต่แรงก์ EP.3 / Gold IV
+                opts["render"]["toptext"] = "|".join(x for x in (
+                    "ไต่แรงก์" + (f" EP.{opts['ep']}" if opts["ep"] else ""), opts["rank"]) if x)
         if not opts["narrate"]:  # ไม่พากย์: เสียงเกมเต็ม + เอฟเฟกต์ ไม่มีซับบทพากย์
             opts["render"].update(orig_volume=1.0, subtitles=False, fx=True)
     if opts.get("product_info"):
