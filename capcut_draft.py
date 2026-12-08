@@ -228,3 +228,109 @@ def build(shots: list[dict], audio: Path, total: float, name: str, root: Path,
     except Exception:
         pass
     return folder
+
+
+def _text_mat(mats: dict, txt: str, size: float, color=(1, 1, 1), font: str = "") -> str:
+    style = {"fill": {"content": {"render_type": "solid", "solid": {"color": list(color)}}},
+             "strokes": [{"content": {"render_type": "solid", "solid": {"color": [0, 0, 0]}}, "width": 0.1}],
+             "size": size, "bold": True, "range": [0, len(txt)]}
+    if font:
+        style["font"] = {"path": font, "id": ""}
+    m = copy.deepcopy(TPL["mat"]["text"])
+    hexc = "#%02X%02X%02X" % tuple(int(c * 255) for c in color)
+    m.update(id=_id(), content=json.dumps({"text": txt, "styles": [style]}, ensure_ascii=False),
+             font_path=font, font_size=float(size), text_size=30, border_color="#000000", border_width=0.1,
+             text_color=hexc, alignment=1)
+    mats["texts"].append(m)
+    return m["id"]
+
+
+def build_game(clips: list[dict], name: str, root: Path, *, voice_files: list[Path | None] | None = None,
+               orig_volume: float = 1.0, top: str = "", vertical: bool = False,
+               progress=lambda p, m: None) -> Path:
+    """🎮 คลิปเกม → โปรเจกต์ CapCut: คลิปดิบเฟรมเรตเดิม (60fps) วางต่อกันบนไทม์ไลน์ + เสียงพากย์ (ถ้ามี)
+    + ข้อความป้ายช็อตเด็ด (PENTA KILL ฯลฯ ตรงจังหวะ) + ป้ายหัวคลิป — ทุกอย่างแก้/ลบใน CapCut ได้
+    clips: [{"file": Path คลิปดิบ, "label": str, "mark": วินาทีในคลิป | None, "narrated": bool}]"""
+    if not clips:
+        raise RuntimeError("ไม่มีช็อต")
+    voice_files = voice_files or [None] * len(clips)
+    safe = re.sub(r'[\\/:*?"<>|]', "", name).strip()[:60] or "คลิปเกม"
+    folder, k = root / safe, 2
+    while folder.exists():
+        folder, k = root / f"{safe} ({k})", k + 1
+    media = folder / "media"
+    media.mkdir(parents=True)
+    cw, ch = (1080, 1920) if vertical else (W, H)
+    content = copy.deepcopy(TPL["content"])
+    content["id"] = _id()
+    mats = content["materials"]
+    font = _font()
+    vtrack = copy.deepcopy(TPL["tracks"]["video"])
+    vtrack.update(id=_id(), segments=[])
+    atrack = copy.deepcopy(TPL["tracks"]["audio"])
+    atrack.update(id=_id(), segments=[])
+    ltrack = copy.deepcopy(TPL["tracks"]["text"])
+    ltrack.update(id=_id(), segments=[])
+    t = 0
+    for i, c in enumerate(clips):
+        progress(10 + 75 * i / len(clips), f"วางช็อต {i + 1}/{len(clips)} ลงไทม์ไลน์ CapCut")
+        f = media / Path(c["file"]).name
+        shutil.copy(c["file"], f)
+        info = _probe(f)
+        d = max(200_000, int(info["duration"] * US))
+        m = copy.deepcopy(TPL["mat"]["photo"])
+        m.update(id=_id(), type="video", duration=d, path=str(f).replace("\\", "/"), material_name=f.name,
+                 width=info["width"], height=info["height"], has_audio=True)
+        mats["videos"].append(m)
+        vol = orig_volume if c.get("narrated") else 1.0
+        vtrack["segments"].append(_seg("video", m["id"], t, d, mats, render_index=0, track_render_index=0,
+                                       volume=vol, last_nonzero_volume=1.0))
+        vf = voice_files[i] if i < len(voice_files) else None
+        if vf and Path(vf).exists():
+            af = media / f"voice_{i + 1:03}{Path(vf).suffix}"
+            shutil.copy(vf, af)
+            ad = max(100_000, int(_probe(af)["duration"] * US))
+            am = copy.deepcopy(TPL["mat"]["audio"])
+            am.update(id=_id(), name=af.name, path=str(af).replace("\\", "/"), duration=ad)
+            mats["audios"].append(am)
+            st = t + 250_000
+            atrack["segments"].append(_seg("audio", am["id"], st, min(ad, max(100_000, t + d - st)), mats,
+                                           clip=None, uniform_scale=None))
+        lb = _clean(c.get("label") or "")
+        if lb and c.get("mark") is not None:
+            a = t + max(0, int(float(c["mark"]) * US) - 200_000)
+            dur = min(1_800_000, max(300_000, t + d - a))
+            seg = _seg("text", _text_mat(mats, lb, 15, (1, 0.85, 0.1), font), a, dur, mats, src=False)
+            seg["clip"]["transform"] = {"x": 0.0, "y": 0.35}
+            ltrack["segments"].append(seg)
+        t += d
+    tracks = [vtrack]
+    if top.strip():  # ป้ายหัวคลิปตลอดทั้งคลิป เช่น ไต่แรงก์ EP.3 / Gold IV
+        ttrack = copy.deepcopy(TPL["tracks"]["text"])
+        ttrack.update(id=_id(), segments=[])
+        seg = _seg("text", _text_mat(mats, _clean(top.replace("|", "\n")), 7, (1, 1, 1), font), 0, t, mats, src=False)
+        seg["clip"]["transform"] = {"x": 0.0, "y": 0.82}
+        ttrack["segments"].append(seg)
+        tracks.append(ttrack)
+    if ltrack["segments"]:
+        tracks.append(ltrack)
+    if atrack["segments"]:
+        tracks.append(atrack)
+    content["tracks"] = tracks
+    content["duration"] = t
+    content["canvas_config"] = {"ratio": "9:16" if vertical else "16:9", "width": cw, "height": ch, "background": None}
+    (folder / "draft_content.json").write_text(json.dumps(content, ensure_ascii=False, separators=(",", ":")),
+                                               encoding="utf-8")
+    now = int(time.time() * US)
+    meta = copy.deepcopy(TPL["meta"])
+    meta.update(draft_fold_path=str(folder).replace("\\", "/"), draft_id=_id(), draft_name=folder.name,
+                draft_root_path=str(root), tm_draft_create=now, tm_draft_modified=now, tm_duration=t,
+                draft_timeline_materials_size_=sum(f.stat().st_size for f in media.iterdir()))
+    (folder / "draft_meta_info.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    try:  # ภาพหน้าปกโปรเจกต์
+        import pipeline as P
+        P.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", "1", "-i", str(clips[0]["file"]),
+               "-frames:v", "1", "-vf", "scale=640:-2", str(folder / "draft_cover.jpg")])
+    except Exception:
+        pass
+    return folder

@@ -229,7 +229,8 @@ def pick_clips(events: list[dict], loud, hop: float, duration: float,
         for c in cands:
             c["events"].sort(key=lambda e: -e["score"])
             top = c["events"][0]
-            c["label"], c["mark"] = top["label"], top["t"]
+            # เสียงประกาศดังหลังคิลจริงราวครึ่งวินาที → ขยับจังหวะสโลว์/ภาพค้าง/ป้ายให้ตรงคิล
+            c["label"], c["mark"] = top["label"], max(c["start"], top["t"] - 0.5)
             c["score"] = top["score"] + 0.5 * sum(e["score"] for e in c["events"][1:]) \
                 + loud_bonus(c["start"], c["end"])
             c["end"] = min(c["end"], c["start"] + 22)  # ช็อตไม่ยาวเกิน

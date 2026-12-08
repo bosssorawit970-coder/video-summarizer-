@@ -2405,11 +2405,14 @@ function capcutView(cc) {
   if (st === "done") {
     const base = `/api/jobs/${job.id}/capcut/`;
     $("#ccZip").href = `/api/jobs/${job.id}/capcut.zip`;
+    if (cc.game) $("#ccHint").innerHTML = (cc.draft ? "✅ " : "ℹ️ ") + esc(cc.message || "") +
+      "<br>คลิปดิบเฟรมเรตเดิม (60fps) ไม่มีสโลว์/เอฟเฟกต์ — ป้ายช็อตเด็ดเป็นข้อความใน CapCut แก้/ลบได้";
     $("#ccFiles").innerHTML = cc.files.map(n => `<a href="${base}${encodeURIComponent(n)}?download=1">⬇️ ${esc(n)}</a>`).join("");
     const probe = new File([""], "x.mp4", {type: "video/mp4"});
     const canShare = !!(navigator.canShare && navigator.canShare({files: [probe]}));
     $("#ccShare").classList.toggle("hidden", !canShare);
-    if (canShare && !ccBlobs) prefetchCapcut(cc.files);
+    if (cc.game) $("#ccShare").classList.add("hidden");  // คลิปเกมไฟล์ใหญ่ ไม่โหลดเข้ามือถือ
+    else if (canShare && !ccBlobs) prefetchCapcut(cc.files);
   }
 }
 async function prefetchCapcut(files) {

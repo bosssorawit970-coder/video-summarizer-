@@ -95,9 +95,23 @@ def filter_script_args(script: Path) -> list[str]:
     return ["-/filter_complex", str(script)] if ffmpeg_major() >= 7 else ["-filter_complex_script", str(script)]
 
 
+def _rate(r) -> float:
+    try:
+        a, b = str(r).split("/")
+        return round(float(a) / float(b), 2) if float(b) else 0.0
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def game_fps(info: dict) -> int:
+    """คลิปเกม: คงเฟรมเรตต้นฉบับ (สูงสุด 60) — 30fps ทำให้เกมเพลย์ดูกระตุก"""
+    f = float(info.get("fps") or 0)
+    return 60 if f >= 50 else 30
+
+
 def probe(path: str | Path) -> dict:
     out = run(["ffprobe", "-v", "error", "-show_entries",
-               "format=duration:stream=codec_type,codec_name,width,height,pix_fmt",
+               "format=duration:stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate",
                "-of", "json", str(path)])
     data = json.loads(out)
     streams = data.get("streams", [])
@@ -110,6 +124,7 @@ def probe(path: str | Path) -> dict:
         "height": (v or {}).get("height"),
         "vcodec": (v or {}).get("codec_name"),
         "pix_fmt": (v or {}).get("pix_fmt"),
+        "fps": _rate((v or {}).get("avg_frame_rate")) or _rate((v or {}).get("r_frame_rate")),
         "acodec": next((x.get("codec_name") for x in streams if x.get("codec_type") == "audio"), None),
     }
 
@@ -1695,6 +1710,8 @@ def _layout_filter(layout: str, src: str = "[0:v]") -> tuple[str, int]:
 SLOW = 0.5          # ความเร็วช่วงสโลว์ (0.5 = ช้าลงครึ่งหนึ่ง)
 SLOW_BEFORE, SLOW_AFTER = 1.4, 0.5   # ช่วงสโลว์รอบจังหวะเก็บคิล
 FREEZE = 0.35       # หยุดภาพค้างตรงจังหวะเก็บคิล (วินาที)
+SLOW_LABELS = {"DOUBLE KILL", "TRIPLE KILL", "QUADRA KILL", "PENTA KILL", "MANIAC", "SAVAGE",
+               "ACE", "WIPED OUT", "SHUTDOWN", "OUTPLAY", "CLUTCH"}
 
 
 def make_sfx(workdir: Path) -> tuple[Path, Path]:
@@ -1750,8 +1767,10 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
         # ตัดภาพให้จบพร้อมเสียงพากย์ (เผื่อหายใจนิดเดียว)
         src_len = min(src_len, max(2.0, narr_dur + LEAD_IN + 0.5))
     # ช่วงสโลว์โมชันรอบจังหวะเก็บคิล
+    FPS = int(clip.get("_fps") or 30)
     slow = None
-    if fx and mark_rel is not None:
+    # สโลว์/ภาพค้างเฉพาะช็อตเก็บหลายคิลจริงๆ — ช่วงไฟต์/ฟาร์มทั่วไปห้ามสโลว์ (เดิมสโลว์มั่ว ไม่ตรงจังหวะ)
+    if fx and mark_rel is not None and (clip.get("label") or "") in SLOW_LABELS:
         sa = max(0.25, mark_rel - SLOW_BEFORE)
         sb = min(src_len - 0.15, mark_rel + SLOW_AFTER)
         if sb - sa >= 0.5:
@@ -1787,12 +1806,12 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
     if slow and freeze:
         # ก่อน / สโลว์ถึงจังหวะคิล / ภาพค้าง / สโลว์ต่อ / หลัง
         sa, sb, m = slow[0], slow[1], mark_rel
-        nf = max(1, round(freeze * 30))
-        parts.append("[0:v]setpts=PTS-STARTPTS,fps=30,split=5[v1][v2][vf][v4][v3]")
+        nf = max(1, round(freeze * FPS))
+        parts.append(f"[0:v]setpts=PTS-STARTPTS,fps={FPS},split=5[v1][v2][vf][v4][v3]")
         parts.append(f"[v1]trim=0:{sa:.3f},setpts=PTS-STARTPTS[p1]")
         parts.append(f"[v2]trim={sa:.3f}:{m:.3f},setpts=(PTS-STARTPTS)/{SLOW}[p2]")
         parts.append(f"[vf]trim={m:.3f}:{m + 0.034:.3f},setpts=PTS-STARTPTS,loop=loop={nf}:size=1:start=0,"
-                     f"setpts=N/30/TB,trim=end_frame={nf}[pf]")
+                     f"setpts=N/{FPS}/TB,trim=end_frame={nf}[pf]")
         parts.append(f"[v4]trim={m:.3f}:{sb:.3f},setpts=(PTS-STARTPTS)/{SLOW}[p4]")
         parts.append(f"[v3]trim={sb:.3f},setpts=PTS-STARTPTS[p3]")
         if has_a:
@@ -2047,7 +2066,7 @@ def _final_video_args(nvenc: bool) -> list[str]:
             "-level:v", "4.1", "-pix_fmt", "yuv420p"]
 
 
-def concat(clips: list[Path], out: Path, workdir: Path) -> None:
+def concat(clips: list[Path], out: Path, workdir: Path, fps: int = 30) -> None:
     """ต่อคลิปแล้วเข้ารหัสใหม่ทั้งไฟล์เป็นมาตรฐานเดียว
     ใช้ concat filter (ไม่ใช่ concat demuxer) — ไฟล์ที่ timebase ต่างกัน (เช่น ภาพปก + เนื้อคลิป)
     ต่อด้วย demuxer แล้วภาพจะสั้นกว่าเสียง/ค้าง · และให้ไฟล์มาตรฐานที่มือถือทุกรุ่นเล่นได้"""
@@ -2062,7 +2081,7 @@ def concat(clips: list[Path], out: Path, workdir: Path) -> None:
     for k, c in enumerate(clips):
         inputs += ["-i", str(c)]
         size = f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2," if W and H else ""
-        parts.append(f"[{k}:v]{size}fps=30,format=yuv420p,setsar=1,setpts=PTS-STARTPTS[v{k}]")
+        parts.append(f"[{k}:v]{size}fps={fps},format=yuv420p,setsar=1,setpts=PTS-STARTPTS[v{k}]")
         parts.append(f"[{k}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS[a{k}]")
         joins += f"[v{k}][a{k}]"
     # ความดังมาตรฐาน TikTok/Reels (~-14 LUFS) — เดิมเบาไป ต้องเร่งเสียงมือถือ
@@ -2071,7 +2090,7 @@ def concat(clips: list[Path], out: Path, workdir: Path) -> None:
     script = workdir / "concat_filter.txt"
     script.write_text(";\n".join(parts), encoding="utf-8")
     base = ["ffmpeg", "-y", "-hide_banner", *inputs, *filter_script_args(script.resolve()),
-            "-map", "[v]", "-map", "[a]", "-r", "30"]
+            "-map", "[v]", "-map", "[a]", "-r", str(fps)]
     tail = [*FINAL_AUDIO, "-movflags", "+faststart", str(out.resolve())]
     if _has_nvenc():
         try:
@@ -2079,14 +2098,17 @@ def concat(clips: list[Path], out: Path, workdir: Path) -> None:
             return
         except RuntimeError as e:
             print("เข้ารหัสด้วยการ์ดจอไม่ได้ ใช้ CPU แทน:", str(e)[-200:])
-    run(base + _final_video_args(False) + tail, cwd=workdir)
+    va = _final_video_args(False)
+    if fps > 30:  # 1080p60 ต้อง level 4.2
+        va[va.index("4.1")] = "4.2"
+    run(base + va + tail, cwd=workdir)
 
 
 def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
            voice: str, rate: int, orig_volume: float, subtitles: bool,
            progress: Progress, layout: str = "original", clean: bool = False,
            fx: bool = False, brand: dict | None = None, cover: Path | None = None,
-           src_resolver=None, tone: str = "natural", orig_mode: str = "all") -> list[Path]:
+           src_resolver=None, tone: str = "natural", orig_mode: str = "all", fps: int = 30) -> list[Path]:
     """clean=True: สำหรับ CapCut — ไม่มีซับ ไม่มีป้าย/โลโก้ ไม่เฟดภาพ (ไปแต่งใน CapCut เอง)
     ช็อตที่มี "src" ใช้ต้นฉบับคนละไฟล์ได้ (คลิปรวมหลายเกม) — src_resolver แปลงเป็น path"""
     src, workdir, out = src.resolve(), workdir.resolve(), out.resolve()
@@ -2107,7 +2129,7 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
         f = workdir / f"clip_{i:03}.mp4"
         # orig_mode: "key" = เสียงต้นฉบับเฉพาะฉากสำคัญ (ฉากอื่นพากย์อย่างเดียว) · "all" = เบาๆ ทั้งคลิป · "none" = ปิด
         vol = (1.0 if keeps_original(c) else 0.0) if orig_mode == "key" else (0.0 if orig_mode == "none" else orig_volume)
-        render_clip(s_path, infos[s_path], {**c, "narration": text}, narr, f,
+        render_clip(s_path, infos[s_path], {**c, "narration": text, "_fps": fps}, narr, f,
                     vol, (subtitles if not clean else False), workdir, layout=layout,
                     extras=not clean, fades=not clean, fx=fx and not clean,
                     brand=None if clean else brand)
@@ -2121,7 +2143,7 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
             seq.insert(0, cv)
         except RuntimeError as e:
             print("ใส่ภาพปกต้นคลิปไม่ได้:", e)
-    concat(seq, out, workdir)
+    concat(seq, out, workdir, fps=fps)
     return files
 
 

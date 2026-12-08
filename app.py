@@ -510,6 +510,16 @@ def _brand(r: dict) -> dict:
             "amb_bed": r.get("amb_bed", False), "mascot_end": bool(r.get("mascot_end"))}  # เสียงบรรยากาศคลอทั้งฉาก: ปิดเป็นค่าเริ่มต้น (บอสบอกว่ารำคาญ)
 
 
+def _out_fps(j: dict, src: Path) -> int:
+    """โหมดเกม: ส่งออก 60fps ถ้าต้นฉบับ 60 (เกมเพลย์ 30fps ดูกระตุก) · โหมดอื่น 30fps เหมือนเดิม"""
+    if (j.get("opts") or {}).get("mode") != "game":
+        return 30
+    try:
+        return P.game_fps(P.probe(src))
+    except Exception:
+        return 30
+
+
 def _best_clip(clips: list[dict]) -> dict:
     rank = G.LABEL_SCORE
     return max(clips, key=lambda c: (float(c.get("score") or 0), rank.get(c.get("label") or "", 0)))
@@ -567,7 +577,7 @@ def do_render(jid: str) -> None:
                  subtitles=_subs(r), layout=r.get("layout", "original"),
                  fx=r.get("fx", False), brand=brand,
                  cover=thumb if r.get("cover") and thumb.exists() else None,
-                 src_resolver=_resolve,
+                 src_resolver=_resolve, fps=_out_fps(j, src),
                  progress=lambda pct, msg: save(jid, progress=pct * 0.97, message=msg))
         if brand.get("mascot"):
             save(jid, progress=97, message="ใส่มาสคอต")
@@ -1229,6 +1239,59 @@ async def facebook_file(req: Request):
     return FileResponse(f, filename=name if dl else None, content_disposition_type="attachment" if dl else "inline")
 
 
+def _capcut_game(jid: str, out_dir: Path, work: Path, prog) -> None:
+    """🎮 เกม → CapCut: คลิปดิบทีละช็อต เฟรมเรตเดิม (60fps) ไม่ตัดต่อ ไม่สโลว์ ไม่ใส่เอฟเฟกต์
+    + เสียงพากย์แยกไฟล์ (ถ้าพากย์) + สร้างโปรเจกต์ CapCut ให้เลย ถ้าเครื่องนี้มี CapCut"""
+    import capcut_draft as CC
+    d, j = job_dir(jid), jobs[jid]
+    r = j["render_opts"]
+    work.mkdir(parents=True, exist_ok=True)
+    clips = [c for c in j["plan"]["clips"] if float(c["end"]) > float(c["start"])]
+    texts = [P.clean_text(c.get("narration", "")) for c in clips]
+    voices = P.tts_all(texts, work, r["voice"], r["rate"], r.get("tone", "natural"),
+                       lambda pct, m: prog(round(pct * 0.2), m), total=100) if any(texts) else [None] * len(clips)
+    names, items = [], []
+    for i, c in enumerate(clips, 1):
+        src = _resolve(c["src"]) if c.get("src") else (_resolve(j["source"]) if j.get("multi") else d / j["source"])
+        fps = P.game_fps(P.probe(src))
+        tag = re.sub(r"[^A-Za-z0-9]+", "_", c.get("label") or "").strip("_")
+        name = f"{i:02}_ช็อต{i}{'_' + tag if tag else ''}.mp4"
+        prog(20 + round(60 * (i - 1) / len(clips)), f"ตัดคลิปดิบ {i}/{len(clips)} ({fps}fps)")
+        a, b = float(c["start"]), float(c["end"])
+        P.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{a:.3f}", "-i", str(src),
+               "-t", f"{b - a:.3f}", "-map", "0:v:0", "-map", "0:a:0?", "-r", str(fps),
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+               "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", str(out_dir / name)])
+        names.append(name)
+        v = voices[i - 1] if voices else None
+        if v and Path(v).exists():
+            vn = f"{i:02}_เสียงพากย์{i}{Path(v).suffix}"
+            shutil.copy(v, out_dir / vn)
+            names.append(vn)
+        mark = c.get("mark")
+        items.append({"file": out_dir / name, "label": c.get("label") or "",
+                      "mark": (float(mark) - a) if mark is not None and a <= float(mark) <= b else None,
+                      "narrated": bool(texts[i - 1])})
+    draft, note = None, ""
+    root = CC.drafts_root()
+    if root:
+        prog(85, "สร้างโปรเจกต์ใน CapCut")
+        try:
+            draft = CC.build_game(items, j["plan"].get("title") or Path(j.get("name", "")).stem, root,
+                                  voice_files=voices, orig_volume=float(r.get("orig_volume", 0.3) or 0.3),
+                                  top=r.get("toptext", ""), vertical=str(r.get("layout", "")).startswith("vertical"),
+                                  progress=prog)
+        except Exception as e:
+            traceback.print_exc()
+            note = f"สร้างโปรเจกต์ CapCut ไม่สำเร็จ ({P.error_text(e)}) — ใช้ไฟล์ด้านล่างลากเข้า CapCut เองแทน"
+    else:
+        note = "ไม่เจอ CapCut ในคอมเครื่องนี้ — ดาวน์โหลดไฟล์ด้านล่างแล้วลากเข้า CapCut เรียงตามเลข"
+    shutil.rmtree(work, ignore_errors=True)
+    save(jid, capcut={"status": "done", "progress": 100, "files": names, "game": True,
+                      "draft": draft.name if draft else "",
+                      "message": (f"สร้างโปรเจกต์ \"{draft.name}\" ใน CapCut แล้ว — เปิด CapCut จะเจอในหน้าแรก" if draft else note)})
+
+
 def do_capcut(jid: str) -> None:
     """ส่งออกสำหรับ CapCut: วิดีโอเต็มไม่มีซับ + ไฟล์แยกทีละช็อต"""
     d, j = job_dir(jid), jobs[jid]
@@ -1238,10 +1301,13 @@ def do_capcut(jid: str) -> None:
         save(jid, capcut={"status": "working", "progress": pct, "message": msg})
     try:
         shutil.rmtree(out_dir, ignore_errors=True)
+        (d / "capcut.zip").unlink(missing_ok=True)
         work = _work(d, "work_capcut")
         shutil.rmtree(work, ignore_errors=True)
         r = j["render_opts"]
         out_dir.mkdir(parents=True)
+        if j["opts"].get("mode") == "game":
+            return _capcut_game(jid, out_dir, work, prog)
         full = out_dir / "00_ทั้งคลิป_ไม่มีซับ.mp4"
         if j["opts"].get("mode") == "story":
             parts = ST.render_story(j["plan"], d / "scenes", work, full, voice=r["voice"], tone=r.get("tone", "natural"), rate=r["rate"],
@@ -1253,7 +1319,7 @@ def do_capcut(jid: str) -> None:
             parts = P.render(src, j["plan"]["clips"], work, full,
                              voice=r["voice"], tone=r.get("tone", "natural"), rate=r["rate"], orig_volume=r["orig_volume"], orig_mode=r.get("orig_mode", "all"),
                              subtitles=False, layout=r.get("layout", "original"),
-                             progress=prog, clean=True, src_resolver=_resolve)
+                             progress=prog, clean=True, src_resolver=_resolve, fps=_out_fps(j, src))
             prefix, labels = "ช็อต", [c.get("label") or "" for c in j["plan"]["clips"]]
         names = [full.name]
         for i, (f, lb) in enumerate(zip(parts, labels), 1):
