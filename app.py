@@ -1295,6 +1295,24 @@ def _capcut_game(jid: str, out_dir: Path, work: Path, prog) -> None:
         items.append({"file": out_dir / name, "label": c.get("label") or "",
                       "mark": (float(mark) - a) if mark is not None and a <= float(mark) <= b else None,
                       "narrated": bool(texts[i - 1])})
+    if (j.get("opts") or {}).get("talk"):  # 🎙️ ซับคำพูดของบอสตามเวลาบนไทม์ไลน์ CapCut (คลิปต่อกันตามลำดับ)
+        segs = [x for x in (j.get("transcript") or []) if (x.get("text") or "").strip() and not G.ANNOUNCER.search(x["text"])]
+        rows, off = [], 0.0
+        for it, c in zip(items, clips):
+            a, b = float(c["start"]), float(c["end"])
+            dur = P.probe(it["file"])["duration"] or (b - a)
+            for x in segs:
+                if x["end"] > a + 0.2 and x["start"] < b - 0.2:
+                    rows.append((off + max(0.0, x["start"] - a), off + min(dur, x["end"] - a), x["text"].strip()))
+            off += dur
+
+        def ts(t):
+            ms = int(round(t * 1000))
+            return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
+        if rows:
+            (out_dir / "00_ซับคำพูด.srt").write_text("\n".join(f"{k}\n{ts(t0)} --> {ts(t1)}\n{tx}\n" for k, (t0, t1, tx)
+                                                            in enumerate(rows, 1)), encoding="utf-8")
+            names.insert(0, "00_ซับคำพูด.srt")
     draft, note = None, ""
     root = CC.drafts_root()
     tpl = CC.template_v9(root, ASSETS / "capcut9_tpl.json") if root else None
