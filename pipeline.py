@@ -1801,6 +1801,8 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
     mark_out = out_t(mark_rel) if mark_rel is not None else None
     if freeze:  # จังหวะคิล = ตอนเริ่มภาพค้าง
         mark_out = slow[0] + (mark_rel - slow[0]) / SLOW
+    if not (clip.get("label") or "").strip() or clip.get("plain"):
+        mark_out = None  # ช่วงไฟต์/ฟาร์มที่ไม่มีเหตุการณ์จริง → ไม่แฟลช ไม่กลิตช์ ไม่ใส่เสียงตูม (เดิมโผล่มั่ว)
 
     norm = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
     has_a = info["has_audio"] and orig_volume > 0
