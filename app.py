@@ -1208,33 +1208,44 @@ async def index(_: Request):
     return FileResponse(BASE / "static" / "index.html")
 
 
+def _safe(name: str, fn, default):
+    """ค่าหนึ่งพัง (เช่น โหลดโมเดล/อ่านโฟลเดอร์ไม่ได้) → ใช้ค่าสำรอง ไม่ให้หน้าเว็บว่างทั้งหน้า"""
+    try:
+        return fn()
+    except Exception as e:
+        print(f"  ⚠️ โหลดการตั้งค่า {name} ไม่ได้: {e}")
+        traceback.print_exc()
+        return default
+
+
 async def config(_: Request):
-    return JSONResponse({
-        "voices": P.voice_list(),
-        "tones": {k: v[0] for k, v in V.TONES.items()},
-        "gemini_tts": V.gemini_ready(),
-        "clone_ok": P.has_gpu() or bool(os.environ.get("CLONE_CPU")),
+    return JSONResponse(await asyncio.to_thread(lambda: {
+        "voices": _safe("voices", P.voice_list, []),
+        "tones": _safe("tones", lambda: {k: v[0] for k, v in V.TONES.items()}, {}),
+        "gemini_tts": _safe("gemini_tts", V.gemini_ready, False),
+        "clone_ok": _safe("clone_ok", lambda: P.has_gpu() or bool(os.environ.get("CLONE_CPU")), False),
         "ref_sentence": V.REF_SENTENCE,
         "layouts": P.LAYOUTS,
         "styles": {k: v[0] for k, v in imagegen.STYLES.items()},
-        "imagegen": imagegen.available(),
+        "imagegen": _safe("imagegen", imagegen.available, False),
         "pexels": True,  # ภาพถ่ายจริงใช้ได้เสมอ (Openverse ไม่ต้องมีคีย์)
-        "photo_source": imagegen.photo_source(),
-        "providers": {p: provider_available(p) for p in ("claude", "gemini", "ollama", "none")},
+        "photo_source": _safe("photo_source", imagegen.photo_source, ""),
+        "providers": {p: _safe(f"provider {p}", lambda p=p: provider_available(p), p == "none")
+                      for p in ("claude", "gemini", "ollama", "none")},
         "claude_model": P.DEFAULT_CLAUDE_MODEL,
         "ollama_model": P.DEFAULT_OLLAMA_MODEL,
-        "gpu": P.has_gpu(),
-        "vision": ST.vision_ready(),
-        "videos": imagegen.videos_available(),
+        "gpu": _safe("gpu", P.has_gpu, False),
+        "vision": _safe("vision", ST.vision_ready, False),
+        "videos": _safe("videos", imagegen.videos_available, False),
         "motion_effects": MO.EFFECTS,
         "motion_aspects": MO.ASPECTS,
-        "motion_ai": MO.ai_available(),
+        "motion_ai": _safe("motion_ai", MO.ai_available, False),
         "moods": ST.MOODS,
         "amb": {k: v[0] for k, v in G2.AMB.items()},
         "fx_names": G2.FX_NAMES,
-        "sfxlib": SL.library(),
-        "motion_ai_status": MO.ai_status(),
-    })
+        "sfxlib": _safe("sfxlib", SL.library, {"fx": {}, "amb": {}}),
+        "motion_ai_status": _safe("motion_ai_status", MO.ai_status, ""),
+    }))
 
 
 UPLOADS = JOBS_DIR / "_uploads"
