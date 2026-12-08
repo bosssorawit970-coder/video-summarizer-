@@ -524,7 +524,9 @@ details.adv[open] summary{margin-bottom:8px}
         <div class="seg">
           <label><input type="radio" name="series" value="0" checked> 🔥 ไฮไลต์ล้วน (ช็อตเด็ด)</label>
           <label><input type="radio" name="series" value="1"> 📈 ซีรีส์ไต่แรงก์ (ฟาร์ม + ไฟต์ + จบเกม)</label>
+          <label><input type="radio" name="series" value="2"> 🎙️ เกมเพลย์ + เสียงพูดของฉัน (มีซับคำพูด)</label>
         </div>
+        <p class="hint" id="talkHint" style="display:none">เริ่มจากหน้าเลือกตัว → ทั้งเกม (ไฟต์ + ช่วงที่พูด + ฟาร์มนิดหน่อย) → หน้าชนะ/มอบเกียรติ · เสียงเกม+ไมค์เต็ม ไม่ตัดกลางประโยค · ซับตัวขาวขอบดำจากคำพูดจริง (คำแสลง/คำหยาบอาจเพี้ยนบ้าง) · ไม่สโลว์ ไม่มีป้าย · อัดคลิปตั้งแต่หน้าเลือกตัวจะดีที่สุด</p>
         <div id="seriesBox" class="row" style="display:none;gap:8px;margin-top:6px">
           <input type="text" id="ep" maxlength="4" inputmode="numeric" placeholder="EP" style="width:70px">
           <input type="text" id="rank" maxlength="30" placeholder="แรงก์ตอนนี้ เช่น Gold IV" style="flex:1;min-width:0">
@@ -1175,7 +1177,9 @@ function modeChanged() {
   if (cfg) $("#layout0").value = g ? "vertical_blur" : st ? "vertical_crop" : "original";
   if ($("#longform")) $("#longform").checked = false;
   Object.assign($("#target"), {min: 20, max: 300, step: 10});
-  { const s0 = document.querySelector("input[name=series][value='0']"); if (s0) s0.checked = true; const sb = $("#seriesBox"); if (sb) sb.style.display = "none"; }
+  { const s0 = document.querySelector("input[name=series][value='0']"); if (s0) s0.checked = true; const sb = $("#seriesBox"); if (sb) sb.style.display = "none";
+    const th = $("#talkHint"); if (th) th.style.display = "none";
+    const nb = document.querySelector("input[name=narrate]")?.closest(".seg"); if (nb) { nb.style.display = ""; if (nb.previousElementSibling) nb.previousElementSibling.style.display = ""; } }
   $("#target").value = g ? 45 : pr ? 30 : st ? 40 : 60; $("#tgtV").textContent = $("#target").value + " วินาที";
 }
 $("#modeSeg").onchange = modeChanged;
@@ -1442,8 +1446,8 @@ function commonFields(fd) {
   fd.append("note", $("#note").value);
   fd.append("narrate", document.querySelector("input[name=narrate]:checked")?.value ?? "1");
   fd.append("game", document.querySelector("input[name=game]:checked")?.value ?? "mlbb");
-  { const ser = document.querySelector("input[name=series]:checked")?.value === "1";
-    fd.append("series", ser ? "1" : "0");
+  { const sv = document.querySelector("input[name=series]:checked")?.value || "0", ser = sv !== "0";
+    fd.append("series", sv);
     if (ser && mode() === "game") { fd.append("ep", $("#ep").value.trim()); fd.append("rank", $("#rank").value.trim());
       try { localStorage.setItem("sc_series", JSON.stringify({ ep: (parseInt($("#ep").value) || 0) + 1, rank: $("#rank").value.trim() })); } catch (e) {} } }
   fd.append("fx", mode() === "game" && $("#fx0").checked ? "1" : "");
@@ -2518,11 +2522,13 @@ init();
 </script>
 <script>
 document.querySelectorAll("input[name=series]").forEach(r => r.addEventListener("change", () => {
-  const on = document.querySelector("input[name=series]:checked")?.value === "1";
+  const sv = document.querySelector("input[name=series]:checked")?.value, on = sv === "1" || sv === "2", talk = sv === "2";
   document.getElementById("seriesBox").style.display = on ? "" : "none";
+  document.getElementById("talkHint").style.display = talk ? "" : "none";
+  { const nb = document.querySelector("input[name=narrate]")?.closest(".seg"); if (nb) { nb.style.display = talk ? "none" : ""; const lb = nb.previousElementSibling; if (lb && lb.tagName === "LABEL") lb.style.display = talk ? "none" : ""; } }
   // ซีรีส์ไต่แรงก์ = เกมเพลย์ยาวลง YouTube: ให้ตั้งได้ถึง 20 นาที + ภาพแนวนอน 16:9
   const t = $("#target");
-  if (on) { t.min = 60; t.max = 1200; t.step = 30; if (+t.value < 300) t.value = 660; }
+  if (on) { t.min = 60; t.max = 1200; t.step = 30; if (+t.value < 300) t.value = talk ? 540 : 660; }
   else { const big = +t.value > 300; t.min = 20; t.max = 300; t.step = 10; if (big) t.value = 45; }
   $("#tgtV").textContent = tgtText(+t.value);
   if (cfg) $("#layout0").value = on ? "original" : "vertical_blur";

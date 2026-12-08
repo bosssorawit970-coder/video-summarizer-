@@ -206,7 +206,8 @@ def vision_moments(src: Path, loud, hop: float, duration: float, events: list[di
 
 
 def pick_clips(events: list[dict], loud, hop: float, duration: float,
-               target: float, seen: list[dict] | None = None, series: bool = False) -> list[dict]:
+               target: float, seen: list[dict] | None = None, series: bool = False,
+               extra: list[dict] | None = None) -> list[dict]:
     import numpy as np
     base = float(np.median(loud)) if len(loud) else 0.0
 
@@ -243,6 +244,9 @@ def pick_clips(events: list[dict], loud, hop: float, duration: float,
             continue
         cands.append({"start": a, "end": b, "label": v["label"], "mark": v["t"], "desc": v.get("desc", ""),
                       "score": v["score"] * 0.8 + loud_bonus(a, b), "events": []})
+    for x in extra or []:  # ช่วงที่บอสพูด (โหมดเกมเพลย์ + เสียงพูด)
+        if not any(x["start"] < c["end"] and x["end"] > c["start"] for c in cands):
+            cands.append(dict(x))
     if not cands:
         # ไม่ได้ยินเสียงประกาศ → ใช้ช่วงที่เสียงดังที่สุด (ไฟต์)
         order = np.argsort(-loud)
@@ -282,8 +286,82 @@ def pick_clips(events: list[dict], loud, hop: float, duration: float,
     chosen.sort(key=lambda c: c["start"])
     return [{"start": round(c["start"], 2), "end": round(c["end"], 2), "label": c["label"],
              "score": round(float(c["score"]), 2),
-             "mark": round(c["mark"], 2), "events": [e["label"] for e in c["events"]],
+             "mark": round(c["mark"], 2) if c.get("mark") is not None else None,
+             "events": [e["label"] for e in c["events"]],
              "desc": c.get("desc", ""), "narration": ""} for c in chosen]
+
+
+# เสียงประกาศในเกม (ไทย/อังกฤษ) ที่ Whisper ถอดติดมา — ไม่ใช่คำพูดของบอส ห้ามขึ้นซับ
+ANNOUNCER = re.compile(r"(สังหาร|ศัตรู|ป้อม.*(ทำลาย|พัง)|ถูกทำลาย|ยินดีต้อนรับ|มินเนี่ยน|มินเนียน|เกิดแล้ว|"
+                       r"first blood|double kill|triple kill|quadra|penta|ace\b|shutdown|legendary|killing spree|"
+                       r"enemy|slain|welcome to|minions|turret|inhibitor|victory|defeat)", re.I)
+
+
+def pick_talk_clips(events: list[dict], loud, hop: float, duration: float, target: float,
+                    segs: list[dict], seen: list[dict] | None = None) -> list[dict]:
+    """🎙️ เกมเพลย์ + เสียงพูดของฉัน (แบบคลิป Gangplank ของบอส):
+    หน้าเลือกตัว → ทั้งเกม (ไฟต์ + ช่วงที่บอสพูด + ฟาร์มนิดหน่อย) → หน้าชนะ/มอบเกียรติ
+    ไม่ตัดกลางประโยค · ทุกช็อตมีซับคำพูดของบอส (cues = เวลาในช็อต)"""
+    import numpy as np
+    segs = [s for s in segs if (s.get("text") or "").strip() and not ANNOUNCER.search(s["text"])]
+    # ช่วงที่บอสพูด: รวมประโยคที่ห่างกันไม่ถึง 2 วิ เป็น "โมเมนต์คุย"
+    talks: list[dict] = []
+    for s in segs:
+        if talks and s["start"] - talks[-1]["end"] < 2.0 and talks[-1]["end"] - talks[-1]["start"] < 25:
+            talks[-1]["end"] = s["end"]
+            talks[-1]["n"] += len(s["text"])
+        else:
+            talks.append({"start": s["start"], "end": s["end"], "n": len(s["text"])})
+    base = float(np.median(loud)) if len(loud) else 0.0
+
+    def lb(a, b):
+        seg = loud[int(a / hop):max(int(a / hop) + 1, int(b / hop))]
+        return max(0.0, (float(seg.mean()) - base) / 3) if len(seg) else 0.0
+    def win(a, b, n=14.0):  # ช็อตยาวอย่างน้อย ~14 วิ (คลิปบอสตัดช่วงละ 15-25 วิ ไม่ถี่)
+        pad = max(1.5, (n - (b - a)) / 2)
+        return max(0.0, a - pad), min(duration, b + pad)
+    extra = [{"start": win(t["start"], t["end"])[0], "end": win(t["start"], t["end"])[1], "label": "",
+              "mark": None, "events": [], "desc": "บอสพูด",
+              "score": 3 + min(5.0, t["n"] / 15) + lb(t["start"], t["end"])} for t in talks]
+    clips = pick_clips(events, loud, hop, duration, target, seen, series=True, extra=extra)
+    for c in clips:  # ท้ายคลิป: หน้า Victory + หน้ามอบเกียรติ (~30 วิ)
+        if c.get("desc") == "จบเกม":
+            c["start"] = max(0.0, duration - 30)
+    # หน้าเลือกตัว/รูน (ต้นคลิปที่อัด) — เก็บ 20 วิแรก
+    if duration > 120 and not any(c["start"] < 20 for c in clips):
+        clips.insert(0, {"start": 0.0, "end": 20.0, "label": "", "score": 0, "mark": 0.0, "events": [],
+                         "desc": "เลือกตัว", "narration": ""})
+    # ไม่ตัดกลางประโยค: ขยายช็อตให้ครอบประโยคที่คร่อมขอบ แล้วรวมช็อตที่ชนกัน
+    for c in clips:
+        for s in segs:
+            if s["start"] < c["start"] < s["end"]:
+                c["start"] = max(0.0, s["start"] - 0.2)
+            if s["start"] < c["end"] < s["end"]:
+                c["end"] = min(duration, s["end"] + 0.3)
+    for c in clips:
+        if c["end"] - c["start"] < 12:
+            c["start"], c["end"] = win(c["start"], c["end"], 12.0)
+    clips.sort(key=lambda c: c["start"])
+    out: list[dict] = []
+    for c in clips:
+        if out and c["start"] <= out[-1]["end"] + 0.5:
+            out[-1]["end"] = max(out[-1]["end"], c["end"])
+            out[-1]["events"] += c.get("events") or []
+            if (c.get("score") or 0) > (out[-1].get("score") or 0) and c.get("label"):
+                out[-1]["label"], out[-1]["mark"] = c["label"], c["mark"]
+        else:
+            out.append(dict(c))
+    # ยาวเกินเวลาที่ตั้งมาก → ตัดช็อตคะแนนต่ำทิ้ง (เก็บหน้าเลือกตัว/ฉากจบไว้เสมอ)
+    while len(out) > 3 and sum(c["end"] - c["start"] for c in out) > target * 1.1:
+        mid = out[1:-1]
+        out.remove(min(mid, key=lambda c: (c.get("score") or 0, -(c["end"] - c["start"]))))
+    for c in out:
+        c["cues"] = [[round(max(0.0, s["start"] - c["start"]), 2), round(min(c["end"], s["end"]) - c["start"], 2),
+                      s["text"].strip()] for s in segs if s["end"] > c["start"] + 0.2 and s["start"] < c["end"] - 0.2]
+        c["start"], c["end"] = round(c["start"], 2), round(c["end"], 2)
+        c["narration"] = ""
+        c.setdefault("desc", "")
+    return out
 
 
 FARM_LEN = 7.0  # ช่วงฟาร์ม/เดินเลนสั้นๆ ให้เห็นการเล่นจริง

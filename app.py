@@ -455,6 +455,23 @@ def analyze_game(jid: str, src: Path, info: dict) -> dict:
     narrate = j["opts"].get("narrate", True)
     save(jid, events=events, vision=seen, step="plan", progress=82,
          message=f"พบ: {found} — " + ("กำลังเขียนบทพากย์" if narrate else "ตัดไฮไลต์ (ไม่พากย์)"))
+    if j["opts"].get("talk"):
+        segs = j.get("transcript") or []
+        if not segs:  # ถอดเสียงพูดภาษาไทยของบอส (ไมค์) ทั้งเกม
+            wav = d / "audio.wav"
+            P.extract_audio(src, wav)
+            segs = P.transcribe(wav, j["opts"].get("whisper_model") or "small", info["duration"],
+                                lambda pct, msg: save(jid, step="transcribe", progress=82 + pct * 0.12,
+                                                      message="ถอดเสียงพูดของบอส: " + msg))
+            wav.unlink(missing_ok=True)
+            save(jid, transcript=segs)
+        clips = G.pick_talk_clips(events, loud, hop, info["duration"], j["opts"]["target_seconds"], segs, seen)
+        for c in clips:
+            c["plain"] = True
+        plan = G.make_game_plan(clips, "none", j["opts"].get("note", ""), game)
+        for c in plan["clips"]:
+            c["narration"] = ""
+        return _series_title(plan, j["opts"])
     clips = G.pick_clips(events, loud, hop, info["duration"], j["opts"]["target_seconds"], seen,
                          series=bool(j["opts"].get("series")))
     if not narrate:  # ไม่พากย์: ใช้ชื่อคลิป/สรุปแบบพื้นฐาน ไม่เรียก AI เขียนบท
@@ -1498,7 +1515,11 @@ def job_opts(form) -> dict:
     if opts["mode"] == "game":
         opts["narrate"] = _bool(form.get("narrate"), True)
         opts["game"] = form.get("game") if form.get("game") in G.GAMES else "mlbb"
-        opts["series"] = _bool(form.get("series"), False)
+        opts["talk"] = str(form.get("series") or "") == "2"  # 🎙️ เกมเพลย์ + เสียงพูดของฉัน
+        opts["series"] = opts["talk"] or _bool(form.get("series"), False)
+        if opts["talk"]:  # เสียงเกม+ไมค์เต็ม ไม่พากย์ ซับจากคำพูดจริง ไม่สโลว์/ไม่มีป้าย
+            opts["narrate"] = False
+            opts["render"].update(orig_volume=1.0, subtitles=True, fx=False)
         if opts["series"]:
             opts["ep"] = re.sub(r"[^0-9]", "", str(form.get("ep") or ""))[:4]
             opts["rank"] = str(form.get("rank") or "").strip()[:30]
@@ -2002,6 +2023,12 @@ async def render_job(req: Request):
                             status_code=400)
     if not j.get("multi"):
         clips.sort(key=lambda c: c["start"])
+    if (j.get("opts") or {}).get("talk"):  # 🎙️ ซับคำพูดของบอส: คิดใหม่ตามช่วงที่แก้ (เลื่อนเวลา/ลบช็อตได้)
+        segs = [x for x in (j.get("transcript") or []) if (x.get("text") or "").strip()]
+        for c in clips:
+            c["plain"] = True
+            c["cues"] = [[round(max(0.0, x["start"] - c["start"]), 2), round(min(c["end"], x["end"]) - c["start"], 2),
+                          x["text"].strip()] for x in segs if x["end"] > c["start"] + 0.2 and x["start"] < c["end"] - 0.2]
     plan = {**(j.get("plan") or {}), "clips": clips,
             "title": body.get("title", ""), "summary": body.get("summary", "")}
     prev = j.get("render_opts") or j.get("opts", {}).get("render") or {}

@@ -1431,6 +1431,9 @@ class Ass:
         self.style("Top", f, u * 0.05, white, black, _ass_color("000000", 0x50), 1, 1, 6, 3, 8, 30, 30, 0)
         self.style("TopBox", f, u * 0.05, white, _ass_color("000000", 0x40), _ass_color("000000", 0x40),
                    1, 3, 14, 0, 8, 30, 30, 0)
+        # ซับเสียงพูดของบอส (เกมเพลย์): ตัวขาวหนา ขอบดำหนา กลางล่าง เหนือแถบสกิลในเกม
+        self.style("Talk", f, u * (0.065 if vertical else 0.07), white, black, _ass_color("000000", 0x60), 1, 1, 8, 2, 2,
+                   40, 40, int(H * (0.2 if vertical else 0.17)))
         self.style("Title", f, u * 0.05, white, black, _ass_color("000000", 0x70), 1, 3, 22, 0, 2,
                    50, 50, int(H * (0.2 if vertical else 0.12)))
 
@@ -1868,7 +1871,7 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
 
     # ป้ายเหตุการณ์ เช่น SAVAGE / MANIAC ตอนจังหวะนั้นพอดี
     label, font = str(clip.get("label") or ""), _label_font()
-    if extras and label and font and re.fullmatch(r"[A-Z ]+", label):
+    if extras and label and font and re.fullmatch(r"[A-Z ]+", label) and not clip.get("plain"):
         at = (mark_out if mark_out is not None else 0.0)
         at = min(max(at - 0.3, 0.0), max(0.0, length - 2.2))
         size = "h*0.065" if vertical else "h*0.09"
@@ -1903,6 +1906,11 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
             ass.toptext(top, length, W // 2, int(H * 0.04), align=8)
     if extras and subtitles and narr:
         ass.subs(clip["narration"], LEAD_IN, narr_dur, 22 if vertical else 40, pop=subtitles == "pop")
+    if extras and subtitles and clip.get("cues"):  # ซับคำพูดจริงในคลิป (เสียงไมค์ของบอส)
+        for c0, c1, txt in clip["cues"]:
+            for t0, t1, chunk in sub_chunks(str(txt), float(c0), max(0.4, float(c1) - float(c0)), 14 if vertical else 24):
+                if t0 < length:
+                    ass.add("Talk", t0, min(t1, length), chunk)
     if ass.write(workdir / "text.ass"):
         vf.append(ass_filter("text.ass"))
 
