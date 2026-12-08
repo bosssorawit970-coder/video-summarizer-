@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import hashlib
 import hmac
 import json
@@ -595,8 +596,63 @@ def _covers(jid: str, frames: list[Path], vertical: bool, title: str, summary: s
     if not made:
         return False
     shutil.copyfile(made[0], d / "thumb.jpg")
-    save(jid, covers=[m.name for m in made], cover_pick=made[0].name, cover_used=text)
+    save(jid, covers=[m.name for m in made], cover_pick=made[0].name, cover_used=text,
+         cover_args={"W": W, "H": H, "text": text, "accent": accent, "tag": tag, "brand": (brand or {}).get("text", "")})
     return True
+
+
+async def cover_custom(req: Request):
+    """📷 ทำปกจากรูปของบอสเอง (ข้อความ + 3 สไตล์เดียวกับปกอัตโนมัติ) → เพิ่มเป็นตัวเลือกที่ 4-6"""
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    a = j.get("cover_args")
+    c1 = job_dir(jid) / "cover_1.jpg"
+    if not a and j.get("cover_used") and c1.exists():  # งานเก่าก่อนอัปเดต: ใช้ขนาด/ข้อความจากปกเดิม
+        from PIL import Image
+        with Image.open(c1) as im:
+            W_, H_ = im.size
+        acc = (j.get("cover_auto") or {}).get("accent", "")
+        a = {"W": W_, "H": H_, "text": j["cover_used"], "accent": acc,
+             "tag": CV.tag_from_top((j.get("render_opts") or {}).get("toptext", "")), "brand": ""}
+    if not a:
+        return JSONResponse({"error": "งานนี้ยังไม่มีปก — สร้างคลิปให้เสร็จก่อน (ติ๊ก \"ภาพปกต้นคลิป\")"}, status_code=409)
+    form = await req.form()
+    up = form.get("image")
+    if not up or not hasattr(up, "read"):
+        return JSONResponse({"error": "เลือกรูปก่อน"}, status_code=400)
+    data = await up.read()
+    if len(data) > 30 * 1024 * 1024:
+        return JSONResponse({"error": "รูปใหญ่เกิน 30MB"}, status_code=400)
+    d = job_dir(jid)
+    work = _work(d, "work_cover")
+    work.mkdir(parents=True, exist_ok=True)
+    src = work / "mine.png"
+    try:
+        from PIL import Image, ImageOps
+        Image.open(io.BytesIO(data)).convert("RGB").save(src)  # รองรับ jpg/png/webp/heic(ถ้ามีตัวอ่าน)
+        ImageOps.exif_transpose(Image.open(src)).save(src)
+    except Exception:
+        return JSONResponse({"error": "เปิดรูปนี้ไม่ได้ — ลองไฟล์ .jpg หรือ .png"}, status_code=400)
+    text = str(form.get("text") or "").strip()[:60]
+    if text:
+        t_, acc = CV.parse_user_text(text)
+    else:
+        t_, acc = a["text"], a.get("accent", "")
+    outs = [d / f"cover_{k}.jpg" for k in (4, 5, 6)]
+    for f in outs:
+        f.unlink(missing_ok=True)
+    made = await asyncio.to_thread(CV.make_covers, [src, src, src], outs, a["W"], a["H"], t_, acc,
+                                   a.get("tag", ""), a.get("brand", ""), work, None)
+    shutil.rmtree(work, ignore_errors=True)
+    if not made:
+        return JSONResponse({"error": "ทำปกจากรูปนี้ไม่ได้"}, status_code=500)
+    base = [c for c in (j.get("covers") or []) if c not in {o.name for o in outs}][:3]
+    covers = base + [m.name for m in made]
+    CV.choose(d, int(made[0].stem.split("_")[1]))
+    save(jid, covers=covers, cover_pick=made[0].name)
+    return JSONResponse({"ok": True, "covers": covers, "pick": made[0].name})
 
 
 def _spread(items: list, n: int, first=None) -> list:
@@ -3054,6 +3110,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/thumb.jpg", thumb_image),
     Route("/api/jobs/{jid}/cover_{n}.jpg", cover_image),
     Route("/api/jobs/{jid}/cover", pick_cover, methods=["POST"]),
+    Route("/api/jobs/{jid}/cover_custom", cover_custom, methods=["POST"]),
     Route("/api/jobs/{jid}/scenes/{name}", scene_image),
     Route("/api/jobs/{jid}/scenes/{i}/regen", regen_scene, methods=["POST"]),
     Route("/api/jobs/{jid}/scenes/{i}/upload", upload_scene, methods=["POST"]),
