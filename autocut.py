@@ -189,7 +189,7 @@ def _channels(f: Path) -> int:
 def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: Path, out: Path, *,
           fill: str = "reuse", subtitles: bool = True, sfx: bool = True, brand: dict | None = None,
           music: Path | None = None, music_volume: float = 0.2, progress=lambda p, m: None,
-          layout: str = "original") -> dict:
+          layout: str = "original", endscreen: bool = False) -> dict:
     import imagegen as IG
     workdir = workdir.resolve()
     shutil.rmtree(workdir, ignore_errors=True)
@@ -201,12 +201,16 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     n = len(sc)
     progress(2, f"เตรียมภาพ {n} ฉาก")
     scenes, mine, found = [], 0, 0
+    own_copy: dict[str, Path] = {}
     for i, s in enumerate(sc):
         x = {"narration": s["text"]}
         src = own_dir / s["own"] if s.get("own") else None
         if src and src.exists():
-            dst = sd / f"own_{i:03}{src.suffix.lower()}"
-            shutil.copy(src, dst)
+            # รูปเดียวกัน = ไฟล์เดียวกันในฉาก (ช็อตติดกันที่ใช้รูปเดิมจะรวมเป็นฉากต่อเนื่อง ไม่มีทรานซิชันซ้อนตัวเอง)
+            if s["own"] not in own_copy:
+                own_copy[s["own"]] = sd / f"own_{len(own_copy):03}{src.suffix.lower()}"
+                shutil.copy(src, own_copy[s["own"]])
+            dst = own_copy[s["own"]]
             x.update(img=dst.name, options=[dst.name], img_locked=True, ref_direct=True)
             if ST.is_video(dst.name):
                 x["own_video"] = True
@@ -310,6 +314,13 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
             print("เข้ารหัสด้วยการ์ดจอไม่ได้ ใช้ CPU แทน:", str(e)[-200:])
     if not done:
         P.run(base + P._final_video_args(False) + tail)
+    if endscreen and layout == "original":  # 🎬 ฉากจบ 20 วิ ไว้วางปุ่มติดตาม/คลิปถัดไปของ YouTube
+        progress(97, "ต่อฉากจบ 20 วิ")
+        try:
+            P.end_screen(mixed, mixed, workdir / "end")
+        except Exception as e:
+            print("ต่อฉากจบไม่ได้:", str(e)[-300:])
+            endscreen = False
     shutil.copy(mixed, out.with_name(out.stem + "_nomusic.mp4"))  # 🎵 เปลี่ยน/ลบเพลงทีหลังได้ ไม่ต้องตัดต่อใหม่
     if music and Path(music).exists():
         progress(98, "ใส่เพลงประกอบ (เบาลงเองตอนพูด)")
@@ -317,7 +328,8 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     else:
         shutil.move(str(mixed), out)
     vd = P.probe(out)["duration"]
-    return {"scenes": n, "mine": mine, "found": found, "reused": reused, "duration": vd, "drift": round(vd - total, 2)}
+    extra = P.END_SECONDS if endscreen and layout == "original" else 0.0
+    return {"scenes": n, "mine": mine, "found": found, "reused": reused, "duration": vd, "drift": round(vd - total - extra, 2)}
 
 
 # ---------------- ✂️ ตัด Shorts จากคลิปยาว ----------------

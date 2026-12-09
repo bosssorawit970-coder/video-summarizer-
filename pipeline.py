@@ -2162,3 +2162,70 @@ def fmt_time(t: float) -> str:
     if t >= 3600:
         return f"{t // 3600}:{t % 3600 // 60:02}:{t % 60:02}"
     return f"{t // 60}:{t % 60:02}"
+
+
+# ───────── 🎬 ฉากจบ 20 วิ (End screen ของ YouTube) ─────────
+END_SECONDS = 20.0
+
+
+def end_screen(video: Path, out: Path, workdir: Path, channel: str = "", seconds: float = END_SECONDS) -> None:
+    """ต่อท้ายคลิปแนวนอนด้วยฉากจบ: ภาพสุดท้ายเบลอมืด + กรอบว่างไว้วาง "วิดีโอถัดไป" (ซ้าย) และ "ปุ่มติดตาม" (ขวา)
+    ตรงตำแหน่งที่ YouTube Studio → หน้าจอตอนจบ วางให้ · เสียงเงียบ (เพลงประกอบใส่ทับทีหลังได้)"""
+    info = probe(video)
+    W, H = int(info["width"]), int(info["height"])
+    fps = 60 if float(info.get("fps") or 30) >= 50 else 30
+    workdir.mkdir(parents=True, exist_ok=True)
+    last = workdir / "end_last.png"
+    run(["ffmpeg", "-y", "-v", "error", "-sseof", "-0.6", "-i", str(video), "-frames:v", "1", "-update", "1", str(last)])
+    # กรอบวิดีโอแนะนำ (16:9) ซ้าย + วงกลมปุ่มติดตาม ขวา (ตำแหน่งใกล้แม่แบบ "1 วิดีโอ 1 ติดตาม" ของ YouTube)
+    vw = int(W * 0.40)
+    vh = int(vw * 9 / 16)
+    vx, vy = int(W * 0.08), int(H * 0.30)
+    r = int(H * 0.14)
+    cx, cy = int(W * 0.73), vy + vh // 2
+    ass = Ass(W, H)
+    f = thai_font()
+    u = H * 1.75
+    ass.style("EndT", f, u * 0.045, _ass_color("FFFFFF"), _ass_color("000000"), _ass_color("000000", 0x60),
+              1, 1, 5, 2, 8, 40, 40, int(H * 0.08))
+    ass.style("EndS", f, u * 0.026, _ass_color("FFFFFF"), _ass_color("000000"), _ass_color("000000", 0x60),
+              1, 1, 3, 1, 5, 0, 0, 0)
+    ass.style("EndBox", f, 10, _ass_color("FFFFFF", 0xC8), _ass_color("FFFFFF", 0x30), _ass_color("000000", 0xFF),
+              0, 1, 4, 0, 7, 0, 0, 0)
+    ass.add("EndT", 0.2, seconds, "ขอบคุณที่ดูจนจบ", r"\fad(400,0)")
+    box = f"m 0 0 l {vw} 0 l {vw} {vh} l 0 {vh}"
+    def shape(x, y, d):
+        ass.events.append(f"Dialogue: 0,{_ass_time(0.3)},{_ass_time(seconds)},EndBox,,0,0,0,,"
+                          + "{\\fad(400,0)\\pos(" + f"{x},{y}" + ")\\p1}" + d)
+    shape(vx, vy, box)
+    k = 0.5523 * r  # วงกลมด้วยเส้นโค้งเบซิเยร์ 4 ส่วน
+    circ = (f"m {r} 0 b {r + k} 0 {2 * r} {r - k} {2 * r} {r} b {2 * r} {r + k} {r + k} {2 * r} {r} {2 * r} "
+            f"b {r - k} {2 * r} 0 {r + k} 0 {r} b 0 {r - k} {r - k} 0 {r} 0")
+    shape(cx - r, cy - r, circ)
+    ass.add("EndS", 0.5, seconds, "ดูคลิปต่อ", rf"\fad(400,0)\an5\pos({vx + vw // 2},{vy + vh + int(H * 0.06)})")
+    ass.add("EndS", 0.5, seconds, "กดติดตามเลย", rf"\fad(400,0)\an5\pos({cx},{cy + r + int(H * 0.06)})")
+    if channel.strip():
+        ass.add("EndS", 0.5, seconds, channel.strip()[:40], rf"\fad(400,0)\an5\pos({cx},{cy})")
+    sub = workdir / "end.ass"
+    ass.write(sub)
+    end = workdir / "end_clip.mp4"
+    vf = (f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=24:2,eq=brightness=-0.22:saturation=0.8,"
+          f"fps={fps},format=yuv420p,fade=t=in:st=0:d=0.4,{ass_filter(sub.name)}")
+    va = _final_video_args(False)
+    if fps > 30:
+        va[va.index("4.1")] = "4.2"
+    run(["ffmpeg", "-y", "-hide_banner", "-loop", "1", "-framerate", str(fps), "-i", str(last),
+         "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", f"{seconds:.2f}", "-vf", vf,
+         "-map", "0:v", "-map", "1:a", *va, "-r", str(fps), *FINAL_AUDIO, "-shortest", str(end)], cwd=workdir)
+    lst = workdir / "end_list.txt"
+    lst.write_text(f"file '{Path(video).resolve().as_posix()}'\nfile '{end.resolve().as_posix()}'\n", encoding="utf-8")
+    tmp = out.with_name(out.stem + "_end.mp4")
+    try:
+        run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy",
+             "-movflags", "+faststart", str(tmp)])
+        if abs(probe(tmp)["duration"] - (probe(video)["duration"] + seconds)) > 1.0:
+            raise RuntimeError("ความยาวไม่ตรง")
+    except Exception as e:
+        print("ต่อฉากจบแบบเร็วไม่ได้ ต่อแบบเข้ารหัสใหม่:", str(e)[-160:])
+        concat([Path(video), end], tmp, workdir, fps=fps)
+    tmp.replace(out)

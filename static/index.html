@@ -303,6 +303,7 @@ details.adv[open] summary{margin-bottom:8px}
     <div id="phoneUrl" style="word-break:break-all;font-size:13px;margin:8px 0"></div>
     <div style="font-size:20px">PIN: <b id="phonePin" style="letter-spacing:6px"></b></div>
     <div class="hint" style="margin-top:8px">ลิงก์ตอนนี้: <a id="phoneNow" target="_blank"></a></div>
+    <label class="hint" style="display:block;margin-top:10px;text-align:left"><input type="checkbox" id="notifyOn" checked> 🔔 เด้งแจ้งเตือนเข้ามือถือเมื่องานเสร็จ/มีปัญหา (กดแจ้งเตือนแล้วเปิดงานนั้นได้เลย — ติดตั้งแอป ntfy แล้วกด Subscribe ช่องเดียวกับลิงก์ด้านบน)</label>
     <label class="hint" id="autoRow" style="display:block;margin-top:10px;text-align:left"><input type="checkbox" id="autoStart"> เปิดโปรแกรมเองทุกครั้งที่เปิดคอม (คอมรีสตาร์ตตอนไม่อยู่ก็กลับมาใช้ได้ — ลิงก์ใหม่จะขึ้นในหน้าที่บุ๊กมาร์กไว้)</label>
     <button class="primary" style="margin-top:12px" onclick="this.closest('dialog').close()">ปิด</button>
   </dialog>
@@ -314,6 +315,12 @@ details.adv[open] summary{margin-bottom:8px}
 
   <!-- 1. อัปโหลด -->
   <section id="s-upload" class="card">
+    <div id="presetRow" class="row" style="gap:6px;align-items:center;flex-wrap:wrap;background:#fff8e6;border-radius:12px;padding:8px 10px;margin-bottom:10px">
+      <b style="font-size:14px">⭐ ชุดค่าของฉัน</b>
+      <select id="presetSel" style="flex:1;min-width:140px"><option value="">— เลือกชุดค่าที่บันทึกไว้ —</option></select>
+      <button type="button" id="presetSave" class="ghost" title="บันทึกค่าที่ตั้งอยู่ตอนนี้ทั้งหมดเป็นชุดใหม่">💾 บันทึกค่าตอนนี้</button>
+      <button type="button" id="presetDel" class="ghost" title="ลบชุดที่เลือก">🗑</button>
+    </div>
     <h2 class="modeQ">วันนี้จะทำคลิปแบบไหน?</h2>
     <div class="seg mode" id="modeSeg">
       <label><input type="radio" name="mode" value="story"><span class="mi">📝</span><span class="mt">บท → Shorts</span><span class="md">วางบท/ข้อมูล ได้คลิปพร้อมพากย์ ภาพ ซับ</span></label>
@@ -635,6 +642,7 @@ details.adv[open] summary{margin-bottom:8px}
             <option value="top_right">ในคลิป: มุมขวาบน</option><option value="bottom_left">ในคลิป: มุมซ้ายล่าง</option>
             <option value="bottom_right">ในคลิป: มุมขวาล่าง</option><option value="stand">ในคลิป: ยืนบนเงาซับ (ไม่ลอย · แนะนำ)</option></select></div>
           <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mascotEnd"> 🐾 โผล่เฉพาะตอนท้ายคลิป (ฉากสุดท้าย เด้งขึ้นมา) — ระหว่างคลิปไม่มีมาสคอต ภาพเต็มตา</label>
+          <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="end0"> 🎬 ฉากจบ 20 วิ — ต่อท้ายคลิปแนวนอน เว้นที่วางปุ่ม "ติดตาม" + "คลิปถัดไป" ของ YouTube (หน้าจอตอนจบ)</label>
           <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mascotClean" checked> ตอนอัป: ลบของประกอบรอบตัว (หลอดไฟ เครื่องหมาย ฯลฯ) เก็บเฉพาะตัวการ์ตูน</label>
           <div class="hint">ลอยมุมจอตลอดคลิป · รูปพื้นขาวได้ โปรแกรมลบพื้นหลังให้ · ไฟล์ .zip = ชุดหลายท่า เปลี่ยนท่าตามอารมณ์ฉาก (ชื่อไฟล์ขึ้นต้นด้วย hook_ calm_ info_ exciting_ shock_ sad_ happy_)</div>
         </div>
@@ -735,7 +743,7 @@ details.adv[open] summary{margin-bottom:8px}
             <div class="noStory"><label class="f">ข้อความหัวเรื่อง (กลางจอด้านบน)</label><input type="text" id="toptext" maxlength="100" placeholder="เช่น Soul Eater | ตอนที่ 2"><div class="hint">ใส่ | เพื่อขึ้นบรรทัดใหม่</div></div>
             <div><label class="f">ข้อความบนปก</label><input type="text" id="coverText" maxlength="60" placeholder="เว้นว่าง = AI คิดให้ · เช่น ภารกิจ*สุดป่วน*!"><div class="hint">สั้นๆ 2-6 คำ · ครอบคำเด่นด้วย *ดอกจัน* ให้เป็นสีเหลือง</div></div>
             <div><label class="f">ตกแต่ง</label>
-              <div class="seg"><label class="noStory"><input type="checkbox" id="fx"> สโลว์ + เอฟเฟกต์</label><label><input type="checkbox" id="cover"> ภาพปกต้นคลิป</label><label class="storyRv"><input type="checkbox" id="gfxSfx" checked> 🔊 เสียงเอฟเฟกต์ตอนกราฟิกขึ้น</label><label class="storyRv"><input type="checkbox" id="ambience" checked> 🎧 เสียงเอฟเฟกต์ตามเนื้อหา (ฟิ้ว ตึ้ง ติ๊ง)</label><label class="storyRv"><input type="checkbox" id="ambBed"> 🌧 เสียงบรรยากาศคลอทั้งฉาก (ฝน ลม อวกาศ ฯลฯ)</label><label class="storyRv">🖼️ แบบภาพ <select id="frameSel" style="width:auto;display:inline-block;margin-left:6px"><option value="full">📱 เต็มจอ</option><option value="card">📰 การ์ดสารคดี (พื้นกระดาษ ภาพในการ์ด)</option><option value="editorial">🗞️ สารคดีนิตยสาร (ตัวหนังสือใหญ่ ไดคัท แผ่นเสียง ทีวีเก่า)</option><option value="hybrid">🧩 แบบผสม (ภาพเต็มจอ + ซับไล่คำ + มาสคอตขยับปาก + ป้ายหัวข้อ)</option><option value="cartoon">🧸 การ์ตูนซีรีส์ (มาสคอตเปลี่ยนท่า + ป้ายหัวข้อ + แถบซับไฮไลต์)</option><option value="square">⬜ จัตุรัส + ขอบเบลอ</option></select></label><label class="storyRv"><input type="checkbox" id="lessText" checked> ✂️ ตัวหนังสือน้อย (มีซับแล้วไม่ใส่ป้ายหัวข้อซ้ำ)</label><label class="storyRv aiMoBox"><input type="checkbox" id="aiMotion"> 🤖 AI ขยับภาพจริงทุกฉาก (การ์ดจอ ~3 นาที/ฉาก)</label></div></div>
+              <div class="seg"><label class="noStory"><input type="checkbox" id="fx"> สโลว์ + เอฟเฟกต์</label><label><input type="checkbox" id="cover"> ภาพปกต้นคลิป</label><label><input type="checkbox" id="endScreen"> 🎬 ฉากจบ 20 วิ (แนวนอน)</label><label class="storyRv"><input type="checkbox" id="gfxSfx" checked> 🔊 เสียงเอฟเฟกต์ตอนกราฟิกขึ้น</label><label class="storyRv"><input type="checkbox" id="ambience" checked> 🎧 เสียงเอฟเฟกต์ตามเนื้อหา (ฟิ้ว ตึ้ง ติ๊ง)</label><label class="storyRv"><input type="checkbox" id="ambBed"> 🌧 เสียงบรรยากาศคลอทั้งฉาก (ฝน ลม อวกาศ ฯลฯ)</label><label class="storyRv">🖼️ แบบภาพ <select id="frameSel" style="width:auto;display:inline-block;margin-left:6px"><option value="full">📱 เต็มจอ</option><option value="card">📰 การ์ดสารคดี (พื้นกระดาษ ภาพในการ์ด)</option><option value="editorial">🗞️ สารคดีนิตยสาร (ตัวหนังสือใหญ่ ไดคัท แผ่นเสียง ทีวีเก่า)</option><option value="hybrid">🧩 แบบผสม (ภาพเต็มจอ + ซับไล่คำ + มาสคอตขยับปาก + ป้ายหัวข้อ)</option><option value="cartoon">🧸 การ์ตูนซีรีส์ (มาสคอตเปลี่ยนท่า + ป้ายหัวข้อ + แถบซับไฮไลต์)</option><option value="square">⬜ จัตุรัส + ขอบเบลอ</option></select></label><label class="storyRv"><input type="checkbox" id="lessText" checked> ✂️ ตัวหนังสือน้อย (มีซับแล้วไม่ใส่ป้ายหัวข้อซ้ำ)</label><label class="storyRv aiMoBox"><input type="checkbox" id="aiMotion"> 🤖 AI ขยับภาพจริงทุกฉาก (การ์ดจอ ~3 นาที/ฉาก)</label></div></div>
             <div><label class="f">ซับไตเติล</label>
               <div class="seg"><label><input type="checkbox" id="subs" checked> ใส่ซับบทพากย์ในวิดีโอ</label></div>
               <div class="seg" id="subStyle" style="margin-top:6px">
@@ -795,7 +803,8 @@ details.adv[open] summary{margin-bottom:8px}
       <label class="hint"><input type="radio" name="cutFill" value="reuse" checked> 🔁 ใช้รูปของบอสซ้ำ สลับมุมกล้อง</label><br>
       <label class="hint"><input type="radio" name="cutFill" value="photos"> 📷 หาภาพฟรีให้ (ต้องมีคีย์ Pexels/Pixabay) ที่เหลือใช้รูปของบอสซ้ำ</label><br>
       <label class="hint"><input type="checkbox" id="cutSubs" checked> ซับตามเสียง</label>
-      <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutSfx" checked> เสียงประกอบ/เอฟเฟกต์</label><br>
+      <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutSfx" checked> เสียงประกอบ/เอฟเฟกต์</label>
+      <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutEnd"> 🎬 ฉากจบ 20 วิ (ปุ่มติดตาม/คลิปถัดไป)</label><br>
       <label class="hint">🎵 เพลงประกอบ <select id="cutMusic" style="max-width:220px"></select></label>
       <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="cutBtn">ตัดต่อเลย</button><span class="hint" id="cutMsg"></span></div>
       <video id="cutVid" class="hidden" controls playsinline preload="metadata" style="width:100%;border-radius:12px;background:#000;margin-top:8px"></video>
@@ -1008,6 +1017,8 @@ async function phoneCheck() {
       $("#phoneUrl").textContent = x.inbox || x.url; $("#phonePin").textContent = x.pin || "-";
       $("#phoneNow").textContent = x.url; $("#phoneNow").href = x.url;
       api("/api/autostart").then(a => { $("#autoRow").classList.toggle("hidden", !a.ok); $("#autoStart").checked = a.on; }).catch(() => {});
+      api("/api/prefs").then(p => $("#notifyOn").checked = p.notify !== false).catch(() => {});
+      $("#notifyOn").onchange = e => api("/api/prefs", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({notify: e.target.checked})}).catch(err => alert(err.message));
       $("#autoStart").onchange = async e => { try { const a = await api("/api/autostart", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({on: e.target.checked})}); if (!a.ok) alert(a.error || "ตั้งไม่ได้"); e.target.checked = a.on; } catch (er) { alert(er.message); } };
       $("#phoneDlg").showModal();
     };
@@ -1104,7 +1115,7 @@ async function init() {
   $("#tone").innerHTML = Object.entries(cfg.tones || {}).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
   $("#vSentence").textContent = cfg.ref_sentence || "";
   loadJobs();
-  loadAssets();
+  loadAssets().then(presetLoad);
   const id = location.hash.slice(1);
   if (id.startsWith("m=")) { document.querySelector("input[name=mode][value=motion]").checked = true; modeChanged(); mWatch(id.slice(2)); }
   else if (id.startsWith("b=")) openBatch(id.slice(2)); else if (id) openJob(id);
@@ -1378,6 +1389,7 @@ async function loadAssets() {
   $("#logo0").value = assets.logo.includes(store.get("logo", "")) ? store.get("logo", "") : "";
   $("#mascot0").value = (assets.mascot || []).includes(store.get("mascot", "")) ? store.get("mascot", "") : "";
   $("#mascotPos0").value = store.get("mascotPos", "top_right");
+  $("#end0").checked = store.get("end0", "0") === "1";
   $("#mascotEnd").checked = store.get("mascotEnd", "0") === "1"; $("#mascotEnd").onchange = () => store.set("mascotEnd", $("#mascotEnd").checked ? "1" : "0");
   $("#sfxLib0").checked = store.get("sfxLib", "1") === "1"; $("#sfxLib0").onchange = () => store.set("sfxLib", $("#sfxLib0").checked ? "1" : "0");
   decorSummary();
@@ -1563,6 +1575,7 @@ function commonFields(fd) {
   fd.append("logo", $("#logo0").value);
   fd.append("mascot", $("#mascot0").value); fd.append("mascot_pos", $("#mascotPos0").value);
   fd.append("mascot_end", $("#mascotEnd").checked ? "1" : "0");
+  fd.append("endscreen", $("#end0").checked ? "1" : "0"); store.set("end0", $("#end0").checked ? "1" : "0");
   fd.append("sfx_lib", $("#sfxLib0").checked ? "1" : "0");
   fd.append("cover", $("#cover0").checked ? "1" : "");
   return fd;
@@ -1750,7 +1763,7 @@ function enterReview() {
   $("#s-review .card.sticky").classList.toggle("hidden", multi);
   $("#addClip").classList.toggle("hidden", multi);
   $("#starBtn").classList.toggle("hidden", multi || !isGame()); $("#starHint").classList.toggle("hidden", multi || !isGame());
-  if (r) { $("#music").value = assets.music.includes(r.music) ? r.music : ""; $("#mvol").value = Math.round((r.music_volume ?? 0.25) * 100); $("#mvolV").textContent = $("#mvol").value + "%"; $("#channel").value = r.channel || ""; $("#mascot").value = (assets.mascot || []).includes(r.mascot) ? r.mascot : ""; $("#toptext").value = r.toptext || ""; $("#coverText").value = r.cover_text || "";
+  if (r) { $("#music").value = assets.music.includes(r.music) ? r.music : ""; $("#mvol").value = Math.round((r.music_volume ?? 0.25) * 100); $("#endScreen").checked = !!r.endscreen; $("#mvolV").textContent = $("#mvol").value + "%"; $("#channel").value = r.channel || ""; $("#mascot").value = (assets.mascot || []).includes(r.mascot) ? r.mascot : ""; $("#toptext").value = r.toptext || ""; $("#coverText").value = r.cover_text || "";
            $("#fx").checked = !!r.fx; $("#cover").checked = r.cover !== false; $("#gfxSfx").checked = r.gfx_sfx !== false; $("#ambience").checked = r.ambience !== false; $("#ambBed").checked = !!r.amb_bed; $("#aiMotion").checked = !!r.ai_motion; $("#frameSel").value = r.frame || "full"; $("#lessText").checked = r.less_text !== false; }
   if (r) { $("#layout").value = r.layout || "original"; $("#voice").value = r.voice; $("#tone").value = r.tone || "natural"; voiceChanged(); $("#rate").value = r.rate; $("#vol").value = Math.round(r.orig_volume*100); $("#origMode").value = r.orig_mode || (isGame() ? "all" : "key"); origChanged(); $("#subs").checked = r.subtitles; { const ss = document.querySelector(`input[name=sub_style][value=${r.sub_style || "pop"}]`); if (ss) ss.checked = true; } $("#rate").oninput({target:$("#rate")}); $("#vol").oninput({target:$("#vol")}); }
   drawClips();
@@ -2103,7 +2116,7 @@ $("#renderBtn").onclick = async () => {
     await api(`/api/jobs/${job.id}/render`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
       clips, scenes: clips, title: $("#title").value, summary: $("#summary").value, voice: $("#voice").value, tone: $("#tone").value,
       rate: +$("#rate").value, orig_volume: $("#vol").value / 100, orig_mode: $("#origMode").value, subtitles: $("#subs").checked, sub_style: document.querySelector("input[name=sub_style]:checked")?.value || "pop", layout: $("#layout").value,
-      music: $("#music").value, music_volume: $("#mvol").value / 100, channel: $("#channel").value.trim(), mascot: $("#mascot").value, toptext: $("#toptext").value.trim(), cover_text: $("#coverText").value.trim(), fx: $("#fx").checked, cover: $("#cover").checked, gfx_sfx: $("#gfxSfx").checked, ambience: $("#ambience").checked, amb_bed: $("#ambBed").checked, ai_motion: $("#aiMotion").checked && !!cfg.motion_ai, frame: $("#frameSel").value, less_text: $("#lessText").checked})});
+      music: $("#music").value, music_volume: $("#mvol").value / 100, endscreen: $("#endScreen").checked, mascot_end: !!job?.render_opts?.mascot_end, channel: $("#channel").value.trim(), mascot: $("#mascot").value, toptext: $("#toptext").value.trim(), cover_text: $("#coverText").value.trim(), fx: $("#fx").checked, cover: $("#cover").checked, gfx_sfx: $("#gfxSfx").checked, ambience: $("#ambience").checked, amb_bed: $("#ambBed").checked, ai_motion: $("#aiMotion").checked && !!cfg.motion_ai, frame: $("#frameSel").value, less_text: $("#lessText").checked})});
     $("#srcVid").pause(); openJob(job.id);
   } catch (e) { alert(e.message); }
 };
@@ -2372,7 +2385,7 @@ async function watchCut() {
 $("#cutBtn").onclick = async () => {
   try {
     await api(`/api/jobs/${job.id}/autocut`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
-      fill: document.querySelector("input[name=cutFill]:checked").value, subtitles: $("#cutSubs").checked, sfx: $("#cutSfx").checked,
+      fill: document.querySelector("input[name=cutFill]:checked").value, subtitles: $("#cutSubs").checked, sfx: $("#cutSfx").checked, endscreen: $("#cutEnd").checked,
       music: $("#cutMusic").value})});
     watchCut();
   } catch (e) { alert(e.message); }
@@ -2683,6 +2696,50 @@ document.addEventListener("click", async e => {
   const r = await api("/api/storage", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action: "clean", ids: [b.dataset.id]})});
   alert(`คืนพื้นที่ ${gb(r.freed || 0)}`); stLoad();
 });
+// ── ⭐ ชุดค่าของฉัน (พรีเซ็ต): จำทุกตัวเลือกในหน้าแรก กดเลือกครั้งเดียวตั้งค่าครบ ──
+let presets = {};
+const PRE_SKIP = new Set(["url", "footUrls", "shFootUrls", "ep", "presetSel", "ytmUrl", "ytmName"]);
+function presetSnap() {
+  const root = $("#s-upload"), data = {r: {}, v: {}, c: {}};
+  root.querySelectorAll("input[type=radio]:checked").forEach(el => { if (el.name && el.name !== "prov") data.r[el.name] = el.value; });  // ไม่จำตัว AI (เลือกตามคีย์ที่มีเอง)
+  root.querySelectorAll("input[type=checkbox][id]").forEach(el => { if (!PRE_SKIP.has(el.id)) data.c[el.id] = el.checked; });
+  root.querySelectorAll("select[id], input[type=range][id], input[type=number][id], input[type=text][id]").forEach(el => {
+    if (!PRE_SKIP.has(el.id) && !el.closest("#ytm")) data.v[el.id] = el.value; });
+  return data;
+}
+function presetApply(d) {
+  const fire = (el, ev) => el && el.dispatchEvent(new Event(ev, {bubbles: true}));
+  const radio = (name, val) => { const el = document.querySelector(`#s-upload input[name="${name}"][value="${val}"]`); if (el && !el.checked) { el.checked = true; fire(el, "change"); } };
+  if (d.r?.mode) { radio("mode", d.r.mode); modeChanged(); }
+  for (const name of ["game", "series", "narrate"]) if (d.r?.[name]) radio(name, d.r[name]);
+  for (const [n, v] of Object.entries(d.r || {})) if (!["mode", "game", "series", "narrate"].includes(n)) radio(n, v);
+  for (const [id, v] of Object.entries(d.c || {})) { const el = $("#" + id); if (el && el.checked !== v) { el.checked = v; fire(el, "change"); } }
+  for (const [id, v] of Object.entries(d.v || {})) {
+    const el = $("#" + id); if (!el) continue;
+    if (el.tagName === "SELECT" && ![...el.options].some(o => o.value === v)) continue;  // เพลง/เสียงที่ลบไปแล้ว
+    el.value = v; fire(el, el.type === "range" ? "input" : "change");
+  }
+  try { decorSummary(); } catch (e) {}
+}
+async function presetLoad() {
+  try { presets = (await api("/api/prefs")).presets || {}; } catch (e) { return; }
+  const sel = $("#presetSel"), cur = sel.value;
+  sel.innerHTML = `<option value="">— เลือกชุดค่าที่บันทึกไว้ —</option>` + Object.keys(presets).map(n => `<option>${esc(n)}</option>`).join("");
+  if (presets[cur]) sel.value = cur;
+}
+$("#presetSel").onchange = () => { const n = $("#presetSel").value; if (n && presets[n]) { presetApply(presets[n]); store.set("preset", n); } };
+$("#presetSave").onclick = async () => {
+  const name = prompt("ตั้งชื่อชุดค่านี้ (เช่น ไต่แรงก์ LoL, ข่าวเกม Shorts):", $("#presetSel").value || "");
+  if (!name || !name.trim()) return;
+  await api("/api/prefs", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({preset: {name: name.trim(), data: presetSnap()}})});
+  await presetLoad(); $("#presetSel").value = name.trim().slice(0, 40); alert(`บันทึกชุดค่า "${name.trim()}" แล้ว ✓`);
+};
+$("#presetDel").onclick = async () => {
+  const n = $("#presetSel").value; if (!n) return alert("เลือกชุดที่จะลบก่อน");
+  if (!confirm(`ลบชุดค่า "${n}"?`)) return;
+  await api("/api/prefs", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({preset: {name: n, data: null}})});
+  await presetLoad();
+};
 async function loadJobs() {
   const list = await api("/api/jobs").catch(() => []);
   const th = {queued:"รอคิว", analyzing:"กำลังวิเคราะห์", review:"รอตรวจบท", rendering:"กำลังตัดต่อ", done:"เสร็จ", error:"ผิดพลาด", cancelled:"ยกเลิก"};

@@ -106,11 +106,59 @@ def save(jid: str, **changes) -> None:
     if jobs.get(jid, {}).get("cancel") and not ({"status", "capcut", "fb", "ccd", "cut", "scut", "foot", "gshorts", "preview_progress", "cancel"} & changes.keys()):
         raise JobCancelled()
     with lock:  # มีหลายเธรดเขียนพร้อมกัน (ถอดเสียง + วิดีโอตัวอย่าง)
+        _done_watch(jid, changes)
         jobs[jid].update(changes, updated=time.time())
         f = job_dir(jid) / "job.json"
         tmp = f.with_suffix(".tmp")
         tmp.write_text(json.dumps(jobs[jid], ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.replace(f)
+
+
+# 🔔 งานเสร็จ/พัง → เด้งแจ้งเตือนเข้ามือถือ (ntfy ช่องเดียวกับลิงก์เปิดโปรแกรม)
+NOTIFY_TASKS = {"status": "", "cut": "ตัดต่อคลิปยาว", "gshorts": "Shorts", "capcut": "ส่งออก CapCut",
+                "scut": "Shorts จากคลิปยาว", "foot": "หาคลิปประกอบ", "fb": "คลิป Facebook"}
+PREFS_FILE = JOBS_DIR / "_assets" / "prefs.json"
+
+
+def _prefs() -> dict:
+    try:
+        return json.loads(PREFS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _done_watch(jid: str, changes: dict) -> None:
+    j = jobs.get(jid) or {}
+    for k, label in NOTIFY_TASKS.items():
+        if k not in changes:
+            continue
+        new = changes[k] if k == "status" else (changes[k] or {}).get("status")
+        old = j.get(k) if k == "status" else (j.get(k) or {}).get("status")
+        if new == old or old not in ("analyzing", "rendering", "queued", "working"):
+            continue
+        if new not in ("done", "error", "review"):
+            continue
+        what = label or ("วิเคราะห์ — รอบอสตรวจบท" if new == "review" else "ทำคลิป")
+        msg = (changes.get("message") if k == "status" else (changes[k] or {}).get("message")) or ""
+        name = changes.get("name") or j.get("name") or "งาน"
+        threading.Thread(target=_push_done, args=(jid, name, what, new != "error", msg), daemon=True).start()
+
+
+def _push_done(jid: str, name: str, what: str, ok: bool, msg: str) -> None:
+    if _prefs().get("notify", True) is False:
+        return
+    import urllib.request
+    try:
+        url = (PHONE.get("url") or "").rstrip("/")
+        title = f"{'✅' if ok else '❌'} {what}{'' if 'รอ' in what else (' เสร็จแล้ว' if ok else ' ไม่สำเร็จ')}"
+        body = f"{name}" + (f"\n{msg[:200]}" if not ok and msg else "")
+        h = {"Title": "Sarup Clip", "Tags": "white_check_mark" if ok else "x", "Priority": "default" if ok else "high"}
+        if url:
+            h["Click"] = f"{url}/#{jid}"
+        req = urllib.request.Request(f"https://ntfy.sh/{_phone_topic()}", data=f"{title}\n{body}".encode(), headers=h)
+        urllib.request.urlopen(req, timeout=15).read()
+    except Exception as e:
+        print("  (แจ้งเตือนมือถือไม่ได้:", str(e)[:80], ")")
 
 
 def _work(d: Path, name: str = "work") -> Path:
@@ -674,6 +722,14 @@ def do_render(jid: str) -> None:
                 print("ใส่มาสคอตไม่ได้:", str(e)[-300:])
                 P.TTS_NOTES.append("ใส่มาสคอตในคลิปไม่สำเร็จ")
         music = asset_path("music", r.get("music") or "")
+        if r.get("endscreen") and not str(r.get("layout", "original")).startswith("vertical"):
+            save(jid, progress=97, message="ต่อฉากจบ 20 วิ (ไว้วางปุ่มติดตาม/คลิปถัดไป)")
+            try:
+                P.end_screen(out, out, _work(d, "work_end"), r.get("channel") or "")
+            except Exception as e:
+                print("ต่อฉากจบไม่ได้:", str(e)[-300:])
+                P.TTS_NOTES.append("ต่อฉากจบไม่สำเร็จ")
+            shutil.rmtree(_work(d, "work_end"), ignore_errors=True)
         shutil.copy(out, d / "nomusic.mp4")  # 🎵 เก็บแบบไม่มีเพลงไว้ → เปลี่ยน/ลบเพลงหลังทำคลิปได้ในไม่กี่วิ ไม่ต้องทำใหม่
         if music:
             save(jid, progress=98, message="ใส่เพลงประกอบ")
@@ -865,6 +921,14 @@ def do_render_story(jid: str) -> None:
                 print("ใส่มาสคอตไม่ได้:", str(e)[-300:])
                 P.TTS_NOTES.append("ใส่มาสคอตในคลิปไม่สำเร็จ")
         music = asset_path("music", r.get("music") or "")
+        if r.get("endscreen") and not str(r.get("layout", "original")).startswith("vertical"):
+            save(jid, progress=97, message="ต่อฉากจบ 20 วิ (ไว้วางปุ่มติดตาม/คลิปถัดไป)")
+            try:
+                P.end_screen(out, out, _work(d, "work_end"), r.get("channel") or "")
+            except Exception as e:
+                print("ต่อฉากจบไม่ได้:", str(e)[-300:])
+                P.TTS_NOTES.append("ต่อฉากจบไม่สำเร็จ")
+            shutil.rmtree(_work(d, "work_end"), ignore_errors=True)
         shutil.copy(out, d / "nomusic.mp4")  # 🎵 เก็บแบบไม่มีเพลงไว้ → เปลี่ยน/ลบเพลงหลังทำคลิปได้ในไม่กี่วิ ไม่ต้องทำใหม่
         if music:
             save(jid, progress=98, message="ใส่เพลงประกอบ")
@@ -1057,7 +1121,7 @@ def do_autocut(jid: str, o: dict) -> None:
         r = AC.build(shots, d / j["source"], total, d / "own", _work(d, "work_cut"), tmp,
                      fill=o.get("fill", "reuse"), subtitles=o.get("subtitles", True), sfx=o.get("sfx", True),
                      brand={"sfx_lib": True, "amb_bed": False}, music=asset_path("music", o.get("music") or ""),
-                     music_volume=o.get("music_volume", 0.2), progress=prog)
+                     music_volume=o.get("music_volume", 0.2), progress=prog, endscreen=bool(o.get("endscreen")))
         tmp.replace(d / "final.mp4")
         nm = tmp.with_name(tmp.stem + "_nomusic.mp4")
         if nm.exists():
@@ -1400,6 +1464,26 @@ async def delete_asset(req: Request):
     return JSONResponse({"ok": True})
 
 
+async def prefs_api(req: Request):
+    """ค่าตั้งเล็กๆ ของโปรแกรม: notify (แจ้งเตือนมือถือเมื่องานเสร็จ) · presets (ชุดค่าที่บันทึกไว้)"""
+    p = _prefs()
+    if req.method == "POST":
+        body = await req.json()
+        if "notify" in body:
+            p["notify"] = bool(body["notify"])
+        if "preset" in body:  # {"name": ..., "data": {...}} บันทึก · {"name": ..., "data": null} ลบ
+            name = str((body["preset"] or {}).get("name") or "").strip()[:40]
+            if name:
+                pr = p.setdefault("presets", {})
+                if (body["preset"] or {}).get("data") is None:
+                    pr.pop(name, None)
+                else:
+                    pr[name] = body["preset"]["data"]
+        PREFS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        PREFS_FILE.write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
+    return JSONResponse({"notify": p.get("notify", True), "presets": p.get("presets", {})})
+
+
 async def storage_api(req: Request):
     if req.method == "POST":
         body = await req.json()
@@ -1489,7 +1573,8 @@ async def autocut_export(req: Request):
         body = {}
     o = {"fill": "photos" if body.get("fill") == "photos" else "reuse",
          "subtitles": _bool(body.get("subtitles"), True), "sfx": _bool(body.get("sfx"), True),
-         "music": str(body.get("music") or ""), "music_volume": max(0.0, min(1.0, _num(body.get("music_volume"), 0.2)))}
+         "music": str(body.get("music") or ""), "music_volume": max(0.0, min(1.0, _num(body.get("music_volume"), 0.2))),
+         "endscreen": _bool(body.get("endscreen"), False)}
     save(jid, cut={"status": "working", "progress": 0, "message": "รอคิว"})
     executor.submit(do_autocut, jid, o)
     return JSONResponse({"ok": True})
@@ -2360,11 +2445,12 @@ def _render_opts(body, mode: str = "talk") -> dict:
         "mascot": str(body.get("mascot") or "") if asset_path("mascot", str(body.get("mascot") or "")) else "",
         "mascot_pos": body.get("mascot_pos") if body.get("mascot_pos") in MS.POSITIONS else "top_right",
         "mascot_end": _bool(body.get("mascot_end"), False),
+        "endscreen": _bool(body.get("endscreen"), False),
     }
 
 
 RENDER_KEYS = ("voice", "tone", "rate", "orig_volume", "orig_mode", "layout", "subtitles", "sub_style", "gfx_sfx", "ambience", "amb_bed", "ai_motion", "frame", "less_text", "fx", "cover", "music",
-               "music_volume", "channel", "logo", "toptext", "cover_text", "mascot", "mascot_pos", "mascot_end")
+               "music_volume", "channel", "logo", "toptext", "cover_text", "mascot", "mascot_pos", "mascot_end", "endscreen")
 
 
 def _subs(r: dict):
@@ -3781,6 +3867,7 @@ app = Starlette(routes=[
     Route("/api/storage", storage_api, methods=["GET", "POST"]),
     Route("/api/jobs/{jid}/music", music_api, methods=["POST"]),
     Route("/api/ytmusic", ytmusic_api, methods=["GET", "POST"]),
+    Route("/api/prefs", prefs_api, methods=["GET", "POST"]),
     Route("/api/assets/{kind}/{name}", delete_asset, methods=["DELETE"]),
     Route("/api/jobs/{jid}/footage", footage_export, methods=["POST"]),
     Route("/api/jobs/{jid}/shots/{idx:int}/own", shot_own, methods=["POST", "DELETE"]),
