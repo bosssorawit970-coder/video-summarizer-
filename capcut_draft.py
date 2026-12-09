@@ -379,6 +379,83 @@ def _text_template(projects: list[Path]) -> dict | None:
     return None
 
 
+def _write_v9(folder: Path, c: dict, tpl: dict, meta_entries: list, root: Path, now_s: int) -> None:
+    """เขียนโครงไฟล์แบบ CapCut 9 (Timelines/<id>/…) ตามโปรเจกต์ของบอสเอง"""
+    tid = c["id"]
+    data = json.dumps(c, ensure_ascii=False, separators=(",", ":"))
+    tl = folder / "Timelines" / tid
+    for d_ in EMPTY_DIRS:
+        (folder / d_).mkdir(parents=True, exist_ok=True)
+    (tl / "common_attachment").mkdir(parents=True, exist_ok=True)
+    for p in (folder / "draft_content.json", folder / "draft_content.json.bak",
+              tl / "draft_content.json", tl / "draft_content.json.bak"):
+        p.write_text(data, encoding="utf-8")
+    for fn, txt in tpl["files"].items():
+        (folder / fn).parent.mkdir(parents=True, exist_ok=True)
+        (folder / fn).write_text(txt, encoding="utf-8")
+    for fn, txt in tpl["tfiles"].items():
+        (tl / fn).write_text(txt, encoding="utf-8")
+    (tl / "attachment" / "patch").mkdir(parents=True, exist_ok=True)
+    (tl / "attachment" / "patch" / "patch.json").write_text('{"patch_data":[]}', encoding="utf-8")
+    segs = [sg for tr in c["tracks"] for sg in tr["segments"]]
+    idmap = json.dumps({"id_mapping": {"mapping": [{"short_id": str(1002 + i), "uuid": sg["id"]}
+                                                    for i, sg in enumerate(segs)]}})
+    (folder / "common_attachment" / "attachment_id_mapping.json").write_text(idmap, encoding="utf-8")
+    (tl / "common_attachment" / "attachment_id_mapping.json").write_text(idmap, encoding="utf-8")
+    (folder / "draft_biz_config.json").write_text("", encoding="utf-8")
+    now = int(time.time() * US)
+    pj = copy.deepcopy(tpl["project"])
+    pj.update(create_time=now, update_time=now, id=_cid(), main_timeline_id=tid,
+              timelines=[{"create_time": now, "id": tid, "is_marked_delete": False, "name": "Timeline 01", "update_time": now}])
+    for fn in ("project.json", "project.json.bak"):
+        (folder / "Timelines" / fn).write_text(json.dumps(pj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    (folder / "timeline_layout.json").write_text(json.dumps(
+        {"dockItems": [{"dockIndex": 0, "ratio": 1, "timelineIds": [tid], "timelineNames": ["Timeline 01"]}],
+         "layoutOrientation": 1}), encoding="utf-8")
+    (folder / "draft_settings").write_text(
+        f"[General]\ndraft_create_time={now_s}\ndraft_last_edit_time={now_s}\nreal_edit_seconds=0\nreal_edit_keys=0\n",
+        encoding="utf-8")
+    meta = copy.deepcopy(tpl["meta"])
+    groups = []
+    for g in meta.get("draft_materials", []):
+        groups.append({"type": g["type"], "value": meta_entries if g["type"] == 0 else []})
+    meta.update(draft_materials=groups, draft_fold_path=str(folder).replace("\\", "/"), draft_id=_cid(),
+                draft_name=folder.name, draft_root_path=str(root), tm_draft_create=now, tm_draft_modified=now,
+                tm_duration=c["duration"], draft_timeline_materials_size_=sum(x.stat().st_size for x in (folder / "media").iterdir()) if (folder / "media").is_dir() else 0,
+                draft_segment_extra_info=[], draft_materials_copied_info=[], draft_cover="draft_cover.jpg")
+    (folder / "draft_meta_info.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    (folder / "draft_virtual_store.json").write_text(json.dumps({"draft_materials": [], "draft_virtual_store": [
+        {"type": 0, "value": [{"creation_time": 0, "display_name": "", "filter_type": 0, "id": "", "import_time": 0,
+                               "import_time_us": 0, "material_color_tag": "", "sort_sub_type": 0, "sort_type": 0,
+                               "subdraft_filter_type": 0}]},
+        {"type": 1, "value": [{"child_id": e["id"], "parent_id": ""} for e in meta_entries]},
+        {"type": 2, "value": []}]}, ensure_ascii=False), encoding="utf-8")
+
+
+def upgrade_to_v9(folder: Path, tpl: dict, root: Path) -> None:
+    """โปรเจกต์ที่สร้างด้วยแม่แบบเก่า (CapCut 10) → ปรับเลขรุ่น + โครงไฟล์ให้ตรงกับ CapCut ในเครื่องบอส
+    (เดิม CapCut 9.9 ขึ้น "Update needed — 10.0.0 or later" เปิดไม่ได้)"""
+    c = json.loads((folder / "draft_content.json").read_text(encoding="utf-8"))
+    base = tpl["content"]
+    for k in ("version", "new_version", "platform", "last_modified_platform"):
+        if k in base:
+            c[k] = copy.deepcopy(base[k])
+    c["id"] = _cid()
+    now_s = int(time.time())
+    entries = []
+    for m in (c.get("materials") or {}).get("videos") or []:
+        e = copy.deepcopy(tpl["entry"])
+        e.update(create_time=now_s, import_time=now_s, import_time_ms=int(time.time() * 1000),
+                 duration=int(m.get("duration") or 0), extra_info=m.get("material_name") or Path(m.get("path", "")).name,
+                 file_Path=m.get("path", ""), width=m.get("width", 0), height=m.get("height", 0),
+                 id=str(uuid.uuid4()), roughcut_time_range={"duration": int(m.get("duration") or 0), "start": 0},
+                 metetype="photo" if m.get("type") == "photo" else "video")
+        entries.append(e)
+    _write_v9(folder, c, tpl, entries, root, now_s)
+    if (folder / "draft_cover.jpg").exists():
+        shutil.copy(folder / "draft_cover.jpg", folder / "Timelines" / c["id"] / "draft_cover.jpg")
+
+
 def template_v9(root: Path, cache: Path) -> dict | None:
     """หาโปรเจกต์ CapCut 9 ในเครื่องที่มีคลิปวิดีโออย่างน้อย 1 คลิป → ดึงโครงไฟล์มาเป็นแม่แบบ"""
     cands = sorted((p for p in root.iterdir() if (p / "Timelines" / "project.json").exists()),
@@ -524,60 +601,14 @@ def build_v9(tpl: dict, files: list, name: str, root: Path, *, fps: float = 60.0
     c.update(id=tid, duration=t, fps=float(fps), tracks=tracks)
     c["canvas_config"] = {"ratio": "9:16" if vertical else "16:9", "width": 1080 if vertical else 1920,
                           "height": 1920 if vertical else 1080, "background": None}
-    data = json.dumps(c, ensure_ascii=False, separators=(",", ":"))
-    tl = folder / "Timelines" / tid
-    for d_ in EMPTY_DIRS:
-        (folder / d_).mkdir(parents=True, exist_ok=True)
-    (tl / "common_attachment").mkdir(parents=True, exist_ok=True)
-    for p in (folder / "draft_content.json", folder / "draft_content.json.bak",
-              tl / "draft_content.json", tl / "draft_content.json.bak"):
-        p.write_text(data, encoding="utf-8")
-    for fn, txt in tpl["files"].items():
-        (folder / fn).parent.mkdir(parents=True, exist_ok=True)
-        (folder / fn).write_text(txt, encoding="utf-8")
-    for fn, txt in tpl["tfiles"].items():
-        (tl / fn).write_text(txt, encoding="utf-8")
-    (tl / "attachment" / "patch").mkdir(parents=True, exist_ok=True)
-    (tl / "attachment" / "patch" / "patch.json").write_text('{"patch_data":[]}', encoding="utf-8")
-    idmap = json.dumps({"id_mapping": {"mapping": [{"short_id": str(1002 + i), "uuid": s["id"]}
-                                                    for i, s in enumerate(track["segments"])]}})
-    (folder / "common_attachment" / "attachment_id_mapping.json").write_text(idmap, encoding="utf-8")
-    (tl / "common_attachment" / "attachment_id_mapping.json").write_text(idmap, encoding="utf-8")
-    (folder / "draft_biz_config.json").write_text("", encoding="utf-8")
-    now = int(time.time() * US)
-    pj = copy.deepcopy(tpl["project"])
-    pj.update(create_time=now, update_time=now, id=_cid(), main_timeline_id=tid,
-              timelines=[{"create_time": now, "id": tid, "is_marked_delete": False, "name": "Timeline 01", "update_time": now}])
-    for fn in ("project.json", "project.json.bak"):
-        (folder / "Timelines" / fn).write_text(json.dumps(pj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    (folder / "timeline_layout.json").write_text(json.dumps(
-        {"dockItems": [{"dockIndex": 0, "ratio": 1, "timelineIds": [tid], "timelineNames": ["Timeline 01"]}],
-         "layoutOrientation": 1}), encoding="utf-8")
-    (folder / "draft_settings").write_text(
-        f"[General]\ndraft_create_time={now_s}\ndraft_last_edit_time={now_s}\nreal_edit_seconds=0\nreal_edit_keys=0\n",
-        encoding="utf-8")
-    meta = copy.deepcopy(tpl["meta"])
-    groups = []
-    for g in meta.get("draft_materials", []):
-        groups.append({"type": g["type"], "value": meta_entries if g["type"] == 0 else []})
-    meta.update(draft_materials=groups, draft_fold_path=str(folder).replace("\\", "/"), draft_id=_cid(),
-                draft_name=folder.name, draft_root_path=str(root), tm_draft_create=now, tm_draft_modified=now,
-                tm_duration=t, draft_timeline_materials_size_=sum(x.stat().st_size for x in media.iterdir()),
-                draft_segment_extra_info=[], draft_materials_copied_info=[], draft_cover="draft_cover.jpg")
-    (folder / "draft_meta_info.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
-    (folder / "draft_virtual_store.json").write_text(json.dumps({"draft_materials": [], "draft_virtual_store": [
-        {"type": 0, "value": [{"creation_time": 0, "display_name": "", "filter_type": 0, "id": "", "import_time": 0,
-                               "import_time_us": 0, "material_color_tag": "", "sort_sub_type": 0, "sort_type": 0,
-                               "subdraft_filter_type": 0}]},
-        {"type": 1, "value": [{"child_id": e["id"], "parent_id": ""} for e in meta_entries]},
-        {"type": 2, "value": []}]}, ensure_ascii=False), encoding="utf-8")
+    _write_v9(folder, c, tpl, meta_entries, root, now_s)
     try:
         import pipeline as P
         f1 = files[0] if not isinstance(files[0], dict) else files[0]["file"]
         st = 1 if not isinstance(files[0], dict) else float(files[0].get("start") or 0) + 1
         P.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{st:.2f}", "-i", str(f1),
                "-frames:v", "1", "-vf", "scale=640:-2", str(folder / "draft_cover.jpg")])
-        shutil.copy(folder / "draft_cover.jpg", tl / "draft_cover.jpg")
+        shutil.copy(folder / "draft_cover.jpg", folder / "Timelines" / c["id"] / "draft_cover.jpg")
     except Exception:
         pass
     return folder

@@ -986,6 +986,9 @@ def do_ccdraft(jid: str, photos: bool, videos: bool = True) -> None:
         title = (j.get("opts") or {}).get("title") or "คลิปยาว"
         folder = CC.build(shots, d / j["source"], float(j.get("output_duration") or body[-1]["end"]),
                           title, root, pics, title, prog)
+        tpl = CC.template_v9(root, ASSETS / "capcut9_tpl.json")
+        if tpl:  # CapCut ในเครื่องบอสเป็นรุ่น 9 → ปรับโปรเจกต์ให้ตรงรุ่น (ไม่งั้นขึ้น "Update needed 10.0.0")
+            CC.upgrade_to_v9(folder, tpl, root)
         shutil.rmtree(work, ignore_errors=True)
         save(jid, ccd={"status": "done", "progress": 100, "name": folder.name, "found": len(pics) - mine, "mine": mine,
                        "clips": sum(1 for i, f in pics.items() if f.suffix.lower() in VID_EXT and f.parent == work), "shots": len(body),
