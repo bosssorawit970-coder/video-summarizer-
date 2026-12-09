@@ -14,8 +14,12 @@ import pipeline as P
 
 TYPES = {"stat": "ตัวเลขเด่น", "compare": "แท่งเปรียบเทียบ", "list": "หัวข้อย่อย", "keyword": "คำสำคัญ",
          "score": "ป้ายสกอร์"}
-ACCENTS = ["FFD43B", "4DD4FF", "FF7AB6", "7CF29A"]
-CARD, WHITE, DARK = "0B1020", "FFFFFF", "111318"
+ACCENTS = ["FFD43B", "5AD8FF", "FF6FB5", "7CF29A"]
+CARD, WHITE, DARK = "12162C", "FFFFFF", "14121F"
+CARD2 = "22103A"                                     # การ์ดไล่สีกรมท่า → ม่วง
+EDGE = ["FFD43B", "FF4FA3", "5AD8FF"]               # ขอบการ์ดไล่สีเรือง เหลือง → ชมพู → ฟ้า
+TAG = ["FF4FA3", "FFB03B"]                           # ป้ายหัวการ์ด ชมพู → ส้ม
+LIGHT = {"FFD43B": "FFF1A6", "5AD8FF": "B8F0FF", "FF6FB5": "FFC2E0", "7CF29A": "CFFFD9"}
 MUTED, TRACK = "C9D1E0", "2A3247"  # ตัวหนังสือรอง · รางแท่งกราฟ
 
 
@@ -222,6 +226,17 @@ def _rect(w: float, h: float, r: float = 0) -> str:
             f"l {r} {h} b {k} {h} 0 {h - k} 0 {h - r} l 0 {r} b 0 {k} {k} 0 {r} 0")
 
 
+def _mix(colors: list[str], t: float) -> str:
+    """สีไล่ระดับ: colors = จุดสี (hex) เรียงซ้ายไปขวา t = 0..1"""
+    t = max(0.0, min(1.0, t)) * (len(colors) - 1)
+    i = min(int(t), len(colors) - 2) if len(colors) > 1 else 0
+    if len(colors) == 1:
+        return colors[0]
+    f = t - i
+    a, b = colors[i], colors[i + 1]
+    return "".join(f"{int(int(a[k:k + 2], 16) * (1 - f) + int(b[k:k + 2], 16) * f):02X}" for k in (0, 2, 4))
+
+
 def _fmt(v: float, like: str) -> str:
     dec = len(like.split(".")[1]) if "." in like else 0
     s = f"{v:,.{dec}f}" if ("," in like or abs(v) >= 10000) else f"{v:.{dec}f}"
@@ -233,7 +248,7 @@ class _Draw:
         self.ass, self.t0, self.t1 = ass, t0, t1
         self.W, self.H = ass.W, ass.H
         self.vertical = ass.H > ass.W
-        self.s = min(ass.W, ass.H) / 1080 * (1.3 if ass.W > ass.H else 1.0)  # แนวนอน: กราฟิกใหญ่ขึ้นให้อ่านง่าย
+        self.s = min(ass.W, ass.H) / 1080 * (1.3 if ass.W > ass.H else 1.12)  # ใหญ่ขึ้นให้อ่านง่ายบนมือถือ
         self.font = P.thai_font()
         self.bottom = 0.69
 
@@ -263,31 +278,49 @@ class _Draw:
     def pill(self, layer, a, b, x, y, w, h, color, alpha=0, extra="") -> None:
         self.shape(layer, a, b, x, y, _rect(w, h, h / 2), color, alpha, extra)
 
-    def card(self, h: float) -> tuple[float, float, float, float]:
-        """การ์ดแบบกระจกเข้ม: เงานุ่มใต้การ์ด + ขอบบางสว่าง + แถบสีเล็กมุมบน · เลื่อนขึ้นเบาๆ ตอนโผล่
-        แนวตั้ง = ส่วนล่างของภาพ (เหนือซับ) · แนวนอน = มุมขวา"""
+    def grad(self, layer, a, b, x, y, w, h, r, colors, alpha=0, extra="", n=14) -> None:
+        """สี่เหลี่ยมมนไล่สีแนวนอน (ASS ไม่มีไล่สี → ตัดเป็นแถบแคบๆ ด้วย \\clip ต่อกัน)"""
+        for i in range(n):
+            x1, x2 = x + w * i / n, x + w * (i + 1) / n
+            clip = "\\clip(%d,%d,%d,%d)" % (int(x1), int(y - 4), int(x2) + (2 if alpha == 0 else 0), int(y + h + 4))  # ทึบ = ซ้อนกัน 2px ไม่เห็นรอยต่อ
+            self.shape(layer, a, b, x, y, _rect(w, h, r), _mix(colors, (i + 0.5) / n), alpha, clip + extra)
+
+    def tag(self, a, b, x, y, text, center=False) -> float:
+        """ป้ายหัวการ์ด (แคปซูลไล่สีชมพู→ส้ม ตัวขาว) คืนความสูงที่ใช้"""
         s = self.s
+        size = 40
+        tw = text_w(text, size * s)
+        pw, ph = tw + 56 * s, 62 * s
+        px = x - pw / 2 if center else x
+        fade = "\\fad(200,250)"
+        self.grad(3, a, b, px, y, pw, ph, ph / 2, TAG, 0, fade, n=16)
+        self.clean(4, a, b, px + pw / 2, y + ph / 2, text, size, WHITE, 5, "\\shad0" + fade)
+        return ph
+
+    def card(self, h: float, tag: str = "", center: bool = False) -> tuple[float, float, float, float]:
+        """การ์ดกระจกเข้มไล่สีกรมท่า→ม่วง + ขอบเรืองไล่สี เหลือง→ชมพู→ฟ้า + เงานุ่ม + ป้ายหัวการ์ด (ถ้ามี)
+        แนวตั้ง = ส่วนล่างของภาพ (เหนือซับ) · แนวนอน = มุมขวา · คืนพื้นที่เนื้อหา (ใต้ป้าย)"""
+        s = self.s
+        th = (62 + 22) * s if tag else 0
         if self.vertical:
-            w = 920 * s
+            w = min(940 * s, self.W - 70 * self.W / 1080)
             x0 = (self.W - w) / 2
-            y0 = self.H * self.bottom - h * s
+            y0 = self.H * self.bottom - h * s - th
         else:
-            w = 760 * s
+            w = 780 * s
             x0 = self.W - w - 60 * s
-            y0 = self.H * 0.74 - h * s
-        hh = h * s
-        a, r = self.t0, 40 * s
-        rise = int(26 * s)
-        def mv(x, y):
-            return f"\\move({int(x)},{int(y + rise)},{int(x)},{int(y)},0,320)\\fad(200,250)"
-        self.shape(0, a, self.t1, 0, 0, _rect(w, hh, r), "000000", 0x70,
-                   mv(x0, y0 + 18 * s) + f"\\blur{int(22 * s)}")                       # เงานุ่ม
-        self.shape(0, a, self.t1, 0, 0, _rect(w + 3 * s, hh + 3 * s, r + 2 * s), "FFFFFF", 0xD8,
-                   mv(x0 - 1.5 * s, y0 - 1.5 * s))                                    # ขอบบางสว่าง
-        self.shape(1, a, self.t1, 0, 0, _rect(w, hh, r), CARD, 0x30, mv(x0, y0))       # ตัวการ์ด
-        self.shape(2, a + 0.15, self.t1, 0, 0, _rect(64 * s, 8 * s, 4 * s), ACCENTS[0], 0,
-                   mv(x0 + 44 * s, y0 + 24 * s) + "\\fscx0\\t(0,350,\\fscx100)")    # แถบสีเล็กมุมบน
-        return x0, y0, w, hh
+            y0 = self.H * 0.74 - h * s - th
+        hh = h * s + th
+        a, r = self.t0, 44 * s
+        fade = "\\fad(220,250)"
+        e = 4 * s
+        self.shape(0, a, self.t1, x0, y0 + 26 * s, _rect(w, hh, r), "000000", 0x60, f"\\blur{int(30 * s)}" + fade)  # เงานุ่ม
+        self.grad(0, a, self.t1, x0 - e, y0 - e, w + 2 * e, hh + 2 * e, r + e, EDGE, 0x10, f"\\blur{max(1, int(6 * s))}" + fade, n=10)  # แสงเรืองรอบขอบ
+        self.grad(1, a, self.t1, x0 - e, y0 - e, w + 2 * e, hh + 2 * e, r + e, EDGE, 0, fade, n=18)  # ขอบไล่สี
+        self.grad(2, a, self.t1, x0, y0, w, hh, r, [CARD, CARD2], 0, fade, n=24)                    # ตัวการ์ด (ทึบ: แถบไม่เป็นเส้น)
+        if tag:
+            self.tag(a + 0.12, self.t1, x0 + (w / 2 if center else 44 * s), y0 + 30 * s, tag, center)
+        return x0, y0 + th, w, h * s
 
 
 # ───────────────────────── เสียงเอฟเฟกต์เบาๆ ตอนกราฟิกขึ้น ─────────────────────────
@@ -390,7 +423,7 @@ def render(ass: "P.Ass", g: dict | None, t0: float, t1: float, bottom: float = 0
     pop_in = "\\fscx70\\fscy70\\t(0,220,0.5,\\fscx100\\fscy100)"
     if t == "stat":
         has_label = bool(g.get("label"))
-        x0, y0, w, h = d.card(330 if has_label else 250)
+        x0, y0, w, h = d.card(330 if has_label else 250, g.get("tag") or "สถิติ", center=True)
         cues.append((t0, "whoosh"))
         cx = x0 + w / 2
         unit = g.get("unit") or ""
@@ -406,8 +439,12 @@ def render(ass: "P.Ass", g: dict | None, t0: float, t1: float, bottom: float = 0
                 b = t0 + 0.25 + dur * (k + 1) / steps if k < steps - 1 else t1
                 num = P.ass_text(_fmt(val * p, g["value"]))
                 end = "\\fad(0,250)" if k == steps - 1 else ""
-                d.clean(3, a, b, cx, ny, num, 160, ACCENTS[0], 8, glow + end, raw=True)   # เรืองแสงหลังตัวเลข
-                d.clean(4, a, b, cx, ny, num + unit_tag, 160, ACCENTS[0], 8, end, raw=True)
+                d.clean(3, a, b, cx, ny, num + unit_tag, 170, "FFB000", 8, glow + end, raw=True)   # เรืองแสงหลังตัวเลข
+                for bi, bc in enumerate(("FFF6B0", "FFD43B", "FF9F1C")):  # ตัวเลขไล่สีทอง (บน → ล่าง)
+                    yb = ny + 170 * s * 1.25 * bi / 3
+                    clip = "\\clip(0,%d,%d,%d)" % (int(yb) - (400 if bi == 0 else 0), d.W, int(ny + 170 * s * 1.25 * (bi + 1) / 3) + (400 if bi == 2 else 0))
+                    d.clean(4, a, b, cx, ny, num + unit_tag, 170, bc, 8, clip + end, raw=True)
+
             cues.append((t0 + 0.25 + dur, "ding"))
         else:
             d.clean(4, t0 + 0.25, t1, cx, ny, P.ass_text(g["value"]) + unit_tag, 130, ACCENTS[0], 8,
@@ -419,8 +456,8 @@ def render(ass: "P.Ass", g: dict | None, t0: float, t1: float, bottom: float = 0
                     f"\\move({int(cx)},{int(ly + 24 * s)},{int(cx)},{int(ly)},0,300){fade}")
     elif t == "compare":
         items = g["items"][:4]
-        row = 132
-        x0, y0, w, h = d.card(78 + row * len(items))
+        row = 140
+        x0, y0, w, h = d.card(78 + row * len(items), g.get("tag") or "เทียบกันชัดๆ")
         cues.append((t0, "whoosh"))
         top = max(i["value"] for i in items) or 1
         pad = 56 * s
@@ -432,16 +469,21 @@ def render(ass: "P.Ass", g: dict | None, t0: float, t1: float, bottom: float = 0
             color = ACCENTS[k % len(ACCENTS)]
             cues.append((a, "rise"))
             label = f"{_fmt(it['value'], str(it['value']) if it['value'] % 1 else '0')} {unit}".strip()
-            d.clean(4, a, t1, x0 + pad, y, it["label"], 46, WHITE, 7, fade)
-            d.clean(4, a + 0.5, t1, x0 + w - pad, y, label, 46, color, 9, fade)
+            d.clean(4, a, t1, x0 + pad, y, it["label"], 52, WHITE, 7, fade)
+            d.clean(4, a + 0.5, t1, x0 + w - pad, y, label, 56, color, 9, fade)
             by = y + 66 * s
-            d.pill(3, a, t1, x0 + pad, by, maxw, 22 * s, TRACK, 0x20, fade)          # ราง
-            bw = max(22 * s, maxw * it["value"] / top)
-            d.pill(4, a, t1, x0 + pad, by, bw, 22 * s, color, 0, f"\\fscx0\\t(0,750,0.5,\\fscx100){fade}")
+            bh = 34 * s
+            d.pill(3, a, t1, x0 + pad, by, maxw, bh, "FFFFFF", 0xE6, fade)          # ราง
+            bw = max(bh, maxw * it["value"] / top)
+            grow = f"\\fscx0\\t(0,750,0.5,\\fscx100){fade}"
+            d.pill(3, a, t1, x0 + pad, by, bw, bh, color, 0x70, f"\\blur{int(12 * s)}" + grow)  # แสงเรือง
+            d.pill(4, a, t1, x0 + pad, by, bw, bh, color, 0, grow)
+            d.pill(5, a, t1, x0 + pad + bh * 0.3, by + bh * 0.16, max(bh * 0.4, bw - bh * 0.6), bh * 0.3,
+                   LIGHT.get(color, "FFFFFF"), 0x60, grow)                                         # เงาวาวด้านบน
     elif t == "list":
         items = g["items"][:4]
-        row = 100
-        x0, y0, w, h = d.card(70 + row * len(items))
+        row = 108
+        x0, y0, w, h = d.card(60 + row * len(items), g.get("tag") or "สรุปให้")
         cues.append((t0, "whoosh"))
         for k, item in enumerate(items):
             a = t0 + 0.3 + 0.45 * k
@@ -449,12 +491,14 @@ def render(ass: "P.Ass", g: dict | None, t0: float, t1: float, bottom: float = 0
             y = y0 + (48 + row * k) * s
             x = x0 + 56 * s
             color = ACCENTS[k % len(ACCENTS)]
-            dot = 58 * s
-            d.shape(3, a, t1, x, y, _rect(dot, dot, dot / 2), color, 0,
-                    "\\org(0,0)\\fscx0\\fscy0\\t(0,220,0.5,\\fscx100\\fscy100)" + fade)       # วงกลมเลขข้อ
-            d.clean(4, a + 0.08, t1, x + dot / 2, y + dot / 2, str(k + 1), 36, DARK, 5, "\\shad0" + fade)
-            tx = x + dot + 28 * s
-            d.clean(4, a, t1, tx, y + dot / 2, item, 54, WHITE, 4,
+            dot = 76 * s
+            pop = _org(x + dot / 2, y + dot / 2) + "\\fscx0\\fscy0\\t(0,220,0.5,\\fscx100\\fscy100)" + fade
+            d.shape(3, a, t1, x, y, _rect(dot, dot, dot * 0.28), color, 0, pop)                 # กล่องเลขข้อ
+            d.shape(4, a, t1, x + dot * 0.12, y + dot * 0.1, _rect(dot * 0.76, dot * 0.3, dot * 0.15),
+                    LIGHT.get(color, "FFFFFF"), 0x70, pop)                                         # เงาวาว
+            d.clean(5, a + 0.08, t1, x + dot / 2, y + dot / 2, str(k + 1), 46, DARK, 5, "\\shad0" + fade)
+            tx = x + dot + 30 * s
+            d.clean(4, a, t1, tx, y + dot / 2, item, 60, WHITE, 4,
                     f"\\move({int(tx - 36 * s)},{int(y + dot / 2)},{int(tx)},{int(y + dot / 2)},0,280)" + fade)
     elif t == "keyword":
         cx = d.W / 2 if d.vertical else d.W - 440 * s
@@ -464,14 +508,18 @@ def render(ass: "P.Ass", g: dict | None, t0: float, t1: float, bottom: float = 0
         pw, ph = tw + 96 * s, size * s * 1.55
         a = t0 + 0.25
         zoom = "\\fscx60\\fscy60\\t(0,200,0.5,\\fscx104\\fscy104)\\t(200,320,\\fscx100\\fscy100)"
-        d.shape(1, a, t1, cx - pw / 2, cy - ph / 2 + 14 * s, _rect(pw, ph, ph / 2), "000000", 0x60,
-                f"\\blur{int(18 * s)}" + fade)
-        d.ev(2, a, t1, f"\\an5\\pos({int(cx)},{int(cy)})\\bord0\\shad0\\1c{_c(ACCENTS[0])}\\p1" + zoom + fade,
-             _rect(pw, ph, ph / 2).replace("m 0 0", "m 0 0", 1) + "{\\p0}")
-        d.clean(3, a, t1, cx, cy, g["text"], size, DARK, 5, "\\shad0" + zoom + fade)
+        tilt = "\\frz4" + _org(cx, cy)
+        r = 26 * s
+        d.ev(1, a, t1, f"\\an5\\pos({int(cx)},{int(cy + 18 * s)})\\bord0\\shad0\\1c{_c('FFA000')}\\1a&H70&\\blur{int(26 * s)}\\p1" + tilt + zoom + fade,
+             _rect(pw, ph, r) + "{\\p0}")                                                        # แสงเรืองส้ม
+        d.ev(2, a, t1, f"\\an5\\pos({int(cx)},{int(cy)})\\bord{max(4, int(9 * s))}\\3c{_c('111111')}\\shad0\\1c{_c('FFB52E')}\\p1" + tilt + zoom + fade,
+             _rect(pw, ph, r) + "{\\p0}")                                                        # ป้ายส้มขอบดำหนา
+        d.ev(3, a, t1, f"\\an5\\pos({int(cx)},{int(cy - ph * 0.18)})\\bord0\\shad0\\1c{_c('FFE15A')}\\p1" + tilt + zoom + fade,
+             _rect(pw - 4 * s, ph * 0.62, r) + "{\\p0}")                                         # ไล่สีเหลืองด้านบน
+        d.clean(4, a, t1, cx, cy, g["text"], size, DARK, 5, "\\shad0" + tilt + zoom + fade)
         cues.append((a, "pop"))
     elif t == "score":
-        x0, y0, w, h = d.card(250)
+        x0, y0, w, h = d.card(250, g.get("tag") or "สกอร์", center=True)
         cues.append((t0, "whoosh"))
         cx, cy = x0 + w / 2, y0 + 76 * s
         d.clean(4, t0 + 0.2, t1, x0 + w * 0.2, cy, g["left"], 44, MUTED, 8, fade)
@@ -513,17 +561,19 @@ def _vs(d, g, t0, t1, fade, cues) -> None:
     for k, (name, color) in enumerate(((g["left"], ACCENTS[0]), (g["right"], ACCENTS[1]))):
         px = x0 + 36 * s if k == 0 else x0 + w - 36 * s - pw
         frm = px - 160 * s if k == 0 else px + 160 * s
-        d.shape(2, a, t1, 0, 0, _rect(pw, ph, 26 * s), color, 0x10,
-                "\\move(%d,%d,%d,%d,0,260)" % (frm, cy - ph / 2, px, cy - ph / 2) + fade)
+        mv = "\\move(%d,%d,%d,%d,0,260)" % (frm, cy - ph / 2, px, cy - ph / 2)
+        deep = "FF5F3B" if k == 0 else "3B5BFF"
+        d.shape(2, a, t1, 0, 0, _rect(pw, ph, 30 * s), deep, 0, mv + fade)
+        d.shape(3, a, t1, 0, 0, _rect(pw, ph * 0.58, 30 * s), color, 0, mv + fade)            # ไล่สีบนสว่าง
         size = 72 if len(name) <= 6 else 58 if len(name) <= 9 else 46
-        d.clean(3, a, t1, 0, 0, name, size, DARK, 5,
-                "\\move(%d,%d,%d,%d,0,260)\\shad0" % (frm + pw / 2, cy, px + pw / 2, cy) + fade)
+        d.clean(4, a, t1, 0, 0, name, size, WHITE, 5,
+                "\\move(%d,%d,%d,%d,0,260)" % (frm + pw / 2, cy, px + pw / 2, cy) + fade)
     cues.append((a, "whoosh"))
     a = t0 + 0.45
     cx = x0 + w / 2
     hit = "\\fscx0\\fscy0\\t(0,200,0.5,\\fscx115\\fscy115)\\t(200,320,\\fscx100\\fscy100)"
-    d.shape(3, a, t1, cx - 64 * s, cy - 64 * s, _rect(128 * s, 128 * s, 64 * s), DARK, 0, _org(cx, cy) + hit + fade)
-    d.clean(4, a, t1, cx, cy, "VS", 70, WHITE, 5, "\\frz-8" + hit + fade)
+    d.clean(4, a, t1, cx, cy, "VS", 96, "FF4FA3", 5, f"\\blur{int(16 * s)}\\frz-8" + hit + fade)   # แสงเรืองชมพู
+    d.clean(5, a, t1, cx, cy, "VS", 96, WHITE, 5, "\\frz-8\\i1" + hit + fade)
     cues.append((a, "hit"))
 
 
@@ -531,7 +581,7 @@ def _timeline(d, g, t0, t1, fade, cues) -> None:
     """🕰 เส้นเวลา: เส้นค่อยๆ ยาวออก จุดขึ้นทีละจุด ปีอยู่บน เหตุการณ์อยู่ล่าง"""
     s = d.s
     items = g["items"][:4]
-    x0, y0, w, h = d.card(330)
+    x0, y0, w, h = d.card(330, g.get("tag") or "ไทม์ไลน์")
     cues.append((t0, "whoosh"))
     pad = 110 * s
     ly = y0 + 160 * s
@@ -569,14 +619,14 @@ def _arc(cx, cy, r, frac, thick=0.28, segs=48) -> str:
 def _percent(d, g, t0, t1, fade, cues) -> None:
     """🍩 วงแหวนเปอร์เซ็นต์: วงค่อยๆ เต็มพร้อมเลขนับขึ้น + คำอธิบายข้างๆ"""
     s = d.s
-    x0, y0, w, h = d.card(300)
+    x0, y0, w, h = d.card(300, g.get("tag") or "เปอร์เซ็นต์")
     cues.append((t0, "whoosh"))
     v = float(g["value"])
     r = 112 * s
     has_label = bool(g.get("label"))
     cx = (x0 + 80 * s + r) if has_label else (x0 + w / 2)
     cy = y0 + h / 2 + 6 * s
-    d.shape(2, t0 + 0.2, t1, 0, 0, _arc(cx, cy, r, 0.9999), TRACK, 0x20, fade)
+    d.shape(2, t0 + 0.2, t1, 0, 0, _arc(cx, cy, r, 0.9999, 0.3), "FFFFFF", 0xE6, fade)
     steps, dur = 14, 0.9
     for k in range(steps):
         p = 1 - (1 - (k + 1) / steps) ** 3
@@ -584,8 +634,9 @@ def _percent(d, g, t0, t1, fade, cues) -> None:
         b = t0 + 0.25 + dur * (k + 1) / steps if k < steps - 1 else t1
         end = fade if k == steps - 1 else ""
         if v > 0:
-            d.shape(3, a, b, 0, 0, _arc(cx, cy, r, max(0.01, v / 100 * p)), ACCENTS[0], 0, end)
-        d.clean(4, a, b, cx, cy, f"{v * p:.0f}%", 62, WHITE, 5, end)
+            d.shape(3, a, b, 0, 0, _arc(cx, cy, r, max(0.01, v / 100 * p), 0.3), "FFB000", 0x60, f"\\blur{int(14 * s)}" + end)
+            d.shape(4, a, b, 0, 0, _arc(cx, cy, r, max(0.01, v / 100 * p), 0.3), ACCENTS[0], 0, end)
+        d.clean(5, a, b, cx, cy, f"{v * p:.0f}%", 68, WHITE, 5, end)
     cues.append((t0 + 0.25 + dur, "ding"))
     if has_label:
         tx = cx + r + 50 * s
@@ -624,7 +675,7 @@ def _rank(d, g, t0, t1, fade, cues) -> None:
     """🥇 อันดับ: แท่นโพเดียม (2-1-3) ขึ้นจากอันดับท้ายไปที่ 1 ชื่ออยู่บนแท่น"""
     s = d.s
     items = g["items"][:3]
-    x0, y0, w, h = d.card(400)
+    x0, y0, w, h = d.card(400, g.get("tag") or "จัดอันดับ", center=True)
     cues.append((t0, "whoosh"))
     medal = ["FFD54A", "CBD5E1", "E08A3C"]
     order = [1, 0, 2] if len(items) == 3 else [1, 0]
