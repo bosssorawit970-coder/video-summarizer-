@@ -932,10 +932,15 @@ def _match_own(sh: list[dict], ref_dir: Path, d: Path, prog) -> int:
     if not refs or not body:
         return 0
     prog(97, f"🖼 จับคู่รูป/คลิปของบอส {len(refs)} ไฟล์กับประโยค")
-    pairs = ST.match_refs([{"narration": x["text"]} for x in body], refs, "")
-    for i, k in pairs.items():
-        body[i]["own"] = refs[k].name
-    return len(pairs)
+    import autocut as AC
+    # รูปเดียวใช้ต่อเนื่องหลายประโยคได้ ตามเรื่องที่กำลังพูด (เดิมรูปละไม่เกิน 2 ช็อต → ที่เหลือหยิบรูปไม่ตรงมาแทรก)
+    picks = AC.assign_own([x["text"] for x in body], refs)
+    n = 0
+    for x, k in zip(body, picks):
+        if k is not None:
+            x["own"] = refs[k].name
+            n += 1
+    return n
 
 
 def do_shots(jid: str) -> None:

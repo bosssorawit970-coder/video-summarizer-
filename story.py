@@ -1682,7 +1682,11 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     if text:
         ass.brand(text, D, x=(40 + 96 + 18) if logo else 40)
     if extras and subtitles and narr and scene.get("narration") and not toon:  # การ์ตูน: ซับอยู่ในแถบล่างแล้ว
-        ass.subs(scene["narration"], lead, nd, 22 if vertical else 40, pop=subtitles == "pop")
+        if scene.get("_cues"):  # 🎬 ฉากที่รวมหลายประโยค (ภาพเดียวกัน) → ซับทีละประโยคตามเวลาจริง
+            for c0, cd, ctext in scene["_cues"]:
+                ass.subs(ctext, float(c0), float(cd), 22 if vertical else 40, pop=subtitles == "pop")
+        else:
+            ass.subs(scene["narration"], lead, nd, 22 if vertical else 40, pop=subtitles == "pop")
     if ass.write(workdir / f"text_{i}.ass"):
         vf.append(P.ass_filter(f"text_{i}.ass"))
 
@@ -1897,7 +1901,10 @@ def _join_xfade(files: list[Path], durs: list[float], out: Path, workdir: Path,
     for k in range(1, len(files)):
         off += durs[k - 1] - XF
         tr = (trans[k] if trans and k < len(trans) and trans[k] else TRANSITIONS[(k - 1) % len(TRANSITIONS)])
-        parts.append(f"{vlast}[{k}:v]xfade=transition={tr}:duration={XF}:offset={off:.3f}[v{k}]")
+        if tr == "cut":  # ตัดฉับ (ภาพเดิมเปลี่ยนมุม) — เวลาฉากเท่าเดิม แค่ไม่ผสมภาพ
+            parts.append(f"{vlast}[{k}:v]xfade=transition=fade:duration=0.04:offset={off:.3f}[v{k}]")
+        else:
+            parts.append(f"{vlast}[{k}:v]xfade=transition={tr}:duration={XF}:offset={off:.3f}[v{k}]")
         parts.append(f"{alast}[{k}:a]acrossfade=d={XF}[a{k}]")
         vlast, alast = f"[v{k}]", f"[a{k}]"
     try:

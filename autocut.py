@@ -37,6 +37,59 @@ def _scenes(shots: list[dict], total: float) -> list[dict]:
     return [s for s in out if s["b"] - s["a"] > 0.05]
 
 
+ASSIGN_PROMPT = """The user made a Thai long video: a voice-over script split into numbered lines, and {n} of their own
+images/clips (numbered Image 1..{n}, shown below). Pick the image that should be ON SCREEN while each line is spoken.
+Rules:
+- Give each line the number of the image whose subject is what that line talks about.
+- Consecutive lines that keep talking about the same subject should keep the SAME image (a story stays on a picture
+  while it talks about it) — do not jump to unrelated images.
+- Use 0 only when no image fits that line at all (it will keep showing the previous image).
+- Never put an image on a line about something clearly different. Every image should appear at least once where it fits best.
+- The images are usually in story order (Image 1 = beginning) but trust the content first.
+Lines:
+{lines}
+Reply JSON only: {{"lines": [{{"id": 1, "img": 2}}]}} with one item per line."""
+
+
+def assign_own(texts: list[str], refs: list[Path]) -> list[int | None]:
+    """จับคู่รูป/คลิปของบอสกับทุกประโยค (รูปเดียวใช้ต่อเนื่องหลายประโยคได้ ตามเรื่องที่พูด) → ลำดับรูปต่อประโยค
+    AI ใช้ไม่ได้ → แบ่งเป็นช่วงตามลำดับชื่อไฟล์ (รูปที่ 1 = ต้นเรื่อง)"""
+    n, m = len(texts), len(refs)
+    if not n or not m:
+        return [None] * n
+    order = [min(m - 1, int(i * m / n)) for i in range(n)]
+    if not ST.vision_ready():
+        return order
+    parts = []
+    for k, r in enumerate(refs, 1):
+        img = ST._thumb_part(r)
+        if img:
+            parts += [{"text": f"Image {k}:"}, img]
+    lines = "\n".join(f"{i + 1}. {t[:160]}" for i, t in enumerate(texts))
+    try:
+        data = P._parse_json(P._ask_gemini(ASSIGN_PROMPT.format(n=m, lines=lines), parts))
+    except Exception as e:
+        print("AI จับคู่รูปกับประโยคไม่ได้ ใช้ลำดับชื่อไฟล์แทน:", e)
+        return order
+    out: list[int | None] = [None] * n
+    for x in data.get("lines") or []:
+        try:
+            i, k = int(x.get("id") or 0) - 1, int(x.get("img") or 0) - 1
+        except (TypeError, ValueError):
+            continue
+        if 0 <= i < n and 0 <= k < m:
+            out[i] = k
+    if not any(v is not None for v in out):
+        return order
+    for k in range(m):  # รูปที่ AI ไม่ได้ใช้ → ใส่ประโยคที่ว่างใกล้ตำแหน่งตามลำดับเรื่อง
+        if k not in out:
+            want = min(n - 1, int(k * n / m))
+            free = sorted((i for i in range(n) if out[i] is None), key=lambda i: abs(i - want))
+            if free:
+                out[free[0]] = k
+    return out
+
+
 def _cut(voice: Path, t0: float, t1: float, out: Path) -> None:
     """ท่อนเสียงของฉาก (ใช้จับเวลาซับ/ปากมาสคอตเท่านั้น) — ตัดความเงียบท้ายออก ซับจะได้ไม่ค้างตอนเงียบ"""
     P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t0:.3f}", "-to", f"{t1:.3f}", "-i", str(voice),
@@ -62,57 +115,65 @@ def _pool(own_dir: Path) -> list[Path]:
 
 
 def _fill_gaps(scenes: list[dict], sc: list[dict], own_dir: Path, sd: Path) -> int:
-    """ช็อตที่ยังไม่มีภาพ: ใช้ภาพฉากข้างๆ ต่อได้ไม่เกิน MAX_RUN ช็อต — เกินแล้วหยิบรูปของบอสรูปอื่น
-    (ที่ยังไม่ได้ใช้ก่อน เลือกตามตำแหน่งในเรื่อง แล้วค่อยรูปที่ใช้น้อยสุดและไม่ซ้ำฉากข้างๆ)"""
-    pool = _pool(own_dir)
-    n = len(scenes)
-    src_of: dict[str, str] = {}  # ชื่อไฟล์ในโฟลเดอร์ฉาก → ไฟล์ต้นฉบับ (นับว่ารูปไหนใช้ไปแล้ว)
-    for i, x in enumerate(scenes):
-        if x.get("img") and sc[i].get("own"):
-            src_of[x["img"]] = sc[i]["own"]
-    used: dict[str, int] = {}
-    for v in src_of.values():
-        used[v] = used.get(v, 0) + 1
+    """ช็อตที่ยังไม่มีภาพ: ใช้ภาพของเรื่องที่กำลังพูดอยู่ต่อ (ภาพก่อนหน้า · ต้นคลิปใช้ภาพถัดไป)
+    เดิมหยิบรูปอื่นของบอสมาแทรกเมื่อภาพเดิมยาวเกิน 2 ช็อต → ภาพไม่ตรงกับที่พูด (บอสบอก)
+    ภาพเดิมยาวๆ ไม่น่าเบื่อแล้ว เพราะต่อเป็นฉากเดียวกล้องเคลื่อนต่อเนื่อง + ตัดเปลี่ยนมุมทุก ~10 วิ (ดู _merge)"""
     filled = 0
-
-    def run_len(i: int, img: str) -> int:
-        k, j = 0, i - 1
-        while j >= 0 and scenes[j].get("img") == img:
-            k, j = k + 1, j - 1
-        return k
-
-    def put(i: int, f: Path) -> None:
-        dst = sd / f"fill_{i:03}{f.suffix.lower()}"
-        shutil.copy(f, dst)
-        scenes[i].update(img=dst.name, options=[dst.name], img_locked=True, ref_direct=True, ref_reuse=True)
-        if ST.is_video(dst.name):
-            scenes[i]["own_video"] = True
-        src_of[dst.name] = f.name
-        used[f.name] = used.get(f.name, 0) + 1
-
+    n = len(scenes)
     for i, x in enumerate(scenes):
         if x.get("img"):
             continue
-        prev = scenes[i - 1].get("img") if i else None
-        nxt = next((scenes[j].get("img") for j in range(i + 1, n) if scenes[j].get("img")), None)
-        if prev and run_len(i, prev) < MAX_RUN:  # ภาพก่อนหน้ายังใช้ต่อได้ (เล่าเรื่องเดียวกันต่อ)
-            x.update(img=prev, options=[prev], img_locked=True, ref_direct=True, ref_reuse=True,
-                     own_video=scenes[i - 1].get("own_video", False))
-            filled += 1
-            continue
-        near = {src_of.get(prev or ""), src_of.get(nxt or "")}
-        cand = [f for f in pool if f.name not in near]
-        if not cand:
+        prev = next((scenes[j] for j in range(i - 1, -1, -1) if scenes[j].get("img")), None)
+        nxt = next((scenes[j] for j in range(i + 1, n) if scenes[j].get("img")), None)
+        ref = prev or nxt
+        if not ref:
             continue  # ให้ fill_with_refs จัดการ
-        fresh = [f for f in cand if not used.get(f.name)]
-        if fresh:  # รูปที่ยังไม่ได้ใช้: เลือกตัวที่ลำดับในเรื่องใกล้ตำแหน่งช็อตนี้ที่สุด
-            pos = i / max(1, n - 1)
-            f = min(fresh, key=lambda f_: abs(pool.index(f_) / max(1, len(pool) - 1) - pos))
-        else:
-            f = min(cand, key=lambda f_: (used.get(f_.name, 0), abs(pool.index(f_) - i * len(pool) / n)))
-        put(i, f)
+        x.update(img=ref["img"], options=[ref["img"]], img_locked=True, ref_direct=True, ref_reuse=True,
+                 own_video=ref.get("own_video", False))
         filled += 1
+    if not any(x.get("img") for x in scenes):  # ไม่มีภาพที่จับคู่ไว้เลย → ใช้รูปของบอสตามลำดับ
+        pool = _pool(own_dir)
+        for i, x in enumerate(scenes):
+            if pool:
+                f = pool[min(len(pool) - 1, int(i * len(pool) / max(1, n)))]
+                dst = sd / f"fill_{pool.index(f):03}{f.suffix.lower()}"
+                if not dst.exists():
+                    shutil.copy(f, dst)
+                x.update(img=dst.name, options=[dst.name], img_locked=True, ref_direct=True, ref_reuse=True,
+                         own_video=ST.is_video(dst.name))
+                filled += 1
     return filled
+
+
+MAX_HOLD = 10.0  # ภาพเดียวกันต่อเนื่องเป็นฉากเดียวได้ยาวสุดเท่านี้ (วิ) แล้วตัดเปลี่ยนมุม (ไม่ใช้ทรานซิชัน)
+
+
+def _merge(scenes: list[dict], sc: list[dict]) -> tuple[list[dict], list[dict]]:
+    """ช็อตติดกันที่ใช้ภาพเดียวกัน → ฉากเดียว (กล้องเคลื่อนต่อเนื่อง ไม่มีทรานซิชันภาพเดิมซ้อนภาพเดิม)
+    ยาวเกิน MAX_HOLD → แบ่งเป็นฉากใหม่ภาพเดิม แต่ "ตัดฉับ" เปลี่ยนมุมกล้อง (แบบตัดต่อมืออาชีพ punch-in)
+    ซับยังตรงทีละประโยค (_cues)"""
+    ms, mc = [], []
+    for x, s in zip(scenes, sc):
+        same = ms and x.get("img") == ms[-1].get("img")
+        if same and s["b"] - mc[-1]["a"] <= MAX_HOLD + 0.01:
+            y, g = ms[-1], mc[-1]
+            y["narration"] = (y["narration"] + " " + x["narration"]).strip()
+            g["text"] = (g["text"] + " " + s["text"]).strip()
+            g["end"], g["b"] = s["end"], s["b"]
+            g["_parts"].append(s)
+            continue
+        y = dict(x)
+        g = dict(s)
+        g["_parts"] = [s]
+        if same:
+            y["_cutin"] = True  # ภาพเดิม → ตัดฉับเปลี่ยนมุม
+        ms.append(y)
+        mc.append(g)
+    for y, g in zip(ms, mc):
+        if len(g["_parts"]) > 1:  # ซับทีละประโยคตามเวลาจริง (เวลาในฉาก)
+            y["_cues"] = [[max(0.0, float(p["start"]) - g["a"]),
+                           max(0.3, min(float(p["end"]), p["b"]) - float(p["start"])), p["text"]] for p in g["_parts"]]
+    return ms, mc
 
 
 def _channels(f: Path) -> int:
@@ -169,9 +230,11 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         found = sum(1 for i in want if scenes[i].get("img"))
     reused = _fill_gaps(scenes, sc, own_dir, sd)
     reused += ST.fill_with_refs({"scenes": scenes}, sd)
-    for k in range(1, n):  # ภาพเดียวกันติดกัน → มุมกล้องต่างกัน
+    scenes, sc = _merge(scenes, sc)
+    n = len(scenes)
+    for k in range(1, n):  # ภาพเดียวกันต่อจากฉากก่อน → มุมกล้องต่างกัน (ตัดฉับ)
         x = scenes[k]
-        if x.get("img") == scenes[k - 1].get("img") and not x.get("cam"):
+        if x.get("_cutin") and not x.get("cam"):
             pc = ST.scene_style(scenes[k - 1], k - 1)["cam"]
             x["cam"] = next(c for r in range(len(ST.CAMS)) if (c := ST.CAMS[(k + r) % len(ST.CAMS)]) != pc)
     if not any(x.get("img") for x in scenes):
@@ -223,7 +286,8 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
 
     progress(91, "ต่อฉากพร้อมทรานซิชัน")
     joined = workdir / "joined.mp4"
-    ST.join_xfade([f for f in files if f], durs, joined, workdir, [ST.scene_style(x, k)["tr"] for k, x in enumerate(scenes)])
+    ST.join_xfade([f for f in files if f], durs, joined, workdir,
+                  ["cut" if x.get("_cutin") else ST.scene_style(x, k)["tr"] for k, x in enumerate(scenes)])
 
     progress(95, "ปูเสียงพากย์ของบอส + เสียงประกอบ")
     norm = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
