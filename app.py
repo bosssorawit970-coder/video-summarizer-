@@ -11,6 +11,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import shutil
 import threading
 import time
@@ -1299,6 +1300,92 @@ async def music_api(req: Request):
     except Exception as e:
         return JSONResponse({"error": P.error_text(e)}, status_code=400)
     return JSONResponse({"ok": True, "job": public(jobs[jid])})
+
+
+# ───────── 🎵 เพลงจากลิงก์ YouTube: โหลดเสียง → บอสเลือกท่อน → บันทึกเป็นเพลงประกอบ ─────────
+YTM: dict[str, dict] = {}
+YTM_MAX = 15 * 60
+
+
+def _ytm_fetch(tok: str, url: str) -> None:
+    import yt_dlp
+    st = YTM[tok]
+    tmp = ASSETS / "_yt"
+    tmp.mkdir(parents=True, exist_ok=True)
+
+    def hook(d):
+        if d.get("status") == "downloading":
+            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            if total:
+                st.update(progress=round(min(95, (d.get("downloaded_bytes") or 0) / total * 95)), message="กำลังโหลดเสียง")
+    opts = {"outtmpl": str(tmp / f"{tok}.%(ext)s"), "format": "bestaudio/best", "noplaylist": True,
+            "quiet": True, "no_warnings": True, "noprogress": True, "progress_hooks": [hook],
+            "retries": 5, "js_runtimes": {"deno": {}, "node": {}}}
+    cookies = os.environ.get("YTDLP_COOKIES")
+    if cookies and Path(cookies).exists():
+        opts["cookiefile"] = cookies
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+            if info.get("_type") == "playlist":
+                raise RuntimeError("ลิงก์นี้เป็นเพลย์ลิสต์ — ใช้ลิงก์ของเพลงเดียว")
+            if info.get("is_live"):
+                raise RuntimeError("ลิงก์นี้เป็นไลฟ์สด")
+            if float(info.get("duration") or 0) > YTM_MAX:
+                raise RuntimeError("คลิปยาวเกิน 15 นาที — ใช้ลิงก์ของเพลงเดียว")
+            st.update(title=str(info.get("title") or "เพลง")[:80], message="กำลังโหลดเสียง")
+            ydl.download([url])
+        src = next(f for f in tmp.glob(f"{tok}.*") if f.suffix != ".mp3")
+        mp3 = tmp / f"{tok}.mp3"  # ฟังตัวอย่างในเบราว์เซอร์ได้ทุกเครื่อง (รวม iPhone)
+        P.run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vn", "-ac", "2", "-ar", "44100", "-b:a", "192k", str(mp3)])
+        src.unlink(missing_ok=True)
+        st.update(status="done", progress=100, duration=round(P.probe(mp3)["duration"], 2), message="พร้อม")
+    except Exception as e:
+        st.update(status="error", message=P.error_text(e))
+
+
+async def ytmusic_api(req: Request):
+    """POST {url} = เริ่มโหลด · GET ?tok= = สถานะ · GET ?tok=&audio=1 = ไฟล์ฟังตัวอย่าง · POST {tok,start,end,name} = บันทึกท่อน"""
+    if req.method == "GET":
+        tok = req.query_params.get("tok", "")
+        st = YTM.get(tok)
+        if not st:
+            return JSONResponse({"error": "ไม่พบ"}, status_code=404)
+        if req.query_params.get("audio"):
+            f = ASSETS / "_yt" / f"{tok}.mp3"
+            return FileResponse(f, media_type="audio/mpeg") if f.exists() else JSONResponse({"error": "ยังไม่พร้อม"}, status_code=404)
+        return JSONResponse(st)
+    body = await req.json()
+    if body.get("url"):
+        url = _urls(str(body["url"]), 1)
+        if not url:
+            return JSONResponse({"error": "ลิงก์ไม่ถูกต้อง"}, status_code=400)
+        tok = secrets.token_hex(6)
+        YTM[tok] = {"status": "working", "progress": 0, "message": "กำลังอ่านลิงก์", "title": ""}
+        threading.Thread(target=_ytm_fetch, args=(tok, url[0]), daemon=True).start()
+        return JSONResponse({"tok": tok})
+    tok = str(body.get("tok") or "")
+    st = YTM.get(tok)
+    f = ASSETS / "_yt" / f"{tok}.mp3"
+    if not st or st.get("status") != "done" or not f.exists():
+        return JSONResponse({"error": "ยังโหลดเพลงไม่เสร็จ"}, status_code=409)
+    dur = float(st.get("duration") or 0)
+    a = max(0.0, min(dur, _num(body.get("start"), 0)))
+    b = max(0.0, min(dur, _num(body.get("end"), dur)))
+    if b - a < 3:
+        return JSONResponse({"error": "ท่อนสั้นเกินไป (อย่างน้อย 3 วินาที)"}, status_code=400)
+    name = re.sub(r'[\\/:*?"<>|]+', " ", str(body.get("name") or st.get("title") or "เพลง"))
+    name = re.sub(r"\s+", " ", name).strip()[:60] or "เพลง"
+    out = ASSETS / "music" / f"{name}.mp3"
+    k = 2
+    while out.exists():
+        out, k = ASSETS / "music" / f"{name} ({k}).mp3", k + 1
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fo = min(1.5, (b - a) / 4)
+    await asyncio.to_thread(P.run, ["ffmpeg", "-y", "-v", "error", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", str(f),
+                                    "-af", f"afade=t=in:st=0:d=0.3,afade=t=out:st={b - a - fo:.2f}:d={fo:.2f}",
+                                    "-b:a", "192k", str(out)])
+    return JSONResponse({"ok": True, "name": out.name})
 
 
 async def delete_asset(req: Request):
@@ -3693,6 +3780,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/gshorts", game_shorts_export, methods=["POST"]),
     Route("/api/storage", storage_api, methods=["GET", "POST"]),
     Route("/api/jobs/{jid}/music", music_api, methods=["POST"]),
+    Route("/api/ytmusic", ytmusic_api, methods=["GET", "POST"]),
     Route("/api/assets/{kind}/{name}", delete_asset, methods=["DELETE"]),
     Route("/api/jobs/{jid}/footage", footage_export, methods=["POST"]),
     Route("/api/jobs/{jid}/shots/{idx:int}/own", shot_own, methods=["POST", "DELETE"]),
@@ -3749,6 +3837,9 @@ if __name__ == "__main__":
                 auto_clean()
             except Exception as e:
                 print("ล้างไฟล์เก่าไม่ได้:", e)
+            for f in (ASSETS / "_yt").glob("*") if (ASSETS / "_yt").is_dir() else []:  # เพลงที่โหลดมาเลือกท่อน (ชั่วคราว)
+                if time.time() - f.stat().st_mtime > 86400:
+                    f.unlink(missing_ok=True)
             time.sleep(6 * 3600)
     threading.Thread(target=_auto_clean_loop, daemon=True).start()
     ok = [n for n, k in (("Gemini", "GEMINI_API_KEY"), ("Claude", "ANTHROPIC_API_KEY"), ("ElevenLabs", "ELEVENLABS_API_KEY"), ("Paxa", "PAXA_API_KEY"),

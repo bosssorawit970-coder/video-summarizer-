@@ -602,7 +602,7 @@ details.adv[open] summary{margin-bottom:8px}
         </div>
         <div>
           <label class="f">เพลงประกอบ</label>
-          <div class="urlrow"><select id="music0"></select><button type="button" class="mPlay" data-for="music0" title="ฟังเพลง">▶</button><button data-up="music">+ เพิ่มเพลง</button><button type="button" class="assetDel" data-kind="music" data-for="music0" title="ลบเพลงที่เลือกออกจากโปรแกรม">🗑</button></div>
+          <div class="urlrow"><select id="music0"></select><button type="button" class="mPlay" data-for="music0" title="ฟังเพลง">▶</button><button data-up="music">+ เพิ่มเพลง</button><button type="button" class="ytmOpen" data-to="music0">🔗 จาก YouTube</button><button type="button" class="assetDel" data-kind="music" data-for="music0" title="ลบเพลงที่เลือกออกจากโปรแกรม">🗑</button></div>
           <label class="f">ความดังเพลง: <span id="mvolV" class="stat">25%</span></label>
           <input type="range" id="mvol0" min="5" max="70" step="5" value="25">
         </div>
@@ -726,7 +726,7 @@ details.adv[open] summary{margin-bottom:8px}
               <input type="range" id="vol" min="0" max="100" step="5" value="15"></div>
             <div><label class="f">สัดส่วนวิดีโอ</label><select id="layout"></select></div>
             <div><label class="f">เพลงประกอบ</label>
-              <div class="urlrow"><select id="music"></select><button type="button" class="mPlay" data-for="music" title="ฟังเพลง">▶</button><button type="button" data-up="music" data-to="music">+ เพิ่มเพลง</button><button type="button" class="assetDel" data-kind="music" data-for="music" title="ลบเพลงที่เลือกออกจากโปรแกรม">🗑</button></div>
+              <div class="urlrow"><select id="music"></select><button type="button" class="mPlay" data-for="music" title="ฟังเพลง">▶</button><button type="button" data-up="music" data-to="music">+ เพิ่มเพลง</button><button type="button" class="ytmOpen" data-to="music">🔗 จาก YouTube</button><button type="button" class="assetDel" data-kind="music" data-for="music" title="ลบเพลงที่เลือกออกจากโปรแกรม">🗑</button></div>
               <label class="f" style="margin-top:6px">ความดังเพลง: <span id="mvolV" class="stat">25%</span></label><input type="range" id="mvol" min="5" max="60" step="5" value="25"></div>
             <div><label class="f">🎧 เสียงเอฟเฟกต์ของฉัน <span class="hint">(อัปแล้วเลือกใส่ในแต่ละฉากด้านล่างได้)</span></label>
               <div class="urlrow"><select id="sfxListR"></select><button type="button" class="mPlay" data-for="sfxListR" data-sfx="1" title="ฟังเสียง">▶</button><button type="button" data-up="sfx" data-to="sfxListR">+ เพิ่มเสียง</button><button type="button" class="assetDel" data-kind="sfx" data-for="sfxListR" title="ลบเสียงนี้ออกจากโปรแกรม">🗑</button></div></div>
@@ -800,7 +800,7 @@ details.adv[open] summary{margin-bottom:8px}
       <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="cutBtn">ตัดต่อเลย</button><span class="hint" id="cutMsg"></span></div>
       <video id="cutVid" class="hidden" controls playsinline preload="metadata" style="width:100%;border-radius:12px;background:#000;margin-top:8px"></video>
       <div id="cutMix" class="hidden row" style="margin-top:6px;gap:8px;align-items:center;flex-wrap:wrap">
-        <span class="hint">🎵 เปลี่ยนเพลงอย่างเดียว (ไม่ต้องตัดใหม่): เลือกเพลงด้านบนแล้วกด</span>
+        <button type="button" class="ytmOpen" data-to="cutMusic">🔗 เพลงจาก YouTube</button><span class="hint">🎵 เปลี่ยนเพลงอย่างเดียว (ไม่ต้องตัดใหม่): เลือกเพลงด้านบนแล้วกด</span>
         <span class="hint">ดัง</span><input type="range" id="cutVol" min="5" max="60" step="5" value="20" style="width:100px">
         <button type="button" id="cutMixGo">🎵 เปลี่ยนเพลง</button><span id="cutMixMsg" class="hint"></span></div>
       <div style="border-top:1px dashed #f0c9ad;margin-top:12px;padding-top:10px">
@@ -830,9 +830,9 @@ details.adv[open] summary{margin-bottom:8px}
       <b>🎵 เพลงประกอบ</b><select id="mixMusic" style="max-width:220px"></select>
       <button type="button" class="mPlay" data-for="mixMusic" title="ฟังเพลง">▶</button>
       <span class="hint">ดัง</span><input type="range" id="mixVol" min="5" max="60" step="5" value="25" style="width:110px"><span id="mixVolV" class="hint">25%</span>
-      <button type="button" id="mixGo">ใช้เพลงนี้</button><button type="button" id="mixOff" class="ghost">🔇 ไม่ใส่เพลง</button>
+      <button type="button" class="ytmOpen" data-to="mixMusic">🔗 จาก YouTube</button><button type="button" id="mixGo">ใช้เพลงนี้</button><button type="button" id="mixOff" class="ghost">🔇 ไม่ใส่เพลง</button>
       <span id="mixMsg" class="hint"></span>
-      <div class="hint" style="width:100%">เปลี่ยน/ลบเพลงได้ทันทีในไม่กี่วินาที ไม่ต้องสร้างวิดีโอใหม่ · เพิ่มเพลงใหม่ได้ที่หน้าแรก (+ เพิ่มเพลง)</div>
+      <div class="hint" style="width:100%">เปลี่ยน/ลบเพลงได้ทันทีในไม่กี่วินาที ไม่ต้องสร้างวิดีโอใหม่ · เพลงใหม่: กด 🔗 จาก YouTube หรือ + เพิ่มเพลงที่หน้าแรก</div>
     </div>
     <div class="row" style="margin:14px 0">
       <a id="dl"><button class="primary">ดาวน์โหลดวิดีโอ</button></a>
@@ -2727,6 +2727,92 @@ document.querySelectorAll("input[name=game]").forEach(r => r.addEventListener("c
   document.getElementById("lolHint").style.display = lol ? "" : "none";
   const n = document.getElementById("note"); if (n) n.placeholder = lol ? "เช่น เล่น Yasuo มิด, แรงค์ Gold" : "เช่น เล่น Ling ป่า, แรงค์ Mythic";
 }));
+</script>
+
+<div id="ytm" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:999;display:flex;align-items:center;justify-content:center;padding:16px">
+  <div class="card" style="max-width:520px;width:100%;max-height:92vh;overflow:auto;background:#fff;border-radius:16px;padding:18px">
+    <div class="row" style="justify-content:space-between"><b>🎵 เพลงจากลิงก์ YouTube</b><button type="button" id="ytmClose" class="ghost">✕</button></div>
+    <div class="urlrow" style="margin-top:10px"><input type="text" id="ytmUrl" placeholder="วางลิงก์ YouTube ของเพลง"><button type="button" id="ytmLoad">โหลด</button></div>
+    <div id="ytmMsg" class="hint" style="margin-top:6px"></div>
+    <div id="ytmEdit" class="hidden" style="margin-top:10px">
+      <div id="ytmTitle" style="font-weight:600"></div>
+      <audio id="ytmAudio" controls preload="auto" style="width:100%;margin-top:6px"></audio>
+      <label class="f" style="margin-top:8px">เริ่มท่อน: <span id="ytmAV" class="stat">0:00</span> <button type="button" class="ghost" id="ytmSetA">⏱ ใช้เวลาที่กำลังเล่น</button></label>
+      <input type="range" id="ytmA" min="0" max="100" step="0.5" value="0" style="width:100%">
+      <label class="f">จบท่อน: <span id="ytmBV" class="stat">0:00</span> <button type="button" class="ghost" id="ytmSetB">⏱ ใช้เวลาที่กำลังเล่น</button></label>
+      <input type="range" id="ytmB" min="0" max="100" step="0.5" value="100" style="width:100%">
+      <div class="hint" id="ytmLen"></div>
+      <div class="row" style="margin-top:8px;gap:8px"><button type="button" id="ytmPlay">▶ ฟังท่อนนี้</button></div>
+      <label class="f" style="margin-top:8px">ชื่อเพลง</label><input type="text" id="ytmName" maxlength="60">
+      <div class="row" style="margin-top:10px"><button type="button" class="primary" id="ytmSave">💾 บันทึกท่อนนี้เป็นเพลงประกอบ</button></div>
+      <div class="hint" style="margin-top:8px">ท่อนสั้นกว่าคลิป = วนซ้ำให้เอง · ⚠️ เพลงดัง/มีลิขสิทธิ์ YouTube อาจเคลม (ปิดสร้างรายได้หรือบล็อกคลิป) — ปลอดภัยสุดใช้เพลงจาก YouTube Audio Library หรือเพลงที่ระบุว่าใช้ฟรี</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = q => document.querySelector(q);
+  let tok = "", to = "", poll = null, stopT = null;
+  const mm = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+  const sync = () => {
+    let a = +$("#ytmA").value, b = +$("#ytmB").value;
+    if (b - a < 3) { if (document.activeElement === $("#ytmA")) a = Math.max(0, b - 3); else b = Math.min(+$("#ytmB").max, a + 3); $("#ytmA").value = a; $("#ytmB").value = b; }
+    $("#ytmAV").textContent = mm(a); $("#ytmBV").textContent = mm(b); $("#ytmLen").textContent = `ยาว ${mm(b - a)}`;
+  };
+  document.addEventListener("click", e => {
+    const b = e.target.closest(".ytmOpen"); if (!b) return;
+    e.preventDefault(); to = b.dataset.to || ""; $("#ytm").classList.remove("hidden"); $("#ytmUrl").focus();
+  });
+  const close = () => { $("#ytm").classList.add("hidden"); $("#ytmAudio").pause(); clearTimeout(poll); };
+  $("#ytmClose").onclick = close;
+  $("#ytm").onclick = e => { if (e.target.id === "ytm") close(); };
+  $("#ytmLoad").onclick = async () => {
+    const url = $("#ytmUrl").value.trim(); if (!url) return;
+    $("#ytmEdit").classList.add("hidden"); $("#ytmMsg").textContent = "กำลังอ่านลิงก์…"; $("#ytmLoad").disabled = true;
+    try {
+      const r = await fetch("/api/ytmusic", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({url})}).then(r => r.json());
+      if (r.error) throw new Error(r.error);
+      tok = r.tok; watch();
+    } catch (err) { $("#ytmMsg").innerHTML = `<span class="err">${err.message}</span>`; $("#ytmLoad").disabled = false; }
+  };
+  async function watch() {
+    clearTimeout(poll);
+    const st = await fetch(`/api/ytmusic?tok=${tok}`).then(r => r.json()).catch(() => ({}));
+    if (st.status === "working") { $("#ytmMsg").textContent = `${st.message || "กำลังโหลด"} ${st.progress || 0}%`; poll = setTimeout(watch, 1200); return; }
+    $("#ytmLoad").disabled = false;
+    if (st.status !== "done") { $("#ytmMsg").innerHTML = `<span class="err">โหลดไม่ได้: ${st.message || st.error || ""}</span>`; return; }
+    $("#ytmMsg").textContent = "เลือกท่อนที่จะใช้ แล้วกดบันทึก";
+    $("#ytmTitle").textContent = st.title; $("#ytmName").value = st.title;
+    $("#ytmAudio").src = `/api/ytmusic?tok=${tok}&audio=1`;
+    for (const id of ["#ytmA", "#ytmB"]) $(id).max = st.duration;
+    $("#ytmA").value = 0; $("#ytmB").value = Math.min(st.duration, 60); sync();
+    $("#ytmEdit").classList.remove("hidden");
+  }
+  $("#ytmA").oninput = sync; $("#ytmB").oninput = sync;
+  $("#ytmSetA").onclick = () => { $("#ytmA").value = $("#ytmAudio").currentTime; sync(); };
+  $("#ytmSetB").onclick = () => { $("#ytmB").value = $("#ytmAudio").currentTime; sync(); };
+  $("#ytmPlay").onclick = () => {
+    const au = $("#ytmAudio"), a = +$("#ytmA").value, b = +$("#ytmB").value;
+    clearInterval(stopT); au.currentTime = a; au.play();
+    stopT = setInterval(() => { if (au.currentTime >= b || au.paused) { au.pause(); clearInterval(stopT); } }, 150);
+  };
+  $("#ytmSave").onclick = async () => {
+    const btn = $("#ytmSave"); btn.disabled = true; const lab = btn.textContent; btn.textContent = "กำลังบันทึก…";
+    try {
+      const r = await fetch("/api/ytmusic", {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({tok, start: +$("#ytmA").value, end: +$("#ytmB").value, name: $("#ytmName").value.trim()})}).then(r => r.json());
+      if (r.error) throw new Error(r.error);
+      await loadAssets();
+      const cut = $("#cutMusic");
+      if (cut) cut.innerHTML = `<option value="">ไม่ใส่เพลง</option>` + (assets.music || []).map(n => `<option>${n.replace(/</g, "&lt;")}</option>`).join("");
+      if (to && $("#" + to)) $("#" + to).value = r.name;
+      $("#ytmMsg").textContent = `✅ บันทึกเป็น "${r.name}" แล้ว — เลือกไว้ให้แล้ว`;
+      setTimeout(close, 900);
+    } catch (err) { alert(err.message); }
+    finally { btn.disabled = false; btn.textContent = lab; }
+  };
+})();
 </script>
 </body>
 </html>
