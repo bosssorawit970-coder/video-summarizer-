@@ -416,7 +416,9 @@ def _pexels_video_urls(query: str, n: int, lang: str = "en") -> list[str]:
                          {"Authorization": _keys()[0]}).get("videos", [])
         for v in vids:
             files = [f for f in v.get("video_files") or [] if f.get("file_type") == "video/mp4" and f.get("link")]
-            files.sort(key=lambda f: abs(max(f.get("width") or 0, f.get("height") or 0) - 1280))
+            # ใกล้ 1280 ที่สุด แต่ไม่เอาเกิน 1920 (ไฟล์ 4K ใหญ่ โหลดช้า)
+            files.sort(key=lambda f: (max(f.get("width") or 0, f.get("height") or 0) > 1920,
+                                      abs(max(f.get("width") or 0, f.get("height") or 0) - 1280)))
             if files:
                 out.append(files[0]["link"])
         if out:
@@ -434,12 +436,12 @@ def _download_one(url: str, out: Path) -> bool:
                 if not chunk:
                     break
                 f.write(chunk)
-                if f.tell() > 60 * 1024 * 1024:
-                    raise ValueError("ไฟล์ใหญ่เกิน")
+                if f.tell() > 150 * 1024 * 1024:
+                    raise ValueError("คลิปสต็อกใหญ่เกิน 150MB — ข้ามไปใช้คลิปถัดไป")
         normalize_video(tmp, out)
         return True
     except Exception as e:
-        print("โหลดวิดีโอไม่ได้:", str(e)[-200:])
+        print("ข้ามคลิปสต็อก 1 คลิป (ไม่กระทบงาน ใช้คลิปสำรองแทน):", str(e)[-200:])
         out.unlink(missing_ok=True)
         return False
     finally:
