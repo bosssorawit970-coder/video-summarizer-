@@ -42,7 +42,7 @@ THEMES = {
                   DARK="141414", MUTED="F2F2F2", EDGE=["FFFFFF"], TAG=None, LIGHT={}, _label="FFFFFF", _line="F3D27A",
                   _track=("FFFFFF", 0xB0), _num=["FFFFFF"], _glow=False, _radius=36, _cardalpha=0xC4, _edgealpha=0x70,
                   _vs=("FFFFFF", "F3D27A", "FFFFFF", "F3D27A"), _vstext="FFFFFF", _kw=("FFFFFF", "F3D27A", "141414", 0),
-                  _shadow=0x88, _textshadow=True, _blur=True),
+                  _shadow=0x88, _textshadow=True, _blur=True, _kwalpha=0x28),
 }
 T: dict = {}
 _THEME_LOCK = __import__("threading").RLock()
@@ -600,7 +600,7 @@ def _render(ass: "P.Ass", g: dict | None, t0: float, t1: float, bottom: float = 
             r = _t("_radius", 26) * s * 0.6
             d.shape(1, a, t1, cx - pw / 2, cy - ph / 2 + 16 * s, _rect(pw, ph, r), "000000", 0x80, f"\\blur{int(22 * s)}" + zoom + fade)
             d.ev(2, a, t1, f"\\an5\\pos({int(cx)},{int(cy)})\\bord{int(bord * s)}\\3c{_c(line)}\\shad0\\1c{_c(fill)}"
-                           f"\\1a&H{_t('_cardalpha', 0):02X}&\\p1" + _org(cx, cy) + zoom + fade, _rect(pw, ph, r) + "{\\p0}")
+                           f"\\1a&H{_t('_kwalpha', _t('_cardalpha', 0)):02X}&\\p1" + _org(cx, cy) + zoom + fade, _rect(pw, ph, r) + "{\\p0}")
             d.shape(3, a + 0.15, t1, cx - pw * 0.3, cy + ph / 2 - 14 * s, _rect(pw * 0.6, 4 * s, 2 * s), line, 0,
                     "\\fscx0\\t(0,300,\\fscx100)" + fade)
             d.clean(4, a, t1, cx, cy, g["text"], size, txt, 5, "\\shad0" + _org(cx, cy) + zoom + fade)
