@@ -134,12 +134,15 @@ def _detect(model, wav: Path, duration: float, progress: P.Progress, game: str =
 
 
 VISION_PROMPT = """คุณเป็นโค้ชและแคสเตอร์เกม {game}
-ด้านล่างคือภาพจากคลิปอัดหน้าจอของผู้เล่น ช่วงละ 3 ภาพ (ก่อน / ระหว่าง / หลังจังหวะที่เสียงไฟต์ดังที่สุด)
+ด้านล่างคือภาพจากคลิปอัดหน้าจอของผู้เล่น ช่วงละ 3 ภาพ (ก่อน / ระหว่าง / หลังจังหวะที่เสียงไฟต์ดังที่สุด — ภาพหลังมักเห็นป้ายประกาศ)
 ให้ดูภาพแล้วให้คะแนนว่าแต่ละช่วงน่าเอาไปทำคลิปไฮไลต์แค่ไหน
 - 8-10: ช็อตเด็ดชัดเจน เช่น เก็บคิลหลายตัว หลบสกิลสวย เลือดน้อยแล้วรอด ไฟต์ใหญ่ชนะ {objectives}
 - 5-7: ไฟต์ธรรมดาที่มีลุ้น
 - 0-4: เดินเลน ฟาร์ม ไม่มีอะไร หรือภาพไม่ใช่ในเกม (หน้าเมนู โหลด)
-label เลือกจาก: OUTPLAY, NICE PLAY, ESCAPE, TEAMFIGHT, CLUTCH, KILL, {obj_labels} หรือ "" ถ้าไม่เด่น
+สำคัญ: ถ้าเห็น "ป้ายประกาศบนจอ" (ตัวหนังสือใหญ่กลาง/บนจอ ภาษาอังกฤษหรือไทย เช่น Double Kill, Triple Kill,
+Quadra Kill, Penta Kill, Ace, Shutdown, First Blood, ดับเบิ้ลคิล, ทริปเปิ้ลคิล, สังหาร…) หรือแถบแจ้งการฆ่า (kill feed)
+ที่แสดงว่าผู้เล่นคนนี้เก็บได้หลายคิลติดกัน ให้ใช้ label ตามป้ายนั้น (เป็นภาษาอังกฤษตัวใหญ่) และให้คะแนน 8-10
+label เลือกจาก: {kill_labels}, OUTPLAY, NICE PLAY, ESCAPE, TEAMFIGHT, CLUTCH, KILL, {obj_labels} หรือ "" ถ้าไม่เด่น
 desc: อธิบายสั้นๆ ภาษาไทยว่าเกิดอะไรขึ้น (ไม่เกิน 60 ตัวอักษร ห้ามเดาชื่อฮีโร่ถ้าไม่แน่ใจ)
 ตอบ JSON เท่านั้น: {{"moments": [{{"id": 1, "score": 0, "label": "", "desc": ""}}, ...]}} ครบทุกช่วง"""
 
@@ -175,7 +178,7 @@ def vision_moments(src: Path, loud, hop: float, duration: float, events: list[di
         parts = []
         for k, t in enumerate(group, 1):
             parts.append({"text": f"ช่วงที่ {k} (นาที {P.fmt_time(t)})"})
-            for dt in (-2.0, -0.6, 0.8):
+            for dt in (-1.6, 0.4, 1.8):  # ป้ายประกาศขึ้นหลังคิลราว 0.5-2 วิ
                 f = workdir / f"vis_{g + k}_{dt}.jpg"
                 try:
                     P.run(["ffmpeg", "-y", "-hide_banner", "-ss", f"{max(0.0, t + dt):.2f}", "-i", str(src),
@@ -187,7 +190,9 @@ def vision_moments(src: Path, loud, hop: float, duration: float, events: list[di
                 finally:
                     f.unlink(missing_ok=True)
         try:
-            data = P._parse_json(P._ask_gemini(VISION_PROMPT.format(game=gi["name"], objectives=gi["objectives"], obj_labels=gi["obj_labels"]), parts))
+            kills = ", ".join(dict.fromkeys(lb for _, lb, sc in gi["events"] if sc >= 3 and "KILL" in lb or lb in ("ACE", "SHUTDOWN", "SAVAGE", "MANIAC", "WIPED OUT")))
+            data = P._parse_json(P._ask_gemini(VISION_PROMPT.format(game=gi["name"], objectives=gi["objectives"],
+                                                                    obj_labels=gi["obj_labels"], kill_labels=kills), parts))
         except Exception as e:
             print("AI ดูภาพเกมไม่ได้:", e)
             break  # โควตาเต็ม/ผิดพลาด → ใช้ผลจากเสียงอย่างเดียว

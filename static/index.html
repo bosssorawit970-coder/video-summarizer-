@@ -874,6 +874,25 @@ details.adv[open] summary{margin-bottom:8px}
       </div>
     </div>
 
+    <div class="capcut hidden" id="gpBox">
+      <div class="row"><b>🎮 แพ็กลงคลิป</b><span class="hint">ก๊อปไปวางใน YouTube ได้เลย</span></div>
+      <div id="gpCov" style="margin-top:8px"></div>
+      <div id="gpFrames" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"></div>
+      <div id="gpTitles" style="margin-top:10px"></div>
+      <div style="margin-top:10px"><div class="row"><b style="font-size:14px">คำอธิบาย + บทในคลิป</b>
+        <button class="ghost gpCopy" data-src="gpDesc">📋 ก๊อป</button></div>
+        <textarea id="gpDesc" rows="7" style="width:100%;margin-top:4px"></textarea></div>
+      <div style="margin-top:8px"><div class="row"><b style="font-size:14px">แท็ก (ช่องแท็กใน YouTube Studio)</b>
+        <button class="ghost gpCopy" data-src="gpTags">📋 ก๊อป</button></div>
+        <textarea id="gpTags" rows="2" style="width:100%;margin-top:4px"></textarea></div>
+      <div style="margin-top:14px;border-top:1px dashed var(--line,#ddd);padding-top:12px">
+        <div class="row"><b>📱 Shorts จากเกมนี้</b><span class="hint">แนวตั้ง 30 วิ จากช็อตเด็ด + ป้าย "ดูเต็มในช่อง"</span></div>
+        <div class="row" style="margin-top:8px"><button id="gsBtn" class="primary">📱 ทำ Shorts 3 คลิป</button></div>
+        <div id="gsProg" class="hidden" style="margin-top:8px"><div class="bar"><div id="gsBar"></div></div><div id="gsMsg" class="hint"></div></div>
+        <div id="gsList" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px"></div>
+      </div>
+    </div>
+
     <div class="capcut" id="ccBox">
       <div class="row"><b>✂️ แต่งต่อใน CapCut</b><span class="spacer"></span>
         <button id="ccBtn">ส่งออกสำหรับ CapCut</button></div>
@@ -894,7 +913,16 @@ details.adv[open] summary{margin-bottom:8px}
   </section>
 
   <section class="card" id="s-jobs">
-    <h2>งานล่าสุด</h2><div class="jobs" id="jobs"><span class="hint">ยังไม่มี</span></div>
+    <div class="row"><h2 style="margin:0">งานล่าสุด</h2><button id="stBtn" class="ghost" type="button">💾 จัดการพื้นที่</button></div>
+    <div id="stBox" class="hidden" style="margin:10px 0;padding:12px;border:1px solid var(--line,#ddd);border-radius:12px">
+      <div class="row"><b id="stFree">กำลังดูพื้นที่…</b></div>
+      <div class="row" style="margin-top:8px;gap:8px;align-items:center"><span class="hint">ลบไฟล์ต้นฉบับอัตโนมัติ (เก็บคลิปที่ทำเสร็จไว้):</span>
+        <select id="stAuto"><option value="0">ไม่ลบเอง</option><option value="3">งานเก่ากว่า 3 วัน</option><option value="7">งานเก่ากว่า 7 วัน</option>
+          <option value="14">งานเก่ากว่า 14 วัน</option><option value="30">งานเก่ากว่า 30 วัน</option></select></div>
+      <div class="hint" style="margin-top:4px">⚠️ ลบต้นฉบับแล้ว ทำวิดีโอใหม่/ส่งออก CapCut จากงานนั้นไม่ได้ และโปรเจกต์ CapCut ที่ใช้ไฟล์เกมเต็มจะขึ้นสีแดง — ตัดใน CapCut ให้เสร็จก่อน</div>
+      <div id="stList" style="margin-top:10px;max-height:320px;overflow:auto"></div>
+    </div>
+    <div class="jobs" id="jobs"><span class="hint">ยังไม่มี</span></div>
   </section>
 </div>
 
@@ -2357,11 +2385,54 @@ function enterDone() {
     $("#thumbShare").classList.toggle("hidden", !(navigator.canShare && navigator.canShare({files: [pf]})));
   }
   ccBlobs = null; capcutView(job.capcut); if (job.capcut?.status === "working") watchCapcut();
+  gpView(); if (job.gshorts?.status === "working") watchGs();
   $("#fbBox").classList.toggle("hidden", job.opts?.mode !== "story");
   fbView(job.fb); if (job.fb?.status === "working") watchFb();
   const probe = new File([""], "x.mp4", {type: "video/mp4"});
   $("#shareBtn").classList.toggle("hidden", !(navigator.canShare && navigator.canShare({files: [probe]})));
 }
+// ── 🎮 แพ็กลงคลิป + Shorts ──
+function gpView() {
+  const pk = job.gpack, on = job.opts?.mode === "game" && !!pk;
+  $("#gpBox").classList.toggle("hidden", !on);
+  if (!on) return;
+  const cp = t => `<button class="ghost gpOne" data-t="${esc(t)}" style="margin:3px 4px 0 0">${esc(t)} 📋</button>`;
+  $("#gpCov").innerHTML = `<div class="hint">💡 ข้อความปก (กดเพื่อก๊อป):</div>` + (pk.cover_texts || []).map(cp).join("");
+  $("#gpFrames").innerHTML = (pk.frames || []).map(n => `<a href="/api/jobs/${job.id}/files/${n}?download=1" title="ดาวน์โหลดภาพเต็มไว้ทำปก">
+    <img src="/api/jobs/${job.id}/files/${n}?t=${Date.now()}" style="width:150px;border-radius:8px;display:block"></a>`).join("") +
+    ((pk.frames || []).length ? `<div class="hint" style="width:100%">⬆️ ภาพเฟรมคมๆ จากช็อตเด็ด (ไม่มีตัวหนังสือ) กดเพื่อดาวน์โหลดไปทำปก</div>` : "");
+  $("#gpTitles").innerHTML = `<b style="font-size:14px">ชื่อคลิป (กดเพื่อก๊อป)</b><br>` + (pk.titles || []).map(cp).join("");
+  $("#gpDesc").value = pk.description || ""; $("#gpTags").value = (pk.tags || []).join(", ");
+  gsView(job.gshorts);
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest(".gpOne, .gpCopy"); if (!b) return;
+  const t = b.classList.contains("gpOne") ? b.dataset.t : $("#" + b.dataset.src).value;
+  navigator.clipboard?.writeText(t).then(() => { const o = b.textContent; b.textContent = "✓ ก๊อปแล้ว"; setTimeout(() => b.textContent = o, 1200); });
+});
+let gsPoll = null;
+function gsView(g) {
+  const st = g?.status;
+  $("#gsProg").classList.toggle("hidden", st !== "working");
+  $("#gsBtn").disabled = st === "working";
+  $("#gsBtn").textContent = st === "done" ? "🔁 ทำ Shorts ใหม่" : st === "error" ? "ลองทำใหม่" : "📱 ทำ Shorts 3 คลิป";
+  if (st === "working") { $("#gsBar").style.width = (g.progress || 0) + "%"; $("#gsMsg").textContent = g.message || ""; }
+  $("#gsList").innerHTML = st === "error" ? `<span class="err">ทำไม่สำเร็จ: ${esc(g.message)}</span>` :
+    st === "done" ? (g.files || []).map(f => `<div style="width:160px"><video src="/api/jobs/${job.id}/files/${f.file}?t=${Date.now()}" controls playsinline style="width:160px;border-radius:8px;background:#000"></video>
+      <div class="hint">${esc(f.label)} · ${f.dur} วิ</div><a href="/api/jobs/${job.id}/files/${f.file}?download=1"><button class="ghost">ดาวน์โหลด</button></a></div>`).join("") : "";
+}
+async function watchGs() {
+  clearTimeout(gsPoll);
+  const j = await api(`/api/jobs/${job.id}`).catch(() => null);
+  if (!j || j.id !== job?.id) return;
+  job.gshorts = j.gshorts; gsView(j.gshorts);
+  if (j.gshorts?.status === "working") gsPoll = setTimeout(watchGs, 2000);
+}
+$("#gsBtn").onclick = async () => {
+  try { await api(`/api/jobs/${job.id}/gshorts`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({n: 3})});
+    job.gshorts = {status: "working", progress: 0, message: "รอคิว"}; gsView(job.gshorts); watchGs(); }
+  catch (e) { alert(e.message); }
+};
 $("#shareBtn").onclick = async () => {
   const b = $("#shareBtn"), label = b.textContent;
   try {
@@ -2522,6 +2593,29 @@ $("#retryJob").onclick = async () => {
 $("#editAgain").onclick = $("#retryBack").onclick = () => { $("#outVid").pause(); enterReview(); };
 $("#newClip").onclick = $("#restart").onclick = () => { $("#outVid").pause(); location.hash = ""; job = null; show("s-upload"); };
 
+const gb = b => b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB";
+async function stLoad() {
+  const r = await api("/api/storage").catch(e => ({error: e.message}));
+  if (r.error) { $("#stFree").textContent = r.error; return; }
+  $("#stFree").textContent = `ไดรฟ์ที่เก็บงาน: ว่าง ${gb(r.free)} จาก ${gb(r.disk)} · งานทั้งหมดใช้ ${gb(r.jobs.reduce((a, x) => a + x.total, 0))}`;
+  $("#stAuto").value = String(r.auto_days || 0);
+  $("#stList").innerHTML = r.jobs.map(x => `<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line,#eee);padding:6px 0">
+    <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.name)}<br><span class="hint">ใช้ ${gb(x.total)}${x.source_deleted ? " · ลบต้นฉบับแล้ว" : x.cleanable > 0 ? ` · ลบได้ ${gb(x.cleanable)}` : ""}</span></span>
+    ${x.cleanable > 0 ? `<button class="ghost stClean" data-id="${x.id}">🧹 ลบต้นฉบับ</button>` : ""}</div>`).join("") || '<span class="hint">ยังไม่มีงาน</span>';
+}
+$("#stBtn").onclick = () => { const b = $("#stBox"); b.classList.toggle("hidden"); if (!b.classList.contains("hidden")) stLoad(); };
+$("#stAuto").onchange = async () => {
+  const v = +$("#stAuto").value;
+  if (v && !confirm(`ลบไฟล์ต้นฉบับของงานที่เก่ากว่า ${v} วันอัตโนมัติ? (คลิปที่ทำเสร็จยังอยู่)`)) { stLoad(); return; }
+  const r = await api("/api/storage", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action: "settings", auto_days: v})});
+  if (r.freed) alert(`คืนพื้นที่ ${gb(r.freed)}`); stLoad();
+};
+document.addEventListener("click", async e => {
+  const b = e.target.closest(".stClean"); if (!b) return;
+  if (!confirm("ลบไฟล์ต้นฉบับ + ไฟล์ชั่วคราวของงานนี้? คลิปที่ทำเสร็จ/Shorts/ปกยังอยู่ แต่จะทำวิดีโอใหม่หรือส่งออก CapCut จากงานนี้ไม่ได้อีก")) return;
+  const r = await api("/api/storage", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action: "clean", ids: [b.dataset.id]})});
+  alert(`คืนพื้นที่ ${gb(r.freed || 0)}`); stLoad();
+});
 async function loadJobs() {
   const list = await api("/api/jobs").catch(() => []);
   const th = {queued:"รอคิว", analyzing:"กำลังวิเคราะห์", review:"รอตรวจบท", rendering:"กำลังตัดต่อ", done:"เสร็จ", error:"ผิดพลาด", cancelled:"ยกเลิก"};

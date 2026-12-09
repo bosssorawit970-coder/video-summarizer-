@@ -102,7 +102,7 @@ class JobCancelled(Exception):
 
 def save(jid: str, **changes) -> None:
     # ผู้ใช้กดยกเลิก → หยุดงานตรงจุดรายงานความคืบหน้าถัดไป
-    if jobs.get(jid, {}).get("cancel") and not ({"status", "capcut", "fb", "ccd", "cut", "scut", "foot", "preview_progress", "cancel"} & changes.keys()):
+    if jobs.get(jid, {}).get("cancel") and not ({"status", "capcut", "fb", "ccd", "cut", "scut", "foot", "gshorts", "preview_progress", "cancel"} & changes.keys()):
         raise JobCancelled()
     with lock:  # มีหลายเธรดเขียนพร้อมกัน (ถอดเสียง + วิดีโอตัวอย่าง)
         jobs[jid].update(changes, updated=time.time())
@@ -140,6 +140,8 @@ def load_existing() -> None:
             j["cut"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
         if (j.get("scut") or {}).get("status") == "working":
             j["scut"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
+        if (j.get("gshorts") or {}).get("status") == "working":
+            j["gshorts"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
         if (j.get("foot") or {}).get("status") == "working":
             j["foot"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
         jobs[j["id"]] = j
@@ -460,8 +462,12 @@ def _analyze_game_core(jid: str, src: Path, info: dict) -> dict:
     seen = []
     if j["opts"].get("vision", True) and provider_available("gemini"):
         try:
+            # เสียงประกาศจับได้น้อย (เช่น เกมตั้งเสียงภาษาไทย) → ให้ AI ดูภาพมากขึ้น อ่านป้ายคิลบนจอแทน
+            per10 = len([e for e in events if e["label"] not in ("VICTORY", "DEFEAT")]) / max(1.0, info["duration"] / 600)
+            many = per10 < 1.5 and info["duration"] > 300
             seen = G.vision_moments(src, loud, hop, info["duration"], events, d / "vision",
-                                    lambda m: save(jid, step="plan", progress=81, message=m), game=game)
+                                    lambda m: save(jid, step="plan", progress=81, message=m),
+                                    max_n=min(36, max(12, int(info["duration"] / 50))) if many else 12, game=game)
         except Exception as e:
             print("AI ดูภาพเกมไม่ได้:", e)
         shutil.rmtree(d / "vision", ignore_errors=True)
@@ -546,6 +552,23 @@ def _brand(r: dict) -> dict:
             "amb_bed": r.get("amb_bed", False), "mascot_end": bool(r.get("mascot_end"))}  # เสียงบรรยากาศคลอทั้งฉาก: ปิดเป็นค่าเริ่มต้น (บอสบอกว่ารำคาญ)
 
 
+def _cue_segs(j: dict) -> list[dict]:
+    """ข้อความที่ขึ้นจอในงานเกม (เวลาในต้นฉบับ): คำพูดของบอส (🎙️) + ข้อความในใจที่ AI เขียน (💬)"""
+    o, plan = j.get("opts") or {}, j.get("plan") or {}
+    segs = []
+    if o.get("talk"):
+        segs += [x for x in (j.get("transcript") or []) if (x.get("text") or "").strip() and not G.ANNOUNCER.search(x["text"])]
+    segs += [{"start": float(x["t"]), "end": float(x["t"]) + float(x["d"]), "text": x["text"]}
+             for x in plan.get("captions") or [] if x.get("text")]
+    return segs
+
+
+def _set_cues(c: dict, segs: list[dict]) -> None:
+    a, b = float(c["start"]), float(c["end"])
+    c["cues"] = [[round(max(0.0, x["start"] - a), 2), round(min(b, x["end"]) - a, 2), x["text"].strip()]
+                 for x in segs if x["end"] > a + 0.2 and x["start"] < b - 0.2]
+
+
 def _game_clips(j: dict) -> list[dict]:
     """ช็อตที่จะตัดจริงของงานเกม: (🎣 ฮุก) + ช็อตในแผน พร้อมซับในช็อต (cues) คิดใหม่ทุกครั้งจากเวลาในต้นฉบับ
     — คำพูดของบอส (โหมด 🎙️) และ 💬 ข้อความในใจที่ AI เขียน · แก้ช่วงคลิปแล้วซับยังตรง"""
@@ -554,17 +577,11 @@ def _game_clips(j: dict) -> list[dict]:
     clips = [_cp.deepcopy(c) for c in plan.get("clips") or [] if float(c["end"]) > float(c["start"])]
     if o.get("mode") != "game":
         return clips
-    segs = []
-    if o.get("talk"):
-        segs += [x for x in (j.get("transcript") or []) if (x.get("text") or "").strip() and not G.ANNOUNCER.search(x["text"])]
-    segs += [{"start": float(x["t"]), "end": float(x["t"]) + float(x["d"]), "text": x["text"]}
-             for x in plan.get("captions") or [] if x.get("text")]
+    segs = _cue_segs(j)
     for c in clips:
         if o.get("talk"):
             c["plain"] = True
-        a, b = float(c["start"]), float(c["end"])
-        c["cues"] = [[round(max(0.0, x["start"] - a), 2), round(min(b, x["end"]) - a, 2), x["text"].strip()]
-                     for x in segs if x["end"] > a + 0.2 and x["start"] < b - 0.2]
+        _set_cues(c, segs)
     h = plan.get("hook")
     if h and o.get("hook", True):
         h = _cp.deepcopy(h)
@@ -638,7 +655,7 @@ def do_render(jid: str) -> None:
                                  best.get("label") or "", thumb, work, brand)
             except Exception as e2:
                 print("ทำภาพปกไม่ได้:", e2)
-        P.render(src, clips, work, out,
+        rfiles = P.render(src, clips, work, out,
                  voice=r["voice"], tone=r.get("tone", "natural"), rate=r["rate"], orig_volume=r["orig_volume"], orig_mode=r.get("orig_mode", "all"),
                  subtitles=_subs(r) or any(c.get("cues") for c in clips), layout=r.get("layout", "original"),
                  fx=r.get("fx", False), brand=brand,
@@ -661,12 +678,32 @@ def do_render(jid: str) -> None:
             tmp = d / "output_music.mp4"
             P.add_music(out, music, r.get("music_volume", 0.25), tmp)
             tmp.replace(out)
+        if j["opts"].get("mode") == "game":  # 🎮 แพ็กลงคลิป: ภาพทำปก + ข้อความปก + ชื่อ/คำอธิบาย/แท็ก/บท
+            try:
+                durs = [P.probe(f)["duration"] for f in (rfiles or [])][-len(clips):] if rfiles else []
+                _game_pack(jid, clips, durs, src)
+            except Exception as e:
+                traceback.print_exc()
+                print("ทำแพ็กลงคลิปไม่ได้:", e)
         shutil.rmtree(work, ignore_errors=True)
         _make_post(jid)
         save(jid, status="done", step="done", progress=100, message="เสร็จแล้ว!",
              output_duration=P.probe(out)["duration"], warn=" • ".join(P.TTS_NOTES))
     except Exception as e:
         fail_job(jid, e)
+
+
+def _game_pack(jid: str, clips: list[dict], durs: list[float], src: Path) -> None:
+    import gamekit as GK
+    d, j = job_dir(jid), jobs[jid]
+    save(jid, progress=98, message="ทำแพ็กลงคลิป (ภาพทำปก + ชื่อ/คำอธิบาย/แท็ก/บท)")
+    src_of = (lambda c: _resolve(c["src"]) if c.get("src") else src)
+    frames = GK.sharp_frames(src_of, clips, d)
+    if len(durs) != len(clips):
+        durs = [float(c["end"]) - float(c["start"]) for c in clips]
+    pk = GK.pack(j.get("plan") or {}, j["opts"], clips, durs, j["opts"].get("provider", "none"))
+    pk["frames"] = [f.name for f in frames]
+    save(jid, gpack=pk)
 
 
 def _covers(jid: str, frames: list[Path], vertical: bool, title: str, summary: str, tag: str,
@@ -1110,6 +1147,159 @@ def do_autoshorts(jid: str, o: dict) -> None:
         save(jid, scut={"status": "error", "progress": 0, "message": P.error_text(e)})
 
 
+def do_game_shorts(jid: str, n: int = 3) -> None:
+    """🎮 เกมเดียวได้หลายคลิป: Shorts แนวตั้ง 2-3 คลิปจากช็อตเด็ด + ป้าย "ดูเต็มในช่อง" """
+    import gamekit as GK
+    d, j = job_dir(jid), jobs[jid]
+
+    def prog(pct, msg):
+        save(jid, gshorts={"status": "working", "progress": round(pct), "message": msg})
+    try:
+        r = dict(j["render_opts"])
+        src = _resolve(j["source"]) if j.get("multi") else d / j["source"]
+        clips = [c for c in _game_clips(j) if not c.get("hook")]
+        picks = GK.pick_shorts(clips, n)
+        if not picks:
+            raise RuntimeError("ไม่มีช็อตเด็ดพอทำ Shorts")
+        segs = _cue_segs(j)
+        top = " ".join(x for x in (GK.SHORT_CTA,) if x)
+        r["toptext"] = top
+        brand = _brand(r)
+        for f in d.glob("short_*.mp4"):
+            f.unlink(missing_ok=True)
+        names = []
+        for k, c in enumerate(picks, 1):
+            _set_cues(c, segs)
+            work = _work(d, f"work_gs{k}")
+            shutil.rmtree(work, ignore_errors=True)
+            out = d / f"short_{k}.mp4"
+            P.render(src, [c], work, out, voice=r["voice"], tone=r.get("tone", "natural"), rate=r["rate"],
+                     orig_volume=1.0, orig_mode="all", subtitles=True, layout="vertical_blur",
+                     fx=not j["opts"].get("talk"), brand=brand, src_resolver=_resolve, fps=_out_fps(j, src),
+                     progress=lambda pct, msg, k=k: prog(((k - 1) + pct / 100) * 100 / len(picks),
+                                                         f"Shorts {k}/{len(picks)}: {msg}"))
+            shutil.rmtree(work, ignore_errors=True)
+            names.append({"file": out.name, "label": c.get("label") or c.get("desc") or f"ช็อต {k}",
+                          "dur": round(P.probe(out)["duration"], 1)})
+        save(jid, gshorts={"status": "done", "progress": 100, "files": names,
+                           "message": f"ได้ Shorts {len(names)} คลิป"})
+    except Exception as e:
+        traceback.print_exc()
+        save(jid, gshorts={"status": "error", "progress": 0, "message": P.error_text(e)})
+
+
+# ───────── 💾 จัดการพื้นที่: ไฟล์ต้นฉบับ (คลิปเกม 3GB) กินที่ → ลบเองหรือลบอัตโนมัติ เก็บคลิปที่ทำเสร็จไว้ ─────────
+KEEP_FILES = re.compile(r"^(output\.mp4|final\.mp4|facebook\.mp4|guide\.mp4|short_\d+\.mp4|thumb\.jpg|cover_\d+\.jpg|"
+                        r"frame_\d+\.jpg|.*\.(json|srt|csv|txt))$")
+STORAGE_CFG = JOBS_DIR / "_assets" / "storage.json"
+
+
+def _du(p: Path) -> int:
+    try:
+        return p.stat().st_size if p.is_file() else sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+    except OSError:
+        return 0
+
+
+def _cleanable(d: Path) -> list[Path]:
+    """ไฟล์ที่ลบได้โดยคลิปที่ทำเสร็จยังอยู่: ต้นฉบับ, ไฟล์ทำงานชั่วคราว, ไฟล์ส่งออก CapCut"""
+    out = []
+    for f in d.iterdir() if d.is_dir() else []:
+        if f.is_dir() and f.name not in ("own", "scenes"):
+            out.append(f)
+        elif f.is_file() and not KEEP_FILES.match(f.name) and f.stat().st_size > 2_000_000:
+            out.append(f)
+    return out
+
+
+def _storage_cfg() -> dict:
+    try:
+        return json.loads(STORAGE_CFG.read_text(encoding="utf-8"))
+    except Exception:
+        return {"auto_days": 0}
+
+
+def clean_sources(jid: str) -> int:
+    d, j = job_dir(jid), jobs.get(jid)
+    if not j or j.get("status") in ("queued", "analyzing", "rendering", "working"):
+        return 0
+    freed = 0
+    for f in _cleanable(d):
+        freed += _du(f)
+        shutil.rmtree(f, ignore_errors=True) if f.is_dir() else f.unlink(missing_ok=True)
+    if freed:
+        save(jid, source_deleted=True)
+    return freed
+
+
+def auto_clean() -> int:
+    days = float(_storage_cfg().get("auto_days") or 0)
+    if days <= 0:
+        return 0
+    cut, freed = time.time() - days * 86400, 0
+    for jid, j in list(jobs.items()):
+        if j.get("status") in ("done", "error") and float(j.get("created") or time.time()) < cut and not j.get("source_deleted"):
+            freed += clean_sources(jid)
+    if freed:
+        print(f"ล้างไฟล์ต้นฉบับงานเก่ากว่า {days:g} วัน คืนพื้นที่ {freed / 1e9:.1f} GB")
+    return freed
+
+
+async def storage_api(req: Request):
+    if req.method == "POST":
+        body = await req.json()
+        act = body.get("action")
+        if act == "settings":
+            cfg = _storage_cfg()
+            cfg["auto_days"] = max(0, min(365, int(_num(body.get("auto_days"), 0))))
+            STORAGE_CFG.parent.mkdir(parents=True, exist_ok=True)
+            STORAGE_CFG.write_text(json.dumps(cfg), encoding="utf-8")
+            freed = await asyncio.to_thread(auto_clean)
+            return JSONResponse({"ok": True, "freed": freed})
+        if act == "clean":
+            ids = [i for i in body.get("ids") or [] if i in jobs]
+            freed = 0
+            for i in ids:
+                freed += await asyncio.to_thread(clean_sources, i)
+            return JSONResponse({"ok": True, "freed": freed})
+        return JSONResponse({"error": "ไม่รู้จักคำสั่ง"}, status_code=400)
+
+    def scan():
+        rows = []
+        for jid, j in list(jobs.items()):
+            d = job_dir(jid)
+            if not d.is_dir():
+                continue
+            total = _du(d)
+            rows.append({"id": jid, "name": j.get("name") or jid, "created": j.get("created"), "status": j.get("status"),
+                         "total": total, "cleanable": sum(_du(f) for f in _cleanable(d)),
+                         "source_deleted": bool(j.get("source_deleted"))})
+        rows.sort(key=lambda r: -r["total"])
+        du = shutil.disk_usage(JOBS_DIR)
+        return {"jobs": rows, "free": du.free, "disk": du.total, "auto_days": _storage_cfg().get("auto_days", 0)}
+    return JSONResponse(await asyncio.to_thread(scan))
+
+
+async def game_shorts_export(req: Request):
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    if j["status"] != "done" or (j.get("opts") or {}).get("mode") != "game":
+        return JSONResponse({"error": "ใช้ได้กับงานเกมที่ทำเสร็จแล้ว"}, status_code=409)
+    if j.get("source_deleted"):
+        return JSONResponse({"error": "ไฟล์ต้นฉบับของงานนี้ถูกลบไปแล้ว (จัดการพื้นที่) — ทำใหม่ไม่ได้ ต้องอัปคลิปใหม่"}, status_code=409)
+    if (j.get("gshorts") or {}).get("status") == "working":
+        return JSONResponse({"ok": True})
+    try:
+        body = await req.json()
+    except Exception:
+        body = {}
+    save(jid, gshorts={"status": "working", "progress": 0, "message": "รอคิว"})
+    executor.submit(do_game_shorts, jid, int(max(1, min(5, _num(body.get("n"), 3)))))
+    return JSONResponse({"ok": True})
+
+
 async def autoshorts_export(req: Request):
     jid = req.path_params["jid"]
     j, err = _get(jid)
@@ -1228,7 +1418,8 @@ async def ccdraft_export(req: Request):
     return JSONResponse({"ok": True})
 
 
-SHOT_FILES = {**{f"short_{k}.mp4": f"Short{k}.mp4" for k in range(1, 6)}, "final.mp4": "คลิปตัดต่อเสร็จ.mp4", "guide.mp4": "วิดีโอไกด์.mp4", "subtitles.srt": "ซับ.srt", "shots.csv": "ตารางช็อต.csv",
+SHOT_FILES = {**{f"short_{k}.mp4": f"Short{k}.mp4" for k in range(1, 6)},
+              **{f"frame_{k}.jpg": f"ภาพทำปก{k}.jpg" for k in range(1, 7)}, "final.mp4": "คลิปตัดต่อเสร็จ.mp4", "guide.mp4": "วิดีโอไกด์.mp4", "subtitles.srt": "ซับ.srt", "shots.csv": "ตารางช็อต.csv",
               "chapters.txt": "บทในคลิป_YouTube.txt"}
 
 
@@ -1486,7 +1677,7 @@ def do_capcut(jid: str) -> None:
 def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
-            "shots", "shots_info", "ccd", "cut", "scut", "foot", "foot_found")
+            "shots", "shots_info", "ccd", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
     out["thumb"] = (job_dir(j["id"]) / "thumb.jpg").exists()
@@ -2031,8 +2222,12 @@ def _make_post(jid: str, quiet: bool = False) -> None:
     try:
         if not quiet:
             save(jid, progress=99, message="เขียนแคปชัน + แฮชแท็ก")
-        save(jid, post=P.make_post(j.get("plan") or {}, j["opts"].get("mode", "talk"),
-                                   j["opts"].get("provider", "none"), j["opts"].get("note", "")))
+        o, plan, note = j["opts"], dict(j.get("plan") or {}), j["opts"].get("note", "")
+        if o.get("mode") == "game":
+            note = f"เกม {G.game_info(o.get('game'))['name']}" + (f" · {note}" if note else "")
+            if o.get("series"):
+                plan["longform"] = True  # คลิปยาวลง YouTube ไม่ใช่ Shorts
+        save(jid, post=P.make_post(plan, o.get("mode", "talk"), o.get("provider", "none"), note))
     except Exception as e:
         print("ทำแคปชันไม่ได้:", e)
 
@@ -2078,6 +2273,8 @@ async def render_job(req: Request):
         return err
     if j["status"] in ("queued", "analyzing", "rendering"):
         return JSONResponse({"error": "งานนี้กำลังทำอยู่"}, status_code=409)
+    if j.get("source_deleted"):
+        return JSONResponse({"error": "ไฟล์ต้นฉบับของงานนี้ถูกลบไปแล้ว (จัดการพื้นที่) — ทำใหม่ไม่ได้ ต้องอัปคลิปใหม่"}, status_code=409)
     body = await req.json()
     if j["opts"].get("mode") == "story":
         scenes = []
@@ -2200,6 +2397,8 @@ async def capcut_export(req: Request):
         return err
     if j["status"] != "done":
         return JSONResponse({"error": "สร้างวิดีโอให้เสร็จก่อน"}, status_code=409)
+    if j.get("source_deleted"):
+        return JSONResponse({"error": "ไฟล์ต้นฉบับของงานนี้ถูกลบไปแล้ว (จัดการพื้นที่) — ทำใหม่ไม่ได้ ต้องอัปคลิปใหม่"}, status_code=409)
     if (j.get("capcut") or {}).get("status") == "working":
         return JSONResponse({"ok": True})
     save(jid, capcut={"status": "working", "progress": 0, "message": "รอคิว"})
@@ -3423,6 +3622,8 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/ccdraft", ccdraft_export, methods=["POST"]),
     Route("/api/jobs/{jid}/autocut", autocut_export, methods=["POST"]),
     Route("/api/jobs/{jid}/autoshorts", autoshorts_export, methods=["POST"]),
+    Route("/api/jobs/{jid}/gshorts", game_shorts_export, methods=["POST"]),
+    Route("/api/storage", storage_api, methods=["GET", "POST"]),
     Route("/api/jobs/{jid}/footage", footage_export, methods=["POST"]),
     Route("/api/jobs/{jid}/shots/{idx:int}/own", shot_own, methods=["POST", "DELETE"]),
     Route("/api/jobs/{jid}/own/{name}", own_file),
@@ -3471,6 +3672,15 @@ if __name__ == "__main__":
     _no_quickedit()
     _fix_startup()
     _fetch_fonts()
+
+    def _auto_clean_loop():  # 💾 ลบไฟล์ต้นฉบับงานเก่าอัตโนมัติ (ถ้าเปิดไว้) ตอนเปิดโปรแกรม + ทุก 6 ชม.
+        while True:
+            try:
+                auto_clean()
+            except Exception as e:
+                print("ล้างไฟล์เก่าไม่ได้:", e)
+            time.sleep(6 * 3600)
+    threading.Thread(target=_auto_clean_loop, daemon=True).start()
     ok = [n for n, k in (("Gemini", "GEMINI_API_KEY"), ("Claude", "ANTHROPIC_API_KEY"), ("ElevenLabs", "ELEVENLABS_API_KEY"), ("Paxa", "PAXA_API_KEY"),
                          ("ภาพฟรี Pixabay/Pexels", "PEXELS_API_KEY")) if os.environ.get(k)]
     print("  คีย์ที่ใส่ไว้: " + (", ".join(ok) if ok else "ยังไม่มี (แก้ได้ในไฟล์ settings.txt)"))

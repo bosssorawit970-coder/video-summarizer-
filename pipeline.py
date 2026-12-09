@@ -714,7 +714,7 @@ def _make_post(plan: dict, mode: str, provider: str, note: str = "") -> dict:
     lines = "\n".join(f"- {(c.get('label') or c.get('headline') or '')} {c.get('narration', '')}".strip()
                       for c in items[:12])[:2500]
     if provider != "none":
-        kind = {"game": "คลิปไฮไลต์เกม Mobile Legends (MLBB)", "story": "คลิปสั้นเล่าเรื่อง",
+        kind = {"game": "คลิปเกม (ชื่อเกมอยู่ในข้อมูลเพิ่ม)", "story": "คลิปสั้นเล่าเรื่อง",
                 "talk": "คลิปสรุปเนื้อหา",
                 "product": "คลิปป้ายยาสินค้า (affiliate) — ห้ามแต่งรีวิวหรือประสบการณ์ใช้จริง"}.get(mode, "คลิปสั้น")
         prompt = f"""เขียนแคปชันโพสต์ TikTok ภาษาไทยสำหรับ{kind}นี้
@@ -755,7 +755,7 @@ def _make_post(plan: dict, mode: str, provider: str, note: str = "") -> dict:
 
 
 YT_TAGS = {"product": ["รีวิวสินค้า", "ของดีบอกต่อ", "Shopee", "ป้ายยา"],
-           "game": ["MLBB", "Mobile Legends", "ไฮไลต์เกม", "เกมมือถือ", "MLBB ไทย"],
+           "game": ["ไฮไลต์เกม", "เกมเพลย์", "เกมไทย"],
            "story": ["เรื่องเล่า", "เรื่องน่ารู้", "สาระ"], "talk": ["สรุป", "สาระ", "ความรู้"]}
 
 
