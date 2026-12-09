@@ -673,6 +673,7 @@ def do_render(jid: str) -> None:
                 print("ใส่มาสคอตไม่ได้:", str(e)[-300:])
                 P.TTS_NOTES.append("ใส่มาสคอตในคลิปไม่สำเร็จ")
         music = asset_path("music", r.get("music") or "")
+        shutil.copy(out, d / "nomusic.mp4")  # 🎵 เก็บแบบไม่มีเพลงไว้ → เปลี่ยน/ลบเพลงหลังทำคลิปได้ในไม่กี่วิ ไม่ต้องทำใหม่
         if music:
             save(jid, progress=98, message="ใส่เพลงประกอบ")
             tmp = d / "output_music.mp4"
@@ -863,6 +864,7 @@ def do_render_story(jid: str) -> None:
                 print("ใส่มาสคอตไม่ได้:", str(e)[-300:])
                 P.TTS_NOTES.append("ใส่มาสคอตในคลิปไม่สำเร็จ")
         music = asset_path("music", r.get("music") or "")
+        shutil.copy(out, d / "nomusic.mp4")  # 🎵 เก็บแบบไม่มีเพลงไว้ → เปลี่ยน/ลบเพลงหลังทำคลิปได้ในไม่กี่วิ ไม่ต้องทำใหม่
         if music:
             save(jid, progress=98, message="ใส่เพลงประกอบ")
             tmp = d / "output_music.mp4"
@@ -1056,8 +1058,12 @@ def do_autocut(jid: str, o: dict) -> None:
                      brand={"sfx_lib": True, "amb_bed": False}, music=asset_path("music", o.get("music") or ""),
                      music_volume=o.get("music_volume", 0.2), progress=prog)
         tmp.replace(d / "final.mp4")
+        nm = tmp.with_name(tmp.stem + "_nomusic.mp4")
+        if nm.exists():
+            nm.replace(d / "final_nomusic.mp4")
         shutil.rmtree(_work(d, "work_cut"), ignore_errors=True)
-        save(jid, cut={"status": "done", "progress": 100, "message": "เสร็จแล้ว", **r})
+        save(jid, cut={"status": "done", "progress": 100, "message": "เสร็จแล้ว", **r,
+                       "music": o.get("music") or "", "music_volume": o.get("music_volume", 0.2)})
     except Exception as e:
         traceback.print_exc()
         save(jid, cut={"status": "error", "progress": 0, "message": P.error_text(e)})
@@ -1194,7 +1200,7 @@ def do_game_shorts(jid: str, n: int = 3) -> None:
 
 
 # ───────── 💾 จัดการพื้นที่: ไฟล์ต้นฉบับ (คลิปเกม 3GB) กินที่ → ลบเองหรือลบอัตโนมัติ เก็บคลิปที่ทำเสร็จไว้ ─────────
-KEEP_FILES = re.compile(r"^(output\.mp4|final\.mp4|facebook\.mp4|guide\.mp4|short_\d+\.mp4|thumb\.jpg|cover_\d+\.jpg|"
+KEEP_FILES = re.compile(r"^(output\.mp4|final\.mp4|nomusic\.mp4|final_nomusic\.mp4|facebook\.mp4|guide\.mp4|short_\d+\.mp4|thumb\.jpg|cover_\d+\.jpg|"
                         r"frame_\d+\.jpg|.*\.(json|srt|csv|txt))$")
 STORAGE_CFG = JOBS_DIR / "_assets" / "storage.json"
 
@@ -1248,6 +1254,63 @@ def auto_clean() -> int:
     if freed:
         print(f"ล้างไฟล์ต้นฉบับงานเก่ากว่า {days:g} วัน คืนพื้นที่ {freed / 1e9:.1f} GB")
     return freed
+
+
+def remix_music(jid: str, music: str, vol: float, target: str = "output") -> None:
+    """🎵 เปลี่ยน/ลบเพลงประกอบหลังทำคลิปเสร็จ: ใช้ไฟล์แบบไม่มีเพลงที่เก็บไว้ → ใส่เพลงใหม่ (ไม่ต้องตัดต่อใหม่)"""
+    d, j = job_dir(jid), jobs[jid]
+    out, base = (d / "final.mp4", d / "final_nomusic.mp4") if target == "final" else (d / "output.mp4", d / "nomusic.mp4")
+    had = ((j.get("cut") or {}) if target == "final" else (j.get("render_opts") or {})).get("music")
+    if not base.exists() and out.exists() and not had:  # คลิปเก่าที่ไม่ได้ใส่เพลง = ไฟล์ไม่มีเพลงอยู่แล้ว
+        shutil.copy(out, base)
+    if not base.exists():
+        raise RuntimeError("คลิปนี้ทำก่อนอัปเดต ยังไม่มีไฟล์แบบไม่มีเพลงเก็บไว้ — กด \"สร้างวิดีโอใหม่\" 1 ครั้ง แล้วเปลี่ยนเพลงได้ตลอด")
+    f = asset_path("music", music) if music else None
+    if music and not f:
+        raise RuntimeError("ไม่พบเพลงนี้")
+    tmp = out.with_name(out.stem + "_remix.mp4")
+    if f:
+        P.add_music(base, f, vol, tmp)
+    else:
+        shutil.copy(base, tmp)
+    tmp.replace(out)
+    if target == "final":
+        cut = dict(j.get("cut") or {})
+        cut.update(music=music, music_volume=vol)
+        save(jid, cut=cut)
+    else:
+        r = dict(j.get("render_opts") or {})
+        r.update(music=music, music_volume=vol)
+        save(jid, render_opts=r, music_ver=int(time.time()))
+
+
+async def music_api(req: Request):
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    body = await req.json()
+    target = "final" if body.get("target") == "final" else "output"
+    if target == "output" and j["status"] != "done":
+        return JSONResponse({"error": "สร้างวิดีโอให้เสร็จก่อน"}, status_code=409)
+    try:
+        await asyncio.to_thread(remix_music, jid, str(body.get("music") or ""),
+                                max(0.0, min(1.0, _num(body.get("music_volume"), 0.25))), target)
+    except Exception as e:
+        return JSONResponse({"error": P.error_text(e)}, status_code=400)
+    return JSONResponse({"ok": True, "job": public(jobs[jid])})
+
+
+async def delete_asset(req: Request):
+    """🗑 ลบเพลง/เสียงที่อัปไว้ (คลิปที่ทำเสร็จแล้วไม่กระทบ)"""
+    kind, name = req.path_params["kind"], req.path_params["name"]
+    if kind not in ("music", "sfx", "logo") or "/" in name or "\\" in name or name.startswith("."):
+        return JSONResponse({"error": "ลบไม่ได้"}, status_code=400)
+    f = ASSETS / kind / name
+    if not f.is_file():
+        return JSONResponse({"error": "ไม่พบไฟล์"}, status_code=404)
+    f.unlink()
+    return JSONResponse({"ok": True})
 
 
 async def storage_api(req: Request):
@@ -1682,7 +1745,7 @@ def do_capcut(jid: str) -> None:
 def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
-            "shots", "shots_info", "ccd", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted")
+            "shots", "shots_info", "ccd", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
     out["thumb"] = (job_dir(j["id"]) / "thumb.jpg").exists()
@@ -3629,6 +3692,8 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/autoshorts", autoshorts_export, methods=["POST"]),
     Route("/api/jobs/{jid}/gshorts", game_shorts_export, methods=["POST"]),
     Route("/api/storage", storage_api, methods=["GET", "POST"]),
+    Route("/api/jobs/{jid}/music", music_api, methods=["POST"]),
+    Route("/api/assets/{kind}/{name}", delete_asset, methods=["DELETE"]),
     Route("/api/jobs/{jid}/footage", footage_export, methods=["POST"]),
     Route("/api/jobs/{jid}/shots/{idx:int}/own", shot_own, methods=["POST", "DELETE"]),
     Route("/api/jobs/{jid}/own/{name}", own_file),

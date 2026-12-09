@@ -310,6 +310,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
             print("เข้ารหัสด้วยการ์ดจอไม่ได้ ใช้ CPU แทน:", str(e)[-200:])
     if not done:
         P.run(base + P._final_video_args(False) + tail)
+    shutil.copy(mixed, out.with_name(out.stem + "_nomusic.mp4"))  # 🎵 เปลี่ยน/ลบเพลงทีหลังได้ ไม่ต้องตัดต่อใหม่
     if music and Path(music).exists():
         progress(98, "ใส่เพลงประกอบ (เบาลงเองตอนพูด)")
         P.add_music(mixed, Path(music), music_volume, out)

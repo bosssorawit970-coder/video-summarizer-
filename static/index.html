@@ -602,7 +602,7 @@ details.adv[open] summary{margin-bottom:8px}
         </div>
         <div>
           <label class="f">เพลงประกอบ</label>
-          <div class="urlrow"><select id="music0"></select><button data-up="music">+ เพิ่มเพลง</button></div>
+          <div class="urlrow"><select id="music0"></select><button type="button" class="mPlay" data-for="music0" title="ฟังเพลง">▶</button><button data-up="music">+ เพิ่มเพลง</button><button type="button" class="assetDel" data-kind="music" data-for="music0" title="ลบเพลงที่เลือกออกจากโปรแกรม">🗑</button></div>
           <label class="f">ความดังเพลง: <span id="mvolV" class="stat">25%</span></label>
           <input type="range" id="mvol0" min="5" max="70" step="5" value="25">
         </div>
@@ -621,7 +621,7 @@ details.adv[open] summary{margin-bottom:8px}
         </div>
         <div>
           <label class="f">🔊 เสียงประกอบของฉัน <span class="hint">(ไม่บังคับ)</span></label>
-          <div class="urlrow"><select id="sfxList0"></select><button data-up="sfx">+ เพิ่มเสียง</button></div>
+          <div class="urlrow"><select id="sfxList0"></select><button data-up="sfx">+ เพิ่มเสียง</button><button type="button" class="assetDel" data-kind="sfx" data-for="sfxList0" title="ลบเสียงที่เลือกออกจากโปรแกรม">🗑</button></div>
           <button id="sfxLibBtn" type="button" style="display:block;width:100%;margin-top:8px;white-space:nowrap">🔊 เพิ่มชุดเสียง (.zip)</button>
           <div class="hint" id="sfxLibInfo" style="margin-top:4px"></div>
           <label class="hint" style="display:flex;gap:6px;align-items:flex-start;margin-top:4px"><input type="checkbox" id="sfxLib0" checked style="margin-top:3px"> <span>ใช้ชุดเสียงของฉันแทนเสียงในตัว</span></label>
@@ -725,7 +725,11 @@ details.adv[open] summary{margin-bottom:8px}
             <div class="noStory volBox"><label class="f">ความดังเสียงต้นฉบับเบื้องหลัง: <span id="volV" class="stat">15%</span></label>
               <input type="range" id="vol" min="0" max="100" step="5" value="15"></div>
             <div><label class="f">สัดส่วนวิดีโอ</label><select id="layout"></select></div>
-            <div><label class="f">เพลงประกอบ</label><select id="music"></select></div>
+            <div><label class="f">เพลงประกอบ</label>
+              <div class="urlrow"><select id="music"></select><button type="button" class="mPlay" data-for="music" title="ฟังเพลง">▶</button><button type="button" data-up="music" data-to="music">+ เพิ่มเพลง</button><button type="button" class="assetDel" data-kind="music" data-for="music" title="ลบเพลงที่เลือกออกจากโปรแกรม">🗑</button></div>
+              <label class="f" style="margin-top:6px">ความดังเพลง: <span id="mvolV" class="stat">25%</span></label><input type="range" id="mvol" min="5" max="60" step="5" value="25"></div>
+            <div><label class="f">🎧 เสียงเอฟเฟกต์ของฉัน <span class="hint">(อัปแล้วเลือกใส่ในแต่ละฉากด้านล่างได้)</span></label>
+              <div class="urlrow"><select id="sfxListR"></select><button type="button" class="mPlay" data-for="sfxListR" data-sfx="1" title="ฟังเสียง">▶</button><button type="button" data-up="sfx" data-to="sfxListR">+ เพิ่มเสียง</button><button type="button" class="assetDel" data-kind="sfx" data-for="sfxListR" title="ลบเสียงนี้ออกจากโปรแกรม">🗑</button></div></div>
             <div><label class="f">ชื่อช่อง</label><input type="text" id="channel" maxlength="40"></div>
             <div><label class="f">มาสคอต</label><select id="mascot"></select></div>
             <div class="noStory"><label class="f">ข้อความหัวเรื่อง (กลางจอด้านบน)</label><input type="text" id="toptext" maxlength="100" placeholder="เช่น Soul Eater | ตอนที่ 2"><div class="hint">ใส่ | เพื่อขึ้นบรรทัดใหม่</div></div>
@@ -795,6 +799,10 @@ details.adv[open] summary{margin-bottom:8px}
       <label class="hint">🎵 เพลงประกอบ <select id="cutMusic" style="max-width:220px"></select></label>
       <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="cutBtn">ตัดต่อเลย</button><span class="hint" id="cutMsg"></span></div>
       <video id="cutVid" class="hidden" controls playsinline preload="metadata" style="width:100%;border-radius:12px;background:#000;margin-top:8px"></video>
+      <div id="cutMix" class="hidden row" style="margin-top:6px;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="hint">🎵 เปลี่ยนเพลงอย่างเดียว (ไม่ต้องตัดใหม่): เลือกเพลงด้านบนแล้วกด</span>
+        <span class="hint">ดัง</span><input type="range" id="cutVol" min="5" max="60" step="5" value="20" style="width:100px">
+        <button type="button" id="cutMixGo">🎵 เปลี่ยนเพลง</button><span id="cutMixMsg" class="hint"></span></div>
       <div style="border-top:1px dashed #f0c9ad;margin-top:12px;padding-top:10px">
         <b>✂️ ตัด Shorts จากคลิปนี้</b>
         <div class="hint" style="margin:4px 0 8px">AI เลือกช่วงที่เด็ดที่สุด 3 ช่วง (ช่วงละ 25-58 วิ เปิดด้วยประโยคที่ดึงคน) → ได้ Shorts แนวตั้ง 3 ตัว ใช้เสียงพากย์กับรูปเดิม ไม่เสียค่าพากย์เพิ่ม · ตอนอัป Shorts ให้ตั้ง "วิดีโอที่เกี่ยวข้อง" เป็นคลิปเต็มนี้ คนดูจะกดไปดูคลิปยาวต่อ</div>
@@ -818,6 +826,14 @@ details.adv[open] summary{margin-bottom:8px}
     <h2 id="doneTitle">วิดีโอสรุปพร้อมแล้ว</h2>
     <p class="hint hidden" id="doneWarn" style="background:#fff4d6;color:#7a5200;padding:8px;border-radius:8px"></p>
     <video id="outVid" controls></video>
+    <div id="mixBox" class="row" style="margin:10px 0 0;gap:8px;align-items:center;flex-wrap:wrap;background:#f6f7fb;padding:10px 12px;border-radius:12px">
+      <b>🎵 เพลงประกอบ</b><select id="mixMusic" style="max-width:220px"></select>
+      <button type="button" class="mPlay" data-for="mixMusic" title="ฟังเพลง">▶</button>
+      <span class="hint">ดัง</span><input type="range" id="mixVol" min="5" max="60" step="5" value="25" style="width:110px"><span id="mixVolV" class="hint">25%</span>
+      <button type="button" id="mixGo">ใช้เพลงนี้</button><button type="button" id="mixOff" class="ghost">🔇 ไม่ใส่เพลง</button>
+      <span id="mixMsg" class="hint"></span>
+      <div class="hint" style="width:100%">เปลี่ยน/ลบเพลงได้ทันทีในไม่กี่วินาที ไม่ต้องสร้างวิดีโอใหม่ · เพิ่มเพลงใหม่ได้ที่หน้าแรก (+ เพิ่มเพลง)</div>
+    </div>
     <div class="row" style="margin:14px 0">
       <a id="dl"><button class="primary">ดาวน์โหลดวิดีโอ</button></a>
       <button id="toCapcut" type="button" class="ccBig">✂️ ส่งออกไป CapCut</button>
@@ -1349,8 +1365,9 @@ const store = {get(k, d) { try { const v = localStorage.getItem("sc_" + k); retu
 let assets = {music: [], logo: [], mascot: [], sfx: []};
 function fillAssets() {
   const opt = (list, none) => `<option value="">${none}</option>` + list.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+  { const el = $("#sfxListR"), v = el.value; el.innerHTML = (assets.sfx || []).length ? assets.sfx.map(n => `<option>${esc(n)}</option>`).join("") : `<option value="">ยังไม่มี — กด + เพิ่มเสียง</option>`; if ((assets.sfx || []).includes(v)) el.value = v; }
   { const el = $("#sfxList0"); el.innerHTML = (assets.sfx || []).length ? `<option value="">มีแล้ว ${assets.sfx.length} ไฟล์ — เลือกใช้รายฉาก</option>` + assets.sfx.map(n => `<option>${esc(n)}</option>`).join("") : `<option value="">ยังไม่มีไฟล์เสียงเดี่ยว</option>`; }
-  for (const id of ["music0", "music"]) { const el = $("#" + id), v = el.value; el.innerHTML = opt(assets.music, "ไม่ใส่เพลง"); el.value = assets.music.includes(v) ? v : ""; }
+  for (const id of ["music0", "music", "mixMusic"]) { const el = $("#" + id), v = el.value; el.innerHTML = opt(assets.music, "ไม่ใส่เพลง"); el.value = assets.music.includes(v) ? v : ""; }
   const l = $("#logo0"), lv = l.value; l.innerHTML = opt(assets.logo, "ไม่ใส่โลโก้"); l.value = assets.logo.includes(lv) ? lv : "";
   for (const id of ["mascot0", "mascot"]) { const m = $("#" + id), mv = m.value;
     m.innerHTML = `<option value="">ไม่ใส่มาสคอต</option>` + (assets.mascot || []).map(n => `<option value="${esc(n)}">${/\.\w+$/.test(n) ? "🙂 " + esc(n) : "📦 ชุดหลายท่า: " + esc(n)}</option>`).join(""); m.value = (assets.mascot || []).includes(mv) ? mv : ""; }
@@ -1388,20 +1405,66 @@ $("#decor").addEventListener("change", () => {
   store.set("mascot", $("#mascot0").value); store.set("mascotPos", $("#mascotPos0").value);
   decorSummary();
 });
-let upKind = "";
+let upKind = "", upBtn = null;
 document.querySelectorAll("[data-up]").forEach(b => b.onclick = e => {
-  e.preventDefault(); upKind = b.dataset.up;
+  e.preventDefault(); upKind = b.dataset.up; upBtn = b;
   $("#assetFile").accept = upKind === "music" || upKind === "sfx" ? "audio/*" : upKind === "mascot" ? "image/*,.zip" : "image/*"; $("#assetFile").click();
+});
+async function remix(target, music, vol, btn, msgEl) {
+  const lab = btn.textContent; btn.disabled = true; btn.textContent = "กำลังใส่เพลง…"; msgEl.textContent = "";
+  try {
+    const r = await api(`/api/jobs/${job.id}/music`, {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({target, music, music_volume: vol})});
+    job = r.job;
+    if (target === "final") { const v = $("#cutVid"); v.src = `/api/jobs/${job.id}/files/final.mp4?v=${Date.now()}`; }
+    else $("#outVid").src = `/api/jobs/${job.id}/output?t=${Date.now()}`;
+    msgEl.textContent = music ? `✅ ใส่เพลง "${music}" แล้ว` : "✅ เอาเพลงออกแล้ว";
+  } catch (e) { msgEl.innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  finally { btn.disabled = false; btn.textContent = lab; }
+}
+$("#mixVol").oninput = () => $("#mixVolV").textContent = $("#mixVol").value + "%";
+$("#mixGo").onclick = () => { if (!$("#mixMusic").value) return alert("เลือกเพลงก่อน (หรือกด ไม่ใส่เพลง)"); remix("output", $("#mixMusic").value, $("#mixVol").value / 100, $("#mixGo"), $("#mixMsg")); };
+$("#mixOff").onclick = () => { $("#mixMusic").value = ""; remix("output", "", $("#mixVol").value / 100, $("#mixOff"), $("#mixMsg")); };
+$("#cutMixGo").onclick = () => remix("final", $("#cutMusic").value, $("#cutVol").value / 100, $("#cutMixGo"), $("#cutMixMsg"));
+$("#mvol").oninput = () => $("#mvolV").textContent = $("#mvol").value + "%";
+let mAudio = null, mBtn = null;
+document.addEventListener("click", async e => {
+  const p = e.target.closest(".mPlay");
+  if (p) {  // ▶ ฟังเพลง/เสียงที่เลือก (กดซ้ำ = หยุด)
+    e.preventDefault();
+    const v = $("#" + p.dataset.for).value;
+    if (mAudio) { mAudio.pause(); const same = mBtn === p; mAudio = null; if (mBtn) mBtn.textContent = "▶"; mBtn = null; if (same) return; }
+    if (!v) return alert(p.dataset.sfx ? "ยังไม่ได้เลือกเสียง" : "ยังไม่ได้เลือกเพลง");
+    mAudio = new Audio(p.dataset.sfx ? `/api/sound/preview?ref=${encodeURIComponent("file:" + v)}` : `/api/assets/music/${encodeURIComponent(v)}`);
+    mBtn = p; p.textContent = "⏹"; mAudio.onended = () => { p.textContent = "▶"; mAudio = null; mBtn = null; };
+    mAudio.play().catch(err => { p.textContent = "▶"; alert("เปิดเสียงไม่ได้: " + err.message); });
+    return;
+  }
+  const d = e.target.closest(".assetDel");
+  if (!d) return;
+  e.preventDefault();
+  const v = $("#" + d.dataset.for).value;
+  if (!v) return alert("เลือกไฟล์ที่จะลบก่อน");
+  if (!confirm(`ลบ "${v}" ออกจากโปรแกรม? (คลิปที่ทำเสร็จแล้วไม่กระทบ)`)) return;
+  try {
+    await api(`/api/assets/${d.dataset.kind}/${encodeURIComponent(v)}`, {method: "DELETE"});
+    await loadAssets();
+    if (d.dataset.kind === "sfx" && isStory() && !$("#s-review").classList.contains("hidden")) drawScenes();
+  } catch (err) { alert(err.message); }
 });
 $("#assetFile").onchange = async e => {
   const f = e.target.files[0]; e.target.value = ""; if (!f) return;
-  const btn = document.querySelector(`[data-up=${upKind}]`), label = btn.textContent;
+  const btn = upBtn || document.querySelector(`[data-up=${upKind}]`), label = btn.textContent;
   btn.textContent = "กำลังอัปโหลด…"; btn.disabled = true;
   try {
     const fd = new FormData(); fd.append("kind", upKind);
     if (upKind === "mascot") fd.append("main_only", $("#mascotClean").checked ? "1" : ""); fd.append("file", upKind === "logo" ? await shrinkImage(f, 1024) : f);
     const r = await api("/api/assets", {method: "POST", body: fd});
-    await loadAssets(); $("#" + upKind + "0").value = r.name; $("#decor").dispatchEvent(new Event("change"));
+    await loadAssets();
+    const to = btn.dataset.to ? $("#" + btn.dataset.to) : $("#" + upKind + "0");
+    if (to) to.value = r.name;
+    $("#decor").dispatchEvent(new Event("change"));
+    if (upKind === "sfx" && isStory() && !$("#s-review").classList.contains("hidden")) drawScenes();
   } catch (err) { alert(err.message); }
   finally { btn.textContent = label; btn.disabled = false; }
 };
@@ -1687,7 +1750,7 @@ function enterReview() {
   $("#s-review .card.sticky").classList.toggle("hidden", multi);
   $("#addClip").classList.toggle("hidden", multi);
   $("#starBtn").classList.toggle("hidden", multi || !isGame()); $("#starHint").classList.toggle("hidden", multi || !isGame());
-  if (r) { $("#music").value = assets.music.includes(r.music) ? r.music : ""; $("#channel").value = r.channel || ""; $("#mascot").value = (assets.mascot || []).includes(r.mascot) ? r.mascot : ""; $("#toptext").value = r.toptext || ""; $("#coverText").value = r.cover_text || "";
+  if (r) { $("#music").value = assets.music.includes(r.music) ? r.music : ""; $("#mvol").value = Math.round((r.music_volume ?? 0.25) * 100); $("#mvolV").textContent = $("#mvol").value + "%"; $("#channel").value = r.channel || ""; $("#mascot").value = (assets.mascot || []).includes(r.mascot) ? r.mascot : ""; $("#toptext").value = r.toptext || ""; $("#coverText").value = r.cover_text || "";
            $("#fx").checked = !!r.fx; $("#cover").checked = r.cover !== false; $("#gfxSfx").checked = r.gfx_sfx !== false; $("#ambience").checked = r.ambience !== false; $("#ambBed").checked = !!r.amb_bed; $("#aiMotion").checked = !!r.ai_motion; $("#frameSel").value = r.frame || "full"; $("#lessText").checked = r.less_text !== false; }
   if (r) { $("#layout").value = r.layout || "original"; $("#voice").value = r.voice; $("#tone").value = r.tone || "natural"; voiceChanged(); $("#rate").value = r.rate; $("#vol").value = Math.round(r.orig_volume*100); $("#origMode").value = r.orig_mode || (isGame() ? "all" : "key"); origChanged(); $("#subs").checked = r.subtitles; { const ss = document.querySelector(`input[name=sub_style][value=${r.sub_style || "pop"}]`); if (ss) ss.checked = true; } $("#rate").oninput({target:$("#rate")}); $("#vol").oninput({target:$("#vol")}); }
   drawClips();
@@ -2040,7 +2103,7 @@ $("#renderBtn").onclick = async () => {
     await api(`/api/jobs/${job.id}/render`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
       clips, scenes: clips, title: $("#title").value, summary: $("#summary").value, voice: $("#voice").value, tone: $("#tone").value,
       rate: +$("#rate").value, orig_volume: $("#vol").value / 100, orig_mode: $("#origMode").value, subtitles: $("#subs").checked, sub_style: document.querySelector("input[name=sub_style]:checked")?.value || "pop", layout: $("#layout").value,
-      music: $("#music").value, channel: $("#channel").value.trim(), mascot: $("#mascot").value, toptext: $("#toptext").value.trim(), cover_text: $("#coverText").value.trim(), fx: $("#fx").checked, cover: $("#cover").checked, gfx_sfx: $("#gfxSfx").checked, ambience: $("#ambience").checked, amb_bed: $("#ambBed").checked, ai_motion: $("#aiMotion").checked && !!cfg.motion_ai, frame: $("#frameSel").value, less_text: $("#lessText").checked})});
+      music: $("#music").value, music_volume: $("#mvol").value / 100, channel: $("#channel").value.trim(), mascot: $("#mascot").value, toptext: $("#toptext").value.trim(), cover_text: $("#coverText").value.trim(), fx: $("#fx").checked, cover: $("#cover").checked, gfx_sfx: $("#gfxSfx").checked, ambience: $("#ambience").checked, amb_bed: $("#ambBed").checked, ai_motion: $("#aiMotion").checked && !!cfg.motion_ai, frame: $("#frameSel").value, less_text: $("#lessText").checked})});
     $("#srcVid").pause(); openJob(job.id);
   } catch (e) { alert(e.message); }
 };
@@ -2296,6 +2359,8 @@ function cutView(c) {
     : st === "error" ? `<span class="err">ทำไม่สำเร็จ: ${esc(c.message)}</span>` : "";
   v.classList.toggle("hidden", st !== "done");
   if (st === "done" && !v.src.includes("final.mp4")) v.src = `/api/jobs/${job.id}/files/final.mp4?v=${Date.now()}`;
+  $("#cutMix").classList.toggle("hidden", st !== "done");
+  if (st === "done" && c.music !== undefined) { $("#cutMusic").value = c.music || ""; $("#cutVol").value = Math.round((c.music_volume ?? 0.2) * 100); }
 }
 async function watchCut() {
   clearTimeout(cutPoll);
@@ -2370,6 +2435,8 @@ function enterDone() {
   const p = job.plan || {};
   $("#doneTitle").textContent = p.title || job.name || "วิดีโอสรุปพร้อมแล้ว";
   $("#outVid").src = `/api/jobs/${job.id}/output?t=${Date.now()}`;
+  $("#mixMusic").value = (assets.music || []).includes(job.render_opts?.music) ? job.render_opts.music : "";
+  $("#mixVol").value = Math.round((job.render_opts?.music_volume ?? 0.25) * 100); $("#mixVolV").textContent = $("#mixVol").value + "%"; $("#mixMsg").textContent = "";
   $("#dl").href = `/api/jobs/${job.id}/output?download=1`;
   $("#doneSum").textContent = p.summary || "-";
   showPost(job.post);
