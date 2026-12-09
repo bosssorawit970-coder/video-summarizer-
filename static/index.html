@@ -642,6 +642,7 @@ details.adv[open] summary{margin-bottom:8px}
             <option value="top_right">ในคลิป: มุมขวาบน</option><option value="bottom_left">ในคลิป: มุมซ้ายล่าง</option>
             <option value="bottom_right">ในคลิป: มุมขวาล่าง</option><option value="stand">ในคลิป: ยืนบนเงาซับ (ไม่ลอย · แนะนำ)</option></select></div>
           <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mascotEnd"> 🐾 โผล่เฉพาะตอนท้ายคลิป (ฉากสุดท้าย เด้งขึ้นมา) — ระหว่างคลิปไม่มีมาสคอต ภาพเต็มตา</label>
+          <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px">🎨 สไตล์กราฟิก (ตัวเลข/กราฟ/หัวข้อในคลิป) <select id="gstyle0" style="width:auto"><option value="neon">🌈 นีออนเกมมิ่ง</option><option value="classic">🌙 การ์ดเข้มแบบเดิม</option><option value="white_gold">🤍 ขาวล้วน + ทอง (หรู)</option><option value="ivory">📰 งาช้าง + ดำ (นิตยสาร)</option><option value="glass">🪟 กระจกขาวฝ้า</option></select></label>
           <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="end0"> 🎬 ฉากจบ 20 วิ — ต่อท้ายคลิปแนวนอน เว้นที่วางปุ่ม "ติดตาม" + "คลิปถัดไป" ของ YouTube (หน้าจอตอนจบ)</label>
           <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mascotClean" checked> ตอนอัป: ลบของประกอบรอบตัว (หลอดไฟ เครื่องหมาย ฯลฯ) เก็บเฉพาะตัวการ์ตูน</label>
           <div class="hint">ลอยมุมจอตลอดคลิป · รูปพื้นขาวได้ โปรแกรมลบพื้นหลังให้ · ไฟล์ .zip = ชุดหลายท่า เปลี่ยนท่าตามอารมณ์ฉาก (ชื่อไฟล์ขึ้นต้นด้วย hook_ calm_ info_ exciting_ shock_ sad_ happy_)</div>
@@ -743,7 +744,7 @@ details.adv[open] summary{margin-bottom:8px}
             <div class="noStory"><label class="f">ข้อความหัวเรื่อง (กลางจอด้านบน)</label><input type="text" id="toptext" maxlength="100" placeholder="เช่น Soul Eater | ตอนที่ 2"><div class="hint">ใส่ | เพื่อขึ้นบรรทัดใหม่</div></div>
             <div><label class="f">ข้อความบนปก</label><input type="text" id="coverText" maxlength="60" placeholder="เว้นว่าง = AI คิดให้ · เช่น ภารกิจ*สุดป่วน*!"><div class="hint">สั้นๆ 2-6 คำ · ครอบคำเด่นด้วย *ดอกจัน* ให้เป็นสีเหลือง</div></div>
             <div><label class="f">ตกแต่ง</label>
-              <div class="seg"><label class="noStory"><input type="checkbox" id="fx"> สโลว์ + เอฟเฟกต์</label><label><input type="checkbox" id="cover"> ภาพปกต้นคลิป</label><label><input type="checkbox" id="endScreen"> 🎬 ฉากจบ 20 วิ (แนวนอน)</label><label class="storyRv"><input type="checkbox" id="gfxSfx" checked> 🔊 เสียงเอฟเฟกต์ตอนกราฟิกขึ้น</label><label class="storyRv"><input type="checkbox" id="ambience" checked> 🎧 เสียงเอฟเฟกต์ตามเนื้อหา (ฟิ้ว ตึ้ง ติ๊ง)</label><label class="storyRv"><input type="checkbox" id="ambBed"> 🌧 เสียงบรรยากาศคลอทั้งฉาก (ฝน ลม อวกาศ ฯลฯ)</label><label class="storyRv">🖼️ แบบภาพ <select id="frameSel" style="width:auto;display:inline-block;margin-left:6px"><option value="full">📱 เต็มจอ</option><option value="card">📰 การ์ดสารคดี (พื้นกระดาษ ภาพในการ์ด)</option><option value="editorial">🗞️ สารคดีนิตยสาร (ตัวหนังสือใหญ่ ไดคัท แผ่นเสียง ทีวีเก่า)</option><option value="hybrid">🧩 แบบผสม (ภาพเต็มจอ + ซับไล่คำ + มาสคอตขยับปาก + ป้ายหัวข้อ)</option><option value="cartoon">🧸 การ์ตูนซีรีส์ (มาสคอตเปลี่ยนท่า + ป้ายหัวข้อ + แถบซับไฮไลต์)</option><option value="square">⬜ จัตุรัส + ขอบเบลอ</option></select></label><label class="storyRv"><input type="checkbox" id="lessText" checked> ✂️ ตัวหนังสือน้อย (มีซับแล้วไม่ใส่ป้ายหัวข้อซ้ำ)</label><label class="storyRv aiMoBox"><input type="checkbox" id="aiMotion"> 🤖 AI ขยับภาพจริงทุกฉาก (การ์ดจอ ~3 นาที/ฉาก)</label></div></div>
+              <div class="seg"><label class="noStory"><input type="checkbox" id="fx"> สโลว์ + เอฟเฟกต์</label><label><input type="checkbox" id="cover"> ภาพปกต้นคลิป</label><label><input type="checkbox" id="endScreen"> 🎬 ฉากจบ 20 วิ (แนวนอน)</label><label>🎨 สไตล์กราฟิก <select id="gstyle" style="width:auto;display:inline-block;margin-left:6px"><option value="neon">🌈 นีออนเกมมิ่ง</option><option value="classic">🌙 การ์ดเข้มแบบเดิม</option><option value="white_gold">🤍 ขาวล้วน + ทอง (หรู)</option><option value="ivory">📰 งาช้าง + ดำ (นิตยสาร)</option><option value="glass">🪟 กระจกขาวฝ้า</option></select></label><label class="storyRv"><input type="checkbox" id="gfxSfx" checked> 🔊 เสียงเอฟเฟกต์ตอนกราฟิกขึ้น</label><label class="storyRv"><input type="checkbox" id="ambience" checked> 🎧 เสียงเอฟเฟกต์ตามเนื้อหา (ฟิ้ว ตึ้ง ติ๊ง)</label><label class="storyRv"><input type="checkbox" id="ambBed"> 🌧 เสียงบรรยากาศคลอทั้งฉาก (ฝน ลม อวกาศ ฯลฯ)</label><label class="storyRv">🖼️ แบบภาพ <select id="frameSel" style="width:auto;display:inline-block;margin-left:6px"><option value="full">📱 เต็มจอ</option><option value="card">📰 การ์ดสารคดี (พื้นกระดาษ ภาพในการ์ด)</option><option value="editorial">🗞️ สารคดีนิตยสาร (ตัวหนังสือใหญ่ ไดคัท แผ่นเสียง ทีวีเก่า)</option><option value="hybrid">🧩 แบบผสม (ภาพเต็มจอ + ซับไล่คำ + มาสคอตขยับปาก + ป้ายหัวข้อ)</option><option value="cartoon">🧸 การ์ตูนซีรีส์ (มาสคอตเปลี่ยนท่า + ป้ายหัวข้อ + แถบซับไฮไลต์)</option><option value="square">⬜ จัตุรัส + ขอบเบลอ</option></select></label><label class="storyRv"><input type="checkbox" id="lessText" checked> ✂️ ตัวหนังสือน้อย (มีซับแล้วไม่ใส่ป้ายหัวข้อซ้ำ)</label><label class="storyRv aiMoBox"><input type="checkbox" id="aiMotion"> 🤖 AI ขยับภาพจริงทุกฉาก (การ์ดจอ ~3 นาที/ฉาก)</label></div></div>
             <div><label class="f">ซับไตเติล</label>
               <div class="seg"><label><input type="checkbox" id="subs" checked> ใส่ซับบทพากย์ในวิดีโอ</label></div>
               <div class="seg" id="subStyle" style="margin-top:6px">
@@ -804,6 +805,7 @@ details.adv[open] summary{margin-bottom:8px}
       <label class="hint"><input type="radio" name="cutFill" value="photos"> 📷 หาภาพฟรีให้ (ต้องมีคีย์ Pexels/Pixabay) ที่เหลือใช้รูปของบอสซ้ำ</label><br>
       <label class="hint"><input type="checkbox" id="cutSubs" checked> ซับตามเสียง</label>
       <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutSfx" checked> เสียงประกอบ/เอฟเฟกต์</label>
+      <label class="hint" style="margin-left:10px">🎨 <select id="cutGstyle" style="width:auto"><option value="neon">🌈 นีออนเกมมิ่ง</option><option value="classic">🌙 การ์ดเข้มแบบเดิม</option><option value="white_gold">🤍 ขาวล้วน + ทอง (หรู)</option><option value="ivory">📰 งาช้าง + ดำ (นิตยสาร)</option><option value="glass">🪟 กระจกขาวฝ้า</option></select></label>
       <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutEnd"> 🎬 ฉากจบ 20 วิ (ปุ่มติดตาม/คลิปถัดไป)</label><br>
       <label class="hint">🎵 เพลงประกอบ <select id="cutMusic" style="max-width:220px"></select></label>
       <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="cutBtn">ตัดต่อเลย</button><span class="hint" id="cutMsg"></span></div>
@@ -1389,7 +1391,7 @@ async function loadAssets() {
   $("#logo0").value = assets.logo.includes(store.get("logo", "")) ? store.get("logo", "") : "";
   $("#mascot0").value = (assets.mascot || []).includes(store.get("mascot", "")) ? store.get("mascot", "") : "";
   $("#mascotPos0").value = store.get("mascotPos", "top_right");
-  $("#end0").checked = store.get("end0", "0") === "1";
+  $("#end0").checked = store.get("end0", "0") === "1"; $("#gstyle0").value = store.get("gstyle", "neon"); $("#cutGstyle").value = store.get("gstyle", "neon");
   $("#mascotEnd").checked = store.get("mascotEnd", "0") === "1"; $("#mascotEnd").onchange = () => store.set("mascotEnd", $("#mascotEnd").checked ? "1" : "0");
   $("#sfxLib0").checked = store.get("sfxLib", "1") === "1"; $("#sfxLib0").onchange = () => store.set("sfxLib", $("#sfxLib0").checked ? "1" : "0");
   decorSummary();
@@ -1576,6 +1578,7 @@ function commonFields(fd) {
   fd.append("mascot", $("#mascot0").value); fd.append("mascot_pos", $("#mascotPos0").value);
   fd.append("mascot_end", $("#mascotEnd").checked ? "1" : "0");
   fd.append("endscreen", $("#end0").checked ? "1" : "0"); store.set("end0", $("#end0").checked ? "1" : "0");
+  fd.append("gfx_style", $("#gstyle0").value); store.set("gstyle", $("#gstyle0").value);
   fd.append("sfx_lib", $("#sfxLib0").checked ? "1" : "0");
   fd.append("cover", $("#cover0").checked ? "1" : "");
   return fd;
@@ -1763,7 +1766,7 @@ function enterReview() {
   $("#s-review .card.sticky").classList.toggle("hidden", multi);
   $("#addClip").classList.toggle("hidden", multi);
   $("#starBtn").classList.toggle("hidden", multi || !isGame()); $("#starHint").classList.toggle("hidden", multi || !isGame());
-  if (r) { $("#music").value = assets.music.includes(r.music) ? r.music : ""; $("#mvol").value = Math.round((r.music_volume ?? 0.25) * 100); $("#endScreen").checked = !!r.endscreen; $("#mvolV").textContent = $("#mvol").value + "%"; $("#channel").value = r.channel || ""; $("#mascot").value = (assets.mascot || []).includes(r.mascot) ? r.mascot : ""; $("#toptext").value = r.toptext || ""; $("#coverText").value = r.cover_text || "";
+  if (r) { $("#music").value = assets.music.includes(r.music) ? r.music : ""; $("#mvol").value = Math.round((r.music_volume ?? 0.25) * 100); $("#endScreen").checked = !!r.endscreen; $("#gstyle").value = r.gfx_style || "neon"; $("#mvolV").textContent = $("#mvol").value + "%"; $("#channel").value = r.channel || ""; $("#mascot").value = (assets.mascot || []).includes(r.mascot) ? r.mascot : ""; $("#toptext").value = r.toptext || ""; $("#coverText").value = r.cover_text || "";
            $("#fx").checked = !!r.fx; $("#cover").checked = r.cover !== false; $("#gfxSfx").checked = r.gfx_sfx !== false; $("#ambience").checked = r.ambience !== false; $("#ambBed").checked = !!r.amb_bed; $("#aiMotion").checked = !!r.ai_motion; $("#frameSel").value = r.frame || "full"; $("#lessText").checked = r.less_text !== false; }
   if (r) { $("#layout").value = r.layout || "original"; $("#voice").value = r.voice; $("#tone").value = r.tone || "natural"; voiceChanged(); $("#rate").value = r.rate; $("#vol").value = Math.round(r.orig_volume*100); $("#origMode").value = r.orig_mode || (isGame() ? "all" : "key"); origChanged(); $("#subs").checked = r.subtitles; { const ss = document.querySelector(`input[name=sub_style][value=${r.sub_style || "pop"}]`); if (ss) ss.checked = true; } $("#rate").oninput({target:$("#rate")}); $("#vol").oninput({target:$("#vol")}); }
   drawClips();
@@ -2116,7 +2119,7 @@ $("#renderBtn").onclick = async () => {
     await api(`/api/jobs/${job.id}/render`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
       clips, scenes: clips, title: $("#title").value, summary: $("#summary").value, voice: $("#voice").value, tone: $("#tone").value,
       rate: +$("#rate").value, orig_volume: $("#vol").value / 100, orig_mode: $("#origMode").value, subtitles: $("#subs").checked, sub_style: document.querySelector("input[name=sub_style]:checked")?.value || "pop", layout: $("#layout").value,
-      music: $("#music").value, music_volume: $("#mvol").value / 100, endscreen: $("#endScreen").checked, mascot_end: !!job?.render_opts?.mascot_end, channel: $("#channel").value.trim(), mascot: $("#mascot").value, toptext: $("#toptext").value.trim(), cover_text: $("#coverText").value.trim(), fx: $("#fx").checked, cover: $("#cover").checked, gfx_sfx: $("#gfxSfx").checked, ambience: $("#ambience").checked, amb_bed: $("#ambBed").checked, ai_motion: $("#aiMotion").checked && !!cfg.motion_ai, frame: $("#frameSel").value, less_text: $("#lessText").checked})});
+      music: $("#music").value, music_volume: $("#mvol").value / 100, endscreen: $("#endScreen").checked, gfx_style: $("#gstyle").value, mascot_end: !!job?.render_opts?.mascot_end, channel: $("#channel").value.trim(), mascot: $("#mascot").value, toptext: $("#toptext").value.trim(), cover_text: $("#coverText").value.trim(), fx: $("#fx").checked, cover: $("#cover").checked, gfx_sfx: $("#gfxSfx").checked, ambience: $("#ambience").checked, amb_bed: $("#ambBed").checked, ai_motion: $("#aiMotion").checked && !!cfg.motion_ai, frame: $("#frameSel").value, less_text: $("#lessText").checked})});
     $("#srcVid").pause(); openJob(job.id);
   } catch (e) { alert(e.message); }
 };
@@ -2385,7 +2388,7 @@ async function watchCut() {
 $("#cutBtn").onclick = async () => {
   try {
     await api(`/api/jobs/${job.id}/autocut`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
-      fill: document.querySelector("input[name=cutFill]:checked").value, subtitles: $("#cutSubs").checked, sfx: $("#cutSfx").checked, endscreen: $("#cutEnd").checked,
+      fill: document.querySelector("input[name=cutFill]:checked").value, subtitles: $("#cutSubs").checked, sfx: $("#cutSfx").checked, endscreen: $("#cutEnd").checked, gfx_style: $("#cutGstyle").value,
       music: $("#cutMusic").value})});
     watchCut();
   } catch (e) { alert(e.message); }

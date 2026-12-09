@@ -598,7 +598,8 @@ def _brand(r: dict) -> dict:
             "mascot": asset_path("mascot", r.get("mascot") or ""), "mascot_pos": r.get("mascot_pos") or "top_right",
             "mascot_pack": MS.load_pack(asset_path("mascot", r.get("mascot") or "")),
             "top": r.get("toptext") or "", "sfx_lib": r.get("sfx_lib", True),
-            "amb_bed": r.get("amb_bed", False), "mascot_end": bool(r.get("mascot_end"))}  # เสียงบรรยากาศคลอทั้งฉาก: ปิดเป็นค่าเริ่มต้น (บอสบอกว่ารำคาญ)
+            "amb_bed": r.get("amb_bed", False), "mascot_end": bool(r.get("mascot_end")),
+            "gfx_style": r.get("gfx_style") or "neon"}  # เสียงบรรยากาศคลอทั้งฉาก: ปิดเป็นค่าเริ่มต้น (บอสบอกว่ารำคาญ)
 
 
 def _cue_segs(j: dict) -> list[dict]:
@@ -1120,7 +1121,8 @@ def do_autocut(jid: str, o: dict) -> None:
         tmp = d / "final.part.mp4"
         r = AC.build(shots, d / j["source"], total, d / "own", _work(d, "work_cut"), tmp,
                      fill=o.get("fill", "reuse"), subtitles=o.get("subtitles", True), sfx=o.get("sfx", True),
-                     brand={"sfx_lib": True, "amb_bed": False}, music=asset_path("music", o.get("music") or ""),
+                     brand={"sfx_lib": True, "amb_bed": False, "gfx_style": o.get("gfx_style") or "neon"},
+                     music=asset_path("music", o.get("music") or ""),
                      music_volume=o.get("music_volume", 0.2), progress=prog, endscreen=bool(o.get("endscreen")))
         tmp.replace(d / "final.mp4")
         nm = tmp.with_name(tmp.stem + "_nomusic.mp4")
@@ -1574,7 +1576,8 @@ async def autocut_export(req: Request):
     o = {"fill": "photos" if body.get("fill") == "photos" else "reuse",
          "subtitles": _bool(body.get("subtitles"), True), "sfx": _bool(body.get("sfx"), True),
          "music": str(body.get("music") or ""), "music_volume": max(0.0, min(1.0, _num(body.get("music_volume"), 0.2))),
-         "endscreen": _bool(body.get("endscreen"), False)}
+         "endscreen": _bool(body.get("endscreen"), False),
+         "gfx_style": str(body.get("gfx_style") or "neon") if str(body.get("gfx_style") or "neon") in G2.STYLES else "neon"}
     save(jid, cut={"status": "working", "progress": 0, "message": "รอคิว"})
     executor.submit(do_autocut, jid, o)
     return JSONResponse({"ok": True})
@@ -2446,11 +2449,12 @@ def _render_opts(body, mode: str = "talk") -> dict:
         "mascot_pos": body.get("mascot_pos") if body.get("mascot_pos") in MS.POSITIONS else "top_right",
         "mascot_end": _bool(body.get("mascot_end"), False),
         "endscreen": _bool(body.get("endscreen"), False),
+        "gfx_style": str(body.get("gfx_style") or "neon") if str(body.get("gfx_style") or "neon") in G2.STYLES else "neon",
     }
 
 
 RENDER_KEYS = ("voice", "tone", "rate", "orig_volume", "orig_mode", "layout", "subtitles", "sub_style", "gfx_sfx", "ambience", "amb_bed", "ai_motion", "frame", "less_text", "fx", "cover", "music",
-               "music_volume", "channel", "logo", "toptext", "cover_text", "mascot", "mascot_pos", "mascot_end", "endscreen")
+               "music_volume", "channel", "logo", "toptext", "cover_text", "mascot", "mascot_pos", "mascot_end", "endscreen", "gfx_style")
 
 
 def _subs(r: dict):

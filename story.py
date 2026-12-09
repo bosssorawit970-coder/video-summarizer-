@@ -1647,7 +1647,8 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     if has_g:  # โมชันกราฟิกช่วยให้เข้าใจ
         # ฉากสตูดิโอ: กรอบกราฟิกอยู่เหนือสินค้า (สินค้าวางบนแท่นด้านล่าง)
         cues = G.render(ass, gfx, min(0.4, D / 4) + (0.5 if kin_cues else 0), D - 0.2,
-                        bottom=0.47 if studio and vertical else 0.70 if frame == "card" else 0.69)
+                        bottom=0.47 if studio and vertical else 0.70 if frame == "card" else 0.69,
+                        style=(brand or {}).get("gfx_style") or "neon")
     else:
         cues = []
     if sty.get("sfx") and extras:  # เสียงเอฟเฟกต์ตามอารมณ์ฉาก (ฟิ้ว/ตึง) ตอนเปิดฉาก
@@ -1721,6 +1722,22 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         parts[parts.index(motion)] = motion.replace("[mv]", "[mv_]")
         parts.insert(parts.index(motion.replace("[mv]", "[mv_]")) + 1,
                      f"[{ig}:v]format=rgba[gr];[mv_][gr]overlay=0:{int(H * 0.635)}:format=auto[mv]")
+    gb = getattr(ass, "blur", None)
+    if gb:  # 🪟 กระจกฝ้า: เบลอเฉพาะภาพหลังการ์ด (มุมมน) ตอนกราฟิกขึ้น
+        bx, by, bw, bh, br, bt0, bt1 = [float(v) for v in gb]
+        bx, by, bw, bh = int(max(0, bx)), int(max(0, by)), int(min(W - max(0, bx), bw)) // 2 * 2, int(min(H - max(0, by), bh)) // 2 * 2
+        mp = workdir / f"glassmask_{bw}x{bh}_{int(br)}.png"
+        if not mp.exists():
+            from PIL import Image, ImageDraw
+            m_ = Image.new("L", (bw, bh), 0)
+            ImageDraw.Draw(m_).rounded_rectangle([0, 0, bw - 1, bh - 1], radius=int(br), fill=255)
+            m_.save(mp)
+        inputs += ["-loop", "1", "-t", f"{D:.3f}", "-i", str(mp)]; im_ = n_in; n_in += 1
+        parts[parts.index(motion)] = motion.replace("[mv]", "[mvg]")
+        parts.insert(parts.index(motion.replace("[mv]", "[mvg]")) + 1,
+                     f"[mvg]split[gbase][gsrc];[gsrc]crop={bw}:{bh}:{bx}:{by},boxblur=24:3,eq=brightness=0.04,format=rgba[gbl];"
+                     f"[{im_}:v]format=gray,scale={bw}:{bh}[gm];[gbl][gm]alphamerge,fade=t=in:st={bt0:.2f}:d=0.22:alpha=1[gcard];"
+                     f"[gbase][gcard]overlay={bx}:{by}:enable='between(t,{bt0:.2f},{bt1:.2f})':format=auto[mv]")
     msc = None
     if extras and m_here and not toon and not hyb and brand.get("mascot_pack") and "*" not in brand["mascot_pack"]:  # ชุดมาสคอต: ท่าตามอารมณ์ฉาก โผล่ที่มุมจอทุกฉาก
         import mascot as MS

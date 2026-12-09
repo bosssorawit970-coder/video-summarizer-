@@ -19,8 +19,37 @@ CARD, WHITE, DARK = "12162C", "FFFFFF", "14121F"
 CARD2 = "22103A"                                     # การ์ดไล่สีกรมท่า → ม่วง
 EDGE = ["FFD43B", "FF4FA3", "5AD8FF"]               # ขอบการ์ดไล่สีเรือง เหลือง → ชมพู → ฟ้า
 TAG = ["FF4FA3", "FFB03B"]                           # ป้ายหัวการ์ด ชมพู → ส้ม
-LIGHT = {"FFD43B": "FFF1A6", "5AD8FF": "B8F0FF", "FF6FB5": "FFC2E0", "7CF29A": "CFFFD9"}
 MUTED, TRACK = "C9D1E0", "2A3247"  # ตัวหนังสือรอง · รางแท่งกราฟ
+LIGHT = {"FFD43B": "FFF1A6", "5AD8FF": "B8F0FF", "FF6FB5": "FFC2E0", "7CF29A": "CFFFD9"}
+
+# ───────── 🎨 สไตล์กราฟิก (บอสเลือกได้ต่อคลิป) ─────────
+STYLES = {"neon": "🌈 นีออนเกมมิ่ง", "classic": "🌙 การ์ดเข้มแบบเดิม", "white_gold": "🤍 ขาวล้วน + ทอง (หรู)",
+          "ivory": "📰 งาช้าง + ดำ (นิตยสาร)", "glass": "🪟 กระจกขาวฝ้า"}
+_BASE = dict(ACCENTS=ACCENTS, CARD=CARD, CARD2=CARD2, WHITE=WHITE, DARK=DARK, MUTED=MUTED, TRACK=TRACK,
+             EDGE=EDGE, TAG=TAG, LIGHT=LIGHT)
+THEMES = {
+    "neon": {},
+    "white_gold": dict(ACCENTS=["B08D3C", "6B6B6B", "C9A24A", "8C7A5B"], CARD="FFFFFF", CARD2="FBF8F1", WHITE="141414",
+                       DARK="FFFFFF", MUTED="6E6E6E", EDGE=None, TAG=None, LIGHT={}, _label="B08D3C", _line="C9A24A",
+                       _track=("ECECEC", 0), _num=["141414"], _glow=False, _radius=28, _vs=("C9A24A", "B08D3C", "1A1A1A", "000000"),
+                       _vstext="B08D3C", _kw=("FFFFFF", "C9A24A", "141414", 0), _shadow=0x78, _light=True),
+    "ivory": dict(ACCENTS=["C0392B", "141414", "C0392B", "141414"], CARD="F7F3EC", CARD2="F4EFE6", WHITE="141414",
+                  DARK="F7F3EC", MUTED="5A5A5A", EDGE=None, TAG=None, LIGHT={}, _label="141414", _line="141414",
+                  _track=("E6E0D4", 0), _num=["141414"], _glow=False, _radius=6, _topbar="141414",
+                  _bars="141414", _vs=("141414", "141414", "C0392B", "C0392B"), _vstext="141414",
+                  _kw=("F7F3EC", "141414", "141414", 2), _shadow=0x70, _light=True),
+    "glass": dict(ACCENTS=["F3D27A", "FFFFFF", "F3D27A", "FFFFFF"], CARD="FFFFFF", CARD2="F4F6FA", WHITE="FFFFFF",
+                  DARK="141414", MUTED="F2F2F2", EDGE=["FFFFFF"], TAG=None, LIGHT={}, _label="FFFFFF", _line="F3D27A",
+                  _track=("FFFFFF", 0xB0), _num=["FFFFFF"], _glow=False, _radius=36, _cardalpha=0xC4, _edgealpha=0x70,
+                  _vs=("FFFFFF", "F3D27A", "FFFFFF", "F3D27A"), _vstext="FFFFFF", _kw=("FFFFFF", "F3D27A", "141414", 0),
+                  _shadow=0x88, _textshadow=True, _blur=True),
+}
+T: dict = {}
+_THEME_LOCK = __import__("threading").RLock()
+
+
+def _t(key, default=None):
+    return T.get(key, default)
 
 
 def text_w(text: str, px: float) -> float:
@@ -272,8 +301,10 @@ class _Draw:
         """ตัวหนังสือแบบใหม่: ไม่มีขอบดำหนา (อยู่บนการ์ดเข้มแล้ว) มีเงานุ่มๆ นิดเดียว"""
         body = text if raw else P.ass_text(text)
         pos = "" if "\\move(" in extra else f"\\pos({int(x)},{int(y)})"
+        sh = f"\\shad{max(2, int(3 * self.s))}\\4c{_c('000000')}\\4a&H50&" if _t("_textshadow") else \
+            f"\\shad{max(1, int(2 * self.s))}\\4c{_c('000000')}\\4a&H90&" if not _t("_light") else "\\shad0"
         self.ev(layer, a, b, f"\\an{align}{pos}\\fn{self.font}\\fs{int(size * self.s)}\\b1\\bord0"
-                             f"\\shad{max(1, int(2 * self.s))}\\4c{_c('000000')}\\4a&H90&\\1c{_c(color)}{extra}", body)
+                             f"{sh}\\1c{_c(color)}{extra}", body)
 
     def pill(self, layer, a, b, x, y, w, h, color, alpha=0, extra="") -> None:
         self.shape(layer, a, b, x, y, _rect(w, h, h / 2), color, alpha, extra)
@@ -288,11 +319,24 @@ class _Draw:
     def tag(self, a, b, x, y, text, center=False) -> float:
         """ป้ายหัวการ์ด (แคปซูลไล่สีชมพู→ส้ม ตัวขาว) คืนความสูงที่ใช้"""
         s = self.s
+        fade = "\\fad(200,250)"
+        if not TAG:  # สไตล์หรู: ตัวหนังสือห่างๆ สีทอง/ดำ + เส้นบางใต้ป้าย
+            size = 40
+            tw = text_w(text, size * s) + len(text) * 5 * s
+            px = x - tw / 2 if center else x
+            self.clean(4, a, b, px + (tw / 2 if center else 0), y + 22 * s, text, size, _t("_label", WHITE),
+                       5 if center else 4, f"\\fsp{int(5 * s)}\\shad0" + fade)
+            lw = 70 * s if T.get("_line") != "141414" else 0
+            if lw:
+                self.shape(4, a + 0.1, b, (x - lw / 2) if center else x, y + 50 * s, _rect(lw, 3 * s, 1), _t("_line"), 0,
+                           "\\fscx0\\t(0,300,\\fscx100)" + fade)
+            else:  # นิตยสาร: เส้นบางยาวเต็มการ์ด
+                self.shape(4, a + 0.1, b, x if not center else x - 400 * s, y + 52 * s, _rect(800 * s, 2 * s, 0), "141414", 0xB0, fade)
+            return 56 * s
         size = 40
         tw = text_w(text, size * s)
         pw, ph = tw + 56 * s, 62 * s
         px = x - pw / 2 if center else x
-        fade = "\\fad(200,250)"
         self.grad(3, a, b, px, y, pw, ph, ph / 2, TAG, 0, fade, n=16)
         self.clean(4, a, b, px + pw / 2, y + ph / 2, text, size, WHITE, 5, "\\shad0" + fade)
         return ph
@@ -314,10 +358,19 @@ class _Draw:
         a, r = self.t0, 44 * s
         fade = "\\fad(220,250)"
         e = 4 * s
-        self.shape(0, a, self.t1, x0, y0 + 26 * s, _rect(w, hh, r), "000000", 0x60, f"\\blur{int(30 * s)}" + fade)  # เงานุ่ม
-        self.grad(0, a, self.t1, x0 - e, y0 - e, w + 2 * e, hh + 2 * e, r + e, EDGE, 0x10, f"\\blur{max(1, int(6 * s))}" + fade, n=10)  # แสงเรืองรอบขอบ
-        self.grad(1, a, self.t1, x0 - e, y0 - e, w + 2 * e, hh + 2 * e, r + e, EDGE, 0, fade, n=18)  # ขอบไล่สี
-        self.grad(2, a, self.t1, x0, y0, w, hh, r, [CARD, CARD2], 0, fade, n=24)                    # ตัวการ์ด (ทึบ: แถบไม่เป็นเส้น)
+        r = _t("_radius", 44) * s
+        self.shape(0, a, self.t1, x0, y0 + 26 * s, _rect(w, hh, r), "000000", _t("_shadow", 0x60), f"\\blur{int(30 * s)}" + fade)  # เงานุ่ม
+        if EDGE:
+            ea = _t("_edgealpha", 0)
+            if _t("_glow", True):
+                self.grad(0, a, self.t1, x0 - e, y0 - e, w + 2 * e, hh + 2 * e, r + e, EDGE, 0x10, f"\\blur{max(1, int(6 * s))}" + fade, n=10)  # แสงเรืองรอบขอบ
+            self.grad(1, a, self.t1, x0 - e, y0 - e, w + 2 * e, hh + 2 * e, r + e, EDGE, ea, fade, n=18 if len(EDGE) > 1 else 1)  # ขอบ
+        if _t("_blur"):  # 🪟 กระจกฝ้า: บอกฉากให้เบลอภาพหลังการ์ด (ทำใน story.render_scene)
+            self.ass.blur = (x0, y0, w, hh, r, a, self.t1)
+        ca = _t("_cardalpha", 0)
+        self.grad(2, a, self.t1, x0, y0, w, hh, r, [CARD, CARD2], ca, fade, n=24 if ca == 0 else 1)  # ตัวการ์ด
+        if _t("_topbar"):  # 📰 แถบดำหนาด้านบน (สไตล์นิตยสาร)
+            self.shape(2, a, self.t1, x0, y0, _rect(w, 12 * s, 0), _t("_topbar"), 0, fade)
         if tag:
             self.tag(a + 0.12, self.t1, x0 + (w / 2 if center else 44 * s), y0 + 30 * s, tag, center)
         return x0, y0 + th, w, h * s
@@ -409,7 +462,26 @@ def make_sfx(workdir) -> dict:
     return out
 
 
-def render(ass: "P.Ass", g: dict | None, t0: float, t1: float, bottom: float = 0.69) -> list[tuple[float, str]]:
+def render(ass: "P.Ass", g: dict | None, t0: float, t1: float, bottom: float = 0.69,
+           style: str = "neon") -> list[tuple[float, str]]:
+    """เลือกสไตล์กราฟิก: classic = แบบเดิมก่อนนีออน · neon · white_gold · ivory · glass"""
+    if style == "classic":
+        import graphics_classic as GC
+        return GC.render(ass, g, t0, t1, bottom)
+    global T
+    with _THEME_LOCK:  # สลับชุดสีของทั้งโมดูลชั่วคราว (ตัดต่อหลายฉากพร้อมกันได้ ไม่ปนกัน)
+        th = THEMES.get(style) or {}
+        old = {k: globals()[k] for k in _BASE}
+        globals().update({k: v for k, v in th.items() if not k.startswith("_")})
+        T = th
+        try:
+            return _render(ass, g, t0, t1, bottom)
+        finally:
+            globals().update(old)
+            T = {}
+
+
+def _render(ass: "P.Ass", g: dict | None, t0: float, t1: float, bottom: float = 0.69) -> list[tuple[float, str]]:
     """วาดกราฟิกลงไฟล์ซับ ตั้งแต่ t0 ถึง t1 (วินาทีในฉาก) คืนจังหวะเสียงเอฟเฟกต์ [(เวลา, ชื่อเสียง)]
     bottom = ขอบล่างของกรอบกราฟิก (สัดส่วนความสูงจอ แนวตั้ง)"""
     g = clean(g, "", strict=False)
@@ -439,10 +511,13 @@ def render(ass: "P.Ass", g: dict | None, t0: float, t1: float, bottom: float = 0
                 b = t0 + 0.25 + dur * (k + 1) / steps if k < steps - 1 else t1
                 num = P.ass_text(_fmt(val * p, g["value"]))
                 end = "\\fad(0,250)" if k == steps - 1 else ""
-                d.clean(3, a, b, cx, ny, num + unit_tag, 170, "FFB000", 8, glow + end, raw=True)   # เรืองแสงหลังตัวเลข
-                for bi, bc in enumerate(("FFF6B0", "FFD43B", "FF9F1C")):  # ตัวเลขไล่สีทอง (บน → ล่าง)
-                    yb = ny + 170 * s * 1.25 * bi / 3
-                    clip = "\\clip(0,%d,%d,%d)" % (int(yb) - (400 if bi == 0 else 0), d.W, int(ny + 170 * s * 1.25 * (bi + 1) / 3) + (400 if bi == 2 else 0))
+                if _t("_glow", True):
+                    d.clean(3, a, b, cx, ny, num + unit_tag, 170, "FFB000", 8, glow + end, raw=True)   # เรืองแสงหลังตัวเลข
+                for bi, bc in enumerate(_t("_num") or ("FFF6B0", "FFD43B", "FF9F1C")):  # ตัวเลขไล่สีทอง (บน → ล่าง)
+                    nb = len(_t("_num") or "123")
+                    yb = ny + 170 * s * 1.25 * bi / nb
+                    clip = "\\clip(0,%d,%d,%d)" % (int(yb) - (400 if bi == 0 else 0), d.W,
+                                                  int(ny + 170 * s * 1.25 * (bi + 1) / nb) + (400 if bi == nb - 1 else 0))
                     d.clean(4, a, b, cx, ny, num + unit_tag, 170, bc, 8, clip + end, raw=True)
 
             cues.append((t0 + 0.25 + dur, "ding"))
@@ -473,13 +548,19 @@ def render(ass: "P.Ass", g: dict | None, t0: float, t1: float, bottom: float = 0
             d.clean(4, a + 0.5, t1, x0 + w - pad, y, label, 56, color, 9, fade)
             by = y + 66 * s
             bh = 34 * s
-            d.pill(3, a, t1, x0 + pad, by, maxw, bh, "FFFFFF", 0xE6, fade)          # ราง
+            tc, ta = _t("_track", ("FFFFFF", 0xE6))
+            if not _t("_glow", True):
+                bh = 16 * s
+            d.pill(3, a, t1, x0 + pad, by, maxw, bh, tc, ta, fade)          # ราง
             bw = max(bh, maxw * it["value"] / top)
             grow = f"\\fscx0\\t(0,750,0.5,\\fscx100){fade}"
-            d.pill(3, a, t1, x0 + pad, by, bw, bh, color, 0x70, f"\\blur{int(12 * s)}" + grow)  # แสงเรือง
-            d.pill(4, a, t1, x0 + pad, by, bw, bh, color, 0, grow)
-            d.pill(5, a, t1, x0 + pad + bh * 0.3, by + bh * 0.16, max(bh * 0.4, bw - bh * 0.6), bh * 0.3,
-                   LIGHT.get(color, "FFFFFF"), 0x60, grow)                                         # เงาวาวด้านบน
+            bc = _t("_bars") or color
+            if _t("_glow", True):
+                d.pill(3, a, t1, x0 + pad, by, bw, bh, bc, 0x70, f"\\blur{int(12 * s)}" + grow)  # แสงเรือง
+            d.pill(4, a, t1, x0 + pad, by, bw, bh, bc, 0, grow)
+            if LIGHT:
+                d.pill(5, a, t1, x0 + pad + bh * 0.3, by + bh * 0.16, max(bh * 0.4, bw - bh * 0.6), bh * 0.3,
+                       LIGHT.get(color, "FFFFFF"), 0x60, grow)                                     # เงาวาวด้านบน
     elif t == "list":
         items = g["items"][:4]
         row = 108
@@ -493,10 +574,14 @@ def render(ass: "P.Ass", g: dict | None, t0: float, t1: float, bottom: float = 0
             color = ACCENTS[k % len(ACCENTS)]
             dot = 76 * s
             pop = _org(x + dot / 2, y + dot / 2) + "\\fscx0\\fscy0\\t(0,220,0.5,\\fscx100\\fscy100)" + fade
-            d.shape(3, a, t1, x, y, _rect(dot, dot, dot * 0.28), color, 0, pop)                 # กล่องเลขข้อ
-            d.shape(4, a, t1, x + dot * 0.12, y + dot * 0.1, _rect(dot * 0.76, dot * 0.3, dot * 0.15),
-                    LIGHT.get(color, "FFFFFF"), 0x70, pop)                                         # เงาวาว
-            d.clean(5, a + 0.08, t1, x + dot / 2, y + dot / 2, str(k + 1), 46, DARK, 5, "\\shad0" + fade)
+            if TAG:  # นีออน: กล่องสีมีเงาวาว
+                d.shape(3, a, t1, x, y, _rect(dot, dot, dot * 0.28), color, 0, pop)             # กล่องเลขข้อ
+                d.shape(4, a, t1, x + dot * 0.12, y + dot * 0.1, _rect(dot * 0.76, dot * 0.3, dot * 0.15),
+                        LIGHT.get(color, "FFFFFF"), 0x70, pop)                                     # เงาวาว
+                d.clean(5, a + 0.08, t1, x + dot / 2, y + dot / 2, str(k + 1), 46, DARK, 5, "\\shad0" + fade)
+            else:  # หรู: เลข 01 02 สีทอง/แดง + เส้นคั่นบาง
+                d.clean(5, a, t1, x + dot / 2, y + dot / 2, f"{k + 1:02d}", 46, ACCENTS[0], 5, "\\shad0" + fade)
+                d.shape(4, a, t1, x + dot + 8 * s, y + dot * 0.18, _rect(2 * s, dot * 0.64, 0), _t("_line"), 0x60, fade)
             tx = x + dot + 30 * s
             d.clean(4, a, t1, tx, y + dot / 2, item, 60, WHITE, 4,
                     f"\\move({int(tx - 36 * s)},{int(y + dot / 2)},{int(tx)},{int(y + dot / 2)},0,280)" + fade)
@@ -510,13 +595,23 @@ def render(ass: "P.Ass", g: dict | None, t0: float, t1: float, bottom: float = 0
         zoom = "\\fscx60\\fscy60\\t(0,200,0.5,\\fscx104\\fscy104)\\t(200,320,\\fscx100\\fscy100)"
         tilt = "\\frz4" + _org(cx, cy)
         r = 26 * s
-        d.ev(1, a, t1, f"\\an5\\pos({int(cx)},{int(cy + 18 * s)})\\bord0\\shad0\\1c{_c('FFA000')}\\1a&H70&\\blur{int(26 * s)}\\p1" + tilt + zoom + fade,
-             _rect(pw, ph, r) + "{\\p0}")                                                        # แสงเรืองส้ม
-        d.ev(2, a, t1, f"\\an5\\pos({int(cx)},{int(cy)})\\bord{max(4, int(9 * s))}\\3c{_c('111111')}\\shad0\\1c{_c('FFB52E')}\\p1" + tilt + zoom + fade,
-             _rect(pw, ph, r) + "{\\p0}")                                                        # ป้ายส้มขอบดำหนา
-        d.ev(3, a, t1, f"\\an5\\pos({int(cx)},{int(cy - ph * 0.18)})\\bord0\\shad0\\1c{_c('FFE15A')}\\p1" + tilt + zoom + fade,
-             _rect(pw - 4 * s, ph * 0.62, r) + "{\\p0}")                                         # ไล่สีเหลืองด้านบน
-        d.clean(4, a, t1, cx, cy, g["text"], size, DARK, 5, "\\shad0" + tilt + zoom + fade)
+        if _t("_kw"):  # สไตล์หรู: ป้ายตรง เรียบ ขอบ/เส้นใต้สีทอง
+            fill, line, txt, bord = _t("_kw")
+            r = _t("_radius", 26) * s * 0.6
+            d.shape(1, a, t1, cx - pw / 2, cy - ph / 2 + 16 * s, _rect(pw, ph, r), "000000", 0x80, f"\\blur{int(22 * s)}" + zoom + fade)
+            d.ev(2, a, t1, f"\\an5\\pos({int(cx)},{int(cy)})\\bord{int(bord * s)}\\3c{_c(line)}\\shad0\\1c{_c(fill)}"
+                           f"\\1a&H{_t('_cardalpha', 0):02X}&\\p1" + _org(cx, cy) + zoom + fade, _rect(pw, ph, r) + "{\\p0}")
+            d.shape(3, a + 0.15, t1, cx - pw * 0.3, cy + ph / 2 - 14 * s, _rect(pw * 0.6, 4 * s, 2 * s), line, 0,
+                    "\\fscx0\\t(0,300,\\fscx100)" + fade)
+            d.clean(4, a, t1, cx, cy, g["text"], size, txt, 5, "\\shad0" + _org(cx, cy) + zoom + fade)
+        else:
+            d.ev(1, a, t1, f"\\an5\\pos({int(cx)},{int(cy + 18 * s)})\\bord0\\shad0\\1c{_c('FFA000')}\\1a&H70&\\blur{int(26 * s)}\\p1" + tilt + zoom + fade,
+                 _rect(pw, ph, r) + "{\\p0}")                                                    # แสงเรืองส้ม
+            d.ev(2, a, t1, f"\\an5\\pos({int(cx)},{int(cy)})\\bord{max(4, int(9 * s))}\\3c{_c('111111')}\\shad0\\1c{_c('FFB52E')}\\p1" + tilt + zoom + fade,
+                 _rect(pw, ph, r) + "{\\p0}")                                                    # ป้ายส้มขอบดำหนา
+            d.ev(3, a, t1, f"\\an5\\pos({int(cx)},{int(cy - ph * 0.18)})\\bord0\\shad0\\1c{_c('FFE15A')}\\p1" + tilt + zoom + fade,
+                 _rect(pw - 4 * s, ph * 0.62, r) + "{\\p0}")                                     # ไล่สีเหลืองด้านบน
+            d.clean(4, a, t1, cx, cy, g["text"], size, "111111", 5, "\\shad0" + tilt + zoom + fade)
         cues.append((a, "pop"))
     elif t == "score":
         x0, y0, w, h = d.card(250, g.get("tag") or "สกอร์", center=True)
@@ -562,18 +657,22 @@ def _vs(d, g, t0, t1, fade, cues) -> None:
         px = x0 + 36 * s if k == 0 else x0 + w - 36 * s - pw
         frm = px - 160 * s if k == 0 else px + 160 * s
         mv = "\\move(%d,%d,%d,%d,0,260)" % (frm, cy - ph / 2, px, cy - ph / 2)
-        deep = "FF5F3B" if k == 0 else "3B5BFF"
-        d.shape(2, a, t1, 0, 0, _rect(pw, ph, 30 * s), deep, 0, mv + fade)
-        d.shape(3, a, t1, 0, 0, _rect(pw, ph * 0.58, 30 * s), color, 0, mv + fade)            # ไล่สีบนสว่าง
+        vs = _t("_vs")
+        top, deep = (vs[0], vs[1]) if (vs and k == 0) else (vs[2], vs[3]) if vs else (color, "FF5F3B" if k == 0 else "3B5BFF")
+        rr = _t("_radius", 30) * s * 0.7
+        d.shape(2, a, t1, 0, 0, _rect(pw, ph, rr), deep, _t("_cardalpha", 0) if vs and top == "FFFFFF" else 0, mv + fade)
+        d.shape(3, a, t1, 0, 0, _rect(pw, ph * 0.58, rr), top, _t("_cardalpha", 0) if vs and top == "FFFFFF" else 0, mv + fade)
         size = 72 if len(name) <= 6 else 58 if len(name) <= 9 else 46
-        d.clean(4, a, t1, 0, 0, name, size, WHITE, 5,
+        ntc = ("141414" if _t("_vs") and _t("_vs")[2 * k] == "FFFFFF" else "FFFFFF") if _t("_vs") else WHITE
+        d.clean(4, a, t1, 0, 0, name, size, ntc, 5,
                 "\\move(%d,%d,%d,%d,0,260)" % (frm + pw / 2, cy, px + pw / 2, cy) + fade)
     cues.append((a, "whoosh"))
     a = t0 + 0.45
     cx = x0 + w / 2
     hit = "\\fscx0\\fscy0\\t(0,200,0.5,\\fscx115\\fscy115)\\t(200,320,\\fscx100\\fscy100)"
-    d.clean(4, a, t1, cx, cy, "VS", 96, "FF4FA3", 5, f"\\blur{int(16 * s)}\\frz-8" + hit + fade)   # แสงเรืองชมพู
-    d.clean(5, a, t1, cx, cy, "VS", 96, WHITE, 5, "\\frz-8\\i1" + hit + fade)
+    if _t("_glow", True):
+        d.clean(4, a, t1, cx, cy, "VS", 96, "FF4FA3", 5, f"\\blur{int(16 * s)}\\frz-8" + hit + fade)   # แสงเรืองชมพู
+    d.clean(5, a, t1, cx, cy, "VS", 96, _t("_vstext", WHITE), 5, ("\\frz-8\\i1" if _t("_glow", True) else "\\fsp6") + hit + fade)
     cues.append((a, "hit"))
 
 
@@ -626,7 +725,9 @@ def _percent(d, g, t0, t1, fade, cues) -> None:
     has_label = bool(g.get("label"))
     cx = (x0 + 80 * s + r) if has_label else (x0 + w / 2)
     cy = y0 + h / 2 + 6 * s
-    d.shape(2, t0 + 0.2, t1, 0, 0, _arc(cx, cy, r, 0.9999, 0.3), "FFFFFF", 0xE6, fade)
+    tc, ta = _t("_track", ("FFFFFF", 0xE6))
+    thick = 0.3 if _t("_glow", True) else 0.12
+    d.shape(2, t0 + 0.2, t1, 0, 0, _arc(cx, cy, r, 0.9999, thick), tc, ta, fade)
     steps, dur = 14, 0.9
     for k in range(steps):
         p = 1 - (1 - (k + 1) / steps) ** 3
@@ -634,8 +735,9 @@ def _percent(d, g, t0, t1, fade, cues) -> None:
         b = t0 + 0.25 + dur * (k + 1) / steps if k < steps - 1 else t1
         end = fade if k == steps - 1 else ""
         if v > 0:
-            d.shape(3, a, b, 0, 0, _arc(cx, cy, r, max(0.01, v / 100 * p), 0.3), "FFB000", 0x60, f"\\blur{int(14 * s)}" + end)
-            d.shape(4, a, b, 0, 0, _arc(cx, cy, r, max(0.01, v / 100 * p), 0.3), ACCENTS[0], 0, end)
+            if _t("_glow", True):
+                d.shape(3, a, b, 0, 0, _arc(cx, cy, r, max(0.01, v / 100 * p), thick), "FFB000", 0x60, f"\\blur{int(14 * s)}" + end)
+            d.shape(4, a, b, 0, 0, _arc(cx, cy, r, max(0.01, v / 100 * p), thick), ACCENTS[0], 0, end)
         d.clean(5, a, b, cx, cy, f"{v * p:.0f}%", 68, WHITE, 5, end)
     cues.append((t0 + 0.25 + dur, "ding"))
     if has_label:
