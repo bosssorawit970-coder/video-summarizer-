@@ -446,6 +446,10 @@ details.adv[open] summary{margin-bottom:8px}
       <label class="f">รูป/คลิปประกอบของบอส <span class="hint">(ไม่บังคับ · เลือกหลายไฟล์ได้ สูงสุด 80)</span></label>
       <input type="file" id="shRefs" accept="image/*,video/*" multiple>
       <div class="hint" id="shRefsHint" style="margin-top:4px">AI จะดูรูปแล้วจับคู่กับประโยคที่ตรงให้ · ตั้งชื่อไฟล์เรียงตามเรื่อง (01, 02, 03…) จะยิ่งแม่น · ใส่/เปลี่ยนทีละช็อตทีหลังได้</div>
+      <label class="f">🎬 ลิงก์วิดีโอประกอบ <span class="hint">(ไม่บังคับ · สูงสุด 5 ลิงก์ · ต้องมีคีย์ Gemini)</span></label>
+      <textarea id="shFootUrls" rows="2" placeholder="วางลิงก์ YouTube/TikTok ฯลฯ บรรทัดละลิงก์ เช่น คลิปแข่ง ตัวอย่างหนัง คลิปเกม — AI ดูคลิปแล้วตัดช่วงที่ตรงกับแต่ละประโยคมาใส่ให้"></textarea>
+      <label class="hint" style="display:flex;gap:6px;align-items:center;margin:6px 2px 0"><input type="checkbox" id="shFootAuto"> 🤖 ให้ AI ค้นคลิปจาก YouTube ให้เอง (ช้าขึ้น 2-5 นาที)</label>
+      <div class="hint" style="margin:4px 2px 0">ช็อตที่มีรูป/คลิปของบอสแล้วจะไม่ถูกแทน · ช็อตที่ AI หาช่วงที่ตรงไม่เจอจะปล่อยไว้ตามเดิม · คลิปที่มีลิขสิทธิ์อาจโดนเคลม</div>
       <label class="f">ให้ AI แนะนำภาพแต่ละช็อต</label>
       <select id="shAI"><option value="gemini">Gemini (ฟรี)</option><option value="claude">Claude</option><option value="none">ไม่ต้อง — เอาแค่แบ่งช็อต+เวลา+ซับ</option></select>
       <p class="hint" style="margin:10px 2px">🎬 <b>ใหม่: ตัดต่อให้เสร็จทั้งคลิป</b> — แบ่งช็อตเสร็จแล้วกดปุ่ม "ตัดต่อเลย" ในหน้าผลลัพธ์ ได้วิดีโอพร้อมอัป (รูปของบอส + กล้องขยับ + ทรานซิชัน + ซับ + เสียงประกอบ + เสียงพากย์)<br>หรือเอาไฟล์ไปตัดเองใน CapCut: <b>วิดีโอไกด์</b> (เสียงของบอส + บนจอบอกเลขช็อตและภาพที่ควรใส่ — ลากเป็นแทร็กล่างสุด แล้ววางภาพทับทีละช็อต) · <b>ซับ .srt</b> สะกดตามบท · <b>ตารางช็อต</b> (เปิดใน Excel/Google Sheets) · <b>บทในคลิป</b> ไว้วางในคำอธิบาย YouTube</p>
@@ -2172,6 +2176,7 @@ $("#shGo").onclick = async () => {
       rnames.push(refs[k].name || "");
     }
     if (rids.length) { fd.append("ref_ids", rids.join(",")); fd.append("ref_names", rnames.join("\n")); }
+    fd.append("foot_urls", $("#shFootUrls").value.trim()); fd.append("foot_auto", $("#shFootAuto").checked ? "1" : "0");
     const r = await api("/api/jobs", {method: "POST", body: fd}); location.hash = r.id; openJob(r.id);
   } catch (e) { fail(e.message); }
 };

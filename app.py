@@ -926,8 +926,13 @@ def do_shots(jid: str) -> None:
         info = SH.write_outputs(sh, total, d, o.get("title", ""))
         SH.guide_video(sh, audio, total, d / "guide.mp4", d, prog)
         warn = "" if n or o.get("provider") == "none" else "AI แนะนำภาพไม่ได้ (โควตาหมด/ไม่มีคีย์) — ได้ตารางช็อต+เวลา+ซับครบ แต่ช่องภาพที่แนะนำว่าง"
+        fo = {"urls": o.get("foot_urls") or [], "auto": bool(o.get("foot_auto")), "replace": False}
+        extra = {"foot": {"status": "working", "progress": 0, "message": "เตรียมหาช่วงจากคลิปที่ส่งมา"}} \
+            if fo["urls"] or fo["auto"] else {}
         save(jid, status="done", step="done", progress=100, message="เสร็จแล้ว!", output_duration=total,
-             shots=_shots_public(sh), shots_info=info, warn=warn)
+             shots=_shots_public(sh), shots_info=info, warn=warn, **extra)
+        if extra:  # 🎬 ลิงก์วิดีโอที่ส่งมาตอนเริ่ม → AI หาช่วงที่ตรงกับช็อตที่ยังไม่มีรูปของบอส แล้วใส่ให้เลย
+            do_footage(jid, fo)
     except Exception as e:
         traceback.print_exc()
         save(jid, status="error", message=P.error_text(e), detail=traceback.format_exc()[-2000:])
@@ -1768,6 +1773,8 @@ async def create_job(req: Request):
         title = str(form.get("title") or "").strip()[:80] or re.sub(r"\s+", " ", re.sub(r"^#+\s*", "", text))[:40]
         opts = {"mode": "shots", "text": text, "title": title,
                 "provider": str(form.get("provider") or "gemini") if form.get("provider") in ("gemini", "claude", "ollama", "none") else "gemini"}
+        opts["foot_urls"] = _urls(str(form.get("foot_urls") or ""), 5)  # 🎬 ลิงก์วิดีโอประกอบ
+        opts["foot_auto"] = _bool(form.get("foot_auto"), False)
         rids = [u for u in str(form.get("ref_ids") or "").split(",") if u][:80]
         if rids:  # 🖼 รูป/คลิปประกอบของบอส → AI จับคู่กับประโยค (ไม่ตัดคลิป ใช้ทั้งไฟล์)
             ref_dir = UPLOADS / f"refs_{uuid.uuid4().hex}"
