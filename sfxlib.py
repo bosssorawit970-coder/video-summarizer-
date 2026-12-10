@@ -258,3 +258,55 @@ def resolve(kind: str, cat: str, used: dict) -> str:
     used[(kind, cat)] = k + 1
     start = int(hashlib.md5(cat.encode()).hexdigest(), 16)
     return f"lib:{kind}/{cat}/{files[(start + k) % len(files)]}"
+
+
+# ---------------- 🧠 เลือกไฟล์เสียงด้วยการ์ดจอ (CLAP ฟังเสียงจริง เทียบกับคำบรรยายฉาก) ----------------
+def _clap_cache(kind: str) -> tuple[dict, Path]:
+    f = ROOT / f"_clap_{kind}.json"
+    try:
+        return json.loads(f.read_text(encoding="utf-8")), f
+    except Exception:
+        return {}, f
+
+
+def _clap_embs(kind: str, cat: str, files: list[str], emb=None) -> dict:
+    """ฝังเสียงทุกไฟล์ในหมวด (ครั้งเดียว เก็บไว้ใช้ซ้ำ — คีย์ = ชื่อไฟล์ + ขนาด)"""
+    import smart as SM
+    ae = (emb or (None, SM.audio_emb))[1]
+    cache, cf = _clap_cache(kind)
+    want = []
+    for fn in files:
+        p = ROOT / kind / cat / fn
+        key = f"{cat}/{fn}:{p.stat().st_size if p.exists() else 0}"
+        if key not in cache:
+            want.append((key, p))
+    if want:
+        E = ae([p for _, p in want])
+        for (key, _), e in zip(want, E):
+            cache[key] = [round(float(v), 5) for v in e]
+        cf.write_text(json.dumps(cache), encoding="utf-8")
+    return {fn: cache[f"{cat}/{fn}:{(ROOT / kind / cat / fn).stat().st_size}"] for fn in files
+            if f"{cat}/{fn}:{(ROOT / kind / cat / fn).stat().st_size}" in cache}
+
+
+def resolve_smart(kind: str, cat: str, used: dict, text: str, emb=None) -> str:
+    """หมวด → ไฟล์ที่เสียงตรงกับฉากที่สุด (ภาษาอังกฤษของฉาก เช่น "Godzilla atomic breath") — ไม่ซ้ำไฟล์เดิมในคลิป
+    การ์ดจอไม่พร้อม/ไม่มีคำบรรยาย → สลับไฟล์ตามลำดับแบบเดิม"""
+    import numpy as np
+    import smart as SM
+    if not text or cat not in auto_categories(kind) or not (emb or SM.ready()):
+        return resolve(kind, cat, used)
+    files = sorted(f.name for f in (ROOT / kind / cat).glob("*.m4a"))
+    if len(files) < 2:
+        return resolve(kind, cat, used)
+    try:
+        te = (emb or (SM.audio_text_emb, None))[0]
+        E = _clap_embs(kind, cat, files, emb)
+        q = te([text])[0]
+        seen = used.setdefault(("_files", kind), {})
+        best = max(E, key=lambda fn: float(np.dot(E[fn], q)) - 0.15 * seen.get(f"{cat}/{fn}", 0))
+        seen[f"{cat}/{best}"] = seen.get(f"{cat}/{best}", 0) + 1
+        return f"lib:{kind}/{cat}/{best}"
+    except Exception as e:
+        print("การ์ดจอเลือกเสียงไม่ได้ ใช้แบบเดิม:", str(e)[-200:])
+        return resolve(kind, cat, used)

@@ -1006,7 +1006,7 @@ def _match_own(sh: list[dict], ref_dir: Path, d: Path, prog) -> int:
     prog(97, f"🖼 จับคู่รูป/คลิปของบอส {len(refs)} ไฟล์กับประโยค")
     import autocut as AC
     # รูปเดียวใช้ต่อเนื่องหลายประโยคได้ ตามเรื่องที่กำลังพูด (เดิมรูปละไม่เกิน 2 ช็อต → ที่เหลือหยิบรูปไม่ตรงมาแทรก)
-    picks = AC.assign_own([x["text"] for x in body], refs)
+    picks = AC.assign_own([x["text"] for x in body], refs, [x.get("search") or x.get("show") or "" for x in body])
     n = 0
     for x, k in zip(body, picks):
         if k is not None:
@@ -1167,6 +1167,14 @@ def do_retime(jid: str) -> None:
         save(jid, retime={"status": "error", "progress": 0, "message": P.error_text(e)})
 
 
+async def smart_status(req: Request):
+    """🧠 สมองการ์ดจอ: พร้อมไหม / ติดตั้ง"""
+    import smart as SM
+    if req.method == "POST":
+        SM.install()
+    return JSONResponse(await asyncio.to_thread(SM.status))
+
+
 async def retime_shots(req: Request):
     jid = req.path_params["jid"]
     j, err = _get(jid)
@@ -1296,20 +1304,35 @@ def do_footage(jid: str, o: dict) -> None:
         want = [k for k in body if o.get("replace") or not sh[k].get("own")]
         if not want:
             raise RuntimeError("ทุกช็อตมีรูป/คลิปของบอสแล้ว — ติ๊ก \"แทนที่ของเดิม\" ถ้าอยากให้ใช้คลิปจากลิงก์แทน")
-        m = FT.match([sh[k]["text"] for k in want], vids, _work(d, "work_foot"),
-                     topic=j["opts"].get("title") or "", progress=lambda p, msg: prog(30 + p * 0.55, msg))
+        import smart as SM
+        m, how = None, "gemini"
+        if SM.ready():  # 🧠 การ์ดจอดูทุกครึ่งวินาที ให้คะแนนทั้งช่วงช็อต · ตัดตรงรอยต่อซีน · ไม่ใช้ช่วงซ้ำ
+            try:
+                m = FT.smart_match([sh[k].get("search") or sh[k].get("show") or sh[k]["text"] for k in want],
+                                   [float(sh[k].get("end", 0)) - float(sh[k].get("start", 0)) + 0.8 for k in want],
+                                   vids, _work(d, "work_foot"), progress=lambda p, msg: prog(30 + p * 0.55, msg))
+                how = "smart"
+            except Exception as e:
+                print("การ์ดจอจับคู่ฟุตเทจไม่สำเร็จ ใช้ Gemini แทน:", str(e)[-300:])
+                m = None
+        if m is None:
+            m = FT.match([sh[k]["text"] for k in want], vids, _work(d, "work_foot"),
+                         topic=j["opts"].get("title") or "", progress=lambda p, msg: prog(30 + p * 0.55, msg))
         (d / "own").mkdir(exist_ok=True)
         for n, (li, r) in enumerate(sorted(m.items())):
             k = want[li]
             prog(85 + 15 * n / max(1, len(m)), f"ตัดคลิป {n + 1}/{len(m)}")
             ln = float(sh[k].get("end", 0)) - float(sh[k].get("start", 0)) + 0.8
             out = d / "own" / f"foot_{k:03}.mp4"
-            FT.cut(r["video"], r["t"], ln, out)
+            if how == "smart":
+                FT.cut_at(r["video"], r["start"], max(ln, r["len"]), out)
+            else:
+                FT.cut(r["video"], r["t"], ln, out)
             sh[k]["own"] = out.name
         (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
         shutil.rmtree(_work(d, "work_foot"), ignore_errors=True)
         save(jid, shots=_shots_public(sh),
-             foot={"status": "done", "progress": 100, "message": "เสร็จแล้ว", "matched": len(m), "total": len(want)})
+             foot={"status": "done", "progress": 100, "message": "เสร็จแล้ว", "matched": len(m), "total": len(want), "how": how})
     except Exception as e:
         traceback.print_exc()
         save(jid, foot={"status": "error", "progress": 0, "message": P.error_text(e)})
@@ -1814,7 +1837,7 @@ def _rematch(jid: str, only_empty: bool) -> list[dict]:
     if not refs:
         raise ValueError("ยังไม่มีรูป/คลิปในคลัง — กด 📎 อัปโหลดก่อน")
     body = [x for x in sh if not x.get("head") and (x.get("text") or "").strip()]
-    picks = AC.assign_own([x["text"] for x in body], refs)
+    picks = AC.assign_own([x["text"] for x in body], refs, [x.get("search") or x.get("show") or "" for x in body])
     for x, k in zip(body, picks):
         if only_empty and x.get("own"):
             continue
@@ -4089,6 +4112,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/ccdraft", ccdraft_export, methods=["POST"]),
     Route("/api/jobs/{jid}/cutcc", cutcc_export, methods=["POST"]),
     Route("/api/jobs/{jid}/retime", retime_shots, methods=["POST"]),
+    Route("/api/smart", smart_status, methods=["GET", "POST"]),
     Route("/api/jobs/{jid}/autocut", autocut_export, methods=["POST"]),
     Route("/api/jobs/{jid}/autoshorts", autoshorts_export, methods=["POST"]),
     Route("/api/jobs/{jid}/gshorts", game_shorts_export, methods=["POST"]),

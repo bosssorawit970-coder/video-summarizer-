@@ -196,12 +196,13 @@ def finish_sound(scenes: list[dict]) -> None:
             if not s.get("fx_user") and not str(s.get("fx") or "").startswith("lib:"):
                 ai_soon = any(x.get("sfx_cat") or x.get("fx") for x in scenes[k + 1:k + 3])  # อย่าให้การเดาไปบังเสียงที่ AI เลือกฉากถัดไป
                 cat = s.pop("sfx_cat", "") or ("" if s.get("fx") or ai_soon or k - last_fx < 3 else SL.guess("fx", narr))
-                ref = SL.resolve("fx", cat, used) if cat else ""
+                desc = s.get("search") or s.get("image") or ""  # 🧠 คำบรรยายภาษาอังกฤษของฉาก → การ์ดจอเลือกไฟล์เสียงที่ตรงที่สุด
+                ref = SL.resolve_smart("fx", cat, used, desc) if cat else ""
                 if ref:
                     s["fx"] = ref
             if not s.get("amb_user") and not s.get("amb"):
                 cat = s.pop("amb_cat", "") or SL.guess("amb", narr)
-                ref = SL.resolve("amb", cat, used) if cat else ""
+                ref = SL.resolve_smart("amb", cat, used, s.get("search") or s.get("image") or "") if cat else ""
                 if ref:
                     s["amb"] = ref
         s.pop("sfx_cat", None); s.pop("amb_cat", None)

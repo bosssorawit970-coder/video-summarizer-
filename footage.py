@@ -6,6 +6,8 @@ from __future__ import annotations
 import base64
 import io
 import shutil
+
+import numpy as np
 from pathlib import Path
 
 import pipeline as P
@@ -221,3 +223,123 @@ def auto_urls(lines: list[str], title: str = "", provider: str = "gemini", n_vid
     if not picked:
         raise RuntimeError("ค้น YouTube ไม่เจอคลิปที่เหมาะ — ลองวางลิงก์เอง")
     return picked[:n_videos]
+
+
+# ---------------- 🧠 จับคู่ด้วยการ์ดจอ (CLIP) — ดูทุกครึ่งวินาที · ตัดตรงรอยต่อซีน · ไม่ใช้ช่วงซ้ำ ----------------
+FPS_SMART = 2.0
+SUBS_PROMPTS = ("a video frame with subtitles or caption text", "a frame with a big logo or watermark text overlay")
+CLEAN_PROMPTS = ("a cinematic movie frame", "a scene from a film")
+
+
+def _smart_frames(videos: list[Path], work: Path, progress=lambda p, m: None) -> list[dict]:
+    """ทุกคลิป → เฟรมทุก 0.5 วิ (224px) + ความคมชัด/ความสว่าง"""
+    from PIL import Image, ImageFilter
+    out = []
+    for vi, v in enumerate(videos):
+        dur = P.probe(v)["duration"]
+        if dur <= 0:
+            continue
+        d = work / f"sf_{vi}"
+        shutil.rmtree(d, ignore_errors=True)
+        d.mkdir(parents=True)
+        progress(100 * vi / max(1, len(videos)), f"ดึงเฟรมคลิป {vi + 1}/{len(videos)} (ทุกครึ่งวินาที)")
+        P.run(["ffmpeg", "-y", "-v", "error", "-i", str(v), "-vf", f"fps={FPS_SMART},scale=224:-2", "-q:v", "6",
+               str(d / "f_%05d.jpg")])
+        for k, f in enumerate(sorted(d.glob("f_*.jpg"))):
+            t = k / FPS_SMART
+            if t > dur - 0.3:
+                break
+            try:
+                with Image.open(f) as im:
+                    g = im.convert("L").resize((112, 63))
+                lo, hi = g.getextrema()
+                sharp = float(np.asarray(g.filter(ImageFilter.FIND_EDGES), np.float32).var())
+            except Exception:
+                continue
+            out.append({"video": v, "vi": vi, "t": t, "img": f, "range": hi - lo, "sharp": sharp})
+    return out
+
+
+def smart_match(queries: list[str], lens: list[float], videos: list[Path], work: Path,
+                progress=lambda p, m: None, emb=None) -> dict[int, dict]:
+    """ประโยค (index) → {"video", "start", "len", "score"}
+    queries: คำค้นภาษาอังกฤษของแต่ละช็อต (จากช็อตลิสต์) · lens: ความยาวช็อต (วินาที)
+    - ให้คะแนนทุกช่วงเวลา (เฉลี่ยทั้งช่วงช็อต ไม่ใช่เฟรมเดียว) · หักคะแนนช่วงมืด/เบลอ/มีซับหรือโลโก้ฝัง · ข้ามรอยต่อซีนน้อยที่สุด
+    - ช็อตที่มั่นใจที่สุดได้เลือกก่อน · ช่วงที่ใช้แล้วห้ามใช้ซ้ำ · เริ่มตรงรอยต่อซีนถ้าอยู่ใกล้ (ภาพไม่เปลี่ยนกลางช็อต)
+    emb: (text_emb, image_emb) สำหรับทดสอบ — ปกติใช้ smart.py"""
+    import smart as SM
+    te, ie = emb or (SM.text_emb, SM.image_emb)
+    frames = _smart_frames(videos, work, lambda p, m: progress(p * 0.25, m))
+    if not frames:
+        raise RuntimeError("ดึงภาพจากคลิปไม่ได้")
+    E = ie([f["img"] for f in frames], lambda p, m: progress(25 + p * 0.5, m))
+    idx = [i for i, q in enumerate(queries) if (q or "").strip()]
+    Q = te([queries[i] for i in idx])
+    pen_t = te(list(SUBS_PROMPTS)), te(list(CLEAN_PROMPTS))
+    textish = (E @ pen_t[0].T).max(1) - (E @ pen_t[1].T).max(1)        # สูง = มีตัวหนังสือ/โลโก้ฝัง
+    sharp = np.array([f["sharp"] for f in frames], np.float32)
+    rng = np.array([f["range"] for f in frames], np.float32)
+    bad = (rng < 30) | (sharp < np.percentile(sharp, 10))               # มืด/ขาวล้วน/เบลอสุด 10%
+    S = Q @ E.T                                                         # (ประโยค, เฟรม)
+    S = S - 0.6 * np.clip(textish, 0, None)[None, :]
+    S[:, bad] -= 0.08
+    # รอยต่อซีน: เฟรมติดกันต่างกันมาก (ในคลิปเดียวกัน)
+    cut = np.zeros(len(frames), bool)
+    for k in range(1, len(frames)):
+        if frames[k]["vi"] != frames[k - 1]["vi"] or float(E[k] @ E[k - 1]) < 0.80:
+            cut[k] = True
+    cut[0] = True
+    progress(80, "เลือกช่วงที่ตรงบทที่สุดของแต่ละช็อต")
+    vids_of = np.array([f["vi"] for f in frames])
+    cands = []  # (คะแนนมั่นใจ, ประโยค, เฟรมเริ่ม, จำนวนเฟรม)
+    for r, i in enumerate(idx):
+        n = max(2, int(round(min(15.0, max(1.5, lens[i])) * FPS_SMART)))
+        s = S[r]
+        cs = np.concatenate([[0.0], np.cumsum(s)])
+        cc = np.concatenate([[0], np.cumsum(cut.astype(int))])
+        best = []
+        for st in range(0, len(frames) - 1):
+            en = min(len(frames), st + n)
+            if vids_of[en - 1] != vids_of[st]:
+                continue
+            mean = (cs[en] - cs[st]) / (en - st)
+            ncut = cc[en] - cc[st + 1]                                  # รอยต่อซีนกลางช่วง
+            best.append((mean - 0.015 * ncut - (0.01 if en - st < n else 0), st, en - st))
+        if not best:
+            continue
+        sc = np.array([b[0] for b in best])
+        z = (sc.max() - sc.mean()) / max(1e-4, sc.std())
+        for b in sorted(best, reverse=True)[:12]:
+            cands.append((float(b[0]) + 0.01 * z, i, b[1], b[2], float(z), float(b[0])))
+    cands.sort(reverse=True)
+    used = np.zeros(len(frames), bool)
+    res: dict[int, dict] = {}
+    for conf, i, st, n, z, raw in cands:
+        if i in res or used[st:st + n].any():
+            continue
+        if raw < 0.20 or z < 1.2:   # ไม่มั่นใจ → ไม่ใส่ (ช็อตนั้นใช้ภาพก่อนหน้า/หาภาพอื่นแทน)
+            continue
+        # เริ่มตรงรอยต่อซีนถ้าอยู่ไม่เกิน 1 วิก่อนหน้า (ภาพไม่ตัดกลางท่า)
+        for b in range(st, max(-1, st - 3), -1):
+            if cut[b] and vids_of[b] == vids_of[st] and not used[b:st + 1].any():
+                st = b
+                break
+        used[max(0, st - 1):st + n + 1] = True                          # กันช่วงซ้ำ (+เผื่อขอบ)
+        f = frames[st]
+        res[i] = {"video": f["video"], "start": f["t"], "len": n / FPS_SMART, "score": round(raw, 3),
+                  "code": f"{chr(65 + f['vi'])}{st}"}
+    progress(100, f"จับคู่ได้ {len(res)}/{len(idx)} ช็อต")
+    return res
+
+
+def cut_at(video: Path, start: float, length: float, out: Path) -> Path:
+    """ตัดคลิปตรงจุดเริ่มที่เลือก (ยาวได้ถึง 15 วิ — ไม่ต้องวนซ้ำภาพ) ไม่มีเสียง + ภาพตัวอย่าง .png"""
+    dur = P.probe(video)["duration"]
+    length = max(1.5, min(length, 15.0, dur))
+    s = max(0.0, min(start, dur - length))
+    P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{s:.2f}", "-i", str(video), "-t", f"{length:.2f}", "-an",
+           "-vf", "scale='min(1280,iw)':-2,fps=30,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+           str(out)])
+    P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{min(1.0, length / 2):.2f}", "-i", str(out), "-frames:v", "1",
+           "-vf", "scale=640:-2", str(out.with_suffix(".png"))])
+    return out

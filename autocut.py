@@ -12,6 +12,8 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import numpy as np
+
 import pipeline as P
 import story as ST
 
@@ -260,15 +262,51 @@ Lines:
 Reply JSON only: {{"lines": [{{"id": 1, "img": 2}}]}} with one item per line."""
 
 
-def assign_own(texts: list[str], refs: list[Path]) -> list[int | None]:
+def _clip_assign(queries: list[str], refs: list[Path], emb=None) -> list[int | None] | None:
+    """🧠 การ์ดจอจับคู่รูปกับประโยค (คำค้นภาษาอังกฤษของแต่ละช็อต) — ต่อเนื่องเป็นช่วงๆ ไม่สลับรูปไปมา (Viterbi)"""
+    import smart as SM
+    if not emb and not SM.ready():
+        return None
+    te, ie = emb or (SM.text_emb, SM.image_emb)
+    thumbs = [r.with_suffix(".png") if r.suffix.lower() in (".mp4", ".mov", ".m4v", ".webm", ".mkv")
+              and r.with_suffix(".png").exists() else r for r in refs]
+    S = te([q or "a photo" for q in queries]) @ ie(thumbs).T          # (ประโยค, รูป)
+    n, m = S.shape
+    order = np.array([[abs(i / max(1, n - 1) - k / max(1, m - 1)) for k in range(m)] for i in range(n)])
+    U = S - 0.03 * order                                              # รูปเรียงตามเรื่องเล็กน้อย
+    SW = 0.02                                                         # ค่าสลับรูป (ให้ใช้รูปเดิมต่อถ้าใกล้เคียง)
+    best, back = U[0].copy(), np.zeros((n, m), int)
+    for i in range(1, n):
+        stay = best
+        jump = best.max() - SW
+        back[i] = np.where(stay >= jump, np.arange(m), best.argmax())
+        best = np.maximum(stay, jump) + U[i]
+    out = [int(best.argmax())]
+    for i in range(n - 1, 0, -1):
+        out.append(int(back[i][out[-1]]))
+    out.reverse()
+    return [k if S[i, k] > 0.18 else None for i, k in enumerate(out)]
+
+
+def assign_own(texts: list[str], refs: list[Path], queries: list[str] | None = None) -> list[int | None]:
     """จับคู่รูป/คลิปของบอสกับทุกประโยค (รูปเดียวใช้ต่อเนื่องหลายประโยคได้ ตามเรื่องที่พูด) → ลำดับรูปต่อประโยค
     AI ใช้ไม่ได้ → แบ่งเป็นช่วงตามลำดับชื่อไฟล์ (รูปที่ 1 = ต้นเรื่อง)"""
     n, m = len(texts), len(refs)
     if not n or not m:
         return [None] * n
     order = [min(m - 1, int(i * m / n)) for i in range(n)]
-    if not ST.vision_ready():
+
+    def fallback():
+        if queries:
+            try:
+                r = _clip_assign(queries, refs)
+                if r and any(v is not None for v in r):
+                    return r
+            except Exception as e:
+                print("การ์ดจอจับคู่รูปไม่ได้:", str(e)[-200:])
         return order
+    if not ST.vision_ready():
+        return fallback()
     parts = []
     for k, r in enumerate(refs, 1):
         img = ST._thumb_part(r)
@@ -278,8 +316,8 @@ def assign_own(texts: list[str], refs: list[Path]) -> list[int | None]:
     try:
         data = P._parse_json(P._ask_gemini(ASSIGN_PROMPT.format(n=m, lines=lines), parts))
     except Exception as e:
-        print("AI จับคู่รูปกับประโยคไม่ได้ ใช้ลำดับชื่อไฟล์แทน:", e)
-        return order
+        print("AI จับคู่รูปกับประโยคไม่ได้ ใช้การ์ดจอ/ลำดับชื่อไฟล์แทน:", e)
+        return fallback()
     out: list[int | None] = [None] * n
     for x in data.get("lines") or []:
         try:
@@ -289,7 +327,7 @@ def assign_own(texts: list[str], refs: list[Path]) -> list[int | None]:
         if 0 <= i < n and 0 <= k < m:
             out[i] = k
     if not any(v is not None for v in out):
-        return order
+        return fallback()
     for k in range(m):  # รูปที่ AI ไม่ได้ใช้ → ใส่ประโยคที่ว่างใกล้ตำแหน่งตามลำดับเรื่อง
         if k not in out:
             want = min(n - 1, int(k * n / m))
@@ -414,7 +452,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     scenes, mine, found = [], 0, 0
     own_copy: dict[str, Path] = {}
     for i, s in enumerate(sc):
-        x = {"narration": s["text"]}
+        x = {"narration": s["text"], "search": s.get("search") or ""}  # search = คำบรรยายอังกฤษ (การ์ดจอเลือกเสียงเอฟเฟกต์)
         src = own_dir / s["own"] if s.get("own") else None
         if src and src.exists():
             # รูปเดียวกัน = ไฟล์เดียวกันในฉาก (ช็อตติดกันที่ใช้รูปเดิมจะรวมเป็นฉากต่อเนื่อง ไม่มีทรานซิชันซ้อนตัวเอง)
