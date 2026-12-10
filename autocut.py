@@ -5,6 +5,7 @@
   เสียงพากย์: ปูไฟล์ต้นฉบับเต็มทั้งไฟล์ทีหลัง (ไม่ตัดต่อเสียงพากย์เลย → ตรงเวลาเป๊ะ ไม่มีสะดุด)"""
 from __future__ import annotations
 
+import json
 import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -189,7 +190,7 @@ def _channels(f: Path) -> int:
 def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: Path, out: Path, *,
           fill: str = "reuse", subtitles: bool = True, sfx: bool = True, brand: dict | None = None,
           music: Path | None = None, music_volume: float = 0.2, progress=lambda p, m: None,
-          layout: str = "original", endscreen: bool = False) -> dict:
+          layout: str = "original", endscreen: bool = False, keep_dir: Path | None = None) -> dict:
     import imagegen as IG
     workdir = workdir.resolve()
     shutil.rmtree(workdir, ignore_errors=True)
@@ -294,6 +295,23 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     joined = workdir / "joined.mp4"
     ST.join_xfade([f for f in files if f], durs, joined, workdir,
                   ["cut" if x.get("_cutin") else ST.scene_style(x, k)["tr"] for k, x in enumerate(scenes)])
+
+    if keep_dir:  # 🎬 เก็บฉากที่ตัดแล้วทีละฉาก ไว้ส่งเข้า CapCut แบบเดียวกับคลิปนี้ (ทุกฉากยาวเกินช่องไว้ ~0.35 วิ ลากยืดได้)
+        try:
+            shutil.rmtree(keep_dir, ignore_errors=True)
+            keep_dir.mkdir(parents=True)
+            plan = []
+            for k, (f, s) in enumerate(zip(files, sc)):
+                if f and f.exists():
+                    dst = keep_dir / f"ฉาก_{k + 1:03}.mp4"
+                    shutil.copy(f, dst)
+                    plan.append({"file": dst.name, "dur": round(s["b"] - s["a"], 3)})
+            (keep_dir / "plan.json").write_text(json.dumps({
+                "scenes": plan, "subtitles": bool(subtitles), "layout": layout, "total": total,
+                "music": str(music) if music and Path(music).exists() else "", "music_volume": music_volume,
+            }, ensure_ascii=False), encoding="utf-8")
+        except Exception as e:
+            print("เก็บฉากไว้ส่ง CapCut ไม่ได้:", str(e)[-200:])
 
     progress(95, "ปูเสียงพากย์ของบอส + เสียงประกอบ")
     norm = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"

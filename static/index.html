@@ -826,6 +826,10 @@ details.adv[open] summary{margin-bottom:8px}
       <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutEnd"> 🎬 ฉากจบ 20 วิ (ปุ่มติดตาม/คลิปถัดไป)</label><br>
       <label class="hint">🎵 เพลงประกอบ <select id="cutMusic" style="max-width:220px"></select></label>
       <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="cutBtn">ตัดต่อเลย</button><a href="#board" class="hint" onclick="event.preventDefault();$('#board').scrollIntoView({behavior:'smooth'})">🖼 ตรวจภาพในกระดานช็อตก่อน ↓</a><span class="hint" id="cutMsg"></span></div>
+      <div id="cutCcBox" class="hidden" style="background:#f4f6ff;border-radius:12px;padding:10px 12px;margin:8px 0">
+        <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><button class="ccBig" id="cutCcBtn">🎬 ส่งเข้า CapCut (แบบที่ Claude ตัด)</button><span class="hint" id="cutCcMsg"></span></div>
+        <div class="hint" style="margin-top:6px">ทุกฉากเป็นชิ้นแยกบนไทม์ไลน์ (กล้องขยับ/กราฟิก/เสียงประกอบติดมาครบ) · เสียงพากย์กับเพลงแยกแทร็ก · ภาพไหนไม่ชอบ คลิกขวาที่ฉาก → แทนที่ · ฉากเปลี่ยนแบบตัดตรง ใส่ Dissolve ใน CapCut ได้ (เลือกทุกฉาก → ทรานซิชัน → ใช้กับทั้งหมด)</div>
+      </div>
       <video id="cutVid" class="hidden" controls playsinline preload="metadata" style="width:100%;border-radius:12px;background:#000;margin-top:8px"></video>
       <div id="cutMix" class="hidden row" style="margin-top:6px;gap:8px;align-items:center;flex-wrap:wrap">
         <button type="button" class="ytmOpen" data-to="cutMusic">🔗 เพลงจาก YouTube</button><span class="hint">🎵 เปลี่ยนเพลงอย่างเดียว (ไม่ต้องตัดใหม่): เลือกเพลงด้านบนแล้วกด</span>
@@ -2413,8 +2417,28 @@ function cutView(c) {
   v.classList.toggle("hidden", st !== "done");
   if (st === "done" && !v.src.includes("final.mp4")) v.src = `/api/jobs/${job.id}/files/final.mp4?v=${Date.now()}`;
   $("#cutMix").classList.toggle("hidden", st !== "done");
+  $("#cutCcBox").classList.toggle("hidden", st !== "done"); cutCcView(job.cutcc);
   if (st === "done" && c.music !== undefined) { $("#cutMusic").value = c.music || ""; $("#cutVol").value = Math.round((c.music_volume ?? 0.2) * 100); }
 }
+function cutCcView(c) {
+  const st = c?.status, b = $("#cutCcBtn");
+  b.disabled = st === "working";
+  b.textContent = st === "done" ? "🎬 ส่งเข้า CapCut อีกรอบ" : "🎬 ส่งเข้า CapCut (แบบที่ Claude ตัด)";
+  $("#cutCcMsg").innerHTML = st === "working" ? `⏳ ${c.progress || 0}% · ${esc(c.message || "")}`
+    : st === "done" ? `✅ เปิด CapCut จะเจอโปรเจกต์ <b>${esc(c.name)}</b> (${c.scenes} ฉาก${c.subs === "text" ? " · ซับเป็นข้อความแก้ได้" : " · ซับฝังในภาพ — อยากแก้ซับใน CapCut ให้เอาติ๊ก \"ซับตามเสียง\" ออกแล้วตัดใหม่"}${c.music ? " · เพลงแยกแทร็ก" : ""}) · ถ้ายังไม่เห็น ปิด CapCut แล้วเปิดใหม่`
+    : st === "error" ? `<span class="err">ทำไม่สำเร็จ: ${esc(c.message)}</span>` : "";
+}
+let cutCcPoll = null;
+async function watchCutCc() {
+  clearTimeout(cutCcPoll);
+  const j = await api(`/api/jobs/${job.id}`).catch(() => null);
+  if (!j || j.id !== job?.id) return;
+  job.cutcc = j.cutcc; cutCcView(j.cutcc);
+  if (j.cutcc?.status === "working") cutCcPoll = setTimeout(watchCutCc, 1500);
+}
+$("#cutCcBtn").onclick = async () => {
+  try { await api(`/api/jobs/${job.id}/cutcc`, {method: "POST"}); watchCutCc(); } catch (e) { alert(e.message); }
+};
 async function watchCut() {
   clearTimeout(cutPoll);
   const j = await api(`/api/jobs/${job.id}`).catch(() => null);

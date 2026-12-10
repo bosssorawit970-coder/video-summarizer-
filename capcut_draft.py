@@ -509,7 +509,8 @@ def template_v9(root: Path, cache: Path) -> dict | None:
 
 
 def build_v9(tpl: dict, files: list, name: str, root: Path, *, fps: float = 60.0,
-             vertical: bool = False, texts: list | None = None, progress=lambda p, m: None) -> Path:
+             vertical: bool = False, texts: list | None = None, audios: list | None = None,
+             progress=lambda p, m: None) -> Path:
     """คลิปเรียงต่อกันบนไทม์ไลน์เดียว ในโครงไฟล์เดียวกับที่ CapCut ของบอสเขียนเอง
     files: Path (ใช้ทั้งไฟล์) หรือ {"file": Path, "start": วินาที, "dur": วินาที, "copy": False}
       แบบหลัง = ช่วงหนึ่งของไฟล์ต้นฉบับทั้งไฟล์ → ใน CapCut ลากขอบคลิปยืดออกได้ (ฟุตเทจไม่ขาด)"""
@@ -598,6 +599,28 @@ def build_v9(tpl: dict, files: list, name: str, root: Path, *, fps: float = 60.0
             ttrack["segments"].append(sg)
         if ttrack["segments"]:
             tracks.append(ttrack)
+    for au in audios or []:  # 🎙 แทร็กเสียงแยก (เสียงพากย์/เพลง) — ปรับความดัง/ตัดได้ใน CapCut
+        try:
+            src = Path(au["file"])
+            f = media / (au.get("name") or src.name)
+            shutil.copy(src, f)
+            ad = int(_probe(f)["duration"] * US)
+            dur = min(ad, t) if au.get("fit", True) else ad
+            if dur < 100_000:
+                continue
+            am = copy.deepcopy(TPL["mat"]["audio"])
+            am.update(id=_cid(), name=f.name, path=str(f).replace("\\", "/"), duration=ad)
+            mats.setdefault("audios", []).append(am)
+            for k in TPL["refs"]["audio"]:
+                mats.setdefault(k, [])
+            sg = _seg("audio", am["id"], 0, dur, mats, clip=None, uniform_scale=None)
+            sg["id"] = _cid()
+            sg["volume"] = float(au.get("volume", 1.0))
+            atr = copy.deepcopy(TPL["tracks"]["audio"])
+            atr.update(id=_cid(), segments=[sg])
+            tracks.append(atr)
+        except Exception as e:
+            print("ใส่แทร็กเสียงใน CapCut ไม่ได้:", str(e)[-200:])
     c.update(id=tid, duration=t, fps=float(fps), tracks=tracks)
     c["canvas_config"] = {"ratio": "9:16" if vertical else "16:9", "width": 1080 if vertical else 1920,
                           "height": 1920 if vertical else 1080, "background": None}
