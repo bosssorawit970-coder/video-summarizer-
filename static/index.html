@@ -81,6 +81,7 @@ video{width:100%;border-radius:10px;background:#000;display:block}
 .jobs .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .jobs .del{padding:2px 6px;font-size:15px}
 .urlrow{display:flex;gap:8px}
+.urlrow.mrow{flex-wrap:wrap;gap:6px}.urlrow.mrow select{flex:1 1 100%!important}.urlrow.mrow button{flex:1 1 0;white-space:nowrap;padding-left:6px;padding-right:6px;min-width:0}.urlrow.mrow .ytmOpen{flex:1 1 100%;order:9}.urlrow.mrow .mPlay,.urlrow.mrow .assetDel{flex:0 0 48px}.urlrow.mrow [data-up]{flex:1 1 0}
 .seg.mode label{flex:1;justify-content:center;font-size:15px;padding:12px 10px;font-weight:600}
 #url{resize:none;overflow:hidden;line-height:1.5;min-height:48px}
 .batchbox{margin-top:16px;padding:12px 14px;border-radius:12px;background:var(--accent-soft)}
@@ -609,7 +610,7 @@ details.adv[open] summary{margin-bottom:8px}
         </div>
         <div>
           <label class="f">เพลงประกอบ</label>
-          <div class="urlrow"><select id="music0"></select><button type="button" class="mPlay" data-for="music0" title="ฟังเพลง">▶</button><button data-up="music">+ เพิ่มเพลง</button><button type="button" class="ytmOpen" data-to="music0">🔗 จาก YouTube</button><button type="button" class="assetDel" data-kind="music" data-for="music0" title="ลบเพลงที่เลือกออกจากโปรแกรม">🗑</button></div>
+          <div class="urlrow mrow"><select id="music0"></select><button type="button" class="mPlay" data-for="music0" title="ฟังเพลง">▶</button><button data-up="music">+ เพิ่มเพลง</button><button type="button" class="ytmOpen" data-to="music0">🔗 เพลงจาก YouTube</button><button type="button" class="assetDel" data-kind="music" data-for="music0" title="ลบเพลงที่เลือกออกจากโปรแกรม">🗑</button></div>
           <label class="f">ความดังเพลง: <span id="mvolV" class="stat">25%</span></label>
           <input type="range" id="mvol0" min="5" max="70" step="5" value="25">
         </div>
@@ -628,7 +629,7 @@ details.adv[open] summary{margin-bottom:8px}
         </div>
         <div>
           <label class="f">🔊 เสียงประกอบของฉัน <span class="hint">(ไม่บังคับ)</span></label>
-          <div class="urlrow"><select id="sfxList0"></select><button data-up="sfx">+ เพิ่มเสียง</button><button type="button" class="assetDel" data-kind="sfx" data-for="sfxList0" title="ลบเสียงที่เลือกออกจากโปรแกรม">🗑</button></div>
+          <div class="urlrow mrow"><select id="sfxList0"></select><button data-up="sfx">+ เพิ่มเสียง</button><button type="button" class="assetDel" data-kind="sfx" data-for="sfxList0" title="ลบเสียงที่เลือกออกจากโปรแกรม">🗑</button></div>
           <button id="sfxLibBtn" type="button" style="display:block;width:100%;margin-top:8px;white-space:nowrap">🔊 เพิ่มชุดเสียง (.zip)</button>
           <div class="hint" id="sfxLibInfo" style="margin-top:4px"></div>
           <label class="hint" style="display:flex;gap:6px;align-items:flex-start;margin-top:4px"><input type="checkbox" id="sfxLib0" checked style="margin-top:3px"> <span>ใช้ชุดเสียงของฉันแทนเสียงในตัว</span></label>
@@ -642,14 +643,16 @@ details.adv[open] summary{margin-bottom:8px}
             <option value="top_right">ในคลิป: มุมขวาบน</option><option value="bottom_left">ในคลิป: มุมซ้ายล่าง</option>
             <option value="bottom_right">ในคลิป: มุมขวาล่าง</option><option value="stand">ในคลิป: ยืนบนเงาซับ (ไม่ลอย · แนะนำ)</option></select></div>
           <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mascotEnd"> 🐾 โผล่เฉพาะตอนท้ายคลิป (ฉากสุดท้าย เด้งขึ้นมา) — ระหว่างคลิปไม่มีมาสคอต ภาพเต็มตา</label>
-          <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px">🎨 สไตล์กราฟิก (ตัวเลข/กราฟ/หัวข้อในคลิป) <select id="gstyle0" style="width:auto"><option value="neon">🌈 นีออนเกมมิ่ง</option><option value="classic">🌙 การ์ดเข้มแบบเดิม</option><option value="white_gold">🤍 ขาวล้วน + ทอง (หรู)</option><option value="ivory">📰 งาช้าง + ดำ (นิตยสาร)</option><option value="glass">🪟 กระจกขาวฝ้า</option></select></label>
-          <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="end0"> 🎬 ฉากจบ 20 วิ — ต่อท้ายคลิปแนวนอน เว้นที่วางปุ่ม "ติดตาม" + "คลิปถัดไป" ของ YouTube (หน้าจอตอนจบ)</label>
           <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mascotClean" checked> ตอนอัป: ลบของประกอบรอบตัว (หลอดไฟ เครื่องหมาย ฯลฯ) เก็บเฉพาะตัวการ์ตูน</label>
           <div class="hint">ลอยมุมจอตลอดคลิป · รูปพื้นขาวได้ โปรแกรมลบพื้นหลังให้ · ไฟล์ .zip = ชุดหลายท่า เปลี่ยนท่าตามอารมณ์ฉาก (ชื่อไฟล์ขึ้นต้นด้วย hook_ calm_ info_ exciting_ shock_ sad_ happy_)</div>
         </div>
         <div>
           <label class="f">ภาพปก</label>
           <div class="seg"><label><input type="checkbox" id="cover0" checked> ใส่ภาพปกไว้ต้นคลิป (กดเลือกเป็นปก TikTok ได้ง่าย)</label></div>
+          <label class="f" style="margin-top:12px">🎨 สไตล์กราฟิก <span class="hint">(ตัวเลข/กราฟ/หัวข้อในคลิป)</span></label>
+          <select id="gstyle0"><option value="neon">🌈 นีออนเกมมิ่ง</option><option value="classic">🌙 การ์ดเข้มแบบเดิม</option><option value="white_gold">🤍 ขาวล้วน + ทอง (หรู)</option><option value="ivory">📰 งาช้าง + ดำ (นิตยสาร)</option><option value="glass">🪟 กระจกขาวฝ้า</option></select>
+          <label class="f" style="margin-top:12px">ฉากจบ</label>
+          <div class="seg"><label><input type="checkbox" id="end0"> 🎬 ฉากจบ 20 วิ (คลิปแนวนอน · เว้นที่วางปุ่มติดตาม + คลิปถัดไปของ YouTube)</label></div>
         </div>
       </div>
       <p class="hint" style="margin:10px 0 0">เพลงที่มีลิขสิทธิ์อาจถูก TikTok ปิดเสียง — ใช้เพลงไม่ติดลิขสิทธิ์ หรือเพิ่มเพลงในแอป TikTok/CapCut แทน</p>
