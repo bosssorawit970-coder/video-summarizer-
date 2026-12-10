@@ -1160,7 +1160,8 @@ def do_cutcc(jid: str) -> None:
             raise RuntimeError("ไม่เจอโปรเจกต์ CapCut ตัวอย่างในเครื่อง — เปิด CapCut สร้างโปรเจกต์ใส่คลิปสั้นๆ 1 คลิปก่อน 1 ครั้ง แล้วลองใหม่")
         jf = kd / (plan.get("joined") or "-")
         if jf.is_file():  # คลิปที่ต่อฉากพร้อม Dissolve แล้ว → แบ่งเป็นชิ้นตามฉาก (ทรานซิชันติดมา)
-            items = [{"file": jf, "start": x["pos"], "dur": x["dur"], "copy": True} for x in plan["scenes"]]
+            # ชี้ไฟล์ตรงจากโฟลเดอร์งาน (แบบเดียวกับคลิปเกมที่เปิดได้) — ไฟล์ที่ก๊อปเข้าโฟลเดอร์โปรเจกต์ CapCut 9 หาไม่เจอ (ขึ้น Link media)
+            items = [{"file": jf, "start": x["pos"], "dur": x["dur"], "copy": False} for x in plan["scenes"]]
         else:  # แบบเก่า: ไฟล์ฉากแยก
             items = [{"file": kd / x["file"], "start": 0, "dur": x["dur"], "copy": True}
                      for x in plan["scenes"] if x.get("file") and (kd / x["file"]).exists()]
