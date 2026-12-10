@@ -1581,7 +1581,8 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         full = frame == "full" and full_frame_ok(img, W, H)
         motion = _video_layout(img, W, H) if video else _motion(sty["cam"], W, H, D, sty.get("color", ""), full)
     vf = ["fps=30"]
-    if sty.get("flash") and extras:  # เปิดฉากด้วยแฟลชขาว (ฉากเปิด/ช็อก)
+    # เปิดฉากด้วยแฟลชขาว (ฉากช็อก) — ยกเว้นฉากแรก: เฟรมแรกต้องเห็นภาพเลย (ฟีดที่ไม่เล่นอัตโนมัติ/ภาพตัวอย่าง)
+    if sty.get("flash") and extras and i > 0:
         vf.append("fade=t=in:st=0:d=0.22:color=white")
 
     # ข้อความไทยทั้งหมด (หัวข้อ, ชื่อช่อง, ซับ) วาดด้วย libass ให้สระ/วรรณยุกต์ถูกตำแหน่ง

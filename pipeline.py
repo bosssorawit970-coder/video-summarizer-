@@ -1869,7 +1869,9 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
         vf.append(f"eq=brightness=0.35:enable='between(t,{mark_out:.2f},{mark_out + 0.1:.2f})'")
         vf.append(f"rgbashift=rh=-16:bh=16:enable='between(t,{mark_out:.2f},{mark_out + max(0.25, freeze):.2f})'")
     if fades:
-        vf += [f"fade=t=in:st=0:d={FADE}", f"fade=t=out:st={length - FADE:.3f}:d={FADE}"]
+        if not clip.get("_first"):  # ช็อตแรกไม่จางจากดำ: เฟรมแรกต้องเห็นภาพเลย
+            vf.append(f"fade=t=in:st=0:d={FADE}")
+        vf.append(f"fade=t=out:st={length - FADE:.3f}:d={FADE}")
 
     # ป้ายเหตุการณ์ เช่น SAVAGE / MANIAC ตอนจังหวะนั้นพอดี
     label, font = str(clip.get("label") or ""), _label_font()
@@ -2139,7 +2141,7 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
         f = workdir / f"clip_{i:03}.mp4"
         # orig_mode: "key" = เสียงต้นฉบับเฉพาะฉากสำคัญ (ฉากอื่นพากย์อย่างเดียว) · "all" = เบาๆ ทั้งคลิป · "none" = ปิด
         vol = (1.0 if keeps_original(c) else 0.0) if orig_mode == "key" else (0.0 if orig_mode == "none" else orig_volume)
-        render_clip(s_path, infos[s_path], {**c, "narration": text, "_fps": fps}, narr, f,
+        render_clip(s_path, infos[s_path], {**c, "narration": text, "_fps": fps, "_first": i == 0 and not (cover and not clean)}, narr, f,
                     vol, (subtitles if not clean else False), workdir, layout=layout,
                     extras=not clean, fades=not clean, fx=fx and not clean,
                     brand=None if clean else brand)
