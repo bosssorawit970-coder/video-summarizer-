@@ -509,7 +509,7 @@ def template_v9(root: Path, cache: Path) -> dict | None:
 
 
 def build_v9(tpl: dict, files: list, name: str, root: Path, *, fps: float = 60.0,
-             vertical: bool = False, texts: list | None = None, audios: list | None = None,
+             vertical: bool = False, texts: list | None = None, audios: list | None = None, overlays: list | None = None,
              progress=lambda p, m: None) -> Path:
     """คลิปเรียงต่อกันบนไทม์ไลน์เดียว ในโครงไฟล์เดียวกับที่ CapCut ของบอสเขียนเอง
     files: Path (ใช้ทั้งไฟล์) หรือ {"file": Path, "start": วินาที, "dur": วินาที, "copy": False}
@@ -528,8 +528,7 @@ def build_v9(tpl: dict, files: list, name: str, root: Path, *, fps: float = 60.0
     meta_entries, t = [], 0
     now_s = int(time.time())
     known: dict[str, tuple[dict, int]] = {}
-    for i, f0 in enumerate(files):
-        progress(85 + 10 * i / max(1, len(files)), f"วางคลิป {i + 1}/{len(files)} ลงโปรเจกต์ CapCut")
+    def place(f0, tr, at: int) -> int:
         it = f0 if isinstance(f0, dict) else {"file": f0, "copy": True}
         key = str(it["file"])
         if key not in known:
@@ -566,13 +565,29 @@ def build_v9(tpl: dict, files: list, name: str, root: Path, *, fps: float = 60.0
             refs.append(x["id"])
         s = copy.deepcopy(tpl["seg"])
         s.update(id=_cid(), material_id=m["id"], extra_material_refs=refs,
-                 source_timerange={"start": s0, "duration": d}, target_timerange={"start": t, "duration": int(d / sp)},
+                 source_timerange={"start": s0, "duration": d}, target_timerange={"start": at, "duration": int(d / sp)},
                  volume=1.0, last_nonzero_volume=1.0, speed=sp)
         if "volume" in it:  # เสียงในคลิปปิดไว้ (เสียงแยกไปอยู่แทร็กของตัวเอง)
             s["volume"] = float(it["volume"])
-        track["segments"].append(s)
-        t += int(d / sp)
+        tr["segments"].append(s)
+        return int(d / sp)
+
+    for i, f0 in enumerate(files):
+        progress(85 + 10 * i / max(1, len(files)), f"วางคลิป {i + 1}/{len(files)} ลงโปรเจกต์ CapCut")
+        t += place(f0, track, t)
     tracks = [track]
+    if overlays:  # 🎨 แทร็กวิดีโอชั้นบน (กราฟิกโปร่งใส) วางตามเวลา
+        otrack = copy.deepcopy(tpl["track"])
+        otrack.update(id=_cid(), segments=[])
+        for ov in sorted(overlays, key=lambda o: float(o["pos"])):
+            at = int(float(ov["pos"]) * US)
+            if otrack["segments"]:
+                last = otrack["segments"][-1]["target_timerange"]
+                at = max(at, last["start"] + last["duration"])  # ชั้นเดียวกันห้ามซ้อน
+            if at < t - 100_000:
+                place({**ov, "copy": ov.get("copy", False), "volume": 0.0, "start": 0}, otrack, at)
+        if otrack["segments"]:
+            tracks.append(otrack)
     tt = tpl.get("text")
     if texts and tt:  # ซับคำพูด = ข้อความ CapCut สไตล์เดียวกับตัวอย่างของบอส (แก้ทีละบรรทัดได้)
         ttrack = copy.deepcopy(tt["track"])

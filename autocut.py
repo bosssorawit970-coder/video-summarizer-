@@ -315,6 +315,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         x["_lead"] = max(0.0, float(s["start"]) - s["a"])
         x["_novoice"] = True
         x["_open"] = "plain"  # คลิปยาว: ไม่แฟลชขาวกลางคลิป
+        x["_gfx_sep"] = bool(keep_dir)  # 🎨 กราฟิกแยกไฟล์โปร่งใส (ใส่กลับในคลิปตอนรวม + แทร็กบนสุดใน CapCut)
         x["_nosecond"] = True  # ไม่ซูมเข้า 1.35 เท่าครึ่งหลังฉาก (ภาพแตก/เหลือแค่ส่วนเดียวของภาพ) — ฉากยาวใช้ตัดฉับเปลี่ยนมุมแทน
         x["_subdur"] = max(0.3, min(float(s.get("_said") or s["end"]), s["b"]) - float(s["start"]))  # ซับยาวเท่าที่พูดจริง (ไม่รวมช่วงเงียบท้ายประโยค)
         if layout == "original":
@@ -358,6 +359,14 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     ST.join_xfade([f for f in files if f], durs, joined, workdir,
                   ["cut" if x.get("_cutin") else "fade" for x in scenes])  # คลิปยาว: Dissolve ล้วน (ไม่จางผ่านขาว/ดำ)
 
+    gfx, pos = [], 0.0  # 🎨 กราฟิกโปร่งใสของแต่ละฉาก (เวลาบนไทม์ไลน์ = ตำแหน่งฉาก)
+    for k, (f, s) in enumerate(zip(files, sc)):
+        if not f:
+            continue
+        gf = scenes[k].get("_gfx_file")
+        if gf and Path(gf).exists():
+            gfx.append({"src": Path(gf), "k": k, "pos": round(pos, 3), "dur": round(min(durs[k], s["b"] - s["a"]), 3)})
+        pos += s["b"] - s["a"]
     if keep_dir:  # 🎬 เก็บฉากที่ตัดแล้วทีละฉาก ไว้ส่งเข้า CapCut แบบเดียวกับคลิปนี้ (ทุกฉากยาวเกินช่องไว้ ~0.35 วิ ลากยืดได้)
         try:
             shutil.rmtree(keep_dir, ignore_errors=True)
@@ -371,7 +380,13 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
                     dur = round(s["b"] - s["a"], 3)
                     plan.append({"pos": round(pos, 3), "dur": dur})
                     pos += dur
+            gplan = []
+            for g in gfx:
+                dst = keep_dir / f"กราฟิก_{g['k'] + 1:03}.mov"
+                shutil.copy(g["src"], dst)
+                gplan.append({"file": dst.name, "pos": g["pos"], "dur": g["dur"]})
             (keep_dir / "plan.json").write_text(json.dumps({
+                "gfx": gplan,
                 "joined": "คลิปที่ตัด.mp4", "scenes": plan, "subtitles": bool(subtitles), "layout": layout, "total": total,
                 "subs": [[float(x["start"]), float(x.get("_said") or x["end"]), x["text"]] for x in shots
                          if not x.get("head") and (x.get("text") or "").strip()],
@@ -386,8 +401,14 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     vin = "pan=stereo|c0=c0|c1=c0," if mono else ""
     mixed = workdir / "mixed.mp4"
     # เข้ารหัสภาพใหม่เป็นสเปกมาตรฐาน (yuv420p) — ภาพจากรูป PNG ทำให้ได้ 4:4:4 ซึ่งมือถือเล่นไม่ได้
-    base = ["ffmpeg", "-y", "-hide_banner", "-i", str(joined), "-i", str(voice), "-filter_complex",
-            f"[0:v]format=yuv420p,setsar=1[vo];[1:a]{vin}{norm}[v];[0:a]{norm}[e];"
+    gin, gchain, last = [], "", "[0:v]"
+    for n_, g in enumerate(gfx):  # 🎨 ใส่กราฟิกโปร่งใสกลับลงคลิป ตรงเวลาของฉาก
+        gin += ["-i", str(g["src"])]
+        gchain += (f"[{n_ + 2}:v]setpts=PTS+{g['pos']:.3f}/TB[gs{n_}];"
+                   f"{last}[gs{n_}]overlay=eof_action=pass:format=auto[go{n_}];")
+        last = f"[go{n_}]"
+    base = ["ffmpeg", "-y", "-hide_banner", "-i", str(joined), "-i", str(voice), *gin, "-filter_complex",
+            f"{gchain}{last}format=yuv420p,setsar=1[vo];[1:a]{vin}{norm}[v];[0:a]{norm}[e];"
             f"[v][e]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
             f"loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100[a]",  # ความดังมาตรฐาน YouTube เหมือนโหมดอื่น
             "-map", "[vo]", "-map", "[a]", "-r", "30"]

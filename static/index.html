@@ -2427,7 +2427,7 @@ function cutCcView(c) {
   b.disabled = st === "working";
   b.textContent = st === "done" ? "🎬 ส่งเข้า CapCut อีกรอบ" : "🎬 ส่งเข้า CapCut (แบบที่ Claude ตัด)";
   $("#cutCcMsg").innerHTML = st === "working" ? `⏳ ${c.progress || 0}% · ${esc(c.message || "")}`
-    : st === "done" ? `✅ เปิด CapCut จะเจอโปรเจกต์ <b>${esc(c.name)}</b> (${c.scenes} ฉาก${c.subs === "text" ? " · ซับเป็นข้อความแก้ได้" : " · ซับฝังในภาพ — อยากแก้ซับใน CapCut ให้เอาติ๊ก \"ซับตามเสียง\" ออกแล้วตัดใหม่"}${c.music ? " · เพลงแยกแทร็ก" : ""}) · ถ้ายังไม่เห็น ปิด CapCut แล้วเปิดใหม่`
+    : st === "done" ? `✅ เปิด CapCut จะเจอโปรเจกต์ <b>${esc(c.name)}</b> (${c.scenes} ฉาก${c.subs === "text" ? " · ซับเป็นข้อความแก้ได้" : " · ซับฝังในภาพ — อยากแก้ซับใน CapCut ให้เอาติ๊ก \"ซับตามเสียง\" ออกแล้วตัดใหม่"}${c.music ? " · เพลงแยกแทร็ก" : ""}${c.gfx ? ` · กราฟิก ${c.gfx} ชิ้นแยกแทร็กบน` : ""}) · ถ้ายังไม่เห็น ปิด CapCut แล้วเปิดใหม่`
     : st === "error" ? `<span class="err">ทำไม่สำเร็จ: ${esc(c.message)}</span>` : "";
 }
 let cutCcPoll = null, ccdForce = false;

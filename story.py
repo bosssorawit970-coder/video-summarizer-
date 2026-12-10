@@ -1602,6 +1602,9 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
 
     # ข้อความไทยทั้งหมด (หัวข้อ, ชื่อช่อง, ซับ) วาดด้วย libass ให้สระ/วรรณยุกต์ถูกตำแหน่ง
     ass = P.Ass(W, H)
+    # 🎨 แยกกราฟิกเป็นไฟล์โปร่งใส (วางเป็นแทร็กบนสุดใน CapCut) — ไม่ฝังในภาพ
+    gsep = bool(scene.get("_gfx_sep"))
+    gass = P.Ass(W, H) if gsep else ass
     if scene.get("_subscale"):  # 🎬 ตัดต่อคลิปยาวให้: ซับใหญ่ขึ้น อ่านง่ายบนมือถือ (ไม่กระทบโหมดอื่น)
         k_ = float(scene["_subscale"])
         ass.styles = [re.sub(r"^(Style: Sub,[^,]*,)([\d.]+)", lambda m_: m_.group(1) + f"{float(m_.group(2)) * k_:.1f}", st)
@@ -1630,10 +1633,10 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     has_g = bool(extras and gfx and not gfx.get("off")) and not toon
     studio = bool(pcard is not None and scene.get("studio"))
     if head and anim:  # ตัวหนังสือใหญ่เด้งกลางจอ + รูปทรงลอย (มีรูปสินค้า → ย้ายข้อความขึ้นบน)
-        kin_cues = G.kinetic(ass, head, 0, D, i, cy=(0.15 if pcard is not None else None),
+        kin_cues = G.kinetic(gass, head, 0, D, i, cy=(0.15 if pcard is not None else None),
                              shapes=not studio)
     elif head:
-        ass.headline(P._wrap(head, 16 if vertical else 30), 0, D, int(H * (0.105 if vertical else 0.07)))
+        gass.headline(P._wrap(head, 16 if vertical else 30), 0, D, int(H * (0.105 if vertical else 0.07)))
     if extras and not anim and not toon and (scene.get("badge") and not ed or scene.get("quote")):
         # ป้ายวันที่·สถานที่ (เหลือง มุมล่างซ้ายของภาพ) + คำพูดดัง (ส้ม บนภาพ) — แบบคลิปสารคดี
         if frame == "card":
@@ -1643,15 +1646,15 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         u = min(W, H) / 1080 * (1.0 if vertical else 1.7)
         top = (cy0 + int(28 * u)) if frame == "card" else int(H * (0.185 if vertical else 0.09))
         if scene.get("badge") and not ed:  # มุมบนซ้ายของภาพ (ไม่ทับการ์ดกราฟิกด้านล่าง)
-            G.badge(ass, scene["badge"], cx0 + int(28 * u), top, 0.45, D, u)
+            G.badge(gass, scene["badge"], cx0 + int(28 * u), top, 0.45, D, u)
         if scene.get("quote"):
             qy = top + int((150 if scene.get("badge") and not ed else 60) * u) + int(70 * u)
             if ed:  # ฉากนิตยสาร: คำพูดอยู่ส่วนล่างของภาพ (ด้านบนเป็นที่ของชื่อตัวใหญ่)
                 qy = int(H * (0.62 if vertical else 0.7))
             if vertical or frame == "card":
-                G.quote(ass, scene["quote"], cx0 + cw // 2, qy, 0.8, D, u, cw - 80 * u)
+                G.quote(gass, scene["quote"], cx0 + cw // 2, qy, 0.8, D, u, cw - 80 * u)
             else:  # แนวนอน: ฝั่งซ้าย (ฝั่งขวาเป็นที่ของการ์ดกราฟิก)
-                G.quote(ass, scene["quote"], int(W * 0.3), qy, 0.8, D, u, W * 0.5)
+                G.quote(gass, scene["quote"], int(W * 0.3), qy, 0.8, D, u, W * 0.5)
     if scene.get("need_own"):  # ⚡ ป้ายบอกว่าฉากนี้รอใส่ภาพเอง (เอาภาพ/คลิปใน CapCut วางทับก็หายไป)
         u = min(W, H) / 1080 * (1.0 if vertical else 1.7)
         G.quote(ass, f"ฉาก {i + 1} · ใส่ภาพ/คลิปเองตรงนี้", W // 2, int(H * 0.36), 0.0, D, u, W * 0.8)
@@ -1659,14 +1662,33 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         if kw:
             G.badge(ass, "คำค้น: " + kw[:50], int(W * 0.5 - min(W * 0.4, 12 * u * len(kw[:50]))), int(H * 0.45), 0.2, D, u)
     if studio and not has_g:  # ประกายวิ้งๆ รอบสินค้า
-        G.sparkles(ass, 0.6, D, W / 2, H * 0.47, W * 0.3, i)
+        G.sparkles(gass, 0.6, D, W / 2, H * 0.47, W * 0.3, i)
     if has_g:  # โมชันกราฟิกช่วยให้เข้าใจ
         # ฉากสตูดิโอ: กรอบกราฟิกอยู่เหนือสินค้า (สินค้าวางบนแท่นด้านล่าง)
-        cues = G.render(ass, gfx, min(0.4, D / 4) + (0.5 if kin_cues else 0), D - 0.2,
+        cues = G.render(gass, gfx, min(0.4, D / 4) + (0.5 if kin_cues else 0), D - 0.2,
                         bottom=0.47 if studio and vertical else 0.70 if frame == "card" else 0.69,
                         style=(brand or {}).get("gfx_style") or "neon")
     else:
         cues = []
+    if gsep:
+        ass.blur = getattr(gass, "blur", None)  # กระจกฝ้า: เบลอภาพหลังการ์ดยังอยู่ในภาพหลัก
+        scene.pop("_gfx_file", None)
+        if gass.events:
+            gname = f"gfx_{i:03}.mov"
+            ok = False
+            if gass.write(workdir / f"gfx_{i}.ass"):
+                try:
+                    P.run(["ffmpeg", "-y", "-hide_banner", "-v", "error", "-f", "lavfi",
+                           "-i", f"color=c=black@0.0:s={W}x{H}:r=30:d={D:.3f},format=rgba",
+                           "-vf", P.ass_filter(f"gfx_{i}.ass") + ":alpha=1", "-c:v", "prores_ks", "-profile:v", "4444",
+                           "-pix_fmt", "yuva444p10le", "-alpha_bits", "8", "-an", gname], cwd=workdir)
+                    scene["_gfx_file"] = str((workdir / gname).resolve())
+                    ok = True
+                except Exception as e:
+                    print("แยกกราฟิกเป็นไฟล์โปร่งใสไม่ได้ ฝังในภาพแทน:", str(e)[-200:])
+            if not ok:  # ffmpeg รุ่นเก่า/ผิดพลาด → ฝังกราฟิกในภาพเหมือนเดิม
+                ass.styles += [st for st in gass.styles if st not in ass.styles]
+                ass.events += gass.events
     if sty.get("sfx") and extras:  # เสียงเอฟเฟกต์ตามอารมณ์ฉาก (ฟิ้ว/ตึง) ตอนเปิดฉาก
         cues = [(0.02, sty["sfx"])] + cues
     fx = scene.get("fx") or ""

@@ -1198,10 +1198,12 @@ def do_cutcc(jid: str) -> None:
             texts = [c for a, b, t in texts for c in P.sub_chunks(_clean_sub(t), float(a), max(0.3, float(b) - float(a)),
                                                                    16 if vert else 30)]
         title = ((j.get("opts") or {}).get("title") or "คลิปยาว") + " (แบบ Claude ตัด)"
+        overlays = [{"file": kd / g["file"], "pos": g["pos"], "dur": g["dur"]}
+                    for g in plan.get("gfx") or [] if (kd / g["file"]).exists()]
         folder = CC.build_v9(tpl, items, title, root, fps=30.0, vertical=info.get("height", 0) > info.get("width", 1),
-                             texts=texts, audios=audios, progress=lambda p, m: prog(min(95, (p - 85) * 9), m))
+                             texts=texts, audios=audios, overlays=overlays, progress=lambda p, m: prog(min(95, (p - 85) * 9), m))
         save(jid, cutcc={"status": "done", "progress": 100, "name": folder.name, "scenes": len(items),
-                         "subs": "text" if texts else "baked", "music": any(a["name"].startswith("เพลง") for a in audios), "message": "พร้อมแล้ว"})
+                         "subs": "text" if texts else "baked", "music": any(a["name"].startswith("เพลง") for a in audios), "gfx": len(overlays), "message": "พร้อมแล้ว"})
     except Exception as e:
         traceback.print_exc()
         save(jid, cutcc={"status": "error", "progress": 0, "message": P.error_text(e)})
