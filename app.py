@@ -1181,7 +1181,19 @@ def do_cutcc(jid: str) -> None:
             raise RuntimeError("ไฟล์ฉากหายไปแล้ว (อาจถูกล้างพื้นที่) — กดตัดต่อใหม่อีกรอบ")
         texts = None
         if not plan.get("subtitles"):  # ไม่ได้ฝังซับในภาพ → ใส่เป็นข้อความ CapCut สไตล์ของบอส แก้ทีละบรรทัดได้
-            if plan.get("subs"):  # เวลาที่ขยับตามเสียงพูดจริงแล้ว (เหมือนคลิปที่ตัด)
+            texts = None
+            try:  # 🎯 จัดเวลาซับใหม่จากเสียงพูดจริงทุกครั้ง (โปรแกรมรุ่นใหม่แม่นกว่าตอนตัด — ไม่ต้องตัดต่อใหม่)
+                import autocut as AC
+                sh = [dict(x) for x in json.loads((d / "shots.json").read_text(encoding="utf-8"))]
+                prog(5, "จัดเวลาซับตามเสียงพูดจริง")
+                if AC.realign(sh, d / j["source"]) or AC.snap_to_voice(sh, d / j["source"]):
+                    texts = [(float(x["start"]), float(x.get("_said") or x["end"]), x["text"]) for x in sh
+                             if not x.get("head") and (x.get("text") or "").strip()]
+            except Exception as e:
+                print("จัดเวลาซับใหม่ไม่ได้ ใช้เวลาตอนตัด:", str(e)[-200:])
+            if texts:
+                pass
+            elif plan.get("subs"):  # เวลาที่ขยับตามเสียงพูดจริงแล้ว (เหมือนคลิปที่ตัด)
                 texts = [tuple(x) for x in plan["subs"]]
             else:
                 sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
