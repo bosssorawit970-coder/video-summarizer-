@@ -1030,7 +1030,7 @@ def do_shots(jid: str) -> None:
         if not [x for x in sh if not x.get("head")]:
             raise RuntimeError("บทว่าง")
         prog(2, f"แบ่งบทได้ {len([x for x in sh if not x.get('head')])} ช็อต — กำลังหาเวลาของแต่ละช็อต")
-        total = SH.align(sh, audio, d, prog)
+        total = SH.align(sh, audio, d, prog, hq=True)  # 🎯 โมเดลใหญ่ (การ์ดจอ) เวลาประโยคแม่นตั้งแต่แรก
         n = SH.suggest(sh, o.get("provider", "gemini"), o.get("title", ""), prog)
         if o.get("ref_dir") and Path(o["ref_dir"]).is_dir():
             try:
