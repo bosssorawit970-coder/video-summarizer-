@@ -116,17 +116,17 @@ BADGE_RULES = """- "badge": ONLY for true stories (history, sports, news, real p
 MOODS = {"hook": "⚡ เปิดแรง", "calm": "🌿 สบายๆ", "info": "💡 ให้ข้อมูล", "exciting": "🔥 ตื่นเต้น",
          "shock": "😱 ช็อก/หักมุม", "sad": "🥀 เศร้า/จริงจัง", "happy": "😄 สนุก/ดีใจ"}
 
-# อารมณ์ฉาก → กล้อง · ทรานซิชันเข้าฉาก · แฟลชตอนเปิด · เสียงเอฟเฟกต์ · โทนสี
+# อารมณ์ฉาก → กล้อง · ทรานซิชันเข้าฉาก (Dissolve เป็นหลัก · ช็อก=จางขาว · เศร้า=จางดำ) · แฟลชตอนเปิด · เสียงเอฟเฟกต์ · โทนสี
 MOOD_STYLE = {
-    "hook": {"cam": ["punch"], "tr": "circleopen", "flash": True, "sfx": "whoosh"},
+    "hook": {"cam": ["punch"], "tr": "fade", "flash": True, "sfx": "whoosh"},
     "calm": {"cam": ["zoom_in", "pan_right", "pan_left"], "tr": "fade"},
-    "info": {"cam": ["zoom_in", "pan_up", "pan_right"], "tr": "slideup"},
-    "exciting": {"cam": ["pan_right", "pan_left"], "tr": "slideleft", "sfx": "whoosh",
+    "info": {"cam": ["zoom_in", "pan_up", "pan_right"], "tr": "fade"},
+    "exciting": {"cam": ["pan_right", "pan_left"], "tr": "fade", "sfx": "whoosh",
                  "color": "eq=contrast=1.08:saturation=1.15"},
     "shock": {"cam": ["punch"], "tr": "fadewhite", "flash": True, "sfx": "hit",
               "color": "eq=contrast=1.12"},
     "sad": {"cam": ["zoom_out"], "tr": "fadeblack", "color": "eq=saturation=0.65:brightness=-0.03"},
-    "happy": {"cam": ["pan_up", "zoom_in"], "tr": "smoothleft", "color": "eq=saturation=1.18:brightness=0.02"},
+    "happy": {"cam": ["pan_up", "zoom_in"], "tr": "fade", "color": "eq=saturation=1.18:brightness=0.02"},
 }
 
 
@@ -1343,7 +1343,7 @@ def dedupe_images(plan: dict, scene_dir: Path, max_repeat: int = 1) -> int:
 LEAD, TAIL = 0.25, 0.45   # เว้นก่อน/หลังเสียงพากย์ในแต่ละฉาก
 XF = 0.35                 # ความยาวทรานซิชัน
 MOTIONS = ["zoom_in", "pan_right", "zoom_out", "pan_up"]
-TRANSITIONS = ["fade", "slideleft", "slideup", "circleopen", "smoothleft"]
+TRANSITIONS = ["fade"]  # บอสชอบ Dissolve (ภาพจางซ้อน) — ไม่ใช้เลื่อนขึ้น/ลง/ซ้าย/วงกลม
 
 
 SECOND_SHOT = 4.5  # ฉากยาวกว่านี้ (วินาที) → ครึ่งหลังตัดเป็นมุมใกล้ (เปลี่ยนภาพทุก 2-4 วิ ตามจังหวะ Shorts)
