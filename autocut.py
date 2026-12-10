@@ -18,6 +18,62 @@ MIN_SHOT = 1.2  # ช็อตสั้นกว่านี้ (วิ) รว�
 GROUP = 20      # ให้ตรงกับ story.join_xfade (คลิปยาวต่อทีละ 20 ฉาก แล้วต่อชุดแบบไม่มีทรานซิชัน)
 
 
+def _silences(voice: Path) -> list[tuple[float, float]]:
+    """ช่วงเงียบในเสียงพากย์ (ระดับเงียบเทียบกับความดังเฉลี่ยของเสียงบอสเอง)"""
+    import re
+    import subprocess
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(voice), "-af", "volumedetect", "-f", "null", "-"],
+                       capture_output=True, text=True, timeout=600)
+    m = re.search(r"mean_volume: (-?[\d.]+) dB", r.stderr)
+    mean = float(m.group(1)) if m else -24.0
+    n = max(-50.0, min(-25.0, mean - 12))
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(voice), "-af", f"silencedetect=n={n:.1f}dB:d=0.15",
+                        "-f", "null", "-"], capture_output=True, text=True, timeout=600)
+    st = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", r.stderr)]
+    en = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", r.stderr)]
+    if len(en) < len(st):
+        en.append(1e9)  # เงียบยาวจนจบไฟล์
+    return [(max(0.0, a), b) for a, b in zip(st, en)]
+
+
+def snap_to_voice(shots: list[dict], voice: Path) -> int:
+    """🎯 ขยับเวลาแต่ละประโยคให้ตรงจังหวะพูดจริง (เวลาจากถอดเสียงบางประโยคเป็นค่าประมาณ คลาดได้หลายวิ)
+    เริ่มประโยค = จุดที่เสียงเริ่มหลังช่วงเงียบที่ใกล้ที่สุด · จบที่พูดจริง (_said) = จุดเริ่มเงียบก่อนประโยคถัดไป"""
+    try:
+        sil = _silences(voice)
+    except Exception as e:
+        print("หาช่วงเงียบในเสียงพากย์ไม่ได้:", str(e)[-200:])
+        return 0
+    if not sil:
+        return 0
+    onsets = [b for a, b in sil if b < 1e8]
+    body = [x for x in shots if not x.get("head") and (x.get("text") or "").strip()]
+    moved, prev = 0, -1.0
+    for k, x in enumerate(body):
+        t = float(x["start"])
+        win = 1.2 if k else 0.8
+        c = [o for o in onsets if abs(o - t) <= win and o > prev + 0.4]
+        if c:
+            o = min(c, key=lambda o: abs(o - t))
+            if abs(o - t) > 0.05:
+                moved += 1
+            x["start"] = round(max(0.0, o - 0.08), 2)  # เผื่อหัวคำนิดหนึ่ง
+        prev = float(x["start"])
+    for k, x in enumerate(body):
+        nxt = float(body[k + 1]["start"]) if k + 1 < len(body) else float(x["end"])
+        if k + 1 < len(body):
+            x["end"] = nxt
+        # จบที่พูดจริง = ช่วงเงียบสุดท้ายที่เริ่มก่อนประโยคถัดไป และยาวไปจนเกือบถึงประโยคถัดไป
+        gaps = [a for a, b in sil if float(x["start"]) + 0.3 < a < nxt and b >= nxt - 0.25]
+        x["_said"] = round(min(gaps) + 0.1, 2) if gaps else nxt
+    for k, x in enumerate(shots):  # ชื่อบทเลื่อนตามช็อตแรกของบท
+        if x.get("head"):
+            n2 = next((y for y in shots[k + 1:] if not y.get("head")), None)
+            if n2:
+                x["start"] = x["end"] = n2["start"]
+    return moved
+
+
 def _scenes(shots: list[dict], total: float) -> list[dict]:
     """ช็อตลิสต์ → ฉาก (start = เริ่มพูด · a/b = ช่วงเวลาของฉากบนไทม์ไลน์ ไม่มีช่องว่าง)"""
     body = [dict(s) for s in shots if not s.get("head") and (s.get("text") or "").strip()]
@@ -28,6 +84,8 @@ def _scenes(shots: list[dict], total: float) -> list[dict]:
             prev = out[-1]  # รวมเข้าฉากก่อนหน้า
             prev["text"] = (prev["text"] + " " + s["text"]).strip()
             prev["end"] = s["end"]
+            if s.get("_said"):
+                prev["_said"] = s["_said"]
             prev["own"] = prev.get("own") or s.get("own")
             prev["search"] = prev.get("search") or s.get("search")
             continue
@@ -173,7 +231,7 @@ def _merge(scenes: list[dict], sc: list[dict]) -> tuple[list[dict], list[dict]]:
     for y, g in zip(ms, mc):
         if len(g["_parts"]) > 1:  # ซับทีละประโยคตามเวลาจริง (เวลาในฉาก)
             y["_cues"] = [[max(0.0, float(p["start"]) - g["a"]),
-                           max(0.3, min(float(p["end"]), p["b"]) - float(p["start"])), p["text"]] for p in g["_parts"]]
+                           max(0.3, min(float(p.get("_said") or p["end"]), p["b"]) - float(p["start"])), p["text"]] for p in g["_parts"]]
     return ms, mc
 
 
@@ -196,6 +254,9 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     shutil.rmtree(workdir, ignore_errors=True)
     sd = workdir / "scenes"
     sd.mkdir(parents=True)
+    shots = [dict(x) for x in shots]
+    moved = snap_to_voice(shots, voice)  # 🎯 เวลาประโยคตรงจังหวะพูดจริง (ซับ/เปลี่ยนภาพ)
+    print(f"ขยับเวลาประโยคให้ตรงเสียงพูด {moved} ประโยค")
     sc = _scenes(shots, total)
     if not sc:
         raise RuntimeError("ไม่มีช็อตให้ตัดต่อ")
@@ -255,7 +316,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         x["_novoice"] = True
         x["_open"] = "plain"  # คลิปยาว: ไม่แฟลชขาวกลางคลิป
         x["_nosecond"] = True  # ไม่ซูมเข้า 1.35 เท่าครึ่งหลังฉาก (ภาพแตก/เหลือแค่ส่วนเดียวของภาพ) — ฉากยาวใช้ตัดฉับเปลี่ยนมุมแทน
-        x["_subdur"] = max(0.3, min(float(s["end"]), s["b"]) - float(s["start"]))  # ซับยาวเท่าที่พูดจริง (ไม่รวมช่วงเงียบท้ายประโยค)
+        x["_subdur"] = max(0.3, min(float(s.get("_said") or s["end"]), s["b"]) - float(s["start"]))  # ซับยาวเท่าที่พูดจริง (ไม่รวมช่วงเงียบท้ายประโยค)
         if layout == "original":
             x["_subscale"] = 1.5  # คลิปแนวนอน: ซับใหญ่ขึ้น (แนวตั้งใช้ขนาดเดิมของ Shorts)
     narrs: list[Path | None] = []
@@ -312,6 +373,8 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
                     pos += dur
             (keep_dir / "plan.json").write_text(json.dumps({
                 "joined": "คลิปที่ตัด.mp4", "scenes": plan, "subtitles": bool(subtitles), "layout": layout, "total": total,
+                "subs": [[float(x["start"]), float(x.get("_said") or x["end"]), x["text"]] for x in shots
+                         if not x.get("head") and (x.get("text") or "").strip()],
                 "music": str(music) if music and Path(music).exists() else "", "music_volume": music_volume,
             }, ensure_ascii=False), encoding="utf-8")
         except Exception as e:

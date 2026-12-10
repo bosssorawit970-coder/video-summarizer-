@@ -1177,8 +1177,11 @@ def do_cutcc(jid: str) -> None:
             raise RuntimeError("ไฟล์ฉากหายไปแล้ว (อาจถูกล้างพื้นที่) — กดตัดต่อใหม่อีกรอบ")
         texts = None
         if not plan.get("subtitles"):  # ไม่ได้ฝังซับในภาพ → ใส่เป็นข้อความ CapCut สไตล์ของบอส แก้ทีละบรรทัดได้
-            sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
-            texts = [(x["start"], x["end"], x["text"]) for x in sh if not x.get("head") and (x.get("text") or "").strip()]
+            if plan.get("subs"):  # เวลาที่ขยับตามเสียงพูดจริงแล้ว (เหมือนคลิปที่ตัด)
+                texts = [tuple(x) for x in plan["subs"]]
+            else:
+                sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+                texts = [(x["start"], x["end"], x["text"]) for x in sh if not x.get("head") and (x.get("text") or "").strip()]
         audios = [{"file": d / j["source"], "name": "เสียงพากย์" + Path(j["source"]).suffix.lower(), "volume": 1.0}]
         if jf.is_file() and (kd / "เสียงเอฟเฟกต์.m4a").exists():
             audios.append({"file": kd / "เสียงเอฟเฟกต์.m4a", "name": "เสียงเอฟเฟกต์.m4a", "volume": 1.0})
