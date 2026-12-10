@@ -1688,7 +1688,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
             for c0, cd, ctext in scene["_cues"]:
                 ass.subs(ctext, float(c0), float(cd), 22 if vertical else 40, pop=subtitles == "pop")
         else:
-            ass.subs(scene["narration"], lead, nd, 22 if vertical else 40, pop=subtitles == "pop")
+            ass.subs(scene["narration"], lead, float(scene.get("_subdur") or nd), 22 if vertical else 40, pop=subtitles == "pop")
     if ass.write(workdir / f"text_{i}.ass"):
         vf.append(P.ass_filter(f"text_{i}.ass"))
 

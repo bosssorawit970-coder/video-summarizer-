@@ -253,6 +253,8 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         x["_D"] = (s["b"] - s["a"]) + (0 if last_in_group else ST.XF)
         x["_lead"] = max(0.0, float(s["start"]) - s["a"])
         x["_novoice"] = True
+        x["_open"] = "plain"  # คลิปยาว: ไม่แฟลชขาวกลางคลิป
+        x["_subdur"] = max(0.3, min(float(s["end"]), s["b"]) - float(s["start"]))  # ซับยาวเท่าที่พูดจริง (ไม่รวมช่วงเงียบท้ายประโยค)
         if layout == "original":
             x["_subscale"] = 1.5  # คลิปแนวนอน: ซับใหญ่ขึ้น (แนวตั้งใช้ขนาดเดิมของ Shorts)
     narrs: list[Path | None] = []
@@ -274,8 +276,6 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
             local.wd = workdir / f"w{threading.get_ident()}"
             local.wd.mkdir(exist_ok=True)
         x = scenes[k]
-        if k == 0:
-            x["_open"] = "plain"  # ไม่มีภาพปกนำ → ฉากแรกไม่แฟลชขาว
         f = local.wd / f"scene_{k:03}.mp4"  # render_scene เขียนไฟล์ในโฟลเดอร์ทำงานของมัน
         try:
             d = ST.render_scene(sd / x["img"], x, k, narrs[k], f, local.wd, layout, subtitles,
@@ -294,7 +294,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     progress(91, "ต่อฉากพร้อมทรานซิชัน")
     joined = workdir / "joined.mp4"
     ST.join_xfade([f for f in files if f], durs, joined, workdir,
-                  ["cut" if x.get("_cutin") else ST.scene_style(x, k)["tr"] for k, x in enumerate(scenes)])
+                  ["cut" if x.get("_cutin") else "fade" for x in scenes])  # คลิปยาว: Dissolve ล้วน (ไม่จางผ่านขาว/ดำ)
 
     if keep_dir:  # 🎬 เก็บฉากที่ตัดแล้วทีละฉาก ไว้ส่งเข้า CapCut แบบเดียวกับคลิปนี้ (ทุกฉากยาวเกินช่องไว้ ~0.35 วิ ลากยืดได้)
         try:
