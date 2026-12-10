@@ -146,6 +146,46 @@ def realign(shots: list[dict], voice: Path) -> int:
     return moved
 
 
+def _implausible(shots: list[dict], voice: Path) -> int:
+    """นับประโยคที่เวลาผิดชัดเจน: พูดเร็ว/ช้าเกินที่คนพูดได้ (ตัวอักษรต่อวินาทีของเวลาพูดจริง)"""
+    total = float(P.probe(voice)["duration"])
+    segs = _speech_segments(_silences(voice), total)
+
+    def sp(a: float, b: float) -> float:
+        return sum(max(0.0, min(b, y) - max(a, x)) for x, y in segs)
+    bad = 0
+    for x in shots:
+        if x.get("head") or not (x.get("text") or "").strip():
+            continue
+        c = len(re.sub(r"\s+", "", x["text"]))
+        r = c / max(0.1, sp(float(x["start"]), float(x.get("_said") or x["end"])))
+        bad += r > 30 or r < 5
+    return bad
+
+
+def time_lines(shots: list[dict], voice: Path) -> tuple[list[dict], str, int]:
+    """🎯 เวลาซับ/เปลี่ยนภาพ: ลองทั้ง 2 วิธี แล้วเลือกแบบที่มีประโยคเวลาผิดน้อยกว่า
+    ก) เชื่อเวลาจากการฟังเสียง แล้วขยับเข้าจุดเว้นหายใจใกล้ๆ  ข) จัดใหม่ทั้งคลิปจากจังหวะพูด (ใช้เมื่อฟังเสียงพลาดหนัก)
+    คืน (ช็อตที่จัดเวลาแล้ว, วิธีที่เลือก, จำนวนประโยคที่ยังน่าสงสัย)"""
+    a = [dict(x) for x in shots]
+    snap_to_voice(a, voice)
+    try:
+        ba = _implausible(a, voice)
+    except Exception:
+        return a, "snap", -1
+    if ba == 0:
+        return a, "snap", 0
+    b = [dict(x) for x in shots]
+    try:
+        if realign(b, voice):
+            bb = _implausible(b, voice)
+            if bb < ba:
+                return b, "realign", bb
+    except Exception as e:
+        print("จัดเวลาใหม่ทั้งคลิปไม่ได้:", str(e)[-200:])
+    return a, "snap", ba
+
+
 def snap_to_voice(shots: list[dict], voice: Path) -> int:
     """🎯 ขยับเวลาแต่ละประโยคให้ตรงจังหวะพูดจริง (เวลาจากถอดเสียงบางประโยคเป็นค่าประมาณ คลาดได้หลายวิ)
     เริ่มประโยค = จุดที่เสียงเริ่มหลังช่วงเงียบที่ใกล้ที่สุด · จบที่พูดจริง (_said) = จุดเริ่มเงียบก่อนประโยคถัดไป"""
@@ -364,15 +404,8 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     shutil.rmtree(workdir, ignore_errors=True)
     sd = workdir / "scenes"
     sd.mkdir(parents=True)
-    shots = [dict(x) for x in shots]
-    try:
-        moved = realign(shots, voice)  # 🎯 จัดเวลาทุกประโยคจากจังหวะพูดจริง
-    except Exception as e:
-        print("จัดเวลาตามเสียงพูดไม่ได้ ใช้แบบขยับใกล้ๆ:", str(e)[-200:])
-        moved = 0
-    if not moved:
-        moved = snap_to_voice(shots, voice)
-    print(f"ขยับเวลาประโยคให้ตรงเสียงพูด {moved} ประโยค")
+    shots, how, bad = time_lines(shots, voice)  # 🎯 เวลาประโยคตรงจังหวะพูดจริง (ตรวจตัวเอง เลือกวิธีที่ผิดน้อยสุด)
+    print(f"จัดเวลาประโยคตามเสียงพูด ({how}) · ประโยคที่ยังน่าสงสัย {bad}")
     sc = _scenes(shots, total)
     if not sc:
         raise RuntimeError("ไม่มีช็อตให้ตัดต่อ")

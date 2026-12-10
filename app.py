@@ -103,7 +103,7 @@ class JobCancelled(Exception):
 
 def save(jid: str, **changes) -> None:
     # ผู้ใช้กดยกเลิก → หยุดงานตรงจุดรายงานความคืบหน้าถัดไป
-    if jobs.get(jid, {}).get("cancel") and not ({"status", "capcut", "fb", "ccd", "cutcc", "cut", "scut", "foot", "gshorts", "preview_progress", "cancel"} & changes.keys()):
+    if jobs.get(jid, {}).get("cancel") and not ({"status", "capcut", "fb", "ccd", "cutcc", "retime", "cut", "scut", "foot", "gshorts", "preview_progress", "cancel"} & changes.keys()):
         raise JobCancelled()
     with lock:  # มีหลายเธรดเขียนพร้อมกัน (ถอดเสียง + วิดีโอตัวอย่าง)
         _done_watch(jid, changes)
@@ -187,6 +187,8 @@ def load_existing() -> None:
             j["ccd"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
         if (j.get("cutcc") or {}).get("status") == "working":
             j["cutcc"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
+        if (j.get("retime") or {}).get("status") == "working":
+            j["retime"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
         if (j.get("cut") or {}).get("status") == "working":
             j["cut"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
         if (j.get("scut") or {}).get("status") == "working":
@@ -1143,6 +1145,40 @@ def _clean_sub(t: str) -> str:
     return re.sub(r"\s+", " ", t or "").strip()
 
 
+def do_retime(jid: str) -> None:
+    """🎯 ฟังเสียงพากย์ใหม่ด้วย Whisper รุ่นใหญ่ → เวลาแต่ละประโยคแม่นขึ้น (ไม่ต้องทำช็อตลิสต์ใหม่ รูป/บทเดิมอยู่ครบ)"""
+    import autocut as AC
+    import shots as SH
+    d, j = job_dir(jid), jobs[jid]
+
+    def prog(pct, msg):
+        save(jid, retime={"status": "working", "progress": round(pct), "message": msg})
+    try:
+        sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+        before = AC.time_lines(sh, d / j["source"])[2]
+        SH.align(sh, d / j["source"], d, prog, hq=True)
+        prog(92, "ตรวจเวลาแต่ละประโยคกับจังหวะพูด")
+        after = AC.time_lines(sh, d / j["source"])[2]
+        (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
+        save(jid, shots=_shots_public(sh),
+             retime={"status": "done", "progress": 100, "before": before, "after": after, "message": "เสร็จแล้ว"})
+    except Exception as e:
+        traceback.print_exc()
+        save(jid, retime={"status": "error", "progress": 0, "message": P.error_text(e)})
+
+
+async def retime_shots(req: Request):
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    if (j.get("retime") or {}).get("status") == "working":
+        return JSONResponse({"error": "กำลังฟังเสียงอยู่"}, status_code=409)
+    save(jid, retime={"status": "working", "progress": 0, "message": "รอคิว"})
+    executor.submit(do_retime, jid)
+    return JSONResponse({"ok": True})
+
+
 def do_cutcc(jid: str) -> None:
     """🎬 คลิปยาวที่ตัดเสร็จ → โปรเจกต์ CapCut แบบเดียวกับที่ Claude ตัด
     ทุกฉากเป็นชิ้นแยก (กล้อง/กราฟิก/เสียงประกอบติดมาในฉาก) + เสียงพากย์แทร็กแยก + เพลงแทร็กแยก + ซับเป็นข้อความ (ถ้าไม่ได้ฝังซับ)"""
@@ -1184,11 +1220,11 @@ def do_cutcc(jid: str) -> None:
             texts = None
             try:  # 🎯 จัดเวลาซับใหม่จากเสียงพูดจริงทุกครั้ง (โปรแกรมรุ่นใหม่แม่นกว่าตอนตัด — ไม่ต้องตัดต่อใหม่)
                 import autocut as AC
-                sh = [dict(x) for x in json.loads((d / "shots.json").read_text(encoding="utf-8"))]
+                sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
                 prog(5, "จัดเวลาซับตามเสียงพูดจริง")
-                if AC.realign(sh, d / j["source"]) or AC.snap_to_voice(sh, d / j["source"]):
-                    texts = [(float(x["start"]), float(x.get("_said") or x["end"]), x["text"]) for x in sh
-                             if not x.get("head") and (x.get("text") or "").strip()]
+                sh, _how, _bad = AC.time_lines(sh, d / j["source"])
+                texts = [(float(x["start"]), float(x.get("_said") or x["end"]), x["text"]) for x in sh
+                         if not x.get("head") and (x.get("text") or "").strip()]
             except Exception as e:
                 print("จัดเวลาซับใหม่ไม่ได้ ใช้เวลาตอนตัด:", str(e)[-200:])
             if texts:
@@ -2096,7 +2132,7 @@ def do_capcut(jid: str) -> None:
 def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
-            "shots", "shots_info", "ccd", "cutcc", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver")
+            "shots", "shots_info", "ccd", "cutcc", "retime", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
     out["thumb"] = (job_dir(j["id"]) / "thumb.jpg").exists()
@@ -4052,6 +4088,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/files/{name}", shot_file),
     Route("/api/jobs/{jid}/ccdraft", ccdraft_export, methods=["POST"]),
     Route("/api/jobs/{jid}/cutcc", cutcc_export, methods=["POST"]),
+    Route("/api/jobs/{jid}/retime", retime_shots, methods=["POST"]),
     Route("/api/jobs/{jid}/autocut", autocut_export, methods=["POST"]),
     Route("/api/jobs/{jid}/autoshorts", autoshorts_export, methods=["POST"]),
     Route("/api/jobs/{jid}/gshorts", game_shorts_export, methods=["POST"]),

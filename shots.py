@@ -49,16 +49,24 @@ def split_script(text: str, lo: int = 40, hi: int = 95) -> list[dict]:
 
 
 # ───────────────────────── 2) หาเวลาของแต่ละช็อตจากเสียงจริง ─────────────────────────
-def align(shots: list[dict], audio: Path, workdir: Path, progress=lambda p, m: None) -> float:
+def align(shots: list[dict], audio: Path, workdir: Path, progress=lambda p, m: None, hq: bool = False) -> float:
     """ใส่ start/end ให้ทุกช็อต: ถอดเสียงระดับคำ → เทียบตัวอักษรกับบท · ช่วงที่เทียบไม่ได้ → เฉลี่ยตามจำนวนตัวอักษร"""
     body = [s for s in shots if not s.get("head")]
     w16 = workdir / "align16k.wav"
     P.extract_audio(audio, w16)
     total = float(P.probe(w16)["duration"])
     progress(5, "ถอดเสียงเพื่อหาเวลาของแต่ละประโยค (นานสุดในงานนี้)")
-    try:
-        model = P._load_whisper("small")
-    except Exception:
+    model = None
+    # 🎯 hq: Whisper รุ่นใหญ่ (ภาษาไทยแม่นกว่ามาก — เวลาแต่ละคำตรงกว่า) ใช้การ์ดจอ · ครั้งแรกดาวน์โหลดโมเดล ~1.6 GB
+    names = (["large-v3-turbo", "large-v3", "medium"] if hq and P.has_gpu() else []) + ["small"]
+    for nm in names:
+        try:
+            progress(3, f"โหลดโมเดลฟังเสียง ({nm}) — ครั้งแรกดาวน์โหลดนานหน่อย")
+            model = P._load_whisper(nm)
+            break
+        except Exception as e:
+            print(f"โหลด Whisper {nm} ไม่ได้:", str(e)[-200:])
+    if model is None:
         model = P._load_whisper("small", force_cpu=True)
     words = []
     segs, _ = model.transcribe(P.load_wav(w16), language="th", word_timestamps=True, beam_size=5,

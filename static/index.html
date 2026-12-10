@@ -852,10 +852,12 @@ details.adv[open] summary{margin-bottom:8px}
     </div>
     <div id="board" style="scroll-margin-top:12px">
       <h3 style="margin:6px 0 4px">🖼 กระดานช็อต — ตรวจภาพทุกประโยคก่อนกดตัดต่อ</h3>
+      <div class="hint" id="rtMsg" style="margin-bottom:6px"></div>
       <div class="hint" style="margin-bottom:8px">แตะแถวเพื่อฟังเสียงช่วงนั้น · ภาพไหนไม่ตรงกับที่พูด แตะ <b>🖼 เปลี่ยน</b> แล้วเลือกจากรูปที่มีอยู่ หรืออัปโหลดใหม่ ·
         ช็อตที่ไม่ใส่ภาพจะ <b>↩ ใช้ภาพก่อนหน้าต่อ</b> (ภาพจาง) — กด "ตัดต่อเลย" โปรแกรมจะใช้ภาพตามกระดานนี้เป๊ะ</div>
       <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px">
         <span class="hint" id="brdStat"></span><span class="spacer"></span>
+        <button type="button" id="rtBtn" title="ฟังเสียงพากย์ใหม่ด้วยโมเดลใหญ่ (การ์ดจอ) ให้เวลาแต่ละประโยค/ซับแม่นขึ้น">🎯 ฟังเสียงใหม่ให้ซับตรง</button>
         <button type="button" id="brdFill">🤖 AI เติมเฉพาะช็อตที่ว่าง</button>
         <button type="button" id="brdAll">🤖 AI จับคู่ใหม่ทั้งหมด</button>
       </div>
@@ -2418,7 +2420,7 @@ function cutView(c) {
   v.classList.toggle("hidden", st !== "done");
   if (st === "done" && !v.src.includes("final.mp4")) v.src = `/api/jobs/${job.id}/files/final.mp4?v=${Date.now()}`;
   $("#cutMix").classList.toggle("hidden", st !== "done");
-  $("#cutCcBox").classList.toggle("hidden", st !== "done"); cutCcView(job.cutcc);
+  $("#cutCcBox").classList.toggle("hidden", st !== "done"); cutCcView(job.cutcc); rtView(job.retime); if (job.retime?.status === "working") watchRt();
   $("#ccdBox").classList.toggle("hidden", st === "done" && !ccdForce);  // ตัดเสร็จแล้ว → ใช้ปุ่มแบบที่ Claude ตัด (ปุ่มเก่าหาภาพใหม่ ภาพไม่ตรงบท)
   if (st === "done" && c.music !== undefined) { $("#cutMusic").value = c.music || ""; $("#cutVol").value = Math.round((c.music_volume ?? 0.2) * 100); }
 }
@@ -2430,6 +2432,26 @@ function cutCcView(c) {
     : st === "done" ? `✅ เปิด CapCut จะเจอโปรเจกต์ <b>${esc(c.name)}</b> (${c.scenes} ฉาก${c.subs === "text" ? " · ซับเป็นข้อความแก้ได้" : " · ซับฝังในภาพ — อยากแก้ซับใน CapCut ให้เอาติ๊ก \"ซับตามเสียง\" ออกแล้วตัดใหม่"}${c.music ? " · เพลงแยกแทร็ก" : ""}${c.gfx ? ` · กราฟิก ${c.gfx} ชิ้นแยกแทร็กบน` : ""}) · ถ้ายังไม่เห็น ปิด CapCut แล้วเปิดใหม่`
     : st === "error" ? `<span class="err">ทำไม่สำเร็จ: ${esc(c.message)}</span>` : "";
 }
+let rtPoll = null;
+function rtView(c) {
+  const st = c?.status, b = $("#rtBtn");
+  b.disabled = st === "working";
+  $("#rtMsg").innerHTML = st === "working" ? `⏳ ฟังเสียงใหม่ ${c.progress || 0}% · ${esc(c.message || "")}`
+    : st === "done" ? `✅ จัดเวลาใหม่แล้ว · ประโยคที่เวลาน่าสงสัย ${c.before} → <b>${c.after}</b> · กด "ส่งเข้า CapCut" อีกครั้งได้เลย (ซับใหม่) หรือตัดต่อใหม่ถ้าอยากให้ภาพเปลี่ยนตรงจังหวะด้วย`
+    : st === "error" ? `<span class="err">ฟังเสียงไม่สำเร็จ: ${esc(c.message)}</span>` : "";
+}
+async function watchRt() {
+  clearTimeout(rtPoll);
+  const j = await api(`/api/jobs/${job.id}`).catch(() => null);
+  if (!j || j.id !== job?.id) return;
+  job.retime = j.retime; rtView(j.retime);
+  if (j.retime?.status === "working") rtPoll = setTimeout(watchRt, 2000);
+  else if (j.retime?.status === "done" && j.shots) { job.shots = j.shots; shotTable(); }
+}
+$("#rtBtn").onclick = async () => {
+  if (!confirm("ฟังเสียงพากย์ใหม่ด้วยโมเดลใหญ่เพื่อให้เวลาซับตรงขึ้น? (ใช้การ์ดจอ · ครั้งแรกดาวน์โหลดโมเดล ~1.6 GB · คลิป 10 นาทีใช้ไม่กี่นาที) รูปและบทเดิมอยู่ครบ")) return;
+  try { await api(`/api/jobs/${job.id}/retime`, {method: "POST"}); watchRt(); } catch (e) { alert(e.message); }
+};
 let cutCcPoll = null, ccdForce = false;
 $("#ccdShow").onclick = e => { e.preventDefault(); ccdForce = true; $("#ccdBox").classList.remove("hidden"); $("#ccdBox").scrollIntoView({behavior: "smooth"}); };
 async function watchCutCc() {
