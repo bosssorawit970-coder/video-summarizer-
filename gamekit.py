@@ -45,22 +45,32 @@ def sharp_frames(src_of, clips: list[dict], outdir: Path, n: int = 4) -> list[Pa
     for k, c in enumerate(chosen, 1):
         a, b = float(c["start"]), float(c["end"])
         m = float(c["mark"]) if c.get("mark") is not None else (a + b) / 2
-        best, best_s = None, -1.0
+        tries = []
         for dt in (-0.8, -0.4, 0.0, 0.4, 0.9, 1.5):
             t = min(max(a, m + dt), b - 0.05)
             f = outdir / f"_try_{k}_{dt}.jpg"
             try:
                 P.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", str(src_of(c)),
                        "-frames:v", "1", "-q:v", "2", str(f)])
+                tries.append((f, _sharpness(f)))
             except Exception:
                 continue
-            s = _sharpness(f)
-            if s > best_s:
-                if best:
-                    best.unlink(missing_ok=True)
-                best, best_s = f, s
-            else:
-                f.unlink(missing_ok=True)
+        best = None
+        if tries:
+            sh = [s for _, s in tries]
+            z = [(s - min(sh)) / max(1e-6, max(sh) - min(sh)) for s in sh]   # ความคม 0..1
+            try:  # 🧠 การ์ดจอ: เฟรมไหน "เด็ด" น่าทำปกกว่า (ไม่ใช่แค่คม)
+                import smart as SM
+                cs = SM.cover_scores([f for f, _ in tries])
+            except Exception:
+                cs = None
+            if cs:
+                cz = [(x - min(cs)) / max(1e-6, max(cs) - min(cs)) for x in cs]
+                z = [0.4 * a_ + 0.6 * b_ for a_, b_ in zip(z, cz)]
+            best = tries[max(range(len(tries)), key=lambda q: z[q])][0]
+            for f, _ in tries:
+                if f != best:
+                    f.unlink(missing_ok=True)
         if best:
             dst = outdir / f"frame_{k}.jpg"
             best.replace(dst)

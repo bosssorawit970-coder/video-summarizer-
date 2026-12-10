@@ -469,11 +469,14 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         want = [i for i, x in enumerate(scenes) if not x.get("img") and sc[i].get("search")]
         done = [0]
 
+        smart_ok = ST._smart_ok()
+
         def one(i):
-            f = sd / f"p{i:03}.png"
+            fs = [sd / f"p{i:03}{'' if k == 0 else f'_{k}'}.png" for k in range(4 if smart_ok else 1)]
             try:
-                if IG.search_photos(sc[i]["search"], [f]):
-                    scenes[i].update(img=f.name, options=[f.name])
+                got = IG.search_photos(sc[i]["search"], fs)
+                if got:
+                    scenes[i].update(img=got[0].name, options=[g.name for g in got], search=sc[i]["search"])
             except Exception as e:
                 print(f"ฉาก {i + 1} หาภาพไม่ได้:", str(e)[:120])
             done[0] += 1
@@ -481,6 +484,11 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         with ThreadPoolExecutor(3) as ex:
             list(ex.map(one, want))
         found = sum(1 for i in want if scenes[i].get("img"))
+        if smart_ok:  # 🧠 การ์ดจอเลือกภาพที่ตรงคำค้นที่สุดจาก 4 ตัวเลือก (ไม่มีตัวหนังสือ/ลายน้ำ)
+            try:
+                ST.clip_rank_photos([scenes[i] for i in want if len(scenes[i].get("options") or []) > 1], sd)
+            except Exception as e:
+                print("การ์ดจอเลือกภาพไม่ได้:", str(e)[-200:])
     reused = _fill_gaps(scenes, sc, own_dir, sd)
     reused += ST.fill_with_refs({"scenes": scenes}, sd)
     scenes, sc = _merge(scenes, sc)

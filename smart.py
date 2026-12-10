@@ -176,3 +176,17 @@ def install() -> None:
         except Exception as e:
             INSTALL.update(status="error", log=str(e)[-300:])
     threading.Thread(target=run, daemon=True).start()
+
+
+COVER_GOOD = ("an epic dramatic action moment, vivid colors, sharp close-up", "an exciting highlight moment")
+COVER_BAD = ("a blurry frame", "a menu, loading screen or a screen full of text", "a dark empty frame")
+
+
+def cover_scores(paths: list[Path], emb=None) -> list[float] | None:
+    """🧠 ภาพไหนเหมาะทำปก (เด็ด คมชัด สีสด ไม่ใช่หน้าเมนู/โหลด/มืด) — การ์ดจอไม่พร้อม → None"""
+    if not paths or (not emb and not ready()):
+        return None
+    te, ie = emb or (text_emb, image_emb)
+    E = ie(paths)
+    g, b = te(list(COVER_GOOD)), te(list(COVER_BAD))
+    return [float(x) for x in (E @ g.T).max(1) - (E @ b.T).max(1)]

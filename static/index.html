@@ -114,8 +114,8 @@ select.gpHidden{display:none!important}
 .brow.cmp{background:var(--accent-soft);border-radius:10px;padding:10px;border:0}
 #storyText{font-size:16px;line-height:1.6;min-height:150px}
 .seg.mode{flex-wrap:wrap}
-#s-upload.motion > :not(#modeSeg):not(#modeHint):not(.modeQ):not(.motionOnly){display:none!important}
-#s-upload.shots > :not(#modeSeg):not(#modeHint):not(.modeQ):not(.shotsOnly){display:none!important}
+#s-upload.motion > :not(#modeSeg):not(#modeHint):not(.modeQ):not(.motionOnly):not(.smartRow){display:none!important}
+#s-upload.shots > :not(#modeSeg):not(#modeHint):not(.modeQ):not(.shotsOnly):not(.smartRow){display:none!important}
 #shotTbl{width:100%;border-collapse:collapse;font-size:13.5px}#shotTbl td,#shotTbl th{border-bottom:1px solid var(--line);padding:7px 6px;vertical-align:top;text-align:left}
 #shotTbl tr.ch td{background:rgba(255,197,49,.12);font-weight:700}#shotTbl .t{white-space:nowrap;color:#888;font-variant-numeric:tabular-nums}#shotTbl .s{color:#888;font-size:12px}
 .mthumbs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.mthumbs img{width:64px;height:64px;object-fit:cover;border-radius:8px}
@@ -345,6 +345,7 @@ details.adv[open] summary{margin-bottom:8px}
       <label><input type="radio" name="mode" value="motion"><span class="mi">✨</span><span class="mt">ภาพนิ่ง → ขยับ</span><span class="md">ทำรูปให้เคลื่อนไหว</span></label>
     </div>
     <div class="hint" id="modeHint" style="margin:8px 2px 16px"></div>
+    <div class="smartRow" style="background:#f3f0ff;border-radius:10px;padding:8px 12px;margin:-8px 0 16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>🧠 สมองการ์ดจอ</b><span class="hint">(ทุกโหมด: เลือกภาพ/ฟุตเทจ/เสียง/ภาพปก)</span><span class="hint smartMsg">กำลังเช็ก…</span><span class="spacer"></span><button type="button" class="smartBtn hidden">ติดตั้ง (~3 GB ครั้งเดียว)</button></div>
     <div class="storyOnly hidden">
       <h2>1. ใส่ข้อความ / ข้อมูล</h2>
       <div class="seg" style="margin-bottom:8px"><label><input type="checkbox" id="longform"> 📺 คลิปยาว YouTube <span class="hint">(แนวนอน 16:9 · 3–15 นาที · แบ่งเป็นบท + ไทม์สแตมป์ในคำอธิบาย)</span></label></div>
@@ -471,7 +472,6 @@ details.adv[open] summary{margin-bottom:8px}
       <textarea id="shFootUrls" rows="2" placeholder="วางลิงก์ YouTube/TikTok ฯลฯ บรรทัดละลิงก์ เช่น คลิปแข่ง ตัวอย่างหนัง คลิปเกม — AI ดูคลิปแล้วตัดช่วงที่ตรงกับแต่ละประโยคมาใส่ให้"></textarea>
       <label class="hint" style="display:flex;gap:6px;align-items:center;margin:6px 2px 0"><input type="checkbox" id="shFootAuto"> 🤖 ให้ AI ค้นคลิปจาก YouTube ให้เอง (ช้าขึ้น 2-5 นาที)</label>
       <div class="hint" style="margin:4px 2px 0">ช็อตที่มีรูป/คลิปของบอสแล้วจะไม่ถูกแทน · ช็อตที่ AI หาช่วงที่ตรงไม่เจอจะปล่อยไว้ตามเดิม · คลิปที่มีลิขสิทธิ์อาจโดนเคลม</div>
-      <div class="smartRow" style="background:#f3f0ff;border-radius:10px;padding:8px 12px;margin:8px 0 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>🧠 สมองการ์ดจอ</b><span class="hint smartMsg">กำลังเช็ก…</span><span class="spacer"></span><button type="button" class="smartBtn hidden">ติดตั้ง (~3 GB ครั้งเดียว)</button></div>
       <label class="f">ให้ AI แนะนำภาพแต่ละช็อต</label>
       <select id="shAI"><option value="gemini">Gemini (ฟรี)</option><option value="claude">Claude</option><option value="none">ไม่ต้อง — เอาแค่แบ่งช็อต+เวลา+ซับ</option></select>
       <p class="hint" style="margin:10px 2px">🎬 <b>ใหม่: ตัดต่อให้เสร็จทั้งคลิป</b> — แบ่งช็อตเสร็จแล้วกดปุ่ม "ตัดต่อเลย" ในหน้าผลลัพธ์ ได้วิดีโอพร้อมอัป (รูปของบอส + กล้องขยับ + ทรานซิชัน + ซับ + เสียงประกอบ + เสียงพากย์)<br>หรือเอาไฟล์ไปตัดเองใน CapCut: <b>วิดีโอไกด์</b> (เสียงของบอส + บนจอบอกเลขช็อตและภาพที่ควรใส่ — ลากเป็นแทร็กล่างสุด แล้ววางภาพทับทีละช็อต) · <b>ซับ .srt</b> สะกดตามบท · <b>ตารางช็อต</b> (เปิดใน Excel/Google Sheets) · <b>บทในคลิป</b> ไว้วางในคำอธิบาย YouTube</p>

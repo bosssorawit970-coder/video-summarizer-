@@ -1113,6 +1113,47 @@ def _thumb_part(path: Path) -> dict | None:
         return None
 
 
+def _smart_ok() -> bool:
+    try:
+        import smart as SM
+        return SM.ready()
+    except Exception:
+        return False
+
+
+def clip_rank_photos(scenes: list[dict], scene_dir: Path, progress=None, emb=None) -> int:
+    """🧠 การ์ดจอเรียงภาพตัวเลือกทุกฉาก (ตรงคำค้นภาษาอังกฤษของฉาก · ภาพมีตัวหนังสือ/โลโก้/ลายน้ำโดนหักคะแนน)
+    ทำก่อน Gemini (ไม่เสียโควตา) — Gemini ใช้ไม่ได้ก็ยังได้ภาพที่ตรงกว่าภาพแรกจากเว็บ"""
+    import numpy as np
+    import smart as SM
+    if not emb and not SM.ready():
+        return 0
+    te, ie = emb or (SM.text_emb, SM.image_emb)
+    todo = [s for s in scenes if len([o for o in s.get("options") or [] if (scene_dir / poster(o)).exists()]) > 1]
+    if not todo:
+        return 0
+    if progress:
+        progress(f"🧠 การ์ดจอเลือกภาพที่ตรงบท ({len(todo)} ฉาก)")
+    opts = [[o for o in s["options"] if (scene_dir / poster(o)).exists()] for s in todo]
+    flat = [scene_dir / poster(o) for os_ in opts for o in os_]
+    E = ie(flat)
+    Q = te([search_terms(s) for s in todo])
+    bad = te(["an image with lots of text, a watermark or a logo", "a screenshot of a web page"])
+    good = te(["a high quality photograph"])
+    textish = (E @ bad.T).max(1) - (E @ good.T).max(1)
+    pos, done = 0, 0
+    for s, q, os_ in zip(todo, Q, opts):
+        sc = E[pos:pos + len(os_)] @ q - 0.5 * np.clip(textish[pos:pos + len(os_)], 0, None)
+        pos += len(os_)
+        order = [os_[k] for k in np.argsort(-sc)]
+        s["options"] = order + [o for o in s["options"] if o not in order]
+        if not s.get("img_locked"):
+            s["img"] = order[0]
+        s["weak_photo"] = float(sc.max()) < 0.2
+        done += 1
+    return done
+
+
 def rank_photos(scenes: list[dict], scene_dir: Path, topic: str = "", progress=None,
                 per_call: int = 3) -> int:
     """ให้ Gemini ดูภาพตัวเลือกของแต่ละฉาก แล้วเรียงภาพที่ตรงบทที่สุดขึ้นก่อน (ส่งทีละ 3 ฉากต่อครั้ง ประหยัดโควตา)
@@ -1267,7 +1308,7 @@ def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
                                 tall=layout != "original")
         if not ai and not photo_err:  # วาดไม่ได้ (ได้แค่ภาพไล่สี) → ลองภาพถ่ายฟรีแทน
             try:
-                got = photo_options(s, i, scene_dir, 6 if vision_ready() else 4)
+                got = photo_options(s, i, scene_dir, 6 if vision_ready() or _smart_ok() else 4)
                 if got:
                     names, ai = got, True
                     photo_scenes.append(s)
@@ -1275,6 +1316,11 @@ def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
                 photo_err = P.error_text(e)
         s["options"], s["img"] = names, names[0]
         ok += 1 if ai else 0
+    if photo_scenes and not quick:
+        try:  # 🧠 การ์ดจอเรียงก่อน (ฟรี เร็ว) → Gemini ตรวจซ้ำถ้ามีคีย์
+            clip_rank_photos(photo_scenes, scene_dir, lambda m: progress(99, m))
+        except Exception as e:
+            print("การ์ดจอเลือกภาพไม่ได้:", str(e)[-200:])
     if photo_scenes and vision_ready() and not quick:
         rank_photos(photo_scenes, scene_dir, plan.get("title") or "", lambda m: progress(99, m))
     dedupe_images(plan, scene_dir)
