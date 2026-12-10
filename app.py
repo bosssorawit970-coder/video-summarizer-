@@ -1345,7 +1345,7 @@ def _cleanable(d: Path) -> list[Path]:
     """ไฟล์ที่ลบได้โดยคลิปที่ทำเสร็จยังอยู่: ต้นฉบับ, ไฟล์ทำงานชั่วคราว, ไฟล์ส่งออก CapCut"""
     out = []
     for f in d.iterdir() if d.is_dir() else []:
-        if f.is_dir() and f.name not in ("own", "scenes"):
+        if f.is_dir() and f.name not in ("own", "scenes", "cut_cc"):  # cut_cc = ไฟล์ที่โปรเจกต์ CapCut ชี้อยู่
             out.append(f)
         elif f.is_file() and not KEEP_FILES.match(f.name) and f.stat().st_size > 2_000_000:
             out.append(f)
