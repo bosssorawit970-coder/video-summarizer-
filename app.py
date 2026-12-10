@@ -1588,11 +1588,7 @@ def _set_own(jid: str, idx: int, name: str) -> list[dict]:
     sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
     if not (0 <= idx < len(sh)) or sh[idx].get("head"):
         raise ValueError("ไม่พบช็อตนี้")
-    old = sh[idx].get("own")
-    if old and old != name and not any(x.get("own") == old for k, x in enumerate(sh) if k != idx):
-        (d / "own" / old).unlink(missing_ok=True)  # ไฟล์เก่าที่ไม่มีช็อตไหนใช้แล้ว
-        if old.lower().endswith(VID_EXT):
-            (d / "own" / old).with_suffix(".png").unlink(missing_ok=True)
+    # ไฟล์เก่าเก็บไว้ในคลังรูปของงานนี้ (กระดานช็อตเลือกกลับมาใช้ช็อตอื่นได้) — ลบทิ้งเมื่อลบงาน
     if name:
         sh[idx]["own"] = name
     else:
@@ -1613,6 +1609,19 @@ async def shot_own(req: Request):
     try:
         if req.method == "DELETE":
             return JSONResponse({"shots": await asyncio.to_thread(_set_own, jid, idx, "")})
+        if req.headers.get("content-type", "").startswith("application/json"):  # 🖼 เลือกจากคลังรูปของงานนี้
+            body = await req.json()
+            name = Path(str(body.get("name") or "")).name
+            if not name or not (job_dir(jid) / "own" / name).is_file():
+                return JSONResponse({"error": "ไม่พบรูปนี้ในคลัง"}, status_code=404)
+            idxs = [idx] + [int(k) for k in (body.get("also") or [])][:200]
+            pub = None
+            for k in idxs:
+                try:
+                    pub = await asyncio.to_thread(_set_own, jid, k, name)
+                except ValueError:
+                    continue
+            return JSONResponse({"shots": pub})
         form = await req.form()
         up = form.get("file")
         if up is None or not getattr(up, "filename", ""):
@@ -1627,6 +1636,76 @@ async def shot_own(req: Request):
         return JSONResponse({"shots": await asyncio.to_thread(_set_own, jid, idx, got.name)})
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=404)
+
+
+def _own_pool(jid: str) -> list[dict]:
+    import autocut as AC
+    d = job_dir(jid)
+    sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+    out = []
+    for f in AC._pool(d / "own"):
+        vid = f.suffix.lower() in VID_EXT
+        if vid and not f.with_suffix(".png").exists():
+            try:
+                P.run(["ffmpeg", "-y", "-v", "error", "-ss", "0.5", "-i", str(f), "-frames:v", "1",
+                       "-vf", "scale=640:-2", str(f.with_suffix(".png"))])
+            except Exception:
+                pass
+        dur = 0.0
+        if vid:
+            try:
+                dur = round(P.probe(f)["duration"], 1)
+            except Exception:
+                pass
+        out.append({"name": f.name, "video": vid, "dur": dur, "used": [k for k, x in enumerate(sh) if x.get("own") == f.name]})
+    return out
+
+
+async def own_pool(req: Request):
+    """🖼 คลังรูป/คลิปทั้งหมดของงานนี้ (ให้กระดานช็อตเลือกใส่ช็อตไหนก็ได้)"""
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    try:
+        return JSONResponse({"pool": await asyncio.to_thread(_own_pool, jid)})
+    except FileNotFoundError:
+        return JSONResponse({"pool": []})
+
+
+def _rematch(jid: str, only_empty: bool) -> list[dict]:
+    import autocut as AC
+    d = job_dir(jid)
+    sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+    refs = AC._pool(d / "own")
+    if not refs:
+        raise ValueError("ยังไม่มีรูป/คลิปในคลัง — กด 📎 อัปโหลดก่อน")
+    body = [x for x in sh if not x.get("head") and (x.get("text") or "").strip()]
+    picks = AC.assign_own([x["text"] for x in body], refs)
+    for x, k in zip(body, picks):
+        if only_empty and x.get("own"):
+            continue
+        if k is not None:
+            x["own"] = refs[k].name
+        elif not only_empty:
+            x.pop("own", None)
+    (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
+    pub = _shots_public(sh)
+    save(jid, shots=pub)
+    return pub
+
+
+async def own_rematch(req: Request):
+    """🤖 ให้ AI จับคู่รูปในคลังกับทุกประโยคใหม่ (หรือเฉพาะช็อตที่ยังว่าง)"""
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    body = await req.json() if req.headers.get("content-type", "").startswith("application/json") else {}
+    try:
+        return JSONResponse({"shots": await asyncio.to_thread(_rematch, jid, bool(body.get("only_empty")))})
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
 
 
 async def own_file(req: Request):
@@ -3885,6 +3964,8 @@ app = Starlette(routes=[
     Route("/api/assets/{kind}/{name}", delete_asset, methods=["DELETE"]),
     Route("/api/jobs/{jid}/footage", footage_export, methods=["POST"]),
     Route("/api/jobs/{jid}/shots/{idx:int}/own", shot_own, methods=["POST", "DELETE"]),
+    Route("/api/jobs/{jid}/ownpool", own_pool),
+    Route("/api/jobs/{jid}/ownmatch", own_rematch, methods=["POST"]),
     Route("/api/jobs/{jid}/own/{name}", own_file),
     Route("/api/phone", phone_info),
     Route("/api/autostart", autostart, methods=["GET", "POST"]),

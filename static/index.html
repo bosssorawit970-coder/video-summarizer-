@@ -85,6 +85,14 @@ video{width:100%;border-radius:10px;background:#000;display:block}
 .gpick .gpc img{width:100%;aspect-ratio:320/225;object-fit:cover;border-radius:8px;display:block;background:#222}
 .gpick .gpc.on{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 select.gpHidden{display:none!important}
+.pickGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.pickGrid .pk{position:relative;padding:3px;margin:0;border:2px solid var(--line);border-radius:10px;background:none;cursor:pointer;min-height:0}
+.pickGrid .pk img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:7px;display:block;background:#222}
+.pickGrid .pk.on{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.pickGrid .pk .b{position:absolute;left:6px;bottom:6px;background:#000a;color:#fff;font-size:11px;padding:1px 6px;border-radius:6px}
+#shotTbl td.own img{width:104px;height:58px;object-fit:cover;border-radius:7px;display:block}
+#shotTbl td.own .inh{opacity:.38;filter:grayscale(.4)}
+#shotTbl tr.playing td{background:var(--accent-soft)}
 .urlrow{display:flex;gap:8px}
 .urlrow.mrow{flex-wrap:wrap;gap:6px}.urlrow.mrow select{flex:1 1 100%!important}.urlrow.mrow button{flex:1 1 0;white-space:nowrap;padding-left:6px;padding-right:6px;min-width:0}.urlrow.mrow .ytmOpen{flex:1 1 100%;order:9}.urlrow.mrow .mPlay,.urlrow.mrow .assetDel{flex:0 0 48px}.urlrow.mrow [data-up]{flex:1 1 0}
 .seg.mode label{flex:1;justify-content:center;font-size:15px;padding:12px 10px;font-weight:600}
@@ -817,7 +825,7 @@ details.adv[open] summary{margin-bottom:8px}
       <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutSfx" checked> เสียงประกอบ/เอฟเฟกต์</label>
       <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutEnd"> 🎬 ฉากจบ 20 วิ (ปุ่มติดตาม/คลิปถัดไป)</label><br>
       <label class="hint">🎵 เพลงประกอบ <select id="cutMusic" style="max-width:220px"></select></label>
-      <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="cutBtn">ตัดต่อเลย</button><span class="hint" id="cutMsg"></span></div>
+      <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="cutBtn">ตัดต่อเลย</button><a href="#board" class="hint" onclick="event.preventDefault();$('#board').scrollIntoView({behavior:'smooth'})">🖼 ตรวจภาพในกระดานช็อตก่อน ↓</a><span class="hint" id="cutMsg"></span></div>
       <video id="cutVid" class="hidden" controls playsinline preload="metadata" style="width:100%;border-radius:12px;background:#000;margin-top:8px"></video>
       <div id="cutMix" class="hidden row" style="margin-top:6px;gap:8px;align-items:center;flex-wrap:wrap">
         <button type="button" class="ytmOpen" data-to="cutMusic">🔗 เพลงจาก YouTube</button><span class="hint">🎵 เปลี่ยนเพลงอย่างเดียว (ไม่ต้องตัดใหม่): เลือกเพลงด้านบนแล้วกด</span>
@@ -837,8 +845,28 @@ details.adv[open] summary{margin-bottom:8px}
       <label class="hint"><input type="checkbox" id="ccdVideos" checked> ช็อตที่ควรเป็น 🎬 คลิป → หาวิดีโอฟรีให้ (ต้องมีคีย์ Pexels/Pixabay · นานขึ้นอีก)</label>
       <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="ccdBtn">ส่งเข้า CapCut</button><span class="hint" id="ccdMsg"></span></div>
     </div>
-    <video id="shVid" controls playsinline preload="metadata" style="width:100%;border-radius:14px;background:#000;margin-bottom:10px"></video>
+    <div id="board" style="scroll-margin-top:12px">
+      <h3 style="margin:6px 0 4px">🖼 กระดานช็อต — ตรวจภาพทุกประโยคก่อนกดตัดต่อ</h3>
+      <div class="hint" style="margin-bottom:8px">แตะแถวเพื่อฟังเสียงช่วงนั้น · ภาพไหนไม่ตรงกับที่พูด แตะ <b>🖼 เปลี่ยน</b> แล้วเลือกจากรูปที่มีอยู่ หรืออัปโหลดใหม่ ·
+        ช็อตที่ไม่ใส่ภาพจะ <b>↩ ใช้ภาพก่อนหน้าต่อ</b> (ภาพจาง) — กด "ตัดต่อเลย" โปรแกรมจะใช้ภาพตามกระดานนี้เป๊ะ</div>
+      <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px">
+        <span class="hint" id="brdStat"></span><span class="spacer"></span>
+        <button type="button" id="brdFill">🤖 AI เติมเฉพาะช็อตที่ว่าง</button>
+        <button type="button" id="brdAll">🤖 AI จับคู่ใหม่ทั้งหมด</button>
+      </div>
+    </div>
+    <video id="shVid" controls playsinline preload="metadata" style="width:100%;border-radius:14px;background:#000;margin-bottom:10px;position:sticky;top:0;z-index:2;max-height:34vh"></video>
     <div style="overflow:auto;max-height:70vh"><table id="shotTbl"></table></div>
+    <div id="pickM" class="modal hidden"><div class="card" style="max-height:90vh;overflow:auto">
+      <div class="row" style="justify-content:space-between;align-items:center"><b id="pickTitle">เลือกภาพ</b><button type="button" id="pickClose" class="ghost">✕</button></div>
+      <div class="hint" id="pickText" style="margin:6px 0 10px"></div>
+      <div id="pickGrid" class="pickGrid"></div>
+      <label class="hint" style="display:block;margin-top:10px"><input type="checkbox" id="pickAlso" checked> ใช้ภาพนี้กับช็อตถัดไปที่ "ใช้ภาพก่อนหน้าต่อ" ด้วย (<span id="pickAlsoN">0</span> ช็อต)</label>
+      <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:12px">
+        <button type="button" id="pickUp">📎 อัปโหลดรูป/คลิปใหม่</button>
+        <button type="button" id="pickNone">↩ ไม่ใส่ (ใช้ภาพก่อนหน้าต่อ)</button>
+      </div>
+    </div></div>
     <div class="row" style="margin-top:12px"><span class="spacer"></span><button class="ghost" onclick="location.hash='';show('s-upload')">ทำเรื่องใหม่</button></div>
   </section>
 
@@ -2405,34 +2433,99 @@ $("#cutBtn").onclick = async () => {
 function shotTable() {
   const sh = job.shots || [], ts = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
   const KIND = {clip: "🎬 คลิป", photo: "🖼 ภาพ", graphic: "🔤 กราฟิก"};
-  const mine = sh.filter(x => x.own).length;
-  $("#shOwnInfo").textContent = mine ? `🖼 ใส่รูป/คลิปของบอสแล้ว ${mine} ช็อต — ส่งเข้า CapCut จะใช้ของบอสก่อนเสมอ` : "กด 📎 ในแต่ละช็อตเพื่อใส่รูป/คลิปของบอสเอง";
+  const isV = n => /\.(mp4|mov|m4v|webm|mkv)$/i.test(n || "");
+  const photos = document.querySelector("input[name=cutFill]:checked")?.value === "photos";
+  const src = n => `/api/jobs/${job.id}/own/${encodeURIComponent(n)}`;
+  // ภาพที่จะขึ้นจริงของช็อตที่ไม่ได้ใส่ภาพ = ภาพก่อนหน้า (ต้นคลิปใช้ภาพถัดไป) — ตรงกับ autocut._fill_gaps
+  const body = sh.map((x, i) => i).filter(i => !sh[i].head && (sh[i].text || "").trim());
+  const inh = {};
+  let last = "";
+  body.forEach(i => { if (sh[i].own) last = sh[i].own; else if (last) inh[i] = last; });
+  const first = body.map(i => sh[i].own).find(Boolean) || "";
+  body.forEach(i => { if (!sh[i].own && !inh[i] && first) inh[i] = first; });
+  const mine = body.filter(i => sh[i].own).length, cont = body.filter(i => inh[i]).length, none = body.length - mine - cont;
+  $("#shOwnInfo").textContent = mine ? `🖼 ใส่รูป/คลิปของบอสแล้ว ${mine} ช็อต — ส่งเข้า CapCut จะใช้ของบอสก่อนเสมอ` : "ยังไม่มีภาพ — แตะ 🖼 ในกระดานช็อตเพื่อใส่รูป/คลิปของบอส";
+  $("#brdStat").innerHTML = `ใส่ภาพแล้ว <b>${mine}</b> · ↩ ใช้ภาพก่อนหน้าต่อ <b>${cont}</b>${none ? ` · <span style="color:var(--err)">ยังไม่มีภาพ ${none}</span>` : ""} · จาก ${body.length} ช็อต`;
   let k = 0;
-  $("#shotTbl").innerHTML = "<tr><th>#</th><th>เวลา</th><th>ประโยคที่พูด</th><th>ใส่อะไร</th><th>ของบอส</th></tr>" + sh.map((x, i) => x.head
+  $("#shotTbl").innerHTML = "<tr><th>#</th><th>เวลา</th><th>ประโยคที่พูด</th><th>AI แนะนำ</th><th>ภาพที่จะขึ้น</th></tr>" + sh.map((x, i) => x.head
     ? `<tr class="ch"><td></td><td class="t">${ts(x.start)}</td><td colspan="3">บท: ${esc(x.chapter)}</td></tr>`
-    : `<tr data-t="${x.start}"><td>${++k}</td><td class="t">${ts(x.start)}<br><span class="s">${(x.end - x.start).toFixed(1)} วิ</span></td><td>${esc(x.text)}</td>
+    : `<tr data-t="${x.start}" data-e="${x.end}"><td>${++k}</td><td class="t">▶ ${ts(x.start)}<br><span class="s">${(x.end - x.start).toFixed(1)} วิ</span></td><td>${esc(x.text)}</td>
        <td>${x.show ? `<b>${KIND[x.type] || ""}</b> ${esc(x.show)}` : '<span class="s">—</span>'}${x.search ? `<div class="s">🔍 ${esc(x.search)}</div>` : ""}${x.onscreen ? `<div class="s">📝 ${esc(x.onscreen)}</div>` : ""}</td>
-       <td class="own" data-i="${i}">${x.own ? `<img src="/api/jobs/${job.id}/own/${encodeURIComponent(x.own)}" style="width:72px;height:41px;object-fit:cover;border-radius:6px;display:block">${/\.(mp4|mov|m4v|webm|mkv)$/i.test(x.own) ? '<span class="s">🎬 คลิป</span>' : ""}<div style="display:flex;gap:4px;margin-top:3px"><button class="ownUp" style="padding:2px 6px;font-size:12px">เปลี่ยน</button><button class="ownDel" style="padding:2px 6px;font-size:12px">✕</button></div>` : `<button class="ownUp" style="padding:4px 8px;font-size:13px">📎</button>`}</td></tr>`).join("");
+       <td class="own" data-i="${i}">${x.own
+         ? `<img src="${src(x.own)}" alt="">${isV(x.own) ? '<span class="s">🎬 คลิป</span>' : ""}<div style="display:flex;gap:4px;margin-top:3px"><button class="ownPick" style="padding:2px 8px;font-size:12px">🖼 เปลี่ยน</button><button class="ownDel" title="ไม่ใส่ (ใช้ภาพก่อนหน้าต่อ)" style="padding:2px 6px;font-size:12px">✕</button></div>`
+         : inh[i] ? `<img class="inh" src="${src(inh[i])}" alt=""><span class="s">${photos && x.search ? "📷 หาภาพฟรี (ไม่เจอ = ↩ ภาพเดิม)" : "↩ ภาพเดิมต่อ"}</span><div style="margin-top:3px"><button class="ownPick" style="padding:2px 8px;font-size:12px">🖼 ใส่ภาพ</button></div>`
+         : `<button class="ownPick" style="padding:4px 8px;font-size:13px">🖼 ใส่ภาพ</button>`}</td></tr>`).join("");
 }
-let ownIdx = -1;
+let ownIdx = -1, pickPool = [];
+const _shotsSet = r => { if (r?.shots) job.shots = r.shots; shotTable(); };
+function pickAlsoList(i) {  // ช็อตถัดไปที่ไม่ได้ใส่ภาพเอง (ใช้ภาพก่อนหน้าต่อ) จนกว่าจะเจอช็อตที่มีภาพ
+  const sh = job.shots || [], out = [];
+  for (let j = i + 1; j < sh.length; j++) { if (sh[j].head) continue; if (sh[j].own) break; out.push(j); }
+  return out;
+}
+async function openPick(i) {
+  ownIdx = i;
+  const x = job.shots[i];
+  $("#pickTitle").textContent = `เลือกภาพให้ช็อตนี้ (${Math.floor(x.start / 60)}:${String(Math.floor(x.start % 60)).padStart(2, "0")})`;
+  $("#pickText").textContent = `“${x.text}”`;
+  const also = pickAlsoList(i); $("#pickAlsoN").textContent = also.length; $("#pickAlso").parentElement.classList.toggle("hidden", !also.length);
+  $("#pickNone").classList.toggle("hidden", !x.own);
+  $("#pickGrid").innerHTML = '<span class="hint">⏳ กำลังโหลดรูป…</span>';
+  $("#pickM").classList.remove("hidden");
+  try { pickPool = (await api(`/api/jobs/${job.id}/ownpool`)).pool || []; } catch (e) { pickPool = []; }
+  $("#pickGrid").innerHTML = pickPool.length ? pickPool.map(p => `<button type="button" class="pk${p.name === x.own ? " on" : ""}" data-n="${esc(p.name)}">
+      <img loading="lazy" src="/api/jobs/${job.id}/own/${encodeURIComponent(p.name)}" alt="">
+      <span class="b">${p.video ? `🎬 ${p.dur || ""} วิ` : "🖼"}${p.used.length ? ` · ใช้ ${p.used.length} ช็อต` : " · ยังไม่ได้ใช้"}</span></button>`).join("")
+    : '<span class="hint">ยังไม่มีรูปในคลังของงานนี้ — กด 📎 อัปโหลดรูป/คลิปใหม่</span>';
+}
+$("#pickClose").onclick = () => $("#pickM").classList.add("hidden");
+$("#pickM").onclick = e => { if (e.target.id === "pickM") $("#pickM").classList.add("hidden"); };
+$("#pickGrid").onclick = async e => {
+  const b = e.target.closest(".pk"); if (!b || ownIdx < 0) return;
+  const also = $("#pickAlso").checked ? pickAlsoList(ownIdx) : [];
+  $("#pickM").classList.add("hidden");
+  try { _shotsSet(await api(`/api/jobs/${job.id}/shots/${ownIdx}/own`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name: b.dataset.n, also})})); }
+  catch (er) { alert(er.message); }
+};
+$("#pickUp").onclick = () => { $("#pickM").classList.add("hidden"); $("#ownFile").value = ""; $("#ownFile").click(); };
+$("#pickNone").onclick = async () => {
+  $("#pickM").classList.add("hidden");
+  try { _shotsSet(await api(`/api/jobs/${job.id}/shots/${ownIdx}/own`, {method: "DELETE"})); } catch (er) { alert(er.message); }
+};
+async function brdMatch(onlyEmpty, btn) {
+  if (!onlyEmpty && !confirm("ให้ AI จับคู่ภาพใหม่ทุกช็อต? ภาพที่บอสเลือกเองไว้จะถูกแทนที่")) return;
+  const t = btn.textContent; btn.disabled = true; btn.textContent = "⏳ AI กำลังดูภาพ…";
+  try { _shotsSet(await api(`/api/jobs/${job.id}/ownmatch`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({only_empty: onlyEmpty})})); }
+  catch (er) { alert(er.message); }
+  btn.disabled = false; btn.textContent = t;
+}
+document.querySelectorAll("input[name=cutFill]").forEach(r => r.addEventListener("change", () => job?.shots && shotTable()));
+$("#brdFill").onclick = e => brdMatch(true, e.currentTarget);
+$("#brdAll").onclick = e => brdMatch(false, e.currentTarget);
+let shStop = null;
 $("#shotTbl").onclick = async e => {
   const cell = e.target.closest("td.own");
   if (cell) {
     const i = +cell.dataset.i;
-    if (e.target.closest(".ownUp")) { ownIdx = i; $("#ownFile").value = ""; $("#ownFile").click(); }
+    if (e.target.closest(".ownPick") || e.target.tagName === "IMG") openPick(i);
     else if (e.target.closest(".ownDel")) {
-      try { const r = await api(`/api/jobs/${job.id}/shots/${i}/own`, {method: "DELETE"}); job.shots = r.shots; shotTable(); } catch (er) { alert(er.message); }
+      try { _shotsSet(await api(`/api/jobs/${job.id}/shots/${i}/own`, {method: "DELETE"})); } catch (er) { alert(er.message); }
     }
     return;
   }
-  const tr = e.target.closest("tr[data-t]"); if (tr) { $("#shVid").currentTime = +tr.dataset.t; $("#shVid").play(); }
+  const tr = e.target.closest("tr[data-t]"); if (!tr) return;
+  document.querySelectorAll("#shotTbl tr.playing").forEach(r => r.classList.remove("playing")); tr.classList.add("playing");
+  const v = $("#shVid"); v.currentTime = +tr.dataset.t; v.play();
+  shStop = +tr.dataset.e;  // ฟังเฉพาะช่วงของช็อตนี้แล้วหยุด
 };
+$("#shVid").addEventListener("timeupdate", () => { const v = $("#shVid"); if (shStop != null && v.currentTime >= shStop + 0.15) { v.pause(); shStop = null; } });
+$("#shVid").addEventListener("seeking", () => { if (shStop != null && Math.abs($("#shVid").currentTime - shStop) > 30) shStop = null; });
 $("#ownFile").onchange = async () => {
   const f = $("#ownFile").files[0]; if (!f || ownIdx < 0) return;
   const cell = document.querySelector(`#shotTbl td.own[data-i="${ownIdx}"]`); if (cell) cell.innerHTML = '<span class="s">⏳ กำลังใส่…</span>';
   try {
     const fd = new FormData(); fd.append("file", f);
-    const r = await api(`/api/jobs/${job.id}/shots/${ownIdx}/own`, {method: "POST", body: fd}); job.shots = r.shots; shotTable();
+    _shotsSet(await api(`/api/jobs/${job.id}/shots/${ownIdx}/own`, {method: "POST", body: fd}));
   } catch (er) { alert(er.message); shotTable(); }
 };
 let ccdPoll = null;
