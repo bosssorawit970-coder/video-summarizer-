@@ -300,14 +300,17 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         try:
             shutil.rmtree(keep_dir, ignore_errors=True)
             keep_dir.mkdir(parents=True)
-            plan = []
+            # ใช้คลิปที่ต่อฉากพร้อม Dissolve แล้ว (ยังไม่มีเสียงพากย์) ทั้งไฟล์ แบ่งเป็นชิ้นตามฉาก
+            # → ใน CapCut ทรานซิชันติดมาครบ · ลากขอบยืดเข้าภาพข้างเคียงได้ · ซับ/เสียงพากย์ตรงเวลาเดียวกับคลิปที่ตัด
+            shutil.copy(joined, keep_dir / "คลิปที่ตัด.mp4")
+            plan, pos = [], 0.0
             for k, (f, s) in enumerate(zip(files, sc)):
-                if f and f.exists():
-                    dst = keep_dir / f"ฉาก_{k + 1:03}.mp4"
-                    shutil.copy(f, dst)
-                    plan.append({"file": dst.name, "dur": round(s["b"] - s["a"], 3)})
+                if f:
+                    dur = round(s["b"] - s["a"], 3)
+                    plan.append({"pos": round(pos, 3), "dur": dur})
+                    pos += dur
             (keep_dir / "plan.json").write_text(json.dumps({
-                "scenes": plan, "subtitles": bool(subtitles), "layout": layout, "total": total,
+                "joined": "คลิปที่ตัด.mp4", "scenes": plan, "subtitles": bool(subtitles), "layout": layout, "total": total,
                 "music": str(music) if music and Path(music).exists() else "", "music_volume": music_volume,
             }, ensure_ascii=False), encoding="utf-8")
         except Exception as e:

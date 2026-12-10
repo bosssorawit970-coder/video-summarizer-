@@ -1158,7 +1158,12 @@ def do_cutcc(jid: str) -> None:
         tpl = CC.template_v9(root, ASSETS / "capcut9_tpl.json")
         if not tpl:
             raise RuntimeError("ไม่เจอโปรเจกต์ CapCut ตัวอย่างในเครื่อง — เปิด CapCut สร้างโปรเจกต์ใส่คลิปสั้นๆ 1 คลิปก่อน 1 ครั้ง แล้วลองใหม่")
-        items = [{"file": kd / x["file"], "start": 0, "dur": x["dur"], "copy": True} for x in plan["scenes"] if (kd / x["file"]).exists()]
+        jf = kd / (plan.get("joined") or "-")
+        if jf.is_file():  # คลิปที่ต่อฉากพร้อม Dissolve แล้ว → แบ่งเป็นชิ้นตามฉาก (ทรานซิชันติดมา)
+            items = [{"file": jf, "start": x["pos"], "dur": x["dur"], "copy": True} for x in plan["scenes"]]
+        else:  # แบบเก่า: ไฟล์ฉากแยก
+            items = [{"file": kd / x["file"], "start": 0, "dur": x["dur"], "copy": True}
+                     for x in plan["scenes"] if x.get("file") and (kd / x["file"]).exists()]
         if not items:
             raise RuntimeError("ไฟล์ฉากหายไปแล้ว (อาจถูกล้างพื้นที่) — กดตัดต่อใหม่อีกรอบ")
         texts = None
