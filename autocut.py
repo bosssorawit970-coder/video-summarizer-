@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -34,6 +35,115 @@ def _silences(voice: Path) -> list[tuple[float, float]]:
     if len(en) < len(st):
         en.append(1e9)  # เงียบยาวจนจบไฟล์
     return [(max(0.0, a), b) for a, b in zip(st, en)]
+
+
+def _speech_segments(sil: list[tuple[float, float]], total: float) -> list[tuple[float, float]]:
+    segs, t = [], 0.0
+    for a, b in sil:
+        if a > t + 0.02:
+            segs.append((t, min(a, total)))
+        t = max(t, b)
+    if t < total - 0.02:
+        segs.append((t, total))
+    return [x for x in segs if x[1] - x[0] > 0.05]
+
+
+def realign(shots: list[dict], voice: Path) -> int:
+    """🎯 จัดเวลาทุกประโยคใหม่จากจังหวะพูดจริง (ไม่เชื่อเวลาจากถอดเสียงอย่างเดียว — จับคู่คำผิดที่ทำให้คลาดหลายวิ)
+    แต่ละประโยค/กลุ่มประโยคต้องเริ่มที่จุดหลังเว้นหายใจ และใช้เวลาพูดสมกับจำนวนตัวอักษร (ความเร็วพูดของบอสเอง)
+    ประโยคที่พูดต่อกันไม่เว้นช่วง → แบ่งเวลาในกลุ่มตามจำนวนตัวอักษร"""
+    import math
+    total = float(P.probe(voice)["duration"])
+    sil = _silences(voice)
+    segs = _speech_segments(sil, total)
+    body = [x for x in shots if not x.get("head") and (x.get("text") or "").strip()]
+    if len(segs) < 3 or len(body) < 3:
+        return 0
+    starts = [a for a, _ in segs]                 # จุดเริ่มพูดหลังเว้นหายใจ (ผู้สมัครเป็นต้นประโยค)
+    cum = [0.0]
+    for a, b in segs:
+        cum.append(cum[-1] + (b - a))             # เวลาพูดสะสม (ไม่นับช่วงเงียบ)
+    spk = cum[-1]
+    chars = [max(2, len(re.sub(r"\s+", "", x["text"]))) for x in body]
+    cc = [0]
+    for c in chars:
+        cc.append(cc[-1] + c)
+    rate = cc[-1] / max(1.0, spk)                 # ตัวอักษรต่อวินาที (เวลาพูดจริง)
+    N, M = len(body), len(segs)
+    prior = [float(x["start"]) for x in body]
+    INF = float("inf")
+    best = [[INF] * (M + 1) for _ in range(N + 1)]
+    back: list[list] = [[None] * (M + 1) for _ in range(N + 1)]
+    best[0][0] = 0.0
+    MAXL, MAXS = 5, 40
+    for i in range(N):
+        for j in range(M):
+            c0 = best[i][j]
+            if c0 == INF:
+                continue
+            pi = min(10.0, abs(starts[j] - prior[i])) * 0.04   # เวลาจากถอดเสียง = ตัวช่วยเบาๆ
+            for k in range(i + 1, min(N, i + MAXL) + 1):
+                want = (cc[k] - cc[i]) / rate
+                for m in range(j + 1, min(M, j + MAXS) + 1):
+                    got = cum[m] - cum[j]
+                    if got > want * 3 + 3:
+                        break
+                    if k < N and m == M:
+                        continue
+                    if k == N and m != M:
+                        continue
+                    w = math.log(max(0.05, got) / max(0.3, want))
+                    cost = c0 + pi + w * w * (1 + 0.15 * (k - i)) + 0.35 * (k - i - 1)
+                    if cost < best[k][m]:
+                        best[k][m] = cost
+                        back[k][m] = (i, j)
+    if best[N][M] == INF:
+        return 0
+    groups, k, m = [], N, M
+    while k:
+        i, j = back[k][m]
+        groups.append((i, k, j, m))
+        k, m = i, j
+    groups.reverse()
+
+    def at(sp: float) -> float:  # เวลาพูดสะสม → เวลาจริง
+        for q, (a, b) in enumerate(segs):
+            if cum[q + 1] >= sp - 1e-9:
+                return a + (sp - cum[q])
+        return segs[-1][1]
+    moved = 0
+    for i, k, j, m in groups:
+        for n in range(i, k):
+            sp = cum[j] + (cum[m] - cum[j]) * (cc[n] - cc[i]) / max(1, cc[k] - cc[i])
+            t = at(sp)
+            if n > i:  # ในกลุ่ม (พูดต่อกัน): เวลาจากถอดเสียงอยู่ในช่วงที่สมเหตุสมผล → เชื่อถอดเสียง (แม่นกว่าเฉลี่ยตัวอักษร)
+                lo = float(body[n - 1]["start"]) + 0.5
+                hi = segs[m - 1][1] - 0.5
+                if lo < prior[n] < hi and abs(prior[n] - t) < 2.0:
+                    t = prior[n]
+                near = [a for a in starts[j:m] if abs(a - t) < 0.5]
+                if near:
+                    t = min(near, key=lambda a: abs(a - t))
+            else:
+                t = starts[j]
+            t = max(0.0, t - 0.08)
+            if abs(t - float(body[n]["start"])) > 0.3:
+                moved += 1
+            body[n]["start"] = round(t, 2)
+            # จบที่พูดจริง = จุดเงียบก่อนประโยคถัดไป
+        last_end = segs[m - 1][1]
+        body[k - 1]["_said"] = round(min(last_end + 0.1, total), 2)
+    for n, x in enumerate(body):
+        nxt = float(body[n + 1]["start"]) if n + 1 < N else total
+        x["end"] = round(nxt, 2)
+        if "_said" not in x or float(x["_said"]) > nxt:
+            x["_said"] = round(nxt, 2)
+    for q, x in enumerate(shots):
+        if x.get("head"):
+            n2 = next((y for y in shots[q + 1:] if not y.get("head")), None)
+            if n2:
+                x["start"] = x["end"] = n2["start"]
+    return moved
 
 
 def snap_to_voice(shots: list[dict], voice: Path) -> int:
@@ -255,7 +365,13 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     sd = workdir / "scenes"
     sd.mkdir(parents=True)
     shots = [dict(x) for x in shots]
-    moved = snap_to_voice(shots, voice)  # 🎯 เวลาประโยคตรงจังหวะพูดจริง (ซับ/เปลี่ยนภาพ)
+    try:
+        moved = realign(shots, voice)  # 🎯 จัดเวลาทุกประโยคจากจังหวะพูดจริง
+    except Exception as e:
+        print("จัดเวลาตามเสียงพูดไม่ได้ ใช้แบบขยับใกล้ๆ:", str(e)[-200:])
+        moved = 0
+    if not moved:
+        moved = snap_to_voice(shots, voice)
     print(f"ขยับเวลาประโยคให้ตรงเสียงพูด {moved} ประโยค")
     sc = _scenes(shots, total)
     if not sc:
