@@ -1139,6 +1139,10 @@ def do_autocut(jid: str, o: dict) -> None:
         save(jid, cut={"status": "error", "progress": 0, "message": P.error_text(e)})
 
 
+def _clean_sub(t: str) -> str:
+    return re.sub(r"\s+", " ", t or "").strip()
+
+
 def do_cutcc(jid: str) -> None:
     """🎬 คลิปยาวที่ตัดเสร็จ → โปรเจกต์ CapCut แบบเดียวกับที่ Claude ตัด
     ทุกฉากเป็นชิ้นแยก (กล้อง/กราฟิก/เสียงประกอบติดมาในฉาก) + เสียงพากย์แทร็กแยก + เพลงแทร็กแยก + ซับเป็นข้อความ (ถ้าไม่ได้ฝังซับ)"""
@@ -1189,6 +1193,10 @@ def do_cutcc(jid: str) -> None:
             audios.append({"file": Path(plan["music"]), "name": "เพลง" + Path(plan["music"]).suffix.lower(),
                            "volume": float(plan.get("music_volume") or 0.2)})
         info = P.probe(items[0]["file"])
+        if texts:  # ประโยคยาว → แบ่งเป็นท่อนสั้น ไม่ตัดกลางคำ (ซับข้อความ CapCut ไม่ตัดบรรทัดเอง ล้นจอ)
+            vert = info.get("height", 0) > info.get("width", 1)
+            texts = [c for a, b, t in texts for c in P.sub_chunks(_clean_sub(t), float(a), max(0.3, float(b) - float(a)),
+                                                                   16 if vert else 30)]
         title = ((j.get("opts") or {}).get("title") or "คลิปยาว") + " (แบบ Claude ตัด)"
         folder = CC.build_v9(tpl, items, title, root, fps=30.0, vertical=info.get("height", 0) > info.get("width", 1),
                              texts=texts, audios=audios, progress=lambda p, m: prog(min(95, (p - 85) * 9), m))
