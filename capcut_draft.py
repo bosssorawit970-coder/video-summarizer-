@@ -568,6 +568,8 @@ def build_v9(tpl: dict, files: list, name: str, root: Path, *, fps: float = 60.0
         s.update(id=_cid(), material_id=m["id"], extra_material_refs=refs,
                  source_timerange={"start": s0, "duration": d}, target_timerange={"start": t, "duration": int(d / sp)},
                  volume=1.0, last_nonzero_volume=1.0, speed=sp)
+        if "volume" in it:  # เสียงในคลิปปิดไว้ (เสียงแยกไปอยู่แทร็กของตัวเอง)
+            s["volume"] = float(it["volume"])
         track["segments"].append(s)
         t += int(d / sp)
     tracks = [track]

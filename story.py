@@ -1350,13 +1350,16 @@ SECOND_SHOT = 4.5  # ฉากยาวกว่านี้ (วินาที
 
 
 def _motion(kind: str, W: int, H: int, D: float, color: str = "", full: bool = False,
-            card: tuple[int, int] | None = None) -> str:
+            card: tuple[int, int] | None = None, fit: float = 0.0, second: bool = True) -> str:
     """ภาพนิ่ง → กล้องเคลื่อนตามอารมณ์ฉาก → filter [0:v] → [mv]
     full=True: ภาพเต็มจอ · False: ภาพจัตุรัสกลางจอบนพื้นหลังเบลอของภาพเดียวกัน
     kind: zoom_in · zoom_out · pan_right/left/up/down · punch (กระชากซูมเข้า) · punch_shake (กระชาก+สั่น) · pan_shake (เลื่อน+สั่นเบาๆ)
     ฉากยาว > SECOND_SHOT วิ: ครึ่งหลังตัดไปมุมใกล้ (ซูม 1.35 เท่า) ให้ภาพเปลี่ยนระหว่างฉาก"""
     S = min(W, H)
     OW, OH = card or ((W, H) if full else (S, S))
+    if not card and not full and W > H and fit:  # จอแนวนอน + ภาพแนวตั้ง/จัตุรัส → ภาพเต็มความสูง กว้างตามสัดส่วนจริง (ไม่ครอป)
+        OH = H
+        OW = max(int(H * 0.5), min(W, int(H * fit))) // 2 * 2
     D3 = f"{D:.3f}"
     u = f"(t/{D3})"
     # z = ซูม (≥1) · cx, cy = ตำแหน่งกล้อง 0..1 ของพื้นที่ที่เหลือ · sx, sy = สั่น (พิกเซล)
@@ -1375,7 +1378,7 @@ def _motion(kind: str, W: int, H: int, D: float, color: str = "", full: bool = F
         z, cx, cy = "1.18", f"(0.15+0.7*{u})", "0.5"
     else:  # zoom_in
         z, cx, cy = f"(1+0.10*{u})", "0.5", "0.5"
-    if D > SECOND_SHOT:  # มุมที่ 2: ตัดไปภาพใกล้ช่วงครึ่งหลัง แล้วซูมช้าๆ ต่อ
+    if D > SECOND_SHOT and second:  # มุมที่ 2: ตัดไปภาพใกล้ช่วงครึ่งหลัง แล้วซูมช้าๆ ต่อ
         M = f"{D * 0.5:.3f}"
         z = f"if(lt(t,{M}),{z},1.35+0.05*(t-{M})/{D - D * 0.5:.3f})"
         cx = f"if(lt(t,{M}),{cx},0.5)"
@@ -1389,7 +1392,7 @@ def _motion(kind: str, W: int, H: int, D: float, color: str = "", full: bool = F
         return fg
     if full:
         return f"[0:v]{fg},setsar=1[mv]"
-    y = (H - S) // 2 - (60 if H > W else 0)
+    y = (H - OH) // 2 - (60 if H > W else 0)
     bg = (f"[b0]scale=270:270,scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
           f"boxblur=10:2,eq=brightness=-0.18:saturation=1.2,setsar=1[bg]")
     return f"[0:v]split[b0][f0];{bg};[f0]{fg}[fg];[bg][fg]overlay=(W-w)/2:{y}[mv]"
@@ -1448,9 +1451,12 @@ def _card_layout(img: Path, kind: str, W: int, H: int, D: float, color: str, vid
 
 def full_frame_ok(img: Path, W: int, H: int) -> bool:
     """ใช้ภาพเต็มจอได้ไหม: จอแนวตั้ง + ภาพแนวตั้งหรือจัตุรัส (ภาพแนวนอนกว้างๆ ครอปแล้วเสียเนื้อหามาก → ใช้แบบมีขอบเบลอ)"""
-    if W >= H:
-        return True
     try:
+        if W >= H:  # จอแนวนอน: ภาพต้องแนวนอนพอ (≥ 1.45) ไม่งั้นครอปจนเหลือแค่กลางภาพ ดูไม่รู้เรื่อง → วางทั้งภาพบนพื้นเบลอ
+            from PIL import Image
+            with Image.open(img) as im:
+                w, h = im.size
+            return w / max(1, h) >= 1.45
         from PIL import Image
         with Image.open(img) as im:
             w, h = im.size
@@ -1579,7 +1585,16 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         motion = _card_layout(img, sty["cam"], W, H, D, sty.get("color", ""), video, g_on)
     else:
         full = frame == "full" and full_frame_ok(img, W, H)
-        motion = _video_layout(img, W, H) if video else _motion(sty["cam"], W, H, D, sty.get("color", ""), full)
+        ar = 0.0
+        if not video and not full:
+            try:
+                from PIL import Image
+                with Image.open(img) as im_:
+                    ar = im_.size[0] / max(1, im_.size[1])
+            except Exception:
+                ar = 0.0
+        motion = _video_layout(img, W, H) if video else _motion(sty["cam"], W, H, D, sty.get("color", ""), full,
+                                                                fit=ar, second=not scene.get("_nosecond"))
     vf = ["fps=30"]
     # เปิดฉากด้วยแฟลชขาว (ฉากเปิด/ช็อก) — ฉากแรกที่ไม่มีภาพปกนำ (_open=plain) ไม่แฟลช: เฟรมแรกต้องเห็นภาพเลย
     if sty.get("flash") and extras and scene.get("_open") != "plain":

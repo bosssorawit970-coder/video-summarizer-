@@ -1161,7 +1161,15 @@ def do_cutcc(jid: str) -> None:
         jf = kd / (plan.get("joined") or "-")
         if jf.is_file():  # คลิปที่ต่อฉากพร้อม Dissolve แล้ว → แบ่งเป็นชิ้นตามฉาก (ทรานซิชันติดมา)
             # ชี้ไฟล์ตรงจากโฟลเดอร์งาน (แบบเดียวกับคลิปเกมที่เปิดได้) — ไฟล์ที่ก๊อปเข้าโฟลเดอร์โปรเจกต์ CapCut 9 หาไม่เจอ (ขึ้น Link media)
-            items = [{"file": jf, "start": x["pos"], "dur": x["dur"], "copy": False} for x in plan["scenes"]]
+            items = [{"file": jf, "start": x["pos"], "dur": x["dur"], "copy": False, "volume": 0.0} for x in plan["scenes"]]
+            sfx = kd / "เสียงเอฟเฟกต์.m4a"  # 🔊 เสียงเอฟเฟกต์/บรรยากาศแยกแทร็ก (ปรับดัง/ลบทีละจุดได้)
+            if not sfx.exists():
+                try:
+                    P.run(["ffmpeg", "-y", "-v", "error", "-i", str(jf), "-vn", "-c:a", "copy", str(sfx)])
+                except Exception:
+                    sfx.unlink(missing_ok=True)
+                    for it in items:
+                        it.pop("volume", None)  # แยกไม่ได้ → เก็บเสียงไว้ในคลิปเหมือนเดิม
         else:  # แบบเก่า: ไฟล์ฉากแยก
             items = [{"file": kd / x["file"], "start": 0, "dur": x["dur"], "copy": True}
                      for x in plan["scenes"] if x.get("file") and (kd / x["file"]).exists()]
@@ -1172,6 +1180,8 @@ def do_cutcc(jid: str) -> None:
             sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
             texts = [(x["start"], x["end"], x["text"]) for x in sh if not x.get("head") and (x.get("text") or "").strip()]
         audios = [{"file": d / j["source"], "name": "เสียงพากย์" + Path(j["source"]).suffix.lower(), "volume": 1.0}]
+        if jf.is_file() and (kd / "เสียงเอฟเฟกต์.m4a").exists():
+            audios.append({"file": kd / "เสียงเอฟเฟกต์.m4a", "name": "เสียงเอฟเฟกต์.m4a", "volume": 1.0})
         if plan.get("music") and Path(plan["music"]).exists():
             audios.append({"file": Path(plan["music"]), "name": "เพลง" + Path(plan["music"]).suffix.lower(),
                            "volume": float(plan.get("music_volume") or 0.2)})
@@ -1180,7 +1190,7 @@ def do_cutcc(jid: str) -> None:
         folder = CC.build_v9(tpl, items, title, root, fps=30.0, vertical=info.get("height", 0) > info.get("width", 1),
                              texts=texts, audios=audios, progress=lambda p, m: prog(min(95, (p - 85) * 9), m))
         save(jid, cutcc={"status": "done", "progress": 100, "name": folder.name, "scenes": len(items),
-                         "subs": "text" if texts else "baked", "music": len(audios) > 1, "message": "พร้อมแล้ว"})
+                         "subs": "text" if texts else "baked", "music": any(a["name"].startswith("เพลง") for a in audios), "message": "พร้อมแล้ว"})
     except Exception as e:
         traceback.print_exc()
         save(jid, cutcc={"status": "error", "progress": 0, "message": P.error_text(e)})

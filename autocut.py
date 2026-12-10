@@ -254,6 +254,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         x["_lead"] = max(0.0, float(s["start"]) - s["a"])
         x["_novoice"] = True
         x["_open"] = "plain"  # คลิปยาว: ไม่แฟลชขาวกลางคลิป
+        x["_nosecond"] = True  # ไม่ซูมเข้า 1.35 เท่าครึ่งหลังฉาก (ภาพแตก/เหลือแค่ส่วนเดียวของภาพ) — ฉากยาวใช้ตัดฉับเปลี่ยนมุมแทน
         x["_subdur"] = max(0.3, min(float(s["end"]), s["b"]) - float(s["start"]))  # ซับยาวเท่าที่พูดจริง (ไม่รวมช่วงเงียบท้ายประโยค)
         if layout == "original":
             x["_subscale"] = 1.5  # คลิปแนวนอน: ซับใหญ่ขึ้น (แนวตั้งใช้ขนาดเดิมของ Shorts)
