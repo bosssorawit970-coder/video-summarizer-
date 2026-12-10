@@ -1933,6 +1933,15 @@ async def index(_: Request):
     return FileResponse(BASE / "static" / "index.html")
 
 
+async def gfx_preview(request: Request):
+    """ภาพตัวอย่างสไตล์กราฟิก (static/gfx/<style>.jpg) สำหรับช่องเลือกสไตล์"""
+    name = request.path_params["name"]
+    f = BASE / "static" / "gfx" / f"{name}.jpg"
+    if not re.fullmatch(r"[a-z_]{2,20}", name) or not f.exists():
+        return JSONResponse({"error": "ไม่มีภาพ"}, status_code=404)
+    return FileResponse(f, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+
 def _safe(name: str, fn, default):
     """ค่าหนึ่งพัง (เช่น โหลดโมเดล/อ่านโฟลเดอร์ไม่ได้) → ใช้ค่าสำรอง ไม่ให้หน้าเว็บว่างทั้งหน้า"""
     try:
@@ -3816,6 +3825,7 @@ app = Starlette(routes=[
     Route("/api/alive", alive),
     Route("/api/jobs/{jid}/cancel", cancel_job, methods=["POST"]),
     Route("/", index),
+    Route("/gfx/{name}.jpg", gfx_preview),
     Route("/api/config", config),
     Route("/api/jobs", list_jobs, methods=["GET"]),
     Route("/api/jobs", create_job, methods=["POST"]),

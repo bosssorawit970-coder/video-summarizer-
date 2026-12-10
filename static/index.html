@@ -80,6 +80,11 @@ video{width:100%;border-radius:10px;background:#000;display:block}
 .jobs a{align-items:center}
 .jobs .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .jobs .del{padding:2px 6px;font-size:15px}
+.gpick{display:flex;flex-wrap:wrap;gap:8px;padding:4px 2px 6px;-webkit-overflow-scrolling:touch}
+.gpick .gpc{flex:1 1 100px;max-width:150px;padding:4px;margin:0;border:2px solid var(--line,#ddd);border-radius:12px;background:var(--card,#fff);color:inherit;display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;line-height:1.3;white-space:normal;text-align:center;cursor:pointer;min-height:0}
+.gpick .gpc img{width:100%;aspect-ratio:320/225;object-fit:cover;border-radius:8px;display:block;background:#222}
+.gpick .gpc.on{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+select.gpHidden{display:none!important}
 .urlrow{display:flex;gap:8px}
 .urlrow.mrow{flex-wrap:wrap;gap:6px}.urlrow.mrow select{flex:1 1 100%!important}.urlrow.mrow button{flex:1 1 0;white-space:nowrap;padding-left:6px;padding-right:6px;min-width:0}.urlrow.mrow .ytmOpen{flex:1 1 100%;order:9}.urlrow.mrow .mPlay,.urlrow.mrow .assetDel{flex:0 0 48px}.urlrow.mrow [data-up]{flex:1 1 0}
 .seg.mode label{flex:1;justify-content:center;font-size:15px;padding:12px 10px;font-weight:600}
@@ -747,7 +752,8 @@ details.adv[open] summary{margin-bottom:8px}
             <div class="noStory"><label class="f">ข้อความหัวเรื่อง (กลางจอด้านบน)</label><input type="text" id="toptext" maxlength="100" placeholder="เช่น Soul Eater | ตอนที่ 2"><div class="hint">ใส่ | เพื่อขึ้นบรรทัดใหม่</div></div>
             <div><label class="f">ข้อความบนปก</label><input type="text" id="coverText" maxlength="60" placeholder="เว้นว่าง = AI คิดให้ · เช่น ภารกิจ*สุดป่วน*!"><div class="hint">สั้นๆ 2-6 คำ · ครอบคำเด่นด้วย *ดอกจัน* ให้เป็นสีเหลือง</div></div>
             <div><label class="f">ตกแต่ง</label>
-              <div class="seg"><label class="noStory"><input type="checkbox" id="fx"> สโลว์ + เอฟเฟกต์</label><label><input type="checkbox" id="cover"> ภาพปกต้นคลิป</label><label><input type="checkbox" id="endScreen"> 🎬 ฉากจบ 20 วิ (แนวนอน)</label><label>🎨 สไตล์กราฟิก <select id="gstyle" style="width:auto;display:inline-block;margin-left:6px"><option value="neon">🌈 นีออนเกมมิ่ง</option><option value="classic">🌙 การ์ดเข้มแบบเดิม</option><option value="white_gold">🤍 ขาวล้วน + ทอง (หรู)</option><option value="ivory">📰 งาช้าง + ดำ (นิตยสาร)</option><option value="glass">🪟 กระจกขาวฝ้า</option></select></label><label class="storyRv"><input type="checkbox" id="gfxSfx" checked> 🔊 เสียงเอฟเฟกต์ตอนกราฟิกขึ้น</label><label class="storyRv"><input type="checkbox" id="ambience" checked> 🎧 เสียงเอฟเฟกต์ตามเนื้อหา (ฟิ้ว ตึ้ง ติ๊ง)</label><label class="storyRv"><input type="checkbox" id="ambBed"> 🌧 เสียงบรรยากาศคลอทั้งฉาก (ฝน ลม อวกาศ ฯลฯ)</label><label class="storyRv">🖼️ แบบภาพ <select id="frameSel" style="width:auto;display:inline-block;margin-left:6px"><option value="full">📱 เต็มจอ</option><option value="card">📰 การ์ดสารคดี (พื้นกระดาษ ภาพในการ์ด)</option><option value="editorial">🗞️ สารคดีนิตยสาร (ตัวหนังสือใหญ่ ไดคัท แผ่นเสียง ทีวีเก่า)</option><option value="hybrid">🧩 แบบผสม (ภาพเต็มจอ + ซับไล่คำ + มาสคอตขยับปาก + ป้ายหัวข้อ)</option><option value="cartoon">🧸 การ์ตูนซีรีส์ (มาสคอตเปลี่ยนท่า + ป้ายหัวข้อ + แถบซับไฮไลต์)</option><option value="square">⬜ จัตุรัส + ขอบเบลอ</option></select></label><label class="storyRv"><input type="checkbox" id="lessText" checked> ✂️ ตัวหนังสือน้อย (มีซับแล้วไม่ใส่ป้ายหัวข้อซ้ำ)</label><label class="storyRv aiMoBox"><input type="checkbox" id="aiMotion"> 🤖 AI ขยับภาพจริงทุกฉาก (การ์ดจอ ~3 นาที/ฉาก)</label></div></div>
+              <div class="seg"><label class="noStory"><input type="checkbox" id="fx"> สโลว์ + เอฟเฟกต์</label><label><input type="checkbox" id="cover"> ภาพปกต้นคลิป</label><label><input type="checkbox" id="endScreen"> 🎬 ฉากจบ 20 วิ (แนวนอน)</label><label class="storyRv"><input type="checkbox" id="gfxSfx" checked> 🔊 เสียงเอฟเฟกต์ตอนกราฟิกขึ้น</label><label class="storyRv"><input type="checkbox" id="ambience" checked> 🎧 เสียงเอฟเฟกต์ตามเนื้อหา (ฟิ้ว ตึ้ง ติ๊ง)</label><label class="storyRv"><input type="checkbox" id="ambBed"> 🌧 เสียงบรรยากาศคลอทั้งฉาก (ฝน ลม อวกาศ ฯลฯ)</label><label class="storyRv">🖼️ แบบภาพ <select id="frameSel" style="width:auto;display:inline-block;margin-left:6px"><option value="full">📱 เต็มจอ</option><option value="card">📰 การ์ดสารคดี (พื้นกระดาษ ภาพในการ์ด)</option><option value="editorial">🗞️ สารคดีนิตยสาร (ตัวหนังสือใหญ่ ไดคัท แผ่นเสียง ทีวีเก่า)</option><option value="hybrid">🧩 แบบผสม (ภาพเต็มจอ + ซับไล่คำ + มาสคอตขยับปาก + ป้ายหัวข้อ)</option><option value="cartoon">🧸 การ์ตูนซีรีส์ (มาสคอตเปลี่ยนท่า + ป้ายหัวข้อ + แถบซับไฮไลต์)</option><option value="square">⬜ จัตุรัส + ขอบเบลอ</option></select></label><label class="storyRv"><input type="checkbox" id="lessText" checked> ✂️ ตัวหนังสือน้อย (มีซับแล้วไม่ใส่ป้ายหัวข้อซ้ำ)</label><label class="storyRv aiMoBox"><input type="checkbox" id="aiMotion"> 🤖 AI ขยับภาพจริงทุกฉาก (การ์ดจอ ~3 นาที/ฉาก)</label></div></div>
+              <div class="gpBlock"><label class="f">🎨 สไตล์กราฟิก <span class="hint">(ตัวเลข/กราฟ/หัวข้อในคลิป)</span></label><select id="gstyle"><option value="neon">🌈 นีออนเกมมิ่ง</option><option value="classic">🌙 การ์ดเข้มแบบเดิม</option><option value="white_gold">🤍 ขาวล้วน + ทอง (หรู)</option><option value="ivory">📰 งาช้าง + ดำ (นิตยสาร)</option><option value="glass">🪟 กระจกขาวฝ้า</option></select></div>
             <div><label class="f">ซับไตเติล</label>
               <div class="seg"><label><input type="checkbox" id="subs" checked> ใส่ซับบทพากย์ในวิดีโอ</label></div>
               <div class="seg" id="subStyle" style="margin-top:6px">
@@ -806,9 +812,9 @@ details.adv[open] summary{margin-bottom:8px}
       <div class="hint">ช็อตที่ยังไม่มีรูป:</div>
       <label class="hint"><input type="radio" name="cutFill" value="reuse" checked> 🔁 ใช้รูปของบอสซ้ำ สลับมุมกล้อง</label><br>
       <label class="hint"><input type="radio" name="cutFill" value="photos"> 📷 หาภาพฟรีให้ (ต้องมีคีย์ Pexels/Pixabay) ที่เหลือใช้รูปของบอสซ้ำ</label><br>
+      <div class="gpBlock" style="margin:6px 0"><div class="hint">🎨 สไตล์กราฟิก:</div><select id="cutGstyle"><option value="neon">🌈 นีออนเกมมิ่ง</option><option value="classic">🌙 การ์ดเข้มแบบเดิม</option><option value="white_gold">🤍 ขาวล้วน + ทอง (หรู)</option><option value="ivory">📰 งาช้าง + ดำ (นิตยสาร)</option><option value="glass">🪟 กระจกขาวฝ้า</option></select></div>
       <label class="hint"><input type="checkbox" id="cutSubs" checked> ซับตามเสียง</label>
       <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutSfx" checked> เสียงประกอบ/เอฟเฟกต์</label>
-      <label class="hint" style="margin-left:10px">🎨 <select id="cutGstyle" style="width:auto"><option value="neon">🌈 นีออนเกมมิ่ง</option><option value="classic">🌙 การ์ดเข้มแบบเดิม</option><option value="white_gold">🤍 ขาวล้วน + ทอง (หรู)</option><option value="ivory">📰 งาช้าง + ดำ (นิตยสาร)</option><option value="glass">🪟 กระจกขาวฝ้า</option></select></label>
       <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutEnd"> 🎬 ฉากจบ 20 วิ (ปุ่มติดตาม/คลิปถัดไป)</label><br>
       <label class="hint">🎵 เพลงประกอบ <select id="cutMusic" style="max-width:220px"></select></label>
       <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="cutBtn">ตัดต่อเลย</button><span class="hint" id="cutMsg"></span></div>
@@ -2875,6 +2881,26 @@ document.querySelectorAll("input[name=game]").forEach(r => r.addEventListener("c
     } catch (err) { alert(err.message); }
     finally { btn.disabled = false; btn.textContent = lab; }
   };
+})();
+
+// 🎨 ช่องเลือกสไตล์กราฟิกแบบมีภาพตัวอย่าง (select เดิมยังอยู่ ซ่อนไว้ — ค่าที่บันทึก/ชุดค่าใช้ได้เหมือนเดิม)
+(function(){
+  const desc=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value');
+  ['gstyle0','gstyle','cutGstyle'].forEach(id=>{
+    const sel=document.getElementById(id); if(!sel) return;
+    const box=document.createElement('div'); box.className='gpick';
+    [...sel.options].forEach(o=>{
+      const b=document.createElement('button'); b.type='button'; b.className='gpc'; b.dataset.v=o.value;
+      b.innerHTML='<img loading="lazy" alt="" src="/gfx/'+o.value+'.jpg"><span></span>';
+      b.querySelector('span').textContent=o.textContent;
+      b.onclick=()=>{ sel.value=o.value; sel.dispatchEvent(new Event('change',{bubbles:true})); };
+      box.appendChild(b);
+    });
+    const sync=()=>box.querySelectorAll('.gpc').forEach(b=>b.classList.toggle('on',b.dataset.v===desc.get.call(sel)));
+    Object.defineProperty(sel,'value',{configurable:true,get(){return desc.get.call(this)},set(v){desc.set.call(this,v);sync()}});
+    sel.addEventListener('change',sync);
+    sel.classList.add('gpHidden'); sel.after(box); sync();
+  });
 })();
 </script>
 </body>
