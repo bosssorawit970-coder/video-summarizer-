@@ -471,6 +471,7 @@ details.adv[open] summary{margin-bottom:8px}
       <textarea id="shFootUrls" rows="2" placeholder="วางลิงก์ YouTube/TikTok ฯลฯ บรรทัดละลิงก์ เช่น คลิปแข่ง ตัวอย่างหนัง คลิปเกม — AI ดูคลิปแล้วตัดช่วงที่ตรงกับแต่ละประโยคมาใส่ให้"></textarea>
       <label class="hint" style="display:flex;gap:6px;align-items:center;margin:6px 2px 0"><input type="checkbox" id="shFootAuto"> 🤖 ให้ AI ค้นคลิปจาก YouTube ให้เอง (ช้าขึ้น 2-5 นาที)</label>
       <div class="hint" style="margin:4px 2px 0">ช็อตที่มีรูป/คลิปของบอสแล้วจะไม่ถูกแทน · ช็อตที่ AI หาช่วงที่ตรงไม่เจอจะปล่อยไว้ตามเดิม · คลิปที่มีลิขสิทธิ์อาจโดนเคลม</div>
+      <div class="smartRow" style="background:#f3f0ff;border-radius:10px;padding:8px 12px;margin:8px 0 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>🧠 สมองการ์ดจอ</b><span class="hint smartMsg">กำลังเช็ก…</span><span class="spacer"></span><button type="button" class="smartBtn hidden">ติดตั้ง (~3 GB ครั้งเดียว)</button></div>
       <label class="f">ให้ AI แนะนำภาพแต่ละช็อต</label>
       <select id="shAI"><option value="gemini">Gemini (ฟรี)</option><option value="claude">Claude</option><option value="none">ไม่ต้อง — เอาแค่แบ่งช็อต+เวลา+ซับ</option></select>
       <p class="hint" style="margin:10px 2px">🎬 <b>ใหม่: ตัดต่อให้เสร็จทั้งคลิป</b> — แบ่งช็อตเสร็จแล้วกดปุ่ม "ตัดต่อเลย" ในหน้าผลลัพธ์ ได้วิดีโอพร้อมอัป (รูปของบอส + กล้องขยับ + ทรานซิชัน + ซับ + เสียงประกอบ + เสียงพากย์)<br>หรือเอาไฟล์ไปตัดเองใน CapCut: <b>วิดีโอไกด์</b> (เสียงของบอส + บนจอบอกเลขช็อตและภาพที่ควรใส่ — ลากเป็นแทร็กล่างสุด แล้ววางภาพทับทีละช็อต) · <b>ซับ .srt</b> สะกดตามบท · <b>ตารางช็อต</b> (เปิดใน Excel/Google Sheets) · <b>บทในคลิป</b> ไว้วางในคำอธิบาย YouTube</p>
@@ -808,7 +809,7 @@ details.adv[open] summary{margin-bottom:8px}
     <input type="file" id="ownFile" accept="image/*,video/*" hidden>
     <div class="hint" id="shOwnInfo" style="margin:0 0 8px"></div>
     <div id="smartBox" style="background:#f3f0ff;border-radius:12px;padding:10px 14px;margin:0 0 12px">
-      <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><b>🧠 สมองการ์ดจอ</b><span class="hint" id="smartMsg">กำลังเช็ก…</span><span class="spacer"></span><button type="button" id="smartBtn" class="hidden">ติดตั้ง (~3 GB ครั้งเดียว)</button></div>
+      <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><b>🧠 สมองการ์ดจอ</b><span class="hint smartMsg" id="smartMsg">กำลังเช็ก…</span><span class="spacer"></span><button type="button" id="smartBtn" class="smartBtn hidden">ติดตั้ง (~3 GB ครั้งเดียว)</button></div>
       <div class="hint" style="margin-top:4px">การ์ดจอดูฟุตเทจทุกครึ่งวินาทีเพื่อหาช่วงที่ตรงบท (ตัดตรงรอยต่อซีน ไม่ซ้ำ ไม่วนภาพ) · ฟังคลังเสียงเพื่อเลือกเอฟเฟกต์ที่เข้ากับฉาก · จับคู่รูปของบอสเมื่อ Gemini ใช้ไม่ได้ — ไม่มีก็ใช้วิธีเดิมได้</div>
     </div>
     <div id="footBox" style="background:#eef7ff;border-radius:12px;padding:12px 14px;margin:0 0 12px">
@@ -2360,7 +2361,7 @@ let smartPoll = null;
 async function smartCheck() {
   clearTimeout(smartPoll);
   const r = await api("/api/smart").catch(() => null); if (!r) return;
-  const ins = r.install || {}, b = $("#smartBtn");
+  const ins = r.install || {};
   let msg;
   if (ins.status === "working") msg = `⏳ กำลังติดตั้ง… ${esc(ins.log || "")}`;
   else if (r.ready) msg = `✅ พร้อมใช้ · ${esc(r.gpu || "GPU")}${r.error ? ` · <span class="err">${esc(r.error)}</span>` : ""}`;
@@ -2368,14 +2369,15 @@ async function smartCheck() {
   else if (r.torch && !r.cuda) msg = "มี PyTorch แต่ใช้การ์ดจอไม่ได้ (รุ่นไม่รองรับ RTX 50) — กดติดตั้งเพื่ออัปเดต";
   else if (ins.status === "done") msg = "ติดตั้งเสร็จ — ปิดแล้วเปิดโปรแกรมใหม่ 1 ครั้ง";
   else msg = "ยังไม่ได้ติดตั้ง — ใช้วิธีเดิม (Gemini) ไปก่อน";
-  $("#smartMsg").innerHTML = msg;
-  b.classList.toggle("hidden", !!r.ready || ins.status === "working" || ins.status === "done");
+  document.querySelectorAll(".smartMsg").forEach(e => e.innerHTML = msg);
+  document.querySelectorAll(".smartBtn").forEach(b => b.classList.toggle("hidden", !!r.ready || ins.status === "working" || ins.status === "done"));
   if (ins.status === "working") smartPoll = setTimeout(smartCheck, 3000);
 }
-$("#smartBtn").onclick = async () => {
+document.querySelectorAll(".smartBtn").forEach(b => b.onclick = async () => {
   if (!confirm("ติดตั้ง PyTorch (รองรับการ์ด RTX 50) + transformers ประมาณ 3 GB? ใช้เวลาหลายนาที ระหว่างนี้ใช้โปรแกรมต่อได้")) return;
   await api("/api/smart", {method: "POST"}).catch(e => alert(e.message)); smartCheck();
-};
+});
+smartCheck();  // หน้าแรก (เมนูคลิปยาว) ก็เห็นสถานะ
 function footView(c) {
   const st = c?.status;
   $("#footBtn").disabled = $("#footAutoBtn").disabled = st === "working";
