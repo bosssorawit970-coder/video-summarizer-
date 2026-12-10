@@ -273,6 +273,8 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
             local.wd = workdir / f"w{threading.get_ident()}"
             local.wd.mkdir(exist_ok=True)
         x = scenes[k]
+        if k == 0:
+            x["_open"] = "plain"  # ไม่มีภาพปกนำ → ฉากแรกไม่แฟลชขาว
         f = local.wd / f"scene_{k:03}.mp4"  # render_scene เขียนไฟล์ในโฟลเดอร์ทำงานของมัน
         try:
             d = ST.render_scene(sd / x["img"], x, k, narrs[k], f, local.wd, layout, subtitles,

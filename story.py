@@ -1581,8 +1581,8 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         full = frame == "full" and full_frame_ok(img, W, H)
         motion = _video_layout(img, W, H) if video else _motion(sty["cam"], W, H, D, sty.get("color", ""), full)
     vf = ["fps=30"]
-    # เปิดฉากด้วยแฟลชขาว (ฉากช็อก) — ยกเว้นฉากแรก: เฟรมแรกต้องเห็นภาพเลย (ฟีดที่ไม่เล่นอัตโนมัติ/ภาพตัวอย่าง)
-    if sty.get("flash") and extras and i > 0:
+    # เปิดฉากด้วยแฟลชขาว (ฉากเปิด/ช็อก) — ฉากแรกที่ไม่มีภาพปกนำ (_open=plain) ไม่แฟลช: เฟรมแรกต้องเห็นภาพเลย
+    if sty.get("flash") and extras and scene.get("_open") != "plain":
         vf.append("fade=t=in:st=0:d=0.22:color=white")
 
     # ข้อความไทยทั้งหมด (หัวข้อ, ชื่อช่อง, ซับ) วาดด้วย libass ให้สระ/วรรณยุกต์ถูกตำแหน่ง
@@ -2111,6 +2111,8 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
         sc = {**s, "narration": text}
         if k == len(scenes) - 1:
             sc["_last"] = True  # มาสคอตแบบ "โผล่ตอนท้าย"
+        if k == 0:  # ฉากแรก: มีภาพปกขึ้นก่อน → แฟลชขาวจากปกเข้าฉาก (แบบเดิม) · ไม่มีปก → เห็นภาพตั้งแต่เฟรมแรก
+            sc["_open"] = "cover" if (cover and not clean and Path(cover).exists()) else "plain"
         src = moving.get(k) or scene_dir / s["img"]
         key = _scene_key(sc, i, src, narr, layout, subtitles, clean, brand, sfx, frame, less_text, ambience)
         hit = cache / f"scene_{key}.mp4"
