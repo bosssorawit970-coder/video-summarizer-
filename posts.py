@@ -27,8 +27,9 @@ NEWS = {
 }
 _cache: dict = {}
 PLATFORMS = {
-    "facebook": "Facebook เพจ — เปิดด้วยประโยคแรกที่หยุดนิ้ว (เห็นแค่ 2 บรรทัดก่อนกด 'ดูเพิ่มเติม') เล่าแบบคุยกับเพื่อน "
-                "ย่อหน้าสั้น 1-2 บรรทัด ยาว 60-150 คำ ปิดด้วยคำถามชวนคอมเมนต์ที่ตอบง่าย แฮชแท็ก 2-4 อันท้ายโพสต์",
+    "facebook": "Facebook เพจแนวเล่าข่าว (แบบเพจแวดวง) — ยาว 180-350 คำ: บรรทัดแรกหยุดนิ้ว (เห็นแค่ 2 บรรทัดก่อน 'ดูเพิ่มเติม') "
+                "→ ปูที่มาที่ไป/ย้อนเหตุการณ์ (\"ย้อนกลับไปเมื่อ...\") → เนื้อหาหลักพร้อมตัวเลข ชื่อ วันที่ จากข้อมูล → ทำไมเรื่องนี้สำคัญ/ความเห็นแอดมิน "
+                "→ ปิดด้วยคำถามชวนคอมเมนต์ · ย่อหน้าสั้น 1-3 บรรทัด เว้นบรรทัดให้อ่านง่าย · แฮชแท็ก 2-4 อัน · บรรทัดสุดท้าย 'ที่มา: ชื่อแหล่ง' (เฉพาะแหล่งที่ให้ไว้)",
     "tiktok": "แคปชัน TikTok — สั้น 1-2 บรรทัด มีฮุก + แฮชแท็ก 3-5 อัน (#fyp ได้)",
     "instagram": "แคปชัน Instagram — บรรทัดแรกเด็ด เว้นบรรทัดให้อ่านง่าย 40-100 คำ แฮชแท็ก 5-8 อันท้ายโพสต์",
     "x": "โพสต์ X (Twitter) — ไม่เกิน 260 ตัวอักษร คมๆ ตรงประเด็น แฮชแท็กไม่เกิน 2",
@@ -172,12 +173,73 @@ def ideas(niche: str, n: int = 8, provider: str = "gemini", force: bool = False)
     return {"ideas": out, "at": d["at"], "errors": d["errors"], "trends": d["trends"][:15]}
 
 
+# ---------------- 🔎 ค้นข้อมูลจริงก่อนเขียน ----------------
+def _article_text(url: str, limit: int = 2500) -> str:
+    """อ่านเนื้อข่าวจากลิงก์ (ย่อหน้า <p>) — ลิงก์ Google News เป็นหน้าเปลี่ยนทาง อ่านไม่ได้ ข้าม"""
+    if not url or "news.google." in url:
+        return ""
+    try:
+        raw = _get(url, 12).decode("utf-8", "replace")
+    except Exception:
+        return ""
+    raw = re.sub(r"(?is)<(script|style|nav|footer|header|aside)[^>]*>.*?</\1>", " ", raw)
+    paras = [_txt(p) for p in re.findall(r"(?is)<p[^>]*>(.*?)</p>", raw)]
+    paras = [p for p in paras if len(p) > 40 and not re.search(r"cookie|คุกกี้|subscribe|©", p, re.I)]
+    return " ".join(paras)[:limit]
+
+
+def _gemini_search(topic: str, hint: str = "") -> tuple[str, list[dict]]:
+    """Gemini + Google Search: ค้นข้อมูลล่าสุดของหัวข้อ → ข้อเท็จจริงภาษาไทย + แหล่งที่มา (ชื่อเว็บ/ลิงก์)"""
+    import os
+    key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if not key:
+        return "", []
+    prompt = (f"ค้นข้อมูลล่าสุดจากเว็บเกี่ยวกับ: {topic}\n{hint[:500]}\n"
+              "สรุปเป็นข้อเท็จจริงภาษาไทย 6-12 ข้อ (ใคร ทำอะไร เมื่อไหร่ ตัวเลข สถิติ ที่มาที่ไป ปฏิกิริยาคน/แฟนๆ) "
+              "บอกด้วยว่าข้อไหนยืนยันแล้ว ข้อไหนเป็นข่าวลือ · ห้ามเดาเอง ถ้าไม่เจอให้บอกว่าไม่เจอ")
+    body = json.dumps({"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                       "tools": [{"google_search": {}}], "generationConfig": {"temperature": 0.2}}).encode()
+    for model in (P.gemini_models() or P.GEMINI_FALLBACK)[:3]:
+        try:
+            r = P._gemini_post(model, body, key)
+            c = (r.get("candidates") or [{}])[0]
+            text = "".join(p.get("text", "") for p in (c.get("content") or {}).get("parts") or [])
+            src = []
+            for ch in (c.get("groundingMetadata") or {}).get("groundingChunks") or []:
+                w = ch.get("web") or {}
+                if w.get("uri") and w.get("title") and w["title"] not in [x["title"] for x in src]:
+                    src.append({"title": w["title"], "url": w["uri"]})
+            if text.strip():
+                return text.strip(), src[:6]
+        except Exception as e:
+            print(f"ค้นข้อมูลด้วย Gemini ({model}) ไม่ได้:", str(e)[-200:])
+    return "", []
+
+
+def research(topic: str, facts: list[str], links: list[str] | None = None) -> dict:
+    """ข้อมูลประกอบโพสต์: เนื้อข่าวต้นทาง (อ่านจากลิงก์) + Gemini ค้น Google → ข้อเท็จจริง + ที่มา"""
+    arts = []
+    for u in (links or [])[:3]:
+        t = _article_text(u)
+        if t:
+            arts.append({"url": u, "text": t})
+    found, src = _gemini_search(topic, "\n".join(facts))
+    sources = [{"title": re.sub(r"^https?://(www\.)?", "", a["url"]).split("/")[0], "url": a["url"]} for a in arts] + src
+    seen, uniq = set(), []
+    for x in sources:
+        if x["title"] not in seen:
+            seen.add(x["title"])
+            uniq.append(x)
+    return {"articles": arts, "found": found, "sources": uniq[:6]}
+
+
 WRITE_PROMPT = """เขียนโพสต์โซเชียลให้เพจ "{page}" (แนว: {niche})
 หัวข้อ: {topic}
 มุมเล่า: {angle}
 อารมณ์: {tone}
-ข้อเท็จจริงที่ใช้ได้ (จากข่าวจริง — ห้ามแต่งเพิ่ม):
+ข้อเท็จจริงที่ใช้ได้ (จากข่าว/การค้นจริง — ห้ามแต่งเพิ่ม ใช้ให้เยอะที่สุดเท่าที่เกี่ยว):
 {facts}
+{research}
 
 {rules}
 
@@ -190,7 +252,7 @@ WRITE_PROMPT = """เขียนโพสต์โซเชียลให้�
 "image_queries": ["คำค้นภาพภาษาอังกฤษ 3 แบบ เรียงจากเจาะจงสุด → กว้าง ทุกแบบต้องเห็นแล้วรู้ว่าเกี่ยวกับเรื่องนี้ เช่น เรื่อง PS6: 'PlayStation console', 'game console controller close up', 'gamer playing console 4K TV' (ห้ามคำกว้างจนไม่เกี่ยว เช่น 'neon light')"],
 "image_prompt": "คำสั่งวาดรูปประกอบโพสต์ภาษาไทยให้บอสก๊อปไปวางในแอป Gemini: บรรยายฉากที่เห็นแล้วรู้ทันทีว่าเป็นเรื่องนี้ (สิ่งของ/ฉาก/อารมณ์/แสง/มุมกล้อง) ภาพจัตุรัส 1:1 สมจริงแบบภาพถ่ายหรือภาพยนตร์ เว้นที่ว่างครึ่งล่างสำหรับข้อความ ห้ามมีตัวหนังสือ/โลโก้ในภาพ ห้ามเป็นคนดังจริงหรือตัวละครลิขสิทธิ์ (ใช้แบบที่คล้ายบรรยากาศแทน)",
 "headline": "ข้อความบนรูปภาษาไทย สั้นมาก 2-6 คำ ชวนหยุดดู ครอบคำเด่น 1 คำด้วย *ดอกจัน* เช่น Kong *โดนครอบงำ*?",
-"card": {{"single": {{"kicker": "บรรทัดเกริ่นสั้น ≤30 ตัวอักษร เช่น BREAKING NEWS: / แฟน MLBB ไทยเตรียมรับแรงกระแทก", "headline": "พาดหัวหลัก ≤30 ตัวอักษร เช่น Bug ปั๊มเงินถูกเอาออกจาก GTA 6 แล้ว!"}},
+"card": {{"single": {{"kicker": "บรรทัดเกริ่น ≤45 ตัวอักษร เช่น ปิดฉาก ตำนานสตรีมเมอร์ผู้ที่(เคย)โด่งดังที่สุดบนพื้นปฐพี", "headline": "พาดหัวหลัก ≤26 ตัวอักษร เช่น 'Ninja' สั่งลาอาชีพสตรีมเมอร์?!", "keyword": "คำเด่นในพาดหัวที่จะเป็นสีส้ม เช่น 'NINJA'", "sub": "คำบรรยายในกล่องล่าง ≤50 ตัวอักษร เช่น ถอดบทเรียน จากราชา Fortnite สู่การตัดสินใจครั้งสำคัญ", "tag": "ป้ายมุมขวาบนภาษาอังกฤษ 1-3 คำ เช่น EXCLUSIVE REPORT / BREAKING NEWS / RUMOR"}},
  "double": [{{"kicker": "ช่องบน: เกริ่น", "headline": "ช่องบน: ปูเรื่อง/สถานการณ์"}}, {{"kicker": "ช่องล่าง: เกริ่น เช่น และที่สำคัญเหนืออื่นใด..", "headline": "ช่องล่าง: หักมุม/ปมเด็ด/มุกปิด"}}]}}}}
 (card = ข้อความบนภาพแบบเพจข่าวเกม: ภาษาพูด กวนนิดๆ ได้ อ่านแล้วอยากกดเข้าไปดู ห้ามแต่งข้อเท็จจริงเพิ่ม)"""
 
@@ -199,10 +261,23 @@ TONES = {"friend": "เล่าแบบเพื่อนคุยกัน �
 
 
 def write(topic: str, facts: list[str], platforms: list[str], tone: str = "friend", niche: str = "",
-          page: str = "", angle: str = "", provider: str = "gemini") -> dict:
+          page: str = "", angle: str = "", provider: str = "gemini", links: list[str] | None = None) -> dict:
     plats = [p for p in platforms if p in PLATFORMS] or ["facebook"]
+    try:  # 🔎 ค้นข้อมูลจริงก่อน (เนื้อข่าว + Google ผ่าน Gemini) → โพสต์มีข้อมูล ตัวเลข ที่มา
+        research_data = research(topic, facts, links)
+    except Exception as e:
+        print("ค้นข้อมูลไม่ได้:", str(e)[-200:])
+        research_data = {}
+    res = research_data or {}
+    rtxt = ""
+    if res.get("found"):
+        rtxt += "\nข้อมูลที่ค้นจากเว็บล่าสุด:\n" + res["found"][:3500]
+    for a in res.get("articles") or []:
+        rtxt += f"\nเนื้อข่าวจาก {a['url']}:\n" + a["text"][:2000]
+    if res.get("sources"):
+        rtxt += "\nแหล่งที่มาที่อ้างได้: " + ", ".join(x["title"] for x in res["sources"])
     prompt = WRITE_PROMPT.format(page=page or "ของเรา", niche=niche or "ทั่วไป", topic=topic, angle=angle or "-",
-                                 tone=TONES.get(tone, TONES["friend"]),
+                                 tone=TONES.get(tone, TONES["friend"]), research=rtxt,
                                  facts="\n".join(f"- {f}" for f in facts) or "- (ไม่มีข่าวแนบ: เขียนจากหัวข้อ ห้ามอ้างตัวเลข/ข่าวที่ไม่รู้)",
                                  rules=HUMAN_RULES, plats="\n".join(f"- {p}: {PLATFORMS[p]}" for p in plats))
     js = P._parse_json(P.ask_ai(provider, prompt))
@@ -213,10 +288,36 @@ def write(topic: str, facts: list[str], platforms: list[str], tone: str = "frien
         x["text"] = _de_ai(x["text"])
         if x.get("alt"):
             x["alt"] = _de_ai(x["alt"])
+    srcs = (research_data or {}).get("sources") or []
+    for x in posts:  # ที่มาท้ายโพสต์ Facebook (ถ้า AI ไม่ได้ใส่)
+        if x.get("platform") == "facebook" and srcs and "ที่มา" not in x["text"]:
+            x["text"] += "\n\nที่มา: " + ", ".join(s_["title"] for s_ in srcs[:4])
+    card = js.get("card") or {}
     return {"posts": posts, "image_idea": js.get("image_idea", ""), "best_time": js.get("best_time", ""),
+            "sources": srcs, "researched": bool((research_data or {}).get("found") or (research_data or {}).get("articles")),
+            "poster_prompt": poster_prompt(card.get("single") or {}, page, topic),
             "image_query": " | ".join(q for q in (js.get("image_queries") or [js.get("image_query", "")]) if q),
             "image_prompt": js.get("image_prompt", ""),
-            "headline": js.get("headline", ""), "card": js.get("card") or {}}
+            "headline": js.get("headline", ""), "card": card}
+
+
+def poster_prompt(c: dict, page: str, topic: str) -> str:
+    """🎨 คำสั่งให้แอป Gemini ทำโปสเตอร์ทั้งใบ สไตล์ Special Report (กรอบ HUD · ป้ายโลโก้ · พาดหัวใหญ่ คำเด่นส้มไล่เฉด · กล่องคำบรรยาย)"""
+    head = c.get("headline") or topic
+    kw = c.get("keyword") or ""
+    return f"""ออกแบบโปสเตอร์โซเชียลแนวตั้ง 4:5 (1080x1350) สไตล์เพจข่าวเกม/อีสปอร์ตระดับพรีเมียม "Special Report"
+ใช้รูปที่แนบเป็นภาพหลัก (คงหน้าตา/รายละเอียดของจริงไว้ ปรับแสงให้ดูเป็นภาพยนตร์ ฉากหลังเป็นเวทีอีสปอร์ตมืดๆ มีไฟสปอตไลต์ฟ้า-ส้ม เบลอลึก)
+
+องค์ประกอบ:
+- มุมซ้ายบน: ป้ายโลโก้เพจ "{page or 'ชื่อเพจ'}" ตัวอักษรสีทองไล่เฉด ใต้ชื่อเขียนเล็กๆ "SPECIAL REPORT" บนแถบสีน้ำเงินเข้มขอบทองเฉียง (ถ้าแนบโลโก้มา ใช้โลโก้นั้น)
+- มุมขวาบน: ข้อความเล็กสีทอง "{c.get('tag') or 'EXCLUSIVE REPORT'}"
+- กรอบเส้นบางสีเทา-ทองแบบ HUD/ไซไฟ รอบภาพ มีลายแถบเฉียงสีทองเล็กๆ ที่ขอบ จุดประกายไฟสีส้มลอยด้านล่างขวา
+- ครึ่งล่างไล่เงาเข้มให้ตัวหนังสืออ่านชัด
+- บรรทัดเกริ่น (ตัวขาว หนา ขนาดกลาง): "{c.get('kicker') or ''}"
+- พาดหัวใหญ่มาก 2 บรรทัด (ตัวขาวหนามาก มีเงา): "{head}" {f'โดยคำว่า "{kw}" เป็นสีส้ม-ทองไล่เฉดเรืองแสง' if kw else 'คำสำคัญคำแรกเป็นสีส้ม-ทองไล่เฉดเรืองแสง'} มีเส้นแสงสีส้มบางๆ ใต้บรรทัด
+- กล่องโปร่งแสงขอบมนสีน้ำเงินเข้มขอบเทาด้านล่างสุด ข้อความขาว: "{c.get('sub') or ''}"
+
+ข้อความภาษาไทยต้องสะกดตรงตามที่ให้ทุกตัวอักษร ห้ามเพิ่มข้อความอื่น ฟอนต์ไทยหนาแบบหัวข่าว (คล้าย Kanit/Prompt) สีโทนน้ำเงินเข้ม-ทอง-ส้ม ดูหรู คมชัด"""
 
 
 def make_images(folder, topic: str, query: str, prompt: str, headline: str, page: str = "",

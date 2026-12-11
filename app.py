@@ -1189,7 +1189,8 @@ async def post_write(req: Request):
         return JSONResponse(await asyncio.to_thread(
             PO.write, str(b["topic"])[:500], [str(x)[:400] for x in (b.get("facts") or [])][:10],
             b.get("platforms") or ["facebook"], b.get("tone") or "friend", str(b.get("niche") or "")[:300],
-            str(b.get("page") or "")[:80], str(b.get("angle") or "")[:300], b.get("provider") or "gemini"))
+            str(b.get("page") or "")[:80], str(b.get("angle") or "")[:300], b.get("provider") or "gemini",
+            [str(u)[:500] for u in (b.get("links") or [])][:3]))
     except Exception as e:
         return JSONResponse({"error": P.error_text(e)}, status_code=400)
 
