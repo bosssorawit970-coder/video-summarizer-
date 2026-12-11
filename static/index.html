@@ -121,7 +121,7 @@ select.gpHidden{display:none!important}
 .idea .sc{display:inline-block;min-width:34px;text-align:center;border-radius:8px;padding:1px 6px;font-weight:700;color:#fff;background:#999}
 .idea .sc.hot{background:#e8452c}.idea .sc.warm{background:#f0a020}
 .pimgs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:8px}
-.pimg img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;display:block;background:#222}
+.pimg img{width:100%;aspect-ratio:4/5;object-fit:cover;border-radius:10px;display:block;background:#222}
 .pbox{border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0;white-space:pre-wrap;line-height:1.6}
 .pbox .ph{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;white-space:normal}
 #shotTbl{width:100%;border-collapse:collapse;font-size:13.5px}#shotTbl td,#shotTbl th{border-bottom:1px solid var(--line);padding:7px 6px;vertical-align:top;text-align:left}
@@ -358,6 +358,7 @@ details.adv[open] summary{margin-bottom:8px}
       <div class="opts">
         <div><label class="f">แนวเพจ / ช่อง</label><input type="text" id="pNiche" placeholder="เช่น หนัง เกม เรื่องลึกลับ ข่าวแปลก ทฤษฎีแฟนหนัง"></div>
         <div><label class="f">ชื่อเพจ</label><input type="text" id="pPage" placeholder="Wait What!"></div>
+        <div><label class="f">โลโก้เพจบนรูป</label><select id="pLogo"><option value="">ไม่ใส่ (ใช้ชื่อเพจแทน)</option></select></div>
       </div>
       <div class="row" style="gap:8px;flex-wrap:wrap;margin:10px 0">
         <button class="primary" type="button" id="pFind">🔥 หากระแสตอนนี้</button>
@@ -404,7 +405,7 @@ details.adv[open] summary{margin-bottom:8px}
           <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px">
             <button type="button" id="pGemCopy">📋 ก๊อปคำสั่ง</button>
             <a href="https://gemini.google.com/app" target="_blank" rel="noopener"><button type="button">↗ เปิด Gemini</button></a>
-            <button type="button" id="pMineBtn">📤 ใส่รูปของฉัน (จาก Gemini / ที่หาเอง)</button><input type="file" id="pMineFile" accept="image/*" class="hidden">
+            <button type="button" id="pMineBtn">📤 ใส่รูปของฉัน (เลือกได้ 2 รูป = การ์ด 2 ช่อง)</button><input type="file" id="pMineFile" accept="image/*" multiple class="hidden">
           </div>
         </div>
       </div>
@@ -2442,6 +2443,14 @@ $("#pronSave").onclick = async () => {
   catch (e) { alert(e.message); }
 };
 pronLoad();
+function pLogoFill() {  // โลโก้เดียวกับที่อัปไว้ในช่องตกแต่ง
+  const src = $("#logo0"); if (!src) return;
+  const cur = pPref("logo");
+  $("#pLogo").innerHTML = '<option value="">ไม่ใส่ (ใช้ชื่อเพจแทน)</option>' + [...src.options].filter(o => o.value).map(o => `<option value="${esc(o.value)}">${esc(o.textContent)}</option>`).join("");
+  if (cur) $("#pLogo").value = cur;
+}
+$("#pLogo").onchange = () => pSet("logo", $("#pLogo").value);
+setTimeout(pLogoFill, 1500);
 // ---------------- 📣 โพสต์ ----------------
 const pPref = k => { try { return localStorage.getItem("post_" + k) || ""; } catch (e) { return ""; } };
 const pSet = (k, v) => { try { localStorage.setItem("post_" + k, v); } catch (e) {} };
@@ -2496,7 +2505,7 @@ async function pWrite() {
     $("#pOut").innerHTML = (r.posts || []).map(p => box(NAME[p.platform] || p.platform, p.text) + (p.alt ? box((NAME[p.platform] || p.platform) + " · อีกแบบ", p.alt) : "")).join("")
       + (r.image_idea || r.best_time ? `<div class="hint" style="margin-top:6px">🖼 รูปประกอบ: ${esc(r.image_idea || "-")}<br>⏰ เวลาโพสต์: ${esc(r.best_time || "-")}</div>` : "");
     $("#pWMsg").textContent = "✅ เสร็จแล้ว — กด 📋 ก๊อปแล้วไปวางได้เลย (แก้คำได้ก่อนโพสต์)";
-    pLast = {topic, query: r.image_query, prompt: r.image_prompt, headline: r.headline, page: $("#pPage").value};
+    pLast = {topic, query: r.image_query, prompt: r.image_prompt, headline: r.headline, page: $("#pPage").value, card: r.card || {}, logo: $("#pLogo").value};
     $("#postImgBox").classList.remove("hidden"); $("#pHead").value = r.headline || ""; $("#pGemPrompt").value = r.image_prompt || "";
     { const q = encodeURIComponent(topic), news = (pIdeasData.find(x => x.topic === topic)?.links || []);
       $("#pRealLinks").innerHTML = `<a href="https://www.google.com/search?tbm=isch&q=${q}" target="_blank" rel="noopener"><button type="button">🔎 ค้นรูปจริง (Google)</button></a>
@@ -2515,7 +2524,7 @@ async function pImages() {
   const b = $("#pImgGo"); b.disabled = true; $("#pImgMsg").textContent = "⏳ กำลังหาภาพและทำรูปโพสต์ (ประมาณ 20-60 วินาที)…"; $("#pImgs").innerHTML = "";
   try {
     const r = await api("/api/post/images", {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({...pLast, headline: $("#pHead").value})});
+      body: JSON.stringify({...pLast, headline: $("#pHead").value, logo: $("#pLogo").value})});
     pShowImgs(r, false);
   } catch (e) { $("#pImgMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
   b.disabled = false;
@@ -2523,7 +2532,7 @@ async function pImages() {
 function pShowImgs(r, mine) {
     const KIND = {photo: "ภาพฟรี", ai: "AI วาด", mine: "รูปของฉัน"};
     const html = (r.images || []).map(x => `<div class="pimg"><a href="${x.url}" target="_blank" rel="noopener"><img src="${x.url}" alt=""></a>
-      <div class="hint">${x.text ? "มีข้อความ" : "ภาพเปล่า"} · ${KIND[x.kind] || ""}${x.credit ? " · " + esc(x.credit) : ""}</div>
+      <div class="hint">${x.style === "card" ? "🗞 การ์ดข่าว" : x.style === "card2" ? "🗞 การ์ด 2 ช่อง" : x.text ? "มีข้อความ" : "ภาพเปล่า"} · ${KIND[x.kind] || ""}${x.credit ? " · " + esc(x.credit) : ""}</div>
       <a class="hint" href="${x.url}" download>⬇ ดาวน์โหลด</a></div>`).join("");
     $("#pImgs").innerHTML = mine ? html + $("#pImgs").innerHTML : html;
     $("#pImgMsg").textContent = mine ? "✅ ใส่ข้อความบนรูปแล้ว (อยู่บนสุด) — ถ้าเป็นภาพข่าว/ภาพบริษัท อย่าลืมใส่เครดิตในโพสต์" : "✅ แตะรูปเพื่อดูขนาดเต็ม · กดค้างที่รูปเพื่อบันทึกบนมือถือ · ภาพฟรีมีเครดิตช่างภาพ ใส่ท้ายโพสต์ได้ · ยังไม่ตรงใจ? ใช้แอป Gemini ด้านล่าง";
@@ -2537,7 +2546,8 @@ $("#pMineBtn").onclick = () => { $("#pMineFile").value = ""; $("#pMineFile").cli
 $("#pMineFile").onchange = async () => {
   const f = $("#pMineFile").files[0]; if (!f) return;
   $("#pImgMsg").textContent = "⏳ ใส่ข้อความบนรูปของบอส…";
-  const fd = new FormData(); fd.append("file", f); fd.append("topic", pLast?.topic || $("#pTopic").value);
+  const fd = new FormData(); [...$("#pMineFile").files].slice(0, 2).forEach(x => fd.append("file", x)); fd.append("topic", pLast?.topic || $("#pTopic").value);
+  fd.append("card", JSON.stringify(pLast?.card || {})); fd.append("logo", $("#pLogo").value);
   fd.append("headline", $("#pHead").value); fd.append("page", $("#pPage").value);
   try { const r = await api("/api/post/images", {method: "POST", body: fd}); pShowImgs(r, true); }
   catch (e) { $("#pImgMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }

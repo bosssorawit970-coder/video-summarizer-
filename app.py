@@ -1201,21 +1201,29 @@ async def post_images(req: Request):
     user_img = None
     if req.headers.get("content-type", "").startswith("multipart/"):
         form = await req.form()
-        b = {k: form.get(k) for k in ("topic", "headline", "page")}
-        up = form.get("file")
-        if not up or not getattr(up, "filename", ""):
+        b = {k: form.get(k) for k in ("topic", "headline", "page", "logo")}
+        try:
+            b["card"] = json.loads(form.get("card") or "{}")
+        except Exception:
+            b["card"] = {}
+        ups = [u for u in form.getlist("file") if getattr(u, "filename", "")][:2]
+        if not ups:
             return JSONResponse({"error": "ยังไม่ได้เลือกรูป"}, status_code=400)
         (POST_DIR / stamp).mkdir(parents=True, exist_ok=True)
-        ext = Path(up.filename).suffix.lower() if Path(up.filename).suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") else ".png"
-        user_img = POST_DIR / stamp / f"mine{ext}"
-        user_img.write_bytes(await up.read())
+        user_img = []
+        for k, up in enumerate(ups):
+            ext = Path(up.filename).suffix.lower() if Path(up.filename).suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") else ".png"
+            f = POST_DIR / stamp / f"mine{k}{ext}"
+            f.write_bytes(await up.read())
+            user_img.append(f)
     else:
         b = await req.json()
     try:
         imgs = await asyncio.to_thread(PO.make_images, POST_DIR / stamp, str(b.get("topic") or "")[:200],
                                        str(b.get("query") or "")[:300], str(b.get("prompt") or "")[:800],
                                        str(b.get("headline") or "")[:60], str(b.get("page") or "")[:40],
-                                       lambda m: None, user_img)
+                                       lambda m: None, user_img, b.get("card") if isinstance(b.get("card"), dict) else None,
+                                       asset_path("logo", str(b.get("logo") or "")) or None)
         return JSONResponse({"images": [{**x, "url": f"/api/post/img/{stamp}/{x['file']}"} for x in imgs]})
     except Exception as e:
         return JSONResponse({"error": P.error_text(e)}, status_code=400)
@@ -1224,7 +1232,7 @@ async def post_images(req: Request):
 async def post_img(req: Request):
     d, n = req.path_params["d"], req.path_params["name"]
     f = POST_DIR / d / n
-    if not re.fullmatch(r"[\d_]+", d) or not re.fullmatch(r"(post|plain)_\d\.jpg", n) or not f.exists():
+    if not re.fullmatch(r"[\d_]+", d) or not re.fullmatch(r"(post|plain|card)_(\d|d)\.jpg", n) or not f.exists():
         return JSONResponse({"error": "ไม่พบรูป"}, status_code=404)
     return FileResponse(f, media_type="image/jpeg")
 

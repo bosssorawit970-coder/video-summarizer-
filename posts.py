@@ -189,7 +189,10 @@ WRITE_PROMPT = """เขียนโพสต์โซเชียลให้�
 "image_idea": "ไอเดียรูปประกอบโพสต์ 1 ประโยค", "best_time": "ช่วงเวลาโพสต์ที่น่าจะดี (เหตุผลสั้นๆ)",
 "image_queries": ["คำค้นภาพภาษาอังกฤษ 3 แบบ เรียงจากเจาะจงสุด → กว้าง ทุกแบบต้องเห็นแล้วรู้ว่าเกี่ยวกับเรื่องนี้ เช่น เรื่อง PS6: 'PlayStation console', 'game console controller close up', 'gamer playing console 4K TV' (ห้ามคำกว้างจนไม่เกี่ยว เช่น 'neon light')"],
 "image_prompt": "คำสั่งวาดรูปประกอบโพสต์ภาษาไทยให้บอสก๊อปไปวางในแอป Gemini: บรรยายฉากที่เห็นแล้วรู้ทันทีว่าเป็นเรื่องนี้ (สิ่งของ/ฉาก/อารมณ์/แสง/มุมกล้อง) ภาพจัตุรัส 1:1 สมจริงแบบภาพถ่ายหรือภาพยนตร์ เว้นที่ว่างครึ่งล่างสำหรับข้อความ ห้ามมีตัวหนังสือ/โลโก้ในภาพ ห้ามเป็นคนดังจริงหรือตัวละครลิขสิทธิ์ (ใช้แบบที่คล้ายบรรยากาศแทน)",
-"headline": "ข้อความบนรูปภาษาไทย สั้นมาก 2-6 คำ ชวนหยุดดู ครอบคำเด่น 1 คำด้วย *ดอกจัน* เช่น Kong *โดนครอบงำ*?"}}"""
+"headline": "ข้อความบนรูปภาษาไทย สั้นมาก 2-6 คำ ชวนหยุดดู ครอบคำเด่น 1 คำด้วย *ดอกจัน* เช่น Kong *โดนครอบงำ*?",
+"card": {{"single": {{"kicker": "บรรทัดเกริ่นสั้น ≤30 ตัวอักษร เช่น BREAKING NEWS: / แฟน MLBB ไทยเตรียมรับแรงกระแทก", "headline": "พาดหัวหลัก ≤30 ตัวอักษร เช่น Bug ปั๊มเงินถูกเอาออกจาก GTA 6 แล้ว!"}},
+ "double": [{{"kicker": "ช่องบน: เกริ่น", "headline": "ช่องบน: ปูเรื่อง/สถานการณ์"}}, {{"kicker": "ช่องล่าง: เกริ่น เช่น และที่สำคัญเหนืออื่นใด..", "headline": "ช่องล่าง: หักมุม/ปมเด็ด/มุกปิด"}}]}}}}
+(card = ข้อความบนภาพแบบเพจข่าวเกม: ภาษาพูด กวนนิดๆ ได้ อ่านแล้วอยากกดเข้าไปดู ห้ามแต่งข้อเท็จจริงเพิ่ม)"""
 
 TONES = {"friend": "เล่าแบบเพื่อนคุยกัน เป็นกันเอง", "hype": "ตื่นเต้น เร้าใจ แต่ไม่เวอร์",
          "funny": "ขำๆ กวนๆ มีมุก", "serious": "จริงจัง น่าเชื่อถือ แต่ยังอ่านง่าย"}
@@ -213,11 +216,11 @@ def write(topic: str, facts: list[str], platforms: list[str], tone: str = "frien
     return {"posts": posts, "image_idea": js.get("image_idea", ""), "best_time": js.get("best_time", ""),
             "image_query": " | ".join(q for q in (js.get("image_queries") or [js.get("image_query", "")]) if q),
             "image_prompt": js.get("image_prompt", ""),
-            "headline": js.get("headline", "")}
+            "headline": js.get("headline", ""), "card": js.get("card") or {}}
 
 
 def make_images(folder, topic: str, query: str, prompt: str, headline: str, page: str = "",
-                progress=lambda m: None, user_img=None) -> list[dict]:
+                progress=lambda m: None, user_img=None, card: dict | None = None, logo=None) -> list[dict]:
     """🖼 รูปโพสต์: ภาพสต็อกฟรี 3 + ภาพวาด AI 1 → (การ์ดจอเลือกที่ตรงสุด) → รูปจัตุรัส 1080 ใส่ข้อความใหญ่ + ภาพเปล่า"""
     from pathlib import Path
     import cover as CV
@@ -238,8 +241,8 @@ def make_images(folder, topic: str, query: str, prompt: str, headline: str, page
                 cands += [(f, "photo") for f in IG.commons_photos(qq, [folder / f"src_c_{k}.png" for k in range(2)])]
         except Exception:
             pass
-    if user_img:
-        cands.insert(0, (Path(user_img), "mine"))
+    for u in reversed(user_img if isinstance(user_img, list) else ([user_img] if user_img else [])):
+        cands.insert(0, (Path(u), "mine"))
     if prompt and not user_img:  # คีย์ที่วาดภาพได้ (เปิดจ่ายเงินแล้ว) / การ์ดจอ → วาดให้เลย · ไม่ได้ก็ข้าม (ใช้แอป Gemini แทน)
         progress("ให้ AI วาดภาพประกอบ")
         f = folder / "src_ai.png"
@@ -278,21 +281,40 @@ def make_images(folder, topic: str, query: str, prompt: str, headline: str, page
             stock.sort(key=lambda c: order.get(c[0].name, 99))
     cands = mine + stock
     text, accent = CV.parse_user_text(headline or topic)
-    styles = [("bold", CV.YELLOW), ("band", CV.YELLOW), ("bold", "FF5A36")]
     out = []
-    if mine:  # รูปของบอส (จากแอป Gemini) → 3 สไตล์ข้อความบนรูปเดียวกัน
-        cands = mine * 3
-    for k, (src, kind) in enumerate(cands[:3]):
+    # 🗞 การ์ดแบบเพจข่าวเกม (4:5) — ภาพเดียว 2 แบบ + 2 ช่องซ้อน 1 แบบ
+    card = card or {}
+    single = card.get("single") or {"kicker": "", "headline": text}
+    double = [c for c in (card.get("double") or []) if isinstance(c, dict)][:2]
+    pick = (mine + stock)[:3]
+    for k, (src, kind) in enumerate(pick[:2]):
+        progress(f"ทำการ์ดแบบเพจข่าว {k + 1}")
+        o = folder / f"card_{k}.jpg"
+        try:
+            news_card([src], [single], o, page, logo)
+            out.append({"file": o.name, "kind": kind, "text": True, "credit": IG.credit_of(src), "style": "card"})
+        except Exception as e:
+            print("ทำการ์ดไม่ได้:", str(e)[-200:])
+    if len(double) == 2 and len(pick) >= 2:
+        o = folder / "card_d.jpg"
+        try:
+            news_card([pick[0][0], pick[1][0]], double, o, page, logo)
+            cr = " · ".join(x for x in (IG.credit_of(pick[0][0]), IG.credit_of(pick[1][0])) if x)
+            out.append({"file": o.name, "kind": pick[0][1], "text": True, "credit": cr, "style": "card2"})
+        except Exception as e:
+            print("ทำการ์ด 2 ช่องไม่ได้:", str(e)[-200:])
+    styles = [("bold", CV.YELLOW)]
+    if mine:
+        cands = mine[:1]
+    for k, (src, kind) in enumerate(cands[:1]):
         progress(f"ทำรูปโพสต์ {k + 1}/{min(3, len(cands))}")
         o = folder / f"post_{k}.jpg"
-        st, col = styles[k % 3]
+        st, col = styles[0]
         try:
             CV.compose(src, o, 1080, 1080, text, accent, "", page, st, col, folder)
             out.append({"file": o.name, "kind": kind, "text": True, "credit": IG.credit_of(src)})
         except Exception as e:
             print("ทำรูปโพสต์ไม่ได้:", str(e)[-200:])
-        if mine and k > 0:
-            continue
         try:  # ภาพเปล่า (ไม่มีตัวหนังสือ) ไว้ใส่ข้อความเองใน Canva/CapCut
             from PIL import Image
             p2 = folder / f"plain_{k}.jpg"
@@ -321,3 +343,74 @@ def _de_ai(t: str) -> str:
         return m.group(0) if n <= 3 else ""
     t = emo.sub(keep, t)
     return re.sub(r"[ \t]{2,}", " ", t).strip()
+
+
+# ---------------- 🗞 การ์ดแบบเพจข่าวเกม (แนวแวดวง): ภาพ 4:5 · โลโก้มุมซ้ายบน · เกริ่นขาว + พาดหัวส้มขอบดำ ----------------
+ORANGE = "FF9A1F"
+
+
+def _fit_size(lines: list[str], max_w: float, base: int) -> int:
+    import cover as CV
+    longest = max((CV._vis_len(x) for x in lines), default=1) or 1
+    return int(max(base * 0.55, min(base, max_w / (longest * 0.56))))
+
+
+def news_card(images: list, captions: list[dict], out, page: str = "", logo=None, W: int = 1080, H: int = 1350) -> None:
+    """captions: [{"kicker": "บรรทัดเกริ่น (ขาว)", "headline": "พาดหัว (ส้ม)"}] ต่อช่อง — 1 ช่อง = ภาพเดียว · 2 ช่อง = ซ้อนบน/ล่าง"""
+    from pathlib import Path
+    from PIL import Image, ImageDraw
+    import cover as CV
+    out = Path(out)
+    n = max(1, min(2, len(captions), len(images)))
+    ph = H // n
+    canvas = Image.new("RGB", (W, H), (0, 0, 0))
+    ev = []
+    for k in range(n):
+        im = CV._cover_fit(Image.open(images[k]).convert("RGB"), W, ph)
+        # เงาดำไล่จากล่าง (ตัวหนังสืออ่านชัดทุกภาพ)
+        sh = Image.new("L", (1, ph))
+        for y in range(ph):
+            t = max(0.0, (y - ph * 0.45) / (ph * 0.55))
+            sh.putpixel((0, y), int(235 * min(1.0, t) ** 1.3))
+        im = Image.composite(Image.new("RGB", (W, ph), (0, 0, 0)), im, sh.resize((W, ph)))
+        canvas.paste(im, (0, k * ph))
+        if k:  # เส้นคั่นระหว่างช่อง
+            ImageDraw.Draw(canvas).rectangle((0, k * ph - 3, W, k * ph + 3), fill=(0, 0, 0))
+        cap = captions[k] if k < len(captions) else {}
+        ht = P.clean_text(cap.get("headline") or "")
+        head = CV._lines(ht, 26)
+        if len(head) > 2:  # ยาว → บรรทัดยาวขึ้น (แบบเพจข่าว: พาดหัวเต็มความกว้าง 1-2 บรรทัด ไม่ตัดทิ้ง)
+            head = CV._lines(ht, 34)
+        head = head[:3]
+        kick = CV._lines(P.clean_text(cap.get("kicker") or ""), 34)[:1]
+        hs = _fit_size(head, W * 0.95, int(ph * (0.15 if n == 2 else 0.1)))
+        ks = int(min(hs * 0.7, _fit_size(kick, W * 0.9, hs)))
+        y = (k + 1) * ph - int(ph * 0.06)
+        for ln in reversed(head):  # จากล่างขึ้นบน
+            ev.append(CV._ev("Hook", P.ass_text(ln), f"\\an2\\pos({W // 2},{y})\\fs{hs}{CV._heavy()}\\c{P._ass_color(ORANGE)}"
+                                                       f"\\bord{max(6, int(hs * 0.13))}\\shad{max(3, int(hs * 0.05))}"))
+            y -= int(hs * 1.08)
+        for ln in kick:
+            ev.append(CV._ev("Hook", P.ass_text(ln), f"\\an2\\pos({W // 2},{y})\\fs{ks}{CV._heavy()}\\c&H00FFFFFF&"
+                                                       f"\\bord{max(4, int(ks * 0.12))}\\shad{max(2, int(ks * 0.05))}"))
+    if logo and Path(logo).exists():  # โลโก้เพจมุมซ้ายบน
+        try:
+            lg = Image.open(logo).convert("RGBA")
+            lw = int(W * 0.17)
+            lg = lg.resize((lw, max(1, int(lg.height * lw / lg.width))))
+            canvas.paste(lg, (int(W * 0.03), int(W * 0.03)), lg)
+        except Exception:
+            logo = None
+    if not (logo and Path(logo).exists()) and page:
+        ps = int(W * 0.045)
+        ev.append(CV._ev("Hook", P.ass_text(page), f"\\an7\\pos({int(W * 0.04)},{int(W * 0.03)})\\fs{ps}{CV._heavy()}"
+                                                     f"\\c{P._ass_color(ORANGE)}\\bord{max(3, ps // 8)}\\shad2"))
+    base = out.with_name(out.stem + "_base.png")
+    canvas.save(base)
+    ass = out.with_name(out.stem + ".ass")
+    CV._ass(W, H, ev, ass)
+    try:
+        P.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", base.name, "-vf", P.ass_filter(ass.name),
+               "-frames:v", "1", "-q:v", "2", out.name], cwd=out.parent)
+    except Exception:
+        canvas.save(out, quality=92)

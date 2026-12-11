@@ -63,7 +63,18 @@ def _tokens(text: str) -> list[str]:
     try:
         from pythainlp.tokenize import word_tokenize
         return [t for t in word_tokenize(text, keep_whitespace=True) if t]
-    except Exception:  # ไม่มีตัวตัดคำ: แยกทีละพยางค์คร่าวๆ โดยไม่ผ่ากลางสระ/วรรณยุกต์
+    except Exception:  # ไม่มีตัวตัดคำ: แยกทีละพยางค์คร่าวๆ โดยไม่ผ่ากลางสระ/วรรณยุกต์ · คำอังกฤษ/ตัวเลขไม่ผ่ากลาง
+        if re.search(r"[A-Za-z0-9]", text):
+            parts = re.findall(r"[A-Za-z0-9][A-Za-z0-9.,:!?'’\-]*|\s+|[^A-Za-z0-9\s]+", text)
+            res = []
+            for prt in parts:
+                res += [prt] if re.match(r"[A-Za-z0-9]|\s", prt) else _tokens_th(prt)
+            return res
+        return _tokens_th(text)
+
+
+def _tokens_th(text: str) -> list[str]:
+    if True:
         out = []
         for ch in text:
             if out and (re.match(r"[\u0E31\u0E33-\u0E3A\u0E45\u0E46\u0E47-\u0E4E]", ch)
