@@ -76,6 +76,7 @@ import mascot as MS  # noqa: E402
 
 JOBS_DIR = Path(os.environ.get("JOBS_DIR", BASE / "jobs")).resolve()
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
+POST_DIR = JOBS_DIR / "_posts"  # 📣 รูปประกอบโพสต์
 KEYS_FILE = JOBS_DIR / ".keys.json"  # คีย์ที่ใส่ผ่านหน้าโปรแกรม (ElevenLabs) — อยู่ในโฟลเดอร์งาน (Colab = Drive) ไม่ขึ้น GitHub
 try:
     for _k, _v in json.loads(KEYS_FILE.read_text("utf-8")).items():
@@ -1193,6 +1194,28 @@ async def post_write(req: Request):
         return JSONResponse({"error": P.error_text(e)}, status_code=400)
 
 
+async def post_images(req: Request):
+    """🖼 รูปประกอบโพสต์"""
+    import posts as PO
+    b = await req.json()
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    try:
+        imgs = await asyncio.to_thread(PO.make_images, POST_DIR / stamp, str(b.get("topic") or "")[:200],
+                                       str(b.get("query") or "")[:100], str(b.get("prompt") or "")[:400],
+                                       str(b.get("headline") or "")[:60], str(b.get("page") or "")[:40])
+        return JSONResponse({"images": [{**x, "url": f"/api/post/img/{stamp}/{x['file']}"} for x in imgs]})
+    except Exception as e:
+        return JSONResponse({"error": P.error_text(e)}, status_code=400)
+
+
+async def post_img(req: Request):
+    d, n = req.path_params["d"], req.path_params["name"]
+    f = POST_DIR / d / n
+    if not re.fullmatch(r"[\d_]+", d) or not re.fullmatch(r"(post|plain)_\d\.jpg", n) or not f.exists():
+        return JSONResponse({"error": "ไม่พบรูป"}, status_code=404)
+    return FileResponse(f, media_type="image/jpeg")
+
+
 async def pron_api(req: Request):
     """🗣 คำอ่านของฉัน (คำในบท → คำที่ให้เสียงพากย์อ่าน)"""
     import voice as V
@@ -1503,6 +1526,13 @@ def clean_sources(jid: str) -> int:
 
 
 def auto_clean() -> int:
+    try:  # 🖼 รูปโพสต์เก่ากว่า 7 วัน (ดาวน์โหลดไปใช้แล้ว ไม่ต้องเก็บ)
+        old = time.time() - 7 * 86400
+        for d in (POST_DIR.iterdir() if POST_DIR.exists() else []):
+            if d.is_dir() and d.stat().st_mtime < old:
+                shutil.rmtree(d, ignore_errors=True)
+    except Exception:
+        pass
     days = float(_storage_cfg().get("auto_days") or 0)
     if days <= 0:
         return 0
@@ -4152,6 +4182,8 @@ app = Starlette(routes=[
     Route("/api/pron", pron_api, methods=["GET", "POST"]),
     Route("/api/post/ideas", post_ideas, methods=["POST"]),
     Route("/api/post/write", post_write, methods=["POST"]),
+    Route("/api/post/images", post_images, methods=["POST"]),
+    Route("/api/post/img/{d}/{name}", post_img),
     Route("/api/jobs/{jid}/autocut", autocut_export, methods=["POST"]),
     Route("/api/jobs/{jid}/autoshorts", autoshorts_export, methods=["POST"]),
     Route("/api/jobs/{jid}/gshorts", game_shorts_export, methods=["POST"]),

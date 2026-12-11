@@ -120,6 +120,8 @@ select.gpHidden{display:none!important}
 .idea{border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0;background:var(--card,#fff)}
 .idea .sc{display:inline-block;min-width:34px;text-align:center;border-radius:8px;padding:1px 6px;font-weight:700;color:#fff;background:#999}
 .idea .sc.hot{background:#e8452c}.idea .sc.warm{background:#f0a020}
+.pimgs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:8px}
+.pimg img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;display:block;background:#222}
 .pbox{border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0;white-space:pre-wrap;line-height:1.6}
 .pbox .ph{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;white-space:normal}
 #shotTbl{width:100%;border-collapse:collapse;font-size:13.5px}#shotTbl td,#shotTbl th{border-bottom:1px solid var(--line);padding:7px 6px;vertical-align:top;text-align:left}
@@ -383,6 +385,14 @@ details.adv[open] summary{margin-bottom:8px}
         <button class="primary" type="button" id="pWrite">✍️ เขียนโพสต์</button><span class="hint" id="pWMsg"></span>
       </div>
       <div id="pOut"></div>
+      <div id="postImgBox" class="hidden" style="margin-top:12px">
+        <h3 style="margin:8px 0 6px">🖼 รูปประกอบโพสต์</h3>
+        <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+          <input type="text" id="pHead" style="max-width:340px" placeholder="ข้อความบนรูป ครอบคำเด่นด้วย *ดอกจัน*">
+          <button type="button" id="pImgGo">🖼 ทำรูปใหม่</button><span class="hint" id="pImgMsg"></span>
+        </div>
+        <div id="pImgs" class="pimgs"></div>
+      </div>
     </div>
     <div class="smartRow" style="background:#f3f0ff;border-radius:10px;padding:8px 12px;margin:-8px 0 16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>🧠 สมองการ์ดจอ</b><span class="hint">(ทุกโหมด: เลือกภาพ/ฟุตเทจ/เสียง/ภาพปก)</span><span class="hint smartMsg">กำลังเช็ก…</span><span class="spacer"></span><button type="button" class="smartBtn hidden">ติดตั้ง (~3 GB ครั้งเดียว)</button></div>
     <div class="storyOnly hidden">
@@ -2471,10 +2481,28 @@ async function pWrite() {
     $("#pOut").innerHTML = (r.posts || []).map(p => box(NAME[p.platform] || p.platform, p.text) + (p.alt ? box((NAME[p.platform] || p.platform) + " · อีกแบบ", p.alt) : "")).join("")
       + (r.image_idea || r.best_time ? `<div class="hint" style="margin-top:6px">🖼 รูปประกอบ: ${esc(r.image_idea || "-")}<br>⏰ เวลาโพสต์: ${esc(r.best_time || "-")}</div>` : "");
     $("#pWMsg").textContent = "✅ เสร็จแล้ว — กด 📋 ก๊อปแล้วไปวางได้เลย (แก้คำได้ก่อนโพสต์)";
+    pLast = {topic, query: r.image_query, prompt: r.image_prompt, headline: r.headline, page: $("#pPage").value};
+    $("#postImgBox").classList.remove("hidden"); $("#pHead").value = r.headline || ""; pImages();
   } catch (e) { $("#pWMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
   b.disabled = false;
 }
 $("#pWrite").onclick = pWrite;
+let pLast = null;
+async function pImages() {
+  if (!pLast) return;
+  const b = $("#pImgGo"); b.disabled = true; $("#pImgMsg").textContent = "⏳ กำลังหาภาพและทำรูปโพสต์ (ประมาณ 20-60 วินาที)…"; $("#pImgs").innerHTML = "";
+  try {
+    const r = await api("/api/post/images", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({...pLast, headline: $("#pHead").value})});
+    const KIND = {photo: "ภาพฟรี", ai: "AI วาด"};
+    $("#pImgs").innerHTML = (r.images || []).map(x => `<div class="pimg"><a href="${x.url}" target="_blank" rel="noopener"><img src="${x.url}" alt=""></a>
+      <div class="hint">${x.text ? "มีข้อความ" : "ภาพเปล่า"} · ${KIND[x.kind] || ""}${x.credit ? " · " + esc(x.credit) : ""}</div>
+      <a class="hint" href="${x.url}" download>⬇ ดาวน์โหลด</a></div>`).join("");
+    $("#pImgMsg").textContent = "✅ แตะรูปเพื่อดูขนาดเต็ม · กดค้างที่รูปเพื่อบันทึกบนมือถือ · ภาพฟรีมีเครดิตช่างภาพ ใส่ท้ายโพสต์ได้";
+  } catch (e) { $("#pImgMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  b.disabled = false;
+}
+$("#pImgGo").onclick = pImages;
 $("#pOut").onclick = async e => {
   const b = e.target.closest(".pCopy"); if (!b) return;
   const t = b.closest(".pbox").querySelector(".pt").innerText;

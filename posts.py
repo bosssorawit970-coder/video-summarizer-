@@ -185,7 +185,10 @@ WRITE_PROMPT = """เขียนโพสต์โซเชียลให้�
 
 ตอบ JSON: {{"posts": [{{"platform": "facebook|tiktok|...", "text": "โพสต์พร้อมก๊อปวาง (รวมแฮชแท็กแล้ว)",
 "alt": "อีกแบบ (มุม/ฮุกต่างกัน) สำหรับ facebook เท่านั้น ที่อื่นเว้นว่าง"}}],
-"image_idea": "ไอเดียรูปประกอบโพสต์ 1 ประโยค", "best_time": "ช่วงเวลาโพสต์ที่น่าจะดี (เหตุผลสั้นๆ)"}}"""
+"image_idea": "ไอเดียรูปประกอบโพสต์ 1 ประโยค", "best_time": "ช่วงเวลาโพสต์ที่น่าจะดี (เหตุผลสั้นๆ)",
+"image_query": "คำค้นภาพสต็อกภาษาอังกฤษ 2-5 คำ (ภาพบรรยากาศ/สิ่งของ/ฉาก ที่ค้นเจอได้จริง ไม่ใช่ชื่อดาราหรือโปสเตอร์หนัง)",
+"image_prompt": "คำสั่งวาดภาพประกอบภาษาอังกฤษ 1-2 ประโยค (ไม่มีตัวหนังสือในภาพ ไม่ใช่คนดังจริง ไม่ใช่ตัวละครลิขสิทธิ์)",
+"headline": "ข้อความบนรูปภาษาไทย สั้นมาก 2-6 คำ ชวนหยุดดู ครอบคำเด่น 1 คำด้วย *ดอกจัน* เช่น Kong *โดนครอบงำ*?"}}"""
 
 TONES = {"friend": "เล่าแบบเพื่อนคุยกัน เป็นกันเอง", "hype": "ตื่นเต้น เร้าใจ แต่ไม่เวอร์",
          "funny": "ขำๆ กวนๆ มีมุก", "serious": "จริงจัง น่าเชื่อถือ แต่ยังอ่านง่าย"}
@@ -206,7 +209,68 @@ def write(topic: str, facts: list[str], platforms: list[str], tone: str = "frien
         x["text"] = _de_ai(x["text"])
         if x.get("alt"):
             x["alt"] = _de_ai(x["alt"])
-    return {"posts": posts, "image_idea": js.get("image_idea", ""), "best_time": js.get("best_time", "")}
+    return {"posts": posts, "image_idea": js.get("image_idea", ""), "best_time": js.get("best_time", ""),
+            "image_query": js.get("image_query", ""), "image_prompt": js.get("image_prompt", ""),
+            "headline": js.get("headline", "")}
+
+
+def make_images(folder, topic: str, query: str, prompt: str, headline: str, page: str = "",
+                progress=lambda m: None) -> list[dict]:
+    """🖼 รูปโพสต์: ภาพสต็อกฟรี 3 + ภาพวาด AI 1 → (การ์ดจอเลือกที่ตรงสุด) → รูปจัตุรัส 1080 ใส่ข้อความใหญ่ + ภาพเปล่า"""
+    from pathlib import Path
+    import cover as CV
+    import imagegen as IG
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    cands = []
+    q = (query or "").strip() or IG.translate_th_en(topic)
+    progress("ค้นภาพฟรี (Pexels/Pixabay/Openverse)")
+    try:
+        cands += [(f, "photo") for f in IG.search_photos(q, [folder / f"src_{k}.png" for k in range(3)])]
+    except Exception as e:
+        print("ค้นภาพโพสต์ไม่ได้:", str(e)[-200:])
+    if prompt:
+        progress("ให้ AI วาดภาพประกอบ")
+        f = folder / "src_ai.png"
+        try:
+            ok = IG.gemini_image(prompt + " No text, no letters, no watermark.", f)
+            if not ok and IG.available():
+                IG.generate(prompt, f, 1024, 1024)
+                ok = f.exists()
+            if ok and f.exists():
+                cands.append((f, "ai"))
+        except Exception as e:
+            print("วาดภาพโพสต์ไม่ได้:", str(e)[-200:])
+    if not cands:
+        raise RuntimeError("หาภาพไม่ได้ — ใส่คีย์ Pexels/Pixabay ในตั้งค่า หรือเปิดใช้ภาพวาด Gemini")
+    try:  # 🧠 การ์ดจอเรียงภาพที่ตรงหัวข้อสุด (ไม่มีตัวหนังสือ/ลายน้ำ)
+        import story as ST
+        sc = [{"search": q, "options": [c[0].name for c in cands], "img": cands[0][0].name}]
+        if ST.clip_rank_photos(sc, folder):
+            order = {n: k for k, n in enumerate(sc[0]["options"])}
+            cands.sort(key=lambda c: order.get(c[0].name, 99))
+    except Exception:
+        pass
+    text, accent = CV.parse_user_text(headline or topic)
+    styles = [("bold", CV.YELLOW), ("band", CV.YELLOW), ("bold", "FF5A36")]
+    out = []
+    for k, (src, kind) in enumerate(cands[:3]):
+        progress(f"ทำรูปโพสต์ {k + 1}/{min(3, len(cands))}")
+        o = folder / f"post_{k}.jpg"
+        st, col = styles[k % 3]
+        try:
+            CV.compose(src, o, 1080, 1080, text, accent, "", page, st, col, folder)
+            out.append({"file": o.name, "kind": kind, "text": True, "credit": IG.credit_of(src)})
+        except Exception as e:
+            print("ทำรูปโพสต์ไม่ได้:", str(e)[-200:])
+        try:  # ภาพเปล่า (ไม่มีตัวหนังสือ) ไว้ใส่ข้อความเองใน Canva/CapCut
+            from PIL import Image
+            p2 = folder / f"plain_{k}.jpg"
+            CV._cover_fit(Image.open(src).convert("RGB"), 1080, 1080).save(p2, quality=92)
+            out.append({"file": p2.name, "kind": kind, "text": False, "credit": IG.credit_of(src)})
+        except Exception:
+            pass
+    return out
 
 
 AI_PHRASES = [r"ในยุคปัจจุบัน[ ,]*", r"มาดูกัน(เลย)?(ว่า)?[!！]*[ \t]*", r"ท้ายที่สุดแล้ว[ ,]*", r"อย่างไรก็ตาม[ ,]*"]
