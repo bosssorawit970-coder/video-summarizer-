@@ -2113,7 +2113,7 @@ def _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe=None):
     เก็บแคชเฉพาะรอบที่ได้เสียงที่เลือกจริง (ถ้าถอยไปใช้เสียงสำรอง ไม่เก็บ — รอบหน้าจะได้ลองเสียงจริงอีก)"""
     extra = ("paxa-atempo",) if str(voice).startswith("paxa:") else ()  # เสียง Paxa รุ่นเก่า (เร่งในตัว เสียงแหลม) ไม่ใช้ซ้ำ
     # ท่อนที่มีคำอังกฤษ: เสียงเก่าอาจอ่านเพี้ยน (ก่อนมีคำอ่านไทย) → ไม่ใช้แคชเดิม
-    keys = [_sha(t, voice, rate, tone, *extra, *(("pron1",) if re.search(r"[A-Za-z]", t) else ())) if t else ""
+    keys = [_sha(t, voice, rate, tone, *extra, *(("pron2",) if re.search(r"[A-Za-z]|ก็อ[ดตปบ]", t) else ())) if t else ""
             for t in texts]
     outs: list = [None] * len(texts)
     todo = []

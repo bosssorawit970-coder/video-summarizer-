@@ -680,7 +680,7 @@ def paxa_off() -> bool:
 # ---------------- 🗣 คำอังกฤษในบท → คำอ่านไทยก่อนส่งพากย์ (ซับยังเป็นภาษาอังกฤษเหมือนเดิม) ----------------
 # เสียงพากย์ AI เจอคำอังกฤษ (โดยเฉพาะต้นประโยค/ตัวพิมพ์ใหญ่ทั้งคำ) มักเพี้ยนไปพูดสำเนียง/ภาษาอื่น หรือสะกดทีละตัวอักษร
 PRON_BUILTIN = {
-    "godzilla": "ก็อดซิลล่า", "kong": "คอง", "spacegodzilla": "สเปซก็อดซิลล่า", "monsterverse": "มอนสเตอร์เวิร์ส",
+    "godzilla": "ก๊อดซิลล่า", "kong": "คอง", "spacegodzilla": "สเปซก๊อดซิลล่า", "monsterverse": "มอนสเตอร์เวิร์ส",
     "supernova": "ซูเปอร์โนวา", "monarch": "โมนาร์ค", "marvel": "มาร์เวล", "dc": "ดีซี", "netflix": "เน็ตฟลิกซ์",
     "youtube": "ยูทูบ", "tiktok": "ติ๊กต็อก", "facebook": "เฟซบุ๊ก", "ai": "เอไอ", "vs": "ปะทะ", "x": "เอ็กซ์",
     "the": "เดอะ", "new": "นิว", "empire": "เอ็มไพร์", "king": "คิง", "titan": "ไททัน", "titans": "ไททัน",
@@ -742,6 +742,14 @@ def learn_pron(words: list[str], context: str = "") -> dict:
         return known
 
 
+# 🗣 คำไทยที่เสียงพากย์ตัดคำผิด (เช่น "ก็อดซิลล่า" → อ่าน "ก็ / อด / ซิล่า" เพราะเห็น "ก็" เป็นคำเชื่อม)
+# แก้เฉพาะคำ — ไม่แก้ "ก็อ" ทั้งหมด (จะไปโดน "ก็อดทน", "ก็อยาก" ที่ถูกอยู่แล้ว)
+TH_FIX = [
+    (r"ก็อดซิล+[ลา่้]*", "ก๊อดซิลล่า"), (r"ก็อตแธม", "ก๊อตแธม"), (r"ก็อปปี้", "ก๊อปปี้"), (r"ก็อบลิน", "ก๊อบลิน"),
+    (r"ก็อตซิล+[ลา่้]*", "ก๊อดซิลล่า"), (r"ก็อด(?=\s?ออฟ|\s?ฟาเธอร์|\s?แห่ง)", "ก๊อด"),
+]
+
+
 def speakable(text: str, known: dict | None = None) -> str:
     """แทนคำอังกฤษด้วยคำอ่านไทย · คำที่ไม่รู้คำอ่าน: ตัวพิมพ์ใหญ่ทั้งคำ → ตัวเล็ก (ไม่ให้สะกดทีละตัว)"""
     known = known if known is not None else {**PRON_BUILTIN, **_pron_load()}
@@ -753,13 +761,13 @@ def speakable(text: str, known: dict | None = None) -> str:
             return " " + known[k] + " "
         return w.capitalize() if w.isupper() and len(w) > 3 else w
     out = _WORD.sub(rep, text or "")
+    for pat, fix in TH_FIX:
+        out = re.sub(pat, fix, out)
     out = re.sub(r"\s*:\s*", " ", out)          # Godzilla x Kong:Supernova → ไม่มีโคลอน (บางเสียงอ่าน "โคลอน")
     return re.sub(r"[ \t]{2,}", " ", out).strip()
 
 
 def speakable_all(texts: list[str]) -> list[str]:
     words = latin_words(texts)
-    if not words:
-        return texts
-    known = learn_pron(words, " ".join(t for t in texts if t)[:300])
+    known = learn_pron(words, " ".join(t for t in texts if t)[:300]) if words else None
     return [speakable(t, known) if t else t for t in texts]
