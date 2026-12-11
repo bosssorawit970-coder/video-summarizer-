@@ -233,6 +233,63 @@ def research(topic: str, facts: list[str], links: list[str] | None = None) -> di
     return {"articles": arts, "found": found, "sources": uniq[:6]}
 
 
+# ---------------- 💡 เรื่องน่าสนใจ (ไม่ต้องตามกระแส) แนวช่อง Wait What! ----------------
+EVER_CATS = {
+    "mystery": "เรื่องลึกลับ ปริศนาที่ยังไขไม่ได้ เหตุการณ์แปลกที่เกิดขึ้นจริง",
+    "behind": "เบื้องหลังหนัง/ซีรีส์/การ์ตูน ที่คนไม่ค่อยรู้ เกร็ดการถ่ายทำ ทฤษฎีแฟน",
+    "games": "เกร็ด/ประวัติเกม บั๊กดัง ความลับในเกม เรื่องวงการเกมที่น่าทึ่ง",
+    "history": "ประวัติศาสตร์แปลกแต่จริง บุคคล/เหตุการณ์ที่คนลืม ที่มาของสิ่งรอบตัว",
+    "science": "วิทยาศาสตร์/อวกาศ/ธรรมชาติที่ฟังแล้ว 'เดี๋ยวนะ!' สัตว์แปลก ปรากฏการณ์ประหลาด",
+    "crime": "คดีดัง/การโจรกรรม/แผนการแยบยลระดับโลก (เล่าแบบสารคดี ไม่รุนแรงเกินไป)",
+}
+EVER_PROMPT = """คุณคือทีมคิดคอนเทนต์ของเพจ/ช่อง "{page}" แนว: {niche}
+คิดเรื่องที่ "ไม่ต้องตามกระแส" แต่คนอ่านแล้วต้องร้อง "เดี๋ยวนะ!" (Wait What!) อยากแชร์/แท็กเพื่อน/เถียงในคอมเมนต์
+หมวดที่อยากได้: {cats}
+
+ต้องเป็นเรื่องจริง มีข้อมูลตรวจสอบได้ (ไม่ใช่ข่าวลือ/ตำนานที่แต่งขึ้น เว้นแต่บอกชัดว่าเป็นตำนาน) · หลากหลาย ไม่ซ้ำแนวกัน
+ห้ามซ้ำกับเรื่องที่เพจเคยทำแล้ว: {used}
+
+คิดมา {n} เรื่อง ตอบ JSON: {{"ideas": [{{"topic": "หัวข้อสั้น เจาะจง (มีชื่อคน/สถานที่/ปี)", "angle": "มุมเล่าที่ทำให้ว้าว 1 ประโยค",
+"why": "ทำไมคนจะอิน/แชร์ 1 ประโยค", "score": 1-10, "hook": "ประโยคเปิดโพสต์ที่หยุดนิ้ว", "clip": true/false,
+"facts": ["ข้อเท็จจริงหลัก 2-4 ข้อที่มั่นใจว่าจริง (จะถูกค้นตรวจซ้ำก่อนเขียน)"], "cat": "หมวด"}}]}} เรียง score มากไปน้อย"""
+
+
+def _hist_file():
+    import os
+    base = Path(os.environ.get("JOBS_DIR") or (Path(__file__).resolve().parent / "jobs"))
+    return base / "_assets" / "post_history.json"
+
+
+def history() -> list[str]:
+    try:
+        return json.loads(_hist_file().read_text(encoding="utf-8"))
+    except Exception:
+        return []
+
+
+def remember(topic: str) -> None:
+    h = [t for t in history() if t != topic] + [topic]
+    f = _hist_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(h[-300:], ensure_ascii=False), encoding="utf-8")
+
+
+def evergreen(niche: str, cats: list[str], n: int = 8, page: str = "", provider: str = "gemini") -> dict:
+    cs = [EVER_CATS[c] for c in cats if c in EVER_CATS] or list(EVER_CATS.values())
+    used = history()[-60:]
+    raw = P.ask_ai(provider, EVER_PROMPT.format(page=page or "Wait What!", niche=niche or "เรื่องน่าทึ่ง", n=n,
+                                                cats=" / ".join(cs), used="; ".join(used) or "-"))
+    js = P._parse_json(raw)
+    out = []
+    for it in (js.get("ideas") if isinstance(js, dict) else js) or []:
+        if isinstance(it, dict) and it.get("topic") and it["topic"] not in used:
+            out.append({**{k: it.get(k) for k in ("topic", "angle", "why", "hook", "clip", "cat")},
+                        "score": int(it.get("score") or 0), "facts": [str(f) for f in (it.get("facts") or [])][:5],
+                        "links": [], "traffic": "", "evergreen": True})
+    out.sort(key=lambda x: -x["score"])
+    return {"ideas": out, "at": time.strftime("%H:%M"), "errors": [], "trends": []}
+
+
 WRITE_PROMPT = """เขียนโพสต์โซเชียลให้เพจ "{page}" (แนว: {niche})
 หัวข้อ: {topic}
 มุมเล่า: {angle}
@@ -265,6 +322,10 @@ TONES = {"friend": "เล่าแบบเพื่อนคุยกัน �
 def write(topic: str, facts: list[str], platforms: list[str], tone: str = "friend", niche: str = "",
           page: str = "", angle: str = "", provider: str = "gemini", links: list[str] | None = None) -> dict:
     plats = [p for p in platforms if p in PLATFORMS] or ["facebook"]
+    try:
+        remember(topic)  # จำไว้ — รอบหน้าไม่เสนอเรื่องนี้ซ้ำ
+    except Exception:
+        pass
     try:  # 🔎 ค้นข้อมูลจริงก่อน (เนื้อข่าว + Google ผ่าน Gemini) → โพสต์มีข้อมูล ตัวเลข ที่มา
         research_data = research(topic, facts, links)
     except Exception as e:

@@ -1179,6 +1179,18 @@ async def post_ideas(req: Request):
         return JSONResponse({"error": P.error_text(e)}, status_code=400)
 
 
+async def post_evergreen(req: Request):
+    """💡 เรื่องน่าสนใจไม่ต้องตามกระแส (แนว Wait What!) — ไม่ซ้ำเรื่องที่เคยเขียน"""
+    import posts as PO
+    b = await req.json()
+    try:
+        return JSONResponse(await asyncio.to_thread(PO.evergreen, str(b.get("niche") or "")[:300],
+                                                    [str(c) for c in (b.get("cats") or [])][:6], int(b.get("n") or 8),
+                                                    str(b.get("page") or "")[:80], b.get("provider") or "gemini"))
+    except Exception as e:
+        return JSONResponse({"error": P.error_text(e)}, status_code=400)
+
+
 async def post_write(req: Request):
     """📣 เขียนโพสต์ภาษาคน แยกตามแพลตฟอร์ม"""
     import posts as PO
@@ -4214,6 +4226,7 @@ app = Starlette(routes=[
     Route("/api/pron", pron_api, methods=["GET", "POST"]),
     Route("/api/post/ideas", post_ideas, methods=["POST"]),
     Route("/api/post/write", post_write, methods=["POST"]),
+    Route("/api/post/evergreen", post_evergreen, methods=["POST"]),
     Route("/api/post/images", post_images, methods=["POST"]),
     Route("/api/post/poster", post_poster, methods=["POST"]),
     Route("/api/post/img/{d}/{name}", post_img),
