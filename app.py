@@ -1167,6 +1167,32 @@ def do_retime(jid: str) -> None:
         save(jid, retime={"status": "error", "progress": 0, "message": P.error_text(e)})
 
 
+async def post_ideas(req: Request):
+    """📣 หากระแสตอนนี้ → หัวข้อที่น่าจะแมสสำหรับเพจ"""
+    import posts as PO
+    b = await req.json()
+    try:
+        return JSONResponse(await asyncio.to_thread(PO.ideas, str(b.get("niche") or "")[:300], int(b.get("n") or 8),
+                                                    b.get("provider") or "gemini", bool(b.get("force"))))
+    except Exception as e:
+        return JSONResponse({"error": P.error_text(e)}, status_code=400)
+
+
+async def post_write(req: Request):
+    """📣 เขียนโพสต์ภาษาคน แยกตามแพลตฟอร์ม"""
+    import posts as PO
+    b = await req.json()
+    if not str(b.get("topic") or "").strip():
+        return JSONResponse({"error": "ใส่หัวข้อก่อน"}, status_code=400)
+    try:
+        return JSONResponse(await asyncio.to_thread(
+            PO.write, str(b["topic"])[:500], [str(x)[:400] for x in (b.get("facts") or [])][:10],
+            b.get("platforms") or ["facebook"], b.get("tone") or "friend", str(b.get("niche") or "")[:300],
+            str(b.get("page") or "")[:80], str(b.get("angle") or "")[:300], b.get("provider") or "gemini"))
+    except Exception as e:
+        return JSONResponse({"error": P.error_text(e)}, status_code=400)
+
+
 async def pron_api(req: Request):
     """🗣 คำอ่านของฉัน (คำในบท → คำที่ให้เสียงพากย์อ่าน)"""
     import voice as V
@@ -4124,6 +4150,8 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/retime", retime_shots, methods=["POST"]),
     Route("/api/smart", smart_status, methods=["GET", "POST"]),
     Route("/api/pron", pron_api, methods=["GET", "POST"]),
+    Route("/api/post/ideas", post_ideas, methods=["POST"]),
+    Route("/api/post/write", post_write, methods=["POST"]),
     Route("/api/jobs/{jid}/autocut", autocut_export, methods=["POST"]),
     Route("/api/jobs/{jid}/autoshorts", autoshorts_export, methods=["POST"]),
     Route("/api/jobs/{jid}/gshorts", game_shorts_export, methods=["POST"]),

@@ -116,6 +116,12 @@ select.gpHidden{display:none!important}
 .seg.mode{flex-wrap:wrap}
 #s-upload.motion > :not(#modeSeg):not(#modeHint):not(.modeQ):not(.motionOnly):not(.smartRow){display:none!important}
 #s-upload.shots > :not(#modeSeg):not(#modeHint):not(.modeQ):not(.shotsOnly):not(.smartRow){display:none!important}
+#s-upload.post > :not(#modeSeg):not(#modeHint):not(.postOnly){display:none!important}
+.idea{border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0;background:var(--card,#fff)}
+.idea .sc{display:inline-block;min-width:34px;text-align:center;border-radius:8px;padding:1px 6px;font-weight:700;color:#fff;background:#999}
+.idea .sc.hot{background:#e8452c}.idea .sc.warm{background:#f0a020}
+.pbox{border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0;white-space:pre-wrap;line-height:1.6}
+.pbox .ph{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;white-space:normal}
 #shotTbl{width:100%;border-collapse:collapse;font-size:13.5px}#shotTbl td,#shotTbl th{border-bottom:1px solid var(--line);padding:7px 6px;vertical-align:top;text-align:left}
 #shotTbl tr.ch td{background:rgba(255,197,49,.12);font-weight:700}#shotTbl .t{white-space:nowrap;color:#888;font-variant-numeric:tabular-nums}#shotTbl .s{color:#888;font-size:12px}
 .mthumbs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.mthumbs img{width:64px;height:64px;object-fit:cover;border-radius:8px}
@@ -343,8 +349,41 @@ details.adv[open] summary{margin-bottom:8px}
       <label><input type="radio" name="mode" value="game"><span class="mi">🎮</span><span class="mt">ไฮไลต์เกม</span><span class="md">อัปคลิปเกม ตัดช่วงมันส์ให้</span></label>
       <label><input type="radio" name="mode" value="product"><span class="mi">🛒</span><span class="mt">ป้ายยาสินค้า</span><span class="md">ข้อมูลสินค้า → คลิปขายของ</span></label>
       <label><input type="radio" name="mode" value="motion"><span class="mi">✨</span><span class="mt">ภาพนิ่ง → ขยับ</span><span class="md">ทำรูปให้เคลื่อนไหว</span></label>
+      <label><input type="radio" name="mode" value="post"><span class="mi">📣</span><span class="mt">โพสต์ <span class="newTag">ใหม่</span></span><span class="md">หากระแสตอนนี้ → โพสต์ภาษาคน</span></label>
     </div>
     <div class="hint" id="modeHint" style="margin:8px 2px 16px"></div>
+    <div class="postOnly hidden" id="postPanel">
+      <div class="opts">
+        <div><label class="f">แนวเพจ / ช่อง</label><input type="text" id="pNiche" placeholder="เช่น หนัง เกม เรื่องลึกลับ ข่าวแปลก ทฤษฎีแฟนหนัง"></div>
+        <div><label class="f">ชื่อเพจ</label><input type="text" id="pPage" placeholder="Wait What!"></div>
+      </div>
+      <div class="row" style="gap:8px;flex-wrap:wrap;margin:10px 0">
+        <button class="primary" type="button" id="pFind">🔥 หากระแสตอนนี้</button>
+        <button type="button" id="pRefresh" class="hidden" title="ดึงกระแสใหม่ (ปกติจำไว้ 20 นาที)">↻ ดึงใหม่</button>
+        <span class="hint" id="pMsg">ดึงคำที่คนไทยค้นพุ่งขึ้นตอนนี้ (Google Trends) + ข่าวล่าสุด (Google News) แล้วให้ AI เลือกเรื่องที่น่าจะแมสสำหรับเพจบอส</span>
+      </div>
+      <div id="pIdeas"></div>
+      <details id="pTrendBox" class="hidden" style="margin:6px 0"><summary class="hint" style="cursor:pointer">ดูกระแสดิบทั้งหมด</summary><div id="pTrends" class="hint" style="margin-top:6px"></div></details>
+      <h3 style="margin:16px 0 6px">✍️ เขียนโพสต์</h3>
+      <label class="f">หัวข้อ <span class="hint">(กด "เขียนโพสต์" จากการ์ดด้านบน หรือพิมพ์เอง)</span></label>
+      <input type="text" id="pTopic" placeholder="เช่น ทีเซอร์ Godzilla x Kong: Supernova">
+      <label class="f" style="margin-top:8px">ข้อมูล/ข่าวที่ใช้ได้ <span class="hint">(บรรทัดละข้อ — AI จะไม่แต่งข้อมูลเกินจากนี้)</span></label>
+      <textarea id="pFacts" rows="3" placeholder="เช่น ทีเซอร์เปิดตัวแล้ว เข้าฉายไทย 25 มี.ค. 2027"></textarea>
+      <input type="hidden" id="pAngle">
+      <div class="seg" style="margin-top:8px;flex-wrap:wrap" id="pPlats">
+        <label><input type="checkbox" value="facebook" checked> Facebook</label>
+        <label><input type="checkbox" value="tiktok" checked> TikTok</label>
+        <label><input type="checkbox" value="instagram"> Instagram</label>
+        <label><input type="checkbox" value="x"> X</label>
+        <label><input type="checkbox" value="threads"> Threads</label>
+        <label><input type="checkbox" value="youtube"> YouTube Community</label>
+      </div>
+      <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center">
+        <select id="pTone" style="max-width:220px"><option value="friend">😊 เล่าแบบเพื่อน</option><option value="hype">🔥 ตื่นเต้น</option><option value="funny">😂 ขำๆ กวนๆ</option><option value="serious">🧐 จริงจัง</option></select>
+        <button class="primary" type="button" id="pWrite">✍️ เขียนโพสต์</button><span class="hint" id="pWMsg"></span>
+      </div>
+      <div id="pOut"></div>
+    </div>
     <div class="smartRow" style="background:#f3f0ff;border-radius:10px;padding:8px 12px;margin:-8px 0 16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>🧠 สมองการ์ดจอ</b><span class="hint">(ทุกโหมด: เลือกภาพ/ฟุตเทจ/เสียง/ภาพปก)</span><span class="hint smartMsg">กำลังเช็ก…</span><span class="spacer"></span><button type="button" class="smartBtn hidden">ติดตั้ง (~3 GB ครั้งเดียว)</button></div>
     <div class="storyOnly hidden">
       <h2>1. ใส่ข้อความ / ข้อมูล</h2>
@@ -1272,6 +1311,7 @@ const MODE_HINT = {
   talk: "ถอดคำพูดในคลิป ให้ AI สรุปเนื้อหา เลือกช่วงสำคัญ แล้วพากย์เสียงไทยทับ",
   shots: "คลิปยาว: ใส่บทพูด + ไฟล์เสียง + รูป → ให้โปรแกรมตัดต่อเสร็จทั้งคลิป หรือเอาไปตัดเองใน CapCut · ระบบหาเวลาของทุกประโยคจากเสียงจริง แบ่งเป็นช็อตละ 3-7 วิ ให้ AI แนะนำว่าแต่ละช็อตควรใส่ภาพ/คลิปอะไร (พร้อมคำค้น) แล้วทำวิดีโอไกด์ + ซับให้",
   motion: "ใส่รูป → ได้วิดีโอสั้น 1-6 วินาทีที่ขยับนิดๆ (ซูม · เลื่อนกล้อง · 3D ลอยมิติ · แสงวิ้ง) — หรือให้ AI ขยับของในภาพ (ต้องมีการ์ดจอ) · เอาไปใช้เป็นฉากในคลิป/สตอรี่/โพสต์ได้เลย",
+  post: "หากระแสที่คนไทยค้นหาพุ่งขึ้นตอนนี้ + ข่าวล่าสุด → AI เลือกเรื่องที่น่าจะแมสสำหรับเพจ แล้วเขียนโพสต์ภาษาคน พร้อมก๊อปไปโพสต์ Facebook / TikTok / IG / X / Threads",
   game: "หาช็อตเด็ดจากเสียงประกาศในเกม (Double Kill, Maniac, Savage, Lord…) ใส่ป้ายตัวใหญ่ + พากย์แบบแคสเตอร์ · ตอนอัดหน้าจอต้องเปิดเสียงเกมด้วย",
 };
 function mode() { return document.querySelector("input[name=mode]:checked").value; }
@@ -1288,6 +1328,9 @@ function modeChanged() {
   $("#s-upload").classList.toggle("motion", mo);
   const sh = mode() === "shots";
   $("#s-upload").classList.toggle("shots", sh);
+  const po = mode() === "post";
+  $("#s-upload").classList.toggle("post", po);
+  document.querySelectorAll(".postOnly").forEach(e => e.classList.toggle("hidden", !po));
   document.querySelectorAll(".shotsOnly").forEach(e => e.classList.toggle("hidden", !sh));
   document.querySelectorAll(".mediaOnly").forEach(e => e.classList.toggle("hidden", st));
   if (pr && cfg) { if (cfg.gemini_tts) $("#voice0").value = "gemini:Leda";
@@ -2374,6 +2417,71 @@ $("#pronSave").onclick = async () => {
   catch (e) { alert(e.message); }
 };
 pronLoad();
+// ---------------- 📣 โพสต์ ----------------
+const pPref = k => { try { return localStorage.getItem("post_" + k) || ""; } catch (e) { return ""; } };
+const pSet = (k, v) => { try { localStorage.setItem("post_" + k, v); } catch (e) {} };
+$("#pNiche").value = pPref("niche") || "หนัง เกม เรื่องลึกลับ ข่าวแปลก ทฤษฎีแฟนหนัง";
+$("#pPage").value = pPref("page") || "Wait What!";
+$("#pNiche").onchange = () => pSet("niche", $("#pNiche").value);
+$("#pPage").onchange = () => pSet("page", $("#pPage").value);
+let pIdeasData = [];
+async function pFind(force) {
+  const b = $("#pFind"); b.disabled = true; $("#pMsg").textContent = "⏳ กำลังดึงกระแสและให้ AI คัดเรื่อง (ประมาณ 20-40 วินาที)…";
+  try {
+    const r = await api("/api/post/ideas", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({niche: $("#pNiche").value, force: !!force})});
+    pIdeasData = r.ideas || [];
+    $("#pMsg").textContent = `กระแส ณ ${r.at} · ได้ ${pIdeasData.length} เรื่อง${(r.errors || []).length ? " · บางแหล่งดึงไม่ได้: " + r.errors.join(", ") : ""}`;
+    $("#pIdeas").innerHTML = pIdeasData.map((x, i) => `<div class="idea">
+      <div class="row" style="gap:8px;align-items:center"><span class="sc ${x.score >= 8 ? "hot" : x.score >= 6 ? "warm" : ""}">${x.score}/10</span><b>${esc(x.topic)}</b>${x.traffic ? `<span class="hint">🔎 ${esc(x.traffic)}</span>` : ""}${x.clip ? '<span class="hint">🎬 ทำคลิปต่อได้</span>' : ""}</div>
+      <div class="hint" style="margin:4px 0">💡 ${esc(x.why || "")}<br>🎯 มุมเล่า: ${esc(x.angle || "")}</div>
+      ${x.hook ? `<div style="margin:4px 0">“${esc(x.hook)}”</div>` : ""}
+      <div class="row" style="gap:6px;flex-wrap:wrap"><button type="button" class="pUse" data-i="${i}">✍️ เขียนโพสต์เรื่องนี้</button>${x.clip ? `<button type="button" class="pClip" data-i="${i}">🎬 ทำคลิปสั้น</button>` : ""}${(x.links || []).map(u => `<a class="hint" href="${esc(u)}" target="_blank" rel="noopener">ข่าว ↗</a>`).join(" ")}</div></div>`).join("");
+    $("#pTrends").innerHTML = (r.trends || []).map(t => `• ${esc(t.title)} ${t.traffic ? "(" + esc(t.traffic) + ")" : ""}`).join("<br>");
+    $("#pTrendBox").classList.toggle("hidden", !(r.trends || []).length);
+    $("#pRefresh").classList.remove("hidden");
+  } catch (e) { $("#pMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  b.disabled = false;
+}
+$("#pFind").onclick = () => pFind(false);
+$("#pRefresh").onclick = () => pFind(true);
+$("#pIdeas").onclick = e => {
+  const u = e.target.closest(".pUse"), c = e.target.closest(".pClip");
+  const x = pIdeasData[+(u || c)?.dataset.i];
+  if (!x) return;
+  if (u) {
+    $("#pTopic").value = x.topic; $("#pFacts").value = (x.facts || []).join("\n"); $("#pAngle").value = x.angle || "";
+    $("#pTopic").scrollIntoView({behavior: "smooth", block: "center"}); pWrite();
+  } else {  // ส่งไปโหมดบท → Shorts พร้อมข้อมูล
+    document.querySelector("input[name=mode][value=story]").checked = true; modeChanged();
+    $("#storyText").value = `${x.topic}\n\n${(x.facts || []).join("\n")}\n\nมุมเล่า: ${x.angle || ""}`;
+    $("#storyText").scrollIntoView({behavior: "smooth", block: "center"});
+  }
+};
+async function pWrite() {
+  const topic = $("#pTopic").value.trim(); if (!topic) { alert("ใส่หัวข้อก่อน"); return; }
+  const plats = [...document.querySelectorAll("#pPlats input:checked")].map(i => i.value);
+  const b = $("#pWrite"); b.disabled = true; $("#pWMsg").textContent = "⏳ กำลังเขียน…"; $("#pOut").innerHTML = "";
+  try {
+    const r = await api("/api/post/write", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
+      topic, facts: $("#pFacts").value.split("\n").map(s => s.trim()).filter(Boolean), platforms: plats, tone: $("#pTone").value,
+      niche: $("#pNiche").value, page: $("#pPage").value, angle: $("#pAngle").value})});
+    const NAME = {facebook: "📘 Facebook", tiktok: "🎵 TikTok", instagram: "📸 Instagram", x: "✖️ X", threads: "🧵 Threads", youtube: "▶️ YouTube Community"};
+    const box = (title, text) => `<div class="pbox"><div class="ph"><b>${title}</b><button type="button" class="pCopy">📋 ก๊อป</button></div><div class="pt">${esc(text)}</div></div>`;
+    $("#pOut").innerHTML = (r.posts || []).map(p => box(NAME[p.platform] || p.platform, p.text) + (p.alt ? box((NAME[p.platform] || p.platform) + " · อีกแบบ", p.alt) : "")).join("")
+      + (r.image_idea || r.best_time ? `<div class="hint" style="margin-top:6px">🖼 รูปประกอบ: ${esc(r.image_idea || "-")}<br>⏰ เวลาโพสต์: ${esc(r.best_time || "-")}</div>` : "");
+    $("#pWMsg").textContent = "✅ เสร็จแล้ว — กด 📋 ก๊อปแล้วไปวางได้เลย (แก้คำได้ก่อนโพสต์)";
+  } catch (e) { $("#pWMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  b.disabled = false;
+}
+$("#pWrite").onclick = pWrite;
+$("#pOut").onclick = async e => {
+  const b = e.target.closest(".pCopy"); if (!b) return;
+  const t = b.closest(".pbox").querySelector(".pt").innerText;
+  try { await navigator.clipboard.writeText(t); b.textContent = "✅ ก๊อปแล้ว"; }
+  catch (er) { const ta = document.createElement("textarea"); ta.value = t; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); b.textContent = "✅ ก๊อปแล้ว"; }
+  setTimeout(() => b.textContent = "📋 ก๊อป", 1500);
+};
 let smartPoll = null;
 async function smartCheck() {
   clearTimeout(smartPoll);
