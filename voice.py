@@ -750,9 +750,35 @@ TH_FIX = [
 ]
 
 
+def _mine_file():
+    return _pron_file().with_name("pron_mine.json")
+
+
+def pron_mine() -> dict:
+    """คำอ่านที่บอสใส่เอง (ชนะทุกอย่าง) — คีย์เป็นคำตามบท (อังกฤษหรือไทย)"""
+    try:
+        return json.loads(_mine_file().read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def set_pron_mine(d: dict) -> None:
+    f = _mine_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({str(k).strip(): str(v).strip() for k, v in d.items() if str(k).strip() and str(v).strip()},
+                            ensure_ascii=False, indent=0), encoding="utf-8")
+
+
 def speakable(text: str, known: dict | None = None) -> str:
     """แทนคำอังกฤษด้วยคำอ่านไทย · คำที่ไม่รู้คำอ่าน: ตัวพิมพ์ใหญ่ทั้งคำ → ตัวเล็ก (ไม่ให้สะกดทีละตัว)"""
     known = known if known is not None else {**PRON_BUILTIN, **_pron_load()}
+    mine = pron_mine()
+    text = text or ""
+    for k in sorted(mine, key=len, reverse=True):  # คำของบอสก่อน (คำยาวก่อน ไม่ให้คำสั้นไปตัดคำยาว)
+        if re.search(r"[A-Za-z]", k):
+            text = re.sub(r"(?<![A-Za-z])" + re.escape(k) + r"(?![A-Za-z])", " " + mine[k] + " ", text, flags=re.I)
+        else:
+            text = text.replace(k, mine[k])
 
     def rep(m):
         w = m.group(0)

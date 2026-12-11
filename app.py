@@ -1167,6 +1167,16 @@ def do_retime(jid: str) -> None:
         save(jid, retime={"status": "error", "progress": 0, "message": P.error_text(e)})
 
 
+async def pron_api(req: Request):
+    """🗣 คำอ่านของฉัน (คำในบท → คำที่ให้เสียงพากย์อ่าน)"""
+    import voice as V
+    if req.method == "POST":
+        body = await req.json()
+        V.set_pron_mine(body.get("mine") or {})
+    mine = V.pron_mine()
+    return JSONResponse({"mine": mine, "total": len({**V.PRON_BUILTIN, **V._pron_load(), **mine})})
+
+
 async def smart_status(req: Request):
     """🧠 สมองการ์ดจอ: พร้อมไหม / ติดตั้ง"""
     import smart as SM
@@ -4113,6 +4123,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/cutcc", cutcc_export, methods=["POST"]),
     Route("/api/jobs/{jid}/retime", retime_shots, methods=["POST"]),
     Route("/api/smart", smart_status, methods=["GET", "POST"]),
+    Route("/api/pron", pron_api, methods=["GET", "POST"]),
     Route("/api/jobs/{jid}/autocut", autocut_export, methods=["POST"]),
     Route("/api/jobs/{jid}/autoshorts", autoshorts_export, methods=["POST"]),
     Route("/api/jobs/{jid}/gshorts", game_shorts_export, methods=["POST"]),
