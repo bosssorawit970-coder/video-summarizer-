@@ -358,7 +358,7 @@ details.adv[open] summary{margin-bottom:8px}
       <div class="opts">
         <div><label class="f">แนวเพจ / ช่อง</label><input type="text" id="pNiche" placeholder="เช่น หนัง เกม เรื่องลึกลับ ข่าวแปลก ทฤษฎีแฟนหนัง"></div>
         <div><label class="f">ชื่อเพจ</label><input type="text" id="pPage" placeholder="Wait What!"></div>
-        <div><label class="f">โลโก้เพจบนรูป</label><select id="pLogo"><option value="">ไม่ใส่ (ใช้ชื่อเพจแทน)</option></select></div>
+        <div><label class="f">โลโก้เพจบนรูป <span class="hint">(ปกติใช้ชื่อเพจตัวเล็กๆ)</span></label><select id="pLogo"><option value="">ไม่ใส่ — ชื่อเพจตัวเล็ก</option></select></div>
       </div>
       <div class="row" style="gap:8px;flex-wrap:wrap;margin:10px 0">
         <button class="primary" type="button" id="pFind">🔥 หากระแสตอนนี้</button>
@@ -2446,7 +2446,7 @@ pronLoad();
 function pLogoFill() {  // โลโก้เดียวกับที่อัปไว้ในช่องตกแต่ง
   const src = $("#logo0"); if (!src) return;
   const cur = pPref("logo");
-  $("#pLogo").innerHTML = '<option value="">ไม่ใส่ (ใช้ชื่อเพจแทน)</option>' + [...src.options].filter(o => o.value).map(o => `<option value="${esc(o.value)}">${esc(o.textContent)}</option>`).join("");
+  $("#pLogo").innerHTML = '<option value="">ไม่ใส่ — ชื่อเพจตัวเล็ก</option>' + [...src.options].filter(o => o.value).map(o => `<option value="${esc(o.value)}">${esc(o.textContent)}</option>`).join("");
   if (cur) $("#pLogo").value = cur;
 }
 $("#pLogo").onchange = () => pSet("logo", $("#pLogo").value);

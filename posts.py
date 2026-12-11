@@ -309,7 +309,7 @@ def poster_prompt(c: dict, page: str, topic: str) -> str:
 ใช้รูปที่แนบเป็นภาพหลัก (คงหน้าตา/รายละเอียดของจริงไว้ ปรับแสงให้ดูเป็นภาพยนตร์ ฉากหลังเป็นเวทีอีสปอร์ตมืดๆ มีไฟสปอตไลต์ฟ้า-ส้ม เบลอลึก)
 
 องค์ประกอบ:
-- มุมซ้ายบน: ป้ายโลโก้เพจ "{page or 'ชื่อเพจ'}" ตัวอักษรสีทองไล่เฉด ใต้ชื่อเขียนเล็กๆ "SPECIAL REPORT" บนแถบสีน้ำเงินเข้มขอบทองเฉียง (ถ้าแนบโลโก้มา ใช้โลโก้นั้น)
+- มุมซ้ายบน: เขียนชื่อเพจ "{page or 'ชื่อเพจ'}" เป็นตัวอักษรเล็กๆ สีทอง (เล็ก ไม่เด่น ไม่มีโลโก้ ไม่มีป้าย/แถบรองพื้น)
 - มุมขวาบน: ข้อความเล็กสีทอง "{c.get('tag') or 'EXCLUSIVE REPORT'}"
 - กรอบเส้นบางสีเทา-ทองแบบ HUD/ไซไฟ รอบภาพ มีลายแถบเฉียงสีทองเล็กๆ ที่ขอบ จุดประกายไฟสีส้มลอยด้านล่างขวา
 - ครึ่งล่างไล่เงาเข้มให้ตัวหนังสืออ่านชัด
@@ -497,13 +497,13 @@ def news_card(images: list, captions: list[dict], out, page: str = "", logo=None
     if logo and Path(logo).exists():  # โลโก้เพจมุมซ้ายบน
         try:
             lg = Image.open(logo).convert("RGBA")
-            lw = int(W * 0.17)
+            lw = int(W * 0.1)
             lg = lg.resize((lw, max(1, int(lg.height * lw / lg.width))))
             canvas.paste(lg, (int(W * 0.03), int(W * 0.03)), lg)
         except Exception:
             logo = None
     if not (logo and Path(logo).exists()) and page:
-        ps = int(W * 0.045)
+        ps = int(W * 0.03)  # ชื่อเพจตัวเล็กๆ ไม่แย่งซีน
         ev.append(CV._ev("Hook", P.ass_text(page), f"\\an7\\pos({int(W * 0.04)},{int(W * 0.03)})\\fs{ps}{CV._heavy()}"
                                                      f"\\c{P._ass_color(ORANGE)}\\bord{max(3, ps // 8)}\\shad2"))
     base = out.with_name(out.stem + "_base.png")
