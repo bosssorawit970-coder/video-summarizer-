@@ -675,3 +675,91 @@ def paxa_tts(text: str, out: Path, voice_id: str, rate: int = 0) -> None:
 
 def paxa_off() -> bool:
     return bool(_paxa_off)
+
+
+# ---------------- 🗣 คำอังกฤษในบท → คำอ่านไทยก่อนส่งพากย์ (ซับยังเป็นภาษาอังกฤษเหมือนเดิม) ----------------
+# เสียงพากย์ AI เจอคำอังกฤษ (โดยเฉพาะต้นประโยค/ตัวพิมพ์ใหญ่ทั้งคำ) มักเพี้ยนไปพูดสำเนียง/ภาษาอื่น หรือสะกดทีละตัวอักษร
+PRON_BUILTIN = {
+    "godzilla": "ก็อดซิลล่า", "kong": "คอง", "spacegodzilla": "สเปซก็อดซิลล่า", "monsterverse": "มอนสเตอร์เวิร์ส",
+    "supernova": "ซูเปอร์โนวา", "monarch": "โมนาร์ค", "marvel": "มาร์เวล", "dc": "ดีซี", "netflix": "เน็ตฟลิกซ์",
+    "youtube": "ยูทูบ", "tiktok": "ติ๊กต็อก", "facebook": "เฟซบุ๊ก", "ai": "เอไอ", "vs": "ปะทะ", "x": "เอ็กซ์",
+    "the": "เดอะ", "new": "นิว", "empire": "เอ็มไพร์", "king": "คิง", "titan": "ไททัน", "titans": "ไททัน",
+    "flash": "แฟลช", "quicksilver": "ควิกซิลเวอร์", "warner": "วอร์เนอร์", "bros": "บราเธอร์ส", "legendary": "เลเจนดารี",
+}
+_PRON_LOCK = threading.Lock()
+
+
+def _pron_file():
+    from pathlib import Path
+    base = Path(os.environ.get("JOBS_DIR") or (Path(__file__).resolve().parent / "jobs"))
+    return base / "_assets" / "pron.json"
+
+
+def _pron_load() -> dict:
+    try:
+        return json.loads(_pron_file().read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+_WORD = re.compile(r"[A-Za-z][A-Za-z'’\-\.]*[A-Za-z]|[A-Za-z]")
+
+
+def latin_words(texts: list[str]) -> list[str]:
+    seen = []
+    for t in texts:
+        for w in _WORD.findall(t or ""):
+            k = w.lower().strip(".")
+            if k and k not in seen:
+                seen.append(k)
+    return seen
+
+
+def learn_pron(words: list[str], context: str = "") -> dict:
+    """ให้ Gemini เขียนคำอ่านไทยของคำอังกฤษที่ยังไม่รู้จัก (ครั้งเดียวต่อคำ เก็บไว้ใช้ทุกคลิป)"""
+    import pipeline as P
+    with _PRON_LOCK:
+        known = {**PRON_BUILTIN, **_pron_load()}
+        want = [w for w in words if w not in known]
+        if want and (os.environ.get("GEMINI_API_KEY") or "").strip():
+            try:
+                prompt = ("Give the natural Thai-script pronunciation (คำอ่านภาษาไทย ที่คนไทยพูดจริง) for each English word "
+                          "or name below, as used in a Thai YouTube narration about: " + context[:300] +
+                          "\nReturn JSON object {\"word\": \"คำอ่าน\"}. Keep brand/movie names as Thai people say them. "
+                          "Words:\n" + "\n".join(want[:200]))
+                data = P._parse_json(P._ask_gemini(prompt, lite_first=True))
+                if isinstance(data, dict):
+                    got = {str(k).lower().strip("."): str(v).strip() for k, v in data.items()
+                           if v and re.search(r"[ก-๙]", str(v)) and not re.search(r"[A-Za-z]", str(v))}
+                    if got:
+                        allp = {**_pron_load(), **got}
+                        f = _pron_file()
+                        f.parent.mkdir(parents=True, exist_ok=True)
+                        f.write_text(json.dumps(allp, ensure_ascii=False, indent=0), encoding="utf-8")
+                        known.update(got)
+            except Exception as e:
+                print("หาคำอ่านคำอังกฤษไม่ได้:", str(e)[-200:])
+        return known
+
+
+def speakable(text: str, known: dict | None = None) -> str:
+    """แทนคำอังกฤษด้วยคำอ่านไทย · คำที่ไม่รู้คำอ่าน: ตัวพิมพ์ใหญ่ทั้งคำ → ตัวเล็ก (ไม่ให้สะกดทีละตัว)"""
+    known = known if known is not None else {**PRON_BUILTIN, **_pron_load()}
+
+    def rep(m):
+        w = m.group(0)
+        k = w.lower().strip(".")
+        if k in known:
+            return " " + known[k] + " "
+        return w.capitalize() if w.isupper() and len(w) > 3 else w
+    out = _WORD.sub(rep, text or "")
+    out = re.sub(r"\s*:\s*", " ", out)          # Godzilla x Kong:Supernova → ไม่มีโคลอน (บางเสียงอ่าน "โคลอน")
+    return re.sub(r"[ \t]{2,}", " ", out).strip()
+
+
+def speakable_all(texts: list[str]) -> list[str]:
+    words = latin_words(texts)
+    if not words:
+        return texts
+    known = learn_pron(words, " ".join(t for t in texts if t)[:300])
+    return [speakable(t, known) if t else t for t in texts]

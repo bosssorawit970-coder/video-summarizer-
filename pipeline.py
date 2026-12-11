@@ -1176,6 +1176,11 @@ def _edge_tts(text: str, out_mp3: Path, voice: str, rate: int, switch: bool = Tr
 def tts(text: str, out_mp3: Path, voice: str, rate: int, tone: str = "natural",
         note: Callable[[str], None] | None = None, switch: bool = True) -> str | None:
     """สร้างเสียงพากย์ 1 ท่อน คืนชื่อเสียงที่ใช้จริง (อาจเป็นเสียงสำรอง) — switch=False แล้วทำไม่ได้ คืน None"""
+    try:
+        import voice as V
+        text = V.speakable_all([text])[0]
+    except Exception:
+        pass
     used = _tts_raw(text, out_mp3, voice, rate, tone, note, switch)
     if used is None:
         return None
@@ -1198,6 +1203,11 @@ def tts_all(texts: list[str], workdir: Path, voice: str, rate: int, tone: str,
     ท่อนไหนสร้างไม่ได้ → ข้ามไปก่อน แล้ววนกลับมาลองเสียงเดิมอีกรอบ (เซิร์ฟเวอร์มักหายสะดุดเอง)
     ยังไม่ได้จริงๆ → เปลี่ยนเป็นเสียงสำรองทั้งคลิป (ทำทุกท่อนใหม่) ไม่สลับเสียงไปมากลางคลิป"""
     import time
+    try:  # 🗣 คำอังกฤษ → คำอ่านไทย (เสียงพากย์ไม่เพี้ยนเป็นภาษาอื่น/ไม่สะกดทีละตัว) — ซับยังใช้บทเดิม
+        import voice as V
+        texts = V.speakable_all(list(texts))
+    except Exception as e:
+        print("แปลงคำอ่านคำอังกฤษไม่ได้:", str(e)[-200:])
     n = max(1, len(texts))
     outs: list[Path | None] = [None] * len(texts)
     used: list[str] = [""] * len(texts)
