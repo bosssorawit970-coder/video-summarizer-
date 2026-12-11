@@ -1195,14 +1195,27 @@ async def post_write(req: Request):
 
 
 async def post_images(req: Request):
-    """🖼 รูปประกอบโพสต์"""
+    """🖼 รูปประกอบโพสต์ (JSON = หาภาพเอง · form + file = รูปของบอสจากแอป Gemini → ใส่ข้อความ)"""
     import posts as PO
-    b = await req.json()
     stamp = time.strftime("%Y%m%d_%H%M%S")
+    user_img = None
+    if req.headers.get("content-type", "").startswith("multipart/"):
+        form = await req.form()
+        b = {k: form.get(k) for k in ("topic", "headline", "page")}
+        up = form.get("file")
+        if not up or not getattr(up, "filename", ""):
+            return JSONResponse({"error": "ยังไม่ได้เลือกรูป"}, status_code=400)
+        (POST_DIR / stamp).mkdir(parents=True, exist_ok=True)
+        ext = Path(up.filename).suffix.lower() if Path(up.filename).suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") else ".png"
+        user_img = POST_DIR / stamp / f"mine{ext}"
+        user_img.write_bytes(await up.read())
+    else:
+        b = await req.json()
     try:
         imgs = await asyncio.to_thread(PO.make_images, POST_DIR / stamp, str(b.get("topic") or "")[:200],
-                                       str(b.get("query") or "")[:100], str(b.get("prompt") or "")[:400],
-                                       str(b.get("headline") or "")[:60], str(b.get("page") or "")[:40])
+                                       str(b.get("query") or "")[:300], str(b.get("prompt") or "")[:800],
+                                       str(b.get("headline") or "")[:60], str(b.get("page") or "")[:40],
+                                       lambda m: None, user_img)
         return JSONResponse({"images": [{**x, "url": f"/api/post/img/{stamp}/{x['file']}"} for x in imgs]})
     except Exception as e:
         return JSONResponse({"error": P.error_text(e)}, status_code=400)

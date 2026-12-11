@@ -8,6 +8,7 @@ AI ใช้เฉพาะข้อเท็จจริงจากข่า�
 from __future__ import annotations
 
 import html
+from pathlib import Path
 import json
 import re
 import time
@@ -186,8 +187,8 @@ WRITE_PROMPT = """เขียนโพสต์โซเชียลให้�
 ตอบ JSON: {{"posts": [{{"platform": "facebook|tiktok|...", "text": "โพสต์พร้อมก๊อปวาง (รวมแฮชแท็กแล้ว)",
 "alt": "อีกแบบ (มุม/ฮุกต่างกัน) สำหรับ facebook เท่านั้น ที่อื่นเว้นว่าง"}}],
 "image_idea": "ไอเดียรูปประกอบโพสต์ 1 ประโยค", "best_time": "ช่วงเวลาโพสต์ที่น่าจะดี (เหตุผลสั้นๆ)",
-"image_query": "คำค้นภาพสต็อกภาษาอังกฤษ 2-5 คำ (ภาพบรรยากาศ/สิ่งของ/ฉาก ที่ค้นเจอได้จริง ไม่ใช่ชื่อดาราหรือโปสเตอร์หนัง)",
-"image_prompt": "คำสั่งวาดภาพประกอบภาษาอังกฤษ 1-2 ประโยค (ไม่มีตัวหนังสือในภาพ ไม่ใช่คนดังจริง ไม่ใช่ตัวละครลิขสิทธิ์)",
+"image_queries": ["คำค้นภาพภาษาอังกฤษ 3 แบบ เรียงจากเจาะจงสุด → กว้าง ทุกแบบต้องเห็นแล้วรู้ว่าเกี่ยวกับเรื่องนี้ เช่น เรื่อง PS6: 'PlayStation console', 'game console controller close up', 'gamer playing console 4K TV' (ห้ามคำกว้างจนไม่เกี่ยว เช่น 'neon light')"],
+"image_prompt": "คำสั่งวาดรูปประกอบโพสต์ภาษาไทยให้บอสก๊อปไปวางในแอป Gemini: บรรยายฉากที่เห็นแล้วรู้ทันทีว่าเป็นเรื่องนี้ (สิ่งของ/ฉาก/อารมณ์/แสง/มุมกล้อง) ภาพจัตุรัส 1:1 สมจริงแบบภาพถ่ายหรือภาพยนตร์ เว้นที่ว่างครึ่งล่างสำหรับข้อความ ห้ามมีตัวหนังสือ/โลโก้ในภาพ ห้ามเป็นคนดังจริงหรือตัวละครลิขสิทธิ์ (ใช้แบบที่คล้ายบรรยากาศแทน)",
 "headline": "ข้อความบนรูปภาษาไทย สั้นมาก 2-6 คำ ชวนหยุดดู ครอบคำเด่น 1 คำด้วย *ดอกจัน* เช่น Kong *โดนครอบงำ*?"}}"""
 
 TONES = {"friend": "เล่าแบบเพื่อนคุยกัน เป็นกันเอง", "hype": "ตื่นเต้น เร้าใจ แต่ไม่เวอร์",
@@ -210,12 +211,13 @@ def write(topic: str, facts: list[str], platforms: list[str], tone: str = "frien
         if x.get("alt"):
             x["alt"] = _de_ai(x["alt"])
     return {"posts": posts, "image_idea": js.get("image_idea", ""), "best_time": js.get("best_time", ""),
-            "image_query": js.get("image_query", ""), "image_prompt": js.get("image_prompt", ""),
+            "image_query": " | ".join(q for q in (js.get("image_queries") or [js.get("image_query", "")]) if q),
+            "image_prompt": js.get("image_prompt", ""),
             "headline": js.get("headline", "")}
 
 
 def make_images(folder, topic: str, query: str, prompt: str, headline: str, page: str = "",
-                progress=lambda m: None) -> list[dict]:
+                progress=lambda m: None, user_img=None) -> list[dict]:
     """🖼 รูปโพสต์: ภาพสต็อกฟรี 3 + ภาพวาด AI 1 → (การ์ดจอเลือกที่ตรงสุด) → รูปจัตุรัส 1080 ใส่ข้อความใหญ่ + ภาพเปล่า"""
     from pathlib import Path
     import cover as CV
@@ -223,19 +225,28 @@ def make_images(folder, topic: str, query: str, prompt: str, headline: str, page
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     cands = []
-    q = (query or "").strip() or IG.translate_th_en(topic)
-    progress("ค้นภาพฟรี (Pexels/Pixabay/Openverse)")
-    try:
-        cands += [(f, "photo") for f in IG.search_photos(q, [folder / f"src_{k}.png" for k in range(3)])]
-    except Exception as e:
-        print("ค้นภาพโพสต์ไม่ได้:", str(e)[-200:])
-    if prompt:
+    qs = [x.strip() for x in (query or "").split("|") if x.strip()] or [IG.translate_th_en(topic)]
+    q = qs[0]
+    for qi, qq in enumerate([] if user_img else qs[:3]):  # คำค้นเจาะจง → กว้าง (ละ 3 ภาพ) แล้วคัดภาพที่ตรงเรื่องที่สุด
+        progress(f"ค้นภาพฟรี: {qq}")
+        try:
+            cands += [(f, "photo") for f in IG.search_photos(qq, [folder / f"src_{qi}_{k}.png" for k in range(3)])]
+        except Exception as e:
+            print("ค้นภาพโพสต์ไม่ได้:", str(e)[-200:])
+        try:  # วิกิมีเดียคอมมอนส์: ภาพของจริง/สินค้า/สถานที่ที่มีชื่อ (เจาะจงกว่าคลังภาพสต็อก)
+            if qi == 0:
+                cands += [(f, "photo") for f in IG.commons_photos(qq, [folder / f"src_c_{k}.png" for k in range(2)])]
+        except Exception:
+            pass
+    if user_img:
+        cands.insert(0, (Path(user_img), "mine"))
+    if prompt and not user_img:  # คีย์ที่วาดภาพได้ (เปิดจ่ายเงินแล้ว) / การ์ดจอ → วาดให้เลย · ไม่ได้ก็ข้าม (ใช้แอป Gemini แทน)
         progress("ให้ AI วาดภาพประกอบ")
         f = folder / "src_ai.png"
         try:
-            ok = IG.gemini_image(prompt + " No text, no letters, no watermark.", f)
+            ok = IG.gemini_image(prompt + " ห้ามมีตัวหนังสือในภาพ", f)
             if not ok and IG.available():
-                IG.generate(prompt, f, 1024, 1024)
+                IG.generate(IG.translate_th_en(prompt), f, 1024, 1024)
                 ok = f.exists()
             if ok and f.exists():
                 cands.append((f, "ai"))
@@ -243,17 +254,34 @@ def make_images(folder, topic: str, query: str, prompt: str, headline: str, page
             print("วาดภาพโพสต์ไม่ได้:", str(e)[-200:])
     if not cands:
         raise RuntimeError("หาภาพไม่ได้ — ใส่คีย์ Pexels/Pixabay ในตั้งค่า หรือเปิดใช้ภาพวาด Gemini")
-    try:  # 🧠 การ์ดจอเรียงภาพที่ตรงหัวข้อสุด (ไม่มีตัวหนังสือ/ลายน้ำ)
+    mine = [c for c in cands if c[1] == "mine"]
+    stock = [c for c in cands if c[1] != "mine"]
+    if len(stock) > 1:
         import story as ST
-        sc = [{"search": q, "options": [c[0].name for c in cands], "img": cands[0][0].name}]
-        if ST.clip_rank_photos(sc, folder):
+        sc = [{"search": q, "image": topic, "narration": topic, "options": [c[0].name for c in stock], "img": stock[0][0].name}]
+        ranked = False
+        try:  # 🧠 การ์ดจอเรียงภาพที่ตรงหัวข้อสุด (ไม่มีตัวหนังสือ/ลายน้ำ)
+            ranked = bool(ST.clip_rank_photos(sc, folder))
+        except Exception:
+            pass
+        if ST.vision_ready():  # 👁 Gemini ดูภาพจริงแล้วเลือกภาพที่ตรงเรื่อง (ใช้โควตาฟรี 1 ครั้ง)
+            try:
+                progress("ให้ AI ดูภาพแล้วเลือกที่ตรงเรื่องที่สุด")
+                ST.rank_photos(sc, folder, topic)
+                ranked = True
+            except Exception as e:
+                print("AI เลือกภาพไม่ได้:", str(e)[-200:])
+        if ranked:
             order = {n: k for k, n in enumerate(sc[0]["options"])}
-            cands.sort(key=lambda c: order.get(c[0].name, 99))
-    except Exception:
-        pass
+            if sc[0].get("img") in order:
+                order[sc[0]["img"]] = -1
+            stock.sort(key=lambda c: order.get(c[0].name, 99))
+    cands = mine + stock
     text, accent = CV.parse_user_text(headline or topic)
     styles = [("bold", CV.YELLOW), ("band", CV.YELLOW), ("bold", "FF5A36")]
     out = []
+    if mine:  # รูปของบอส (จากแอป Gemini) → 3 สไตล์ข้อความบนรูปเดียวกัน
+        cands = mine * 3
     for k, (src, kind) in enumerate(cands[:3]):
         progress(f"ทำรูปโพสต์ {k + 1}/{min(3, len(cands))}")
         o = folder / f"post_{k}.jpg"
@@ -263,6 +291,8 @@ def make_images(folder, topic: str, query: str, prompt: str, headline: str, page
             out.append({"file": o.name, "kind": kind, "text": True, "credit": IG.credit_of(src)})
         except Exception as e:
             print("ทำรูปโพสต์ไม่ได้:", str(e)[-200:])
+        if mine and k > 0:
+            continue
         try:  # ภาพเปล่า (ไม่มีตัวหนังสือ) ไว้ใส่ข้อความเองใน Canva/CapCut
             from PIL import Image
             p2 = folder / f"plain_{k}.jpg"
