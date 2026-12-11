@@ -400,7 +400,11 @@ details.adv[open] summary{margin-bottom:8px}
         </div>
         <div style="background:#eef3ff;border-radius:12px;padding:10px 12px;margin-top:12px">
           <b>✨ โปสเตอร์ Special Report ด้วยแอป Gemini (ใช้สิทธิ์ Gemini Plus ของบอส)</b>
-          <div class="hint" style="margin:4px 0">1) กดก๊อปคำสั่ง → 2) เปิดแอป Gemini <b>แนบรูปจริง 1 รูป (+ โลโก้เพจ)</b> วางคำสั่งแล้วส่ง → 3) ได้โปสเตอร์ทั้งใบพร้อมข้อความไทย บันทึกไปโพสต์ได้เลย · ข้อความผิด/เพี้ยน สั่ง Gemini แก้ต่อ หรือขอแบบไม่มีตัวหนังสือแล้วมากด 📤 ใส่รูปของฉัน</div>
+          <div class="hint" style="margin:4px 0">1) เลือกฉากหลัง/จำนวนรูป → กดก๊อปคำสั่ง → 2) เปิดแอป Gemini <b>แนบรูปจริงตามที่เลือก (เรียงรูปที่ 1, 2)</b> วางคำสั่งแล้วส่ง → 3) ได้โปสเตอร์ทั้งใบพร้อมข้อความไทย บันทึกไปโพสต์ได้เลย · ข้อความผิด/เพี้ยน สั่ง Gemini แก้ต่อ หรือขอแบบไม่มีตัวหนังสือแล้วมากด 📤 ใส่รูปของฉัน</div>
+          <div class="row" style="gap:6px;flex-wrap:wrap;margin:4px 0">
+            <select id="pGemBg" style="max-width:240px"><option value="auto">🎬 ฉากหลัง: ให้ AI เลือกตามเรื่อง</option><option value="keep">🖼 ฉากหลัง: ใช้ของรูปเดิม</option></select>
+            <select id="pGemLay" style="max-width:300px"><option value="one">📷 แนบ 1 รูป</option><option value="versus">⚔️ แนบ 2 รูป: คู่กรณี ซ้าย-ขวา</option><option value="main_bg">🧩 แนบ 2 รูป: ตัวหลัก + ฉาก/สิ่งของ</option><option value="then_now">⏳ แนบ 2 รูป: อดีต-ปัจจุบัน</option></select>
+          </div>
           <textarea id="pGemPrompt" rows="4" style="width:100%;font-size:13px"></textarea>
           <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px">
             <button type="button" id="pGemCopy">📋 ก๊อปคำสั่ง</button>
@@ -2508,7 +2512,7 @@ async function pWrite() {
       + `<div class="hint" style="margin-top:6px">${r.researched ? "🔎 เขียนจากข้อมูลที่ค้นจริง" : "⚠️ ค้นข้อมูลเพิ่มไม่ได้ (ไม่มีคีย์ Gemini/เน็ตสะดุด) — เขียนจากหัวข่าวอย่างเดียว ตรวจข้อมูลก่อนโพสต์"}${(r.sources || []).length ? " · ที่มา: " + r.sources.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>`).join(", ") : ""}</div>`;
     $("#pWMsg").textContent = "✅ เสร็จแล้ว — กด 📋 ก๊อปแล้วไปวางได้เลย (แก้คำได้ก่อนโพสต์)";
     pLast = {topic, query: r.image_query, prompt: r.image_prompt, headline: r.headline, page: $("#pPage").value, card: r.card || {}, logo: $("#pLogo").value};
-    $("#postImgBox").classList.remove("hidden"); $("#pHead").value = r.headline || ""; $("#pGemPrompt").value = r.poster_prompt || r.image_prompt || "";
+    $("#postImgBox").classList.remove("hidden"); $("#pHead").value = r.headline || ""; $("#pGemPrompt").value = r.poster_prompt || r.image_prompt || ""; $("#pGemLay").value = "one"; if ($("#pGemBg").value !== "auto") setTimeout(pPoster, 0);
     { const q = encodeURIComponent(topic), news = (pIdeasData.find(x => x.topic === topic)?.links || []);
       $("#pRealLinks").innerHTML = `<a href="https://www.google.com/search?tbm=isch&q=${q}" target="_blank" rel="noopener"><button type="button">🔎 ค้นรูปจริง (Google)</button></a>
         <a href="https://www.google.com/search?tbm=isch&tbs=il:cl&q=${q}" target="_blank" rel="noopener"><button type="button">✅ เฉพาะรูปที่ใช้ซ้ำได้</button></a>
@@ -2540,6 +2544,15 @@ function pShowImgs(r, mine) {
     $("#pImgMsg").textContent = mine ? "✅ ใส่ข้อความบนรูปแล้ว (อยู่บนสุด) — ถ้าเป็นภาพข่าว/ภาพบริษัท อย่าลืมใส่เครดิตในโพสต์" : "✅ แตะรูปเพื่อดูขนาดเต็ม · กดค้างที่รูปเพื่อบันทึกบนมือถือ · ภาพฟรีมีเครดิตช่างภาพ ใส่ท้ายโพสต์ได้ · ยังไม่ตรงใจ? ใช้แอป Gemini ด้านล่าง";
 }
 $("#pImgGo").onclick = pImages;
+async function pPoster() {
+  if (!pLast) return;
+  try { const r = await api("/api/post/poster", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({card: pLast.card, page: $("#pPage").value, topic: pLast.topic, bg: $("#pGemBg").value, layout: $("#pGemLay").value})});
+    $("#pGemPrompt").value = r.prompt; } catch (e) {}
+}
+$("#pGemBg").value = pPref("gembg") || "auto";
+$("#pGemBg").onchange = () => { pSet("gembg", $("#pGemBg").value); pPoster(); };
+$("#pGemLay").onchange = pPoster;
 $("#pGemCopy").onclick = async e => {
   const t = $("#pGemPrompt").value; try { await navigator.clipboard.writeText(t); } catch (er) { $("#pGemPrompt").select(); document.execCommand("copy"); }
   e.currentTarget.textContent = "✅ ก๊อปแล้ว"; setTimeout(() => $("#pGemCopy").textContent = "📋 ก๊อปคำสั่ง", 1500);

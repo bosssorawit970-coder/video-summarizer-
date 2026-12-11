@@ -1238,6 +1238,16 @@ async def post_img(req: Request):
     return FileResponse(f, media_type="image/jpeg")
 
 
+async def post_poster(req: Request):
+    """🎨 คำสั่งโปสเตอร์ Gemini ใหม่ตามตัวเลือก (ฉากหลัง/จำนวนรูป)"""
+    import posts as PO
+    b = await req.json()
+    card = b.get("card") if isinstance(b.get("card"), dict) else {}
+    return JSONResponse({"prompt": PO.poster_prompt(card.get("single") or {}, str(b.get("page") or "")[:40],
+                                                    str(b.get("topic") or "")[:200], str(b.get("bg") or "auto"),
+                                                    str(b.get("layout") or "one"))})
+
+
 async def pron_api(req: Request):
     """🗣 คำอ่านของฉัน (คำในบท → คำที่ให้เสียงพากย์อ่าน)"""
     import voice as V
@@ -4205,6 +4215,7 @@ app = Starlette(routes=[
     Route("/api/post/ideas", post_ideas, methods=["POST"]),
     Route("/api/post/write", post_write, methods=["POST"]),
     Route("/api/post/images", post_images, methods=["POST"]),
+    Route("/api/post/poster", post_poster, methods=["POST"]),
     Route("/api/post/img/{d}/{name}", post_img),
     Route("/api/jobs/{jid}/autocut", autocut_export, methods=["POST"]),
     Route("/api/jobs/{jid}/autoshorts", autoshorts_export, methods=["POST"]),
