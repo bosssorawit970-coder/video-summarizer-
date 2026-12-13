@@ -1503,6 +1503,7 @@ def diversify_images(plan: dict, scene_dir: Path, progress=None, max_scenes: int
 
 LEAD, TAIL = 0.25, 0.45   # เว้นก่อน/หลังเสียงพากย์ในแต่ละฉาก
 XF = 0.35                 # ความยาวทรานซิชัน
+FX_DUCK_THR = 0.03        # เสียงพากย์ดังเกินนี้ → เอฟเฟกต์ถูกกดลง
 MOTIONS = ["zoom_in", "pan_right", "zoom_out", "pan_up"]
 TRANSITIONS = ["fade"]  # บอสชอบ Dissolve (ภาพจางซ้อน) — ไม่ใช้เลื่อนขึ้น/ลง/ซ้าย/วงกลม
 
@@ -2103,10 +2104,15 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
                          f"afade=t=in:st=0:d=0.5,afade=t=out:st={max(0, D - 0.5):.3f}:d=0.5,apad[bed]")
             n_in += 1
             labels.append("[bed]")
-        n = len(labels) + 1
-        parts.append(f"[{ia}:a]{norm}{delay},apad[nar]")
-        parts.append(f"[nar]{''.join(labels)}amix=inputs={n}:duration=first:dropout_transition=0,"
-                     f"volume={n},atrim=0:{D:.3f}[a]")
+        m = len(labels)
+        # 🔊 เสียงพากย์ต้องเด่นกว่าเอฟเฟกต์เสมอ: เอฟเฟกต์+เสียงบรรยากาศถูกกดลงตอนมีเสียงพูด (≈ -7 dB) + จำกัดจุดพีค
+        parts.append(f"[{ia}:a]{norm}{delay},apad,asplit=2[nar][key]")
+        parts.append(f"{''.join(labels)}amix=inputs={m}:duration=first:dropout_transition=0,"
+                     f"volume={m},atrim=0:{D:.3f}[fxb]")
+        parts.append(f"[fxb][key]sidechaincompress=threshold={FX_DUCK_THR}:ratio=4:attack=8:release=300:makeup=1,"
+                     f"alimiter=limit=0.25:level=disabled[fxd]")
+        parts.append(f"[nar][fxd]amix=inputs=2:duration=first:dropout_transition=0,"
+                     f"volume=2,atrim=0:{D:.3f}[a]")
     else:
         parts.append(f"[{ia}:a]{norm}{delay},apad,atrim=0:{D:.3f}[a]")
     P.run(["ffmpeg", "-y", "-hide_banner", *inputs, "-filter_complex", ";".join(parts),
