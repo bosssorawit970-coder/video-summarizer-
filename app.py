@@ -4191,15 +4191,35 @@ def _self_update() -> dict:
                 PHONE["proc"].terminate()  # ตัวทำลิงก์มือถือเก่า (ตัวใหม่จะสร้างลิงก์ใหม่ + แจ้งใน ntfy)
         except Exception:
             pass
-        if os.name == "nt":
-            cmd = f'title Sarup Clip & timeout /t 4 /nobreak >nul & "{sys.executable}" app.py & pause'
-            subprocess.Popen(["cmd", "/c", cmd], cwd=str(BASE), creationflags=0x00000010)  # หน้าต่างใหม่
-            try:  # ปิดหน้าต่างดำเดิม (run.bat) ไม่ให้ค้าง "Press any key"
-                subprocess.run(["taskkill", "/PID", str(os.getppid()), "/F"], capture_output=True, timeout=10)
+        log = JOBS_DIR / "_relaunch.log"
+        try:
+            if os.name == "nt":
+                # ไฟล์ .bat (ASCII ล้วน ใช้ path แบบสัมพัทธ์ ไม่มีภาษาไทย/เครื่องหมายคำพูดซ้อน) เปิดในหน้าต่างใหม่ที่ไม่ผูกกับตัวเดิม
+                venv_py = BASE / ".venv" / "Scripts" / "python.exe"
+                run = '"%~dp0.venv\\Scripts\\python.exe" app.py' if venv_py.exists() else "py -3 app.py"
+                bat = BASE / "relaunch.bat"
+                bat.write_bytes("\r\n".join(["@echo off", 'cd /d "%~dp0"', "title Sarup Clip", "echo Restarting Sarup Clip...",
+                                              "timeout /t 4 /nobreak >nul", run, "pause", ""]).encode("ascii"))
+                try:
+                    os.startfile(str(bat))  # type: ignore[attr-defined]
+                except Exception:
+                    subprocess.Popen(["cmd.exe", "/c", "start", "Sarup Clip", str(bat)], cwd=str(BASE))
+                try:  # ปิดหน้าต่างดำเดิม (run.bat) ไม่ให้ค้าง "Press any key" — เฉพาะถ้าตัวแม่เป็น cmd/python จริงๆ
+                    name = subprocess.run(["tasklist", "/FI", f"PID eq {os.getppid()}", "/FO", "CSV", "/NH"],
+                                          capture_output=True, text=True, timeout=10).stdout.lower()
+                    if any(x in name for x in ('"cmd.exe"', '"python.exe"', '"py.exe"')):
+                        subprocess.run(["taskkill", "/PID", str(os.getppid()), "/F"], capture_output=True, timeout=10)
+                except Exception:
+                    pass
+            else:
+                subprocess.Popen([sys.executable, "app.py"], cwd=str(BASE), start_new_session=True)
+            log.write_text(time.strftime("%Y-%m-%d %H:%M:%S") + " relaunch ok\n", encoding="utf-8")
+        except Exception as e:
+            try:
+                log.write_text(time.strftime("%Y-%m-%d %H:%M:%S") + f" relaunch FAILED: {e}\n", encoding="utf-8")
             except Exception:
                 pass
-        else:
-            subprocess.Popen([sys.executable, "app.py"], cwd=str(BASE), start_new_session=True)
+            return  # เปิดตัวใหม่ไม่ได้ → ไม่ปิดตัวเดิม (ยังใช้งานต่อได้ ไม่หลุด)
         os._exit(0)
     threading.Thread(target=relaunch, daemon=True).start()
     return {"ok": True, "updated": True, "message": "อัปเดตแล้ว — กำลังเปิดโปรแกรมใหม่"}

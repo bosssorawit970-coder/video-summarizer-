@@ -313,6 +313,15 @@ details.adv[open] summary{margin-bottom:8px}
 #zoomBox.on{display:flex}
 #zoomBox img,#zoomBox video{max-width:100%;max-height:calc(100vh - 80px);border-radius:12px;background:#000}
 #zoomBox .x{position:absolute;top:12px;right:12px;width:44px;height:44px;border-radius:50%;border:0;background:#fff;color:#111;font-size:20px;cursor:pointer}
+
+/* 🧭 แถบลัดล่างจอ (หน้าช็อตลิสต์) + ปุ่มตัดต่อใหญ่ */
+.stepBar{position:sticky;bottom:0;z-index:25;display:flex;gap:8px;overflow-x:auto;padding:10px 12px calc(10px + env(safe-area-inset-bottom));margin:14px -12px -10px;background:rgba(255,255,255,.97);border-top:1px solid #eadfd8;-webkit-overflow-scrolling:touch}
+.stepBar button{white-space:nowrap;flex:0 0 auto;padding:11px 15px;border-radius:999px;font-size:15px}
+#cutBtn{width:100%;padding:15px;font-size:18px}
+details.fold{background:#f6f4f2;border-radius:12px;padding:10px 14px;margin:0 0 12px}
+details.fold>summary{cursor:pointer;font-weight:700;list-style:none}
+details.fold>summary::before{content:"▸ ";color:#999}
+details.fold[open]>summary::before{content:"▾ "}
 </style>
 </head>
 <body>
@@ -996,13 +1005,15 @@ details.adv[open] summary{margin-bottom:8px}
       <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><b>🧠 สมองการ์ดจอ</b><span class="hint smartMsg" id="smartMsg">กำลังเช็ก…</span><span class="spacer"></span><button type="button" id="smartBtn" class="smartBtn hidden">ติดตั้ง (~3 GB ครั้งเดียว)</button></div>
       <div class="hint" style="margin-top:4px">การ์ดจอดูฟุตเทจทุกครึ่งวินาทีเพื่อหาช่วงที่ตรงบท (ตัดตรงรอยต่อซีน ไม่ซ้ำ ไม่วนภาพ) · ฟังคลังเสียงเพื่อเลือกเอฟเฟกต์ที่เข้ากับฉาก · จับคู่รูปของบอสเมื่อ Gemini ใช้ไม่ได้ — ไม่มีก็ใช้วิธีเดิมได้</div>
     </div>
-    <div id="footBox" style="background:#eef7ff;border-radius:12px;padding:12px 14px;margin:0 0 12px">
-      <b>🎬 ใช้คลิปจากลิงก์ประกอบช็อต</b>
+    <details class="fold" id="footFold" style="background:#eef7ff"><summary>🎬 ใช้คลิปจากลิงก์ประกอบช็อต <span class="hint">(ไม่บังคับ)</span></summary>
+    <div id="footBox" style="padding:8px 0 0;margin:0">
+      <b class="hidden">🎬 ใช้คลิปจากลิงก์ประกอบช็อต</b>
       <div class="hint" style="margin:4px 0 8px">วางลิงก์คลิปต้นฉบับ (ตัวอย่างหนัง คลิปเกม ฯลฯ) → AI ดูคลิปแล้วหาช่วงที่ตรงกับแต่ละประโยค ตัดมาใส่ช็อตให้ (ไม่มีเสียงต้นฉบับ) · ตรวจ/เปลี่ยนในตารางช็อตได้ แล้วค่อยกด "ตัดต่อเลย" · ⚠️ คลิปที่มีลิขสิทธิ์อาจโดนเคลม</div>
       <textarea id="footUrls2" rows="2" placeholder="ลิงก์ YouTube/TikTok ฯลฯ บรรทัดละลิงก์ (สูงสุด 5)"></textarea>
       <label class="hint" style="display:block;margin-top:6px"><input type="checkbox" id="footReplace"> แทนที่รูป/คลิปที่ใส่ไว้แล้วด้วย (ปกติใส่เฉพาะช็อตที่ยังว่าง)</label>
       <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="footBtn">หาช่วงจากคลิป</button><button id="footAutoBtn">🤖 ให้ AI หาคลิปให้</button><span class="hint" id="footMsg"></span></div>
     </div>
+    </details>
     <div id="cutBox" style="background:#fff4ec;border-radius:12px;padding:12px 14px;margin:0 0 12px">
       <b>🎬 ตัดต่อให้เสร็จทั้งคลิป</b>
       <div class="hint" style="margin:4px 0 8px">ได้ไฟล์วิดีโอพร้อมอัปเลย: รูป/คลิปของบอสตรงช็อต · กล้องขยับ · ทรานซิชัน · ซับตามเสียง · กราฟิกตัวเลข · เสียงประกอบ · เสียงพากย์ของบอสทั้งไฟล์ (ไม่ตัดเสียงเลย ตรงเวลาเป๊ะ)</div>
@@ -1033,13 +1044,15 @@ details.adv[open] summary{margin-bottom:8px}
         <div id="scutList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:8px"></div>
       </div>
     </div>
-    <div id="ccdBox" style="background:#f4f6ff;border-radius:12px;padding:12px 14px;margin:0 0 12px">
-      <b>🎬 ส่งออกเป็นโปรเจกต์ CapCut แบบภาพดิบ (ก่อนตัดต่อ)</b>
+    <details class="fold" id="ccdFold" style="background:#f4f6ff"><summary>🎬 ส่งออก CapCut แบบภาพดิบ (ก่อนตัดต่อ) <span class="hint">(ไม่บังคับ)</span></summary>
+    <div id="ccdBox" style="padding:8px 0 0;margin:0">
+      <b class="hidden">🎬 ส่งออกเป็นโปรเจกต์ CapCut แบบภาพดิบ (ก่อนตัดต่อ)</b>
       <div class="hint" style="margin:4px 0 8px">เปิด CapCut แล้วเจอโปรเจกต์ที่วางไว้ให้แล้ว: เสียงพากย์ + ซับตามบท + ภาพทุกช็อตตรงเวลา (หาภาพจริงไม่เจอ = การ์ดบอกว่าต้องใส่อะไร) แค่ลากภาพของบอสมาทับช็อตที่ไม่ชอบ</div>
       <label class="hint"><input type="checkbox" id="ccdPhotos" checked> หาภาพจริงให้ทุกช็อตอัตโนมัติ (นานขึ้น ~1-3 นาที)</label><br>
       <label class="hint"><input type="checkbox" id="ccdVideos" checked> ช็อตที่ควรเป็น 🎬 คลิป → หาวิดีโอฟรีให้ (ต้องมีคีย์ Pexels/Pixabay · นานขึ้นอีก)</label>
       <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="ccdBtn">ส่งเข้า CapCut</button><span class="hint" id="ccdMsg"></span></div>
     </div>
+    </details>
     <div id="board" style="scroll-margin-top:12px">
       <h3 style="margin:6px 0 4px">🖼 กระดานช็อต — ตรวจภาพทุกประโยคก่อนกดตัดต่อ</h3>
       <div class="hint" id="rtMsg" style="margin-bottom:6px"></div>
@@ -1065,6 +1078,15 @@ details.adv[open] summary{margin-bottom:8px}
       </div>
     </div></div>
     <div class="row" style="margin-top:12px"><span class="spacer"></span><button class="ghost" onclick="location.hash='';show('s-upload')">ทำเรื่องใหม่</button></div>
+    <div class="stepBar" id="stepBar">
+      <button class="primary" type="button" data-go="#cutBtn" data-click="1">🎬 ตัดต่อ</button>
+      <button type="button" data-go="#board">🖼 ภาพ/ช็อต</button>
+      <button type="button" data-go="#cutBox">⚙️ ตั้งค่าตัดต่อ</button>
+      <button type="button" data-go="#cutMix">🎵 เพลง</button>
+      <button type="button" data-go="#scutBtn">✂️ Shorts</button>
+      <button type="button" class="thOpen">🎨 ปก</button>
+      <button type="button" data-go="#shDlGuide">⬇️ ดาวน์โหลด</button>
+    </div>
   </section>
 
   <section id="s-done" class="card hidden">
@@ -2725,6 +2747,14 @@ async function sfootGo(auto) {
   try { await api(`/api/jobs/${job.id}/storyfoot`, {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({urls: $("#sfootUrls").value, auto})}); sfootWatch(); } catch (e) { alert(e.message); }
 }
+document.querySelectorAll("#stepBar [data-go]").forEach(b => b.addEventListener("click", () => {
+  let el = document.querySelector(b.dataset.go);
+  if (el && !el.offsetParent) el = $("#cutBox");  // ปุ่มนั้นยังไม่โผล่ (เช่น เพลง ก่อนตัดต่อเสร็จ) → ไปที่กล่องตัดต่อแทน
+  if (!el) return;
+  const f = el.closest("details"); if (f) f.open = true;
+  if (b.dataset.click) { const cb = $("#cutBtn"); cb.scrollIntoView({behavior: "smooth", block: "center"}); return; }
+  el.scrollIntoView({behavior: "smooth", block: "start"});
+}));
 let simgPoll = null;
 function simgView(c) {
   const st = c?.status;
