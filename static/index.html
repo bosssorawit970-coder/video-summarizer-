@@ -354,11 +354,12 @@ details.adv[open] summary{margin-bottom:8px}
         <b>② ก๊อป prompt ไปวาดภาพ</b>
         <textarea id="thPrompt" rows="5" style="margin-top:6px;font-size:13px"></textarea>
         <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">
-          <button type="button" id="thCopy">📋 คัดลอก prompt</button>
+          <button type="button" id="thCopy">📋 คัดลอก prompt (ภาพเปล่า)</button>
+          <button type="button" id="thCopyT">🖋 prompt มีตัวหนังสือในภาพเลย</button>
           <a href="https://chatgpt.com/" target="_blank" rel="noopener"><button type="button">เปิด ChatGPT</button></a>
           <a href="https://gemini.google.com/app" target="_blank" rel="noopener"><button type="button">เปิด Gemini</button></a>
         </div>
-        <div class="hint" style="margin-top:4px">วางแล้วพิมพ์ต่อท้ายได้ เช่น ใส่ตัวละคร/ฉากที่อยากได้ · ถ้ามีรูปจริง (ตัวละครเกม/คนในข่าว) แนบไปให้ AI ด้วยจะได้หน้าตาตรงกว่า · บันทึกภาพที่ได้ลงเครื่อง</div>
+        <div class="hint" style="margin-top:4px">🖋 = ให้ AI ใส่ข้อความในข้อ ④ ลงภาพเลย รอบเดียวจบ (ใช้ ChatGPT สะกดไทยแม่นกว่า Gemini · แก้ข้อความในข้อ ④ ก่อนกด) — ถ้าสะกดผิด ใช้แบบภาพเปล่า + โปรแกรมใส่ตัวหนังสือแทน<br>วางแล้วพิมพ์ต่อท้ายได้ เช่น ใส่ตัวละคร/ฉากที่อยากได้ · ถ้ามีรูปจริง (ตัวละครเกม/คนในข่าว) แนบไปให้ AI ด้วยจะได้หน้าตาตรงกว่า · บันทึกภาพที่ได้ลงเครื่อง</div>
       </div>
       <div style="margin-top:12px"><b>③ อัปภาพที่วาดได้</b>
         <div class="row" style="gap:8px;margin-top:6px;align-items:center"><button type="button" id="thPick">🖼 เลือกภาพ</button><span class="hint" id="thPickMsg">ไม่มีภาพจาก AI ก็ใช้ภาพอะไรก็ได้</span></div>
@@ -3038,6 +3039,14 @@ $("#thIdea").onclick = async () => {
   b.disabled = false;
 };
 $("#thCopy").onclick = () => { navigator.clipboard?.writeText($("#thPrompt").value); $("#thCopy").textContent = "✅ คัดลอกแล้ว"; setTimeout(() => $("#thCopy").textContent = "📋 คัดลอก prompt", 1500); };
+$("#thCopyT").onclick = async () => {
+  try {
+    const r = await thPost("/api/thumb/tprompt", {base: $("#thPrompt").value, top: $("#thTop").value, main: $("#thMain").value,
+      accent: $("#thAcc").value, banner: $("#thBan").value, num: $("#thNum").value, side: $("#thSide").value, brand: $("#thBrand").value});
+    navigator.clipboard?.writeText(r.prompt); $("#thPrompt").value = r.prompt;
+    $("#thCopyT").textContent = "✅ คัดลอกแล้ว"; setTimeout(() => $("#thCopyT").textContent = "🖋 prompt มีตัวหนังสือในภาพเลย", 1500);
+  } catch (e) { alert(e.message); }
+};
 $("#thPick").onclick = () => $("#thFile").click();
 $("#thFile").onchange = async () => {
   const f = $("#thFile").files[0]; if (!f) return;

@@ -1481,6 +1481,15 @@ async def thumb_idea(req: Request):
     return JSONResponse({**r, "title": title})
 
 
+async def thumb_tprompt(req: Request):
+    """prompt แบบให้ AI วาดตัวหนังสือในภาพเลย (จากข้อความที่บอสแก้แล้ว)"""
+    import thumbart as TA
+    b = await req.json()
+    t = lambda k, n=60: str(b.get(k) or "").strip()[:n]
+    return JSONResponse({"prompt": TA.text_prompt(t("base", 1500), t("top"), t("main"), t("accent"), t("banner"),
+                                                  t("num", 12), t("side", 6) or "left", t("brand"))})
+
+
 async def thumb_upload(req: Request):
     from PIL import Image, ImageOps
     form = await req.form()
@@ -4606,6 +4615,7 @@ app = Starlette(routes=[
     Route("/api/yt", yt_api, methods=["GET", "POST"]),
     Route("/api/thumb/idea", thumb_idea, methods=["POST"]),
     Route("/api/thumb/upload", thumb_upload, methods=["POST"]),
+    Route("/api/thumb/tprompt", thumb_tprompt, methods=["POST"]),
     Route("/api/thumb/make", thumb_make, methods=["POST"]),
     Route("/api/thumb/img/{name}", thumb_img),
     Route("/api/yt/connect", yt_connect),

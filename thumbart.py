@@ -178,3 +178,28 @@ def compose(img: Path, out: Path, top: str = "", main: str = "", accent: str = "
         base.unlink(missing_ok=True)
         ass.unlink(missing_ok=True)
     return out
+
+
+def text_prompt(base: str, top: str = "", main: str = "", accent: str = "", banner: str = "", num: str = "",
+                side: str = "left", brand: str = "") -> str:
+    """🖋 prompt แบบให้ AI วาดตัวหนังสือในภาพเลย (รอบเดียวจบ · ChatGPT สะกดไทยแม่นกว่า Gemini)"""
+    base = re.sub(r"\s*No text, no letters[^.]*\.?", "", base or "").strip()
+    base = re.sub(r"Keep the (left|right) 4\d% [^.]*\.", "", base).strip()
+    where = {"left": "left side", "right": "right side", "center": "bottom center"}.get(side, "left side")
+    lines = []
+    if top:
+        lines.append(f'1) small slanted line on top: "{top}" — bold white italic Thai letters with thick black outline')
+    if main:
+        lines.append(f'2) huge headline: "{main}" — massive bold italic white letters with a very thick black outline and '
+                     f'drop shadow, slightly tilted' + (f', the word "{accent}" filled with a glowing colorful gradient' if accent else ""))
+    if banner:
+        lines.append(f'3) a tilted bright-yellow banner strip with black bold Thai text: "{banner}"'
+                     + (f', where "{num}" is much bigger in red with a white outline' if num else ""))
+    if brand:
+        lines.append(f'4) tiny channel name "{brand}" in a top corner, small and subtle')
+    return (f"{base} Composition: main characters large on the {'right' if side == 'left' else 'left' if side == 'right' else 'upper'} "
+            f"part, text block on the {where}.\n"
+            "Add this EXACT text, typography like a viral Thai YouTube thumbnail (Kanit-style heavy Thai font):\n"
+            + "\n".join(lines) +
+            "\nSpell the Thai text exactly as written, character by character — do not change, translate or add any words. "
+            "No other text, no logos, no watermark. 16:9, 1280x720.")
