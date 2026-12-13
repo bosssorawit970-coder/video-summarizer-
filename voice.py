@@ -769,6 +769,16 @@ def set_pron_mine(d: dict) -> None:
                             ensure_ascii=False, indent=0), encoding="utf-8")
 
 
+def calm(text: str) -> str:
+    """🎙 ไม่ให้เสียงพากย์โอเวอร์: ! / ?! / ลากเสียง (ว้าววว มากกก) / ... ทำให้ TTS ตะโกนหรือลากยาว → ตัดออก (ซับยังเหมือนเดิม)"""
+    t = re.sub(r"[!！]+\s*\?|\?\s*[!！]+", "?", text or "")
+    t = re.sub(r"[!！]+", " ", t)
+    t = re.sub(r"([ก-ฮ])\1{2,}", r"\1", t)          # ว้าวววว → ว้าว · มากกกก → มาก
+    t = re.sub(r"ๆ(\s*ๆ)+", "ๆ", t)
+    t = re.sub(r"\.{2,}|…", " ", t)
+    return t
+
+
 def speakable(text: str, known: dict | None = None) -> str:
     """แทนคำอังกฤษด้วยคำอ่านไทย · คำที่ไม่รู้คำอ่าน: ตัวพิมพ์ใหญ่ทั้งคำ → ตัวเล็ก (ไม่ให้สะกดทีละตัว)"""
     known = known if known is not None else {**PRON_BUILTIN, **_pron_load()}
@@ -790,6 +800,7 @@ def speakable(text: str, known: dict | None = None) -> str:
     for pat, fix in TH_FIX:
         out = re.sub(pat, fix, out)
     out = re.sub(r"\s*:\s*", " ", out)          # Godzilla x Kong:Supernova → ไม่มีโคลอน (บางเสียงอ่าน "โคลอน")
+    out = calm(out)
     return re.sub(r"[ \t]{2,}", " ", out).strip()
 
 

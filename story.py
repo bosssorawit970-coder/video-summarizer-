@@ -20,7 +20,9 @@ STORY_PROMPT = """คุณเป็นครีเอเตอร์คลิ�
 - สำคัญมาก: บทพากย์ทุกฉากรวมกันต้องไม่เกิน {budget} ตัวอักษร (ไม่นับช่องว่าง) เพื่อให้คลิปยาวไม่เกิน {target} วินาที
   ถ้าข้อมูลยาว ให้สรุปเฉพาะประเด็นที่น่าสนใจที่สุด ไม่ต้องเล่าทุกรายละเอียด
 - ฉากแรกต้องเปิดแรง ดึงความสนใจทันที (ตั้งคำถาม/ประโยคน่าตกใจ/สัญญาว่าจะได้อะไร)
-- เล่าต่อเนื่อง ภาษาพูดเป็นกันเอง กระชับ
+- เล่าต่อเนื่อง ภาษาพูดเป็นกันเอง กระชับ เหมือนเพื่อนเล่าเรื่องให้ฟัง น้ำเสียงจริงใจ ไม่โอเวอร์
+  ความตื่นเต้นมาจากเนื้อเรื่อง ไม่ใช่จากคำเว่อร์ — ห้ามใช้คำเกินจริงซ้ำๆ (สุดยอด/ไม่น่าเชื่อ/ช็อกโลก/ระดับตำนาน/บ้าไปแล้ว)
+  ทั้งคลิปใช้เครื่องหมาย ! ได้ไม่เกิน 1 ครั้ง ห้ามลากเสียง (ว้าววว มากกก) ห้ามอุทาน (โอ้โห/ว้าว/เฮ้ย) เกิน 1 ครั้ง
 - ฉากสุดท้ายปิดด้วย 2 อย่างสั้นๆ (รวมไม่เกิน 2 ประโยค):
   (1) เหตุผลที่ควรกดติดตาม โดยทิ้งปมเรื่องที่เกี่ยวข้องให้อยากรู้ต่อ (เช่น "ยังมีตัวละครที่แข็งแกร่งกว่านี้อีก กดติดตามไว้ เดี๋ยวมาเล่า")
   (2) คำถามสั้นๆ ชวนคอมเมนต์ (เช่น "คุณว่าใครชนะ? คอมเมนต์บอกหน่อย")
@@ -180,7 +182,28 @@ def guess_amb(text: str) -> str:
 HARSH_AMB = {"signal", "clock", "rain", "fire", "heart"}
 # เสียงสังเคราะห์ที่แทนด้วยไฟล์จริงจากคลังเสียงของบอสได้ (เฉพาะเสียงต้นฉาก/ที่ AI เลือก — ไม่แทนเสียงติ๊กของกราฟิกที่ดังถี่)
 SUB_LIB = {"whoosh", "hit", "boom", "riser", "glitch", "shutter", "beep", "heart", "ding"}
-LIB_VOL = {"whoosh": 0.32, "hit": 0.45, "boom": 0.5, "riser": 0.35, "ding": 0.3}  # คลังปรับไว้ -16 LUFS แล้ว  # เสียงแหลม/ซ่า/เต้นซ้ำๆ ฟังนานแล้วรำคาญ
+LIB_VOL = {"whoosh": 0.32, "hit": 0.34, "boom": 0.4, "riser": 0.35, "ding": 0.3}  # คลังปรับไว้ -16 LUFS แล้ว  # เสียงแหลม/ซ่า/เต้นซ้ำๆ ฟังนานแล้วรำคาญ
+
+
+HEAVY = {"hit", "boom"}  # เสียง "ตึ้ง"
+
+
+def heavy_plan(scenes: list[dict], gap: int = 3) -> list[bool]:
+    """🔇 ลดเสียงตึ้ง: ฉากไหนได้ตึ้ง — ห่างกันอย่างน้อย {gap} ฉาก · ฉากช็อก/เปิดเผย/ที่บอสเลือกเองได้ก่อน
+    (ไม่ได้ตึ้ง = ตัดเสียงตึ้งของกราฟิก/อารมณ์ฉากออก เหลือฟิ้ว/ป๊อปเบาๆ)"""
+    n = len(scenes)
+    ok = [False] * n
+    def want(s):
+        fx = str(s.get("fx") or "")
+        return 3 if s.get("fx_user") and fx else 2 if fx == "boom" or s.get("mood") == "shock" else 0
+    for k in sorted(range(n), key=lambda k: (-want(scenes[k]), k)):
+        w = want(scenes[k])
+        if w == 3 or (w and not any(ok[max(0, k - gap + 1):k + gap])):
+            ok[k] = True
+    for k in range(n):  # ฉากอื่น (เช่น ตัวเลขกราฟิกขึ้น) ได้ตึ้งเฉพาะที่ห่างจากตึ้งอื่นมากๆ
+        if not ok[k] and not any(ok[max(0, k - gap * 2 + 1):k + gap * 2]):
+            ok[k] = True
+    return ok
 
 
 def finish_sound(scenes: list[dict]) -> None:
@@ -1748,6 +1771,14 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     if extras and not anim and scene.get("quote") and D > 1.5:
         cues = cues + [(0.8, "pop")]
     cues = sorted(kin_cues + cues)
+    if scene.get("_noheavy"):  # 🔇 ลดเสียงตึ้ง: ฉากนี้ไม่ตึ้ง (ฉากใกล้ๆ ตึ้งไปแล้ว)
+        cues = [c for c in cues if c[1] not in HEAVY]
+    if cues and (brand or {}).get("sfx_calm", True):  # ไม่ให้เสียงเอฟเฟกต์ถี่ยิบในฉากเดียว (ห่างกัน ≥0.6 วิ · ไม่เกิน 3 เสียง)
+        keep, last = [], -9.0
+        for c in cues:
+            if c[0] - last >= 0.6 or str(c[1]).startswith("lib:"):
+                keep.append(c); last = c[0]
+        cues = keep[:3] + [c for c in keep[3:] if str(c[1]).startswith("lib:")]
     brand = brand or {}
     text = (brand.get("text") or "").strip() if extras and not toon and not hyb else ""  # การ์ตูน/ผสม: มุมซ้ายบนเป็นป้ายหัวข้อ
     logo = brand.get("logo") if extras and not toon and not hyb else None
@@ -2193,12 +2224,15 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
         for i, s in enumerate(scenes):
             s["_ed"] = prev = ED.pick_layout(s, i, prev)
             s["_title"] = plan.get("title") or ""
+    heavy = heavy_plan(scenes) if (brand or {}).get("sfx_calm", True) else [True] * len(scenes)
     for k, s in enumerate(scenes):
         i = ids[k]  # ลำดับฉากเดิมในบท (กล้อง/สไตล์/แคชตรงกับคลิปหลัก)
         text, narr = texts[k], narrs[k]
         progress(30 + (k + 0.5) / n * 65, f"ทำแอนิเมชันฉากที่ {k + 1}/{n} ({MOODS.get(s.get('mood'), '')})")
         f = workdir / f"scene_{k:03}.mp4"
         sc = {**s, "narration": text}
+        if not heavy[k]:
+            sc["_noheavy"] = True
         if k == len(scenes) - 1:
             sc["_last"] = True  # มาสคอตแบบ "โผล่ตอนท้าย"
         if k == 0:  # ฉากแรก: มีภาพปกขึ้นก่อน → แฟลชขาวจากปกเข้าฉาก (แบบเดิม) · ไม่มีปก → เห็นภาพตั้งแต่เฟรมแรก

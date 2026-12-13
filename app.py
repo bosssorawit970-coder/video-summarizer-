@@ -576,7 +576,7 @@ def _brand(r: dict) -> dict:
             "mascot": asset_path("mascot", r.get("mascot") or ""), "mascot_pos": r.get("mascot_pos") or "top_right",
             "mascot_pack": MS.load_pack(asset_path("mascot", r.get("mascot") or "")),
             "top": r.get("toptext") or "", "sfx_lib": r.get("sfx_lib", True),
-            "amb_bed": r.get("amb_bed", False), "mascot_end": bool(r.get("mascot_end")),
+            "amb_bed": r.get("amb_bed", False), "sfx_calm": r.get("sfx_calm", True), "mascot_end": bool(r.get("mascot_end")),
             "gfx_style": r.get("gfx_style") or "neon"}  # เสียงบรรยากาศคลอทั้งฉาก: ปิดเป็นค่าเริ่มต้น (บอสบอกว่ารำคาญ)
 
 
@@ -2863,6 +2863,7 @@ def _render_opts(body, mode: str = "talk") -> dict:
         "ambience": _bool(body.get("ambience"), True),
         "amb_bed": _bool(body.get("amb_bed"), False),
         "sfx_lib": _bool(body.get("sfx_lib"), True),
+        "sfx_calm": _bool(body.get("sfx_calm"), True),
         "ai_motion": _bool(body.get("ai_motion"), False),
         "frame": body.get("frame") if body.get("frame") in ("square", "card", "editorial", "cartoon", "hybrid") else "full",
         "less_text": _bool(body.get("less_text"), True),

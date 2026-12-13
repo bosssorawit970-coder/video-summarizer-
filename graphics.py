@@ -384,11 +384,11 @@ SFX = {
     "pop": ("aevalsrc='sin(2*PI*(520*t+4200*t*t))*exp(-38*t)':d=0.12:s=44100", "lowpass=f=4000", 0.25),
     "tick": ("aevalsrc='sin(2*PI*2300*t)*exp(-260*t)':d=0.03:s=44100", "highpass=f=900", 0.18),
     "ding": ("aevalsrc='(0.6*sin(2*PI*1320*t)+0.4*sin(2*PI*1980*t))*exp(-5.5*t)':d=0.7:s=44100", "anull", 0.13),
-    "hit": ("aevalsrc='sin(2*PI*(110-70*t)*t)*exp(-7*t)+0.25*sin(2*PI*55*t)*exp(-4*t)':d=0.6:s=44100", "lowpass=f=900", 0.45),
+    "hit": ("aevalsrc='sin(2*PI*(110-70*t)*t)*exp(-7*t)+0.25*sin(2*PI*55*t)*exp(-4*t)':d=0.6:s=44100", "lowpass=f=900", 0.32),
     "rise": ("aevalsrc='sin(2*PI*(260*t+700*t*t))*min(1,t*12)*exp(-2.6*t)':d=0.65:s=44100", "lowpass=f=2500", 0.25),
     # ── เสียงประกอบตามเนื้อหา (AI เลือกต่อฉาก) ──
     "boom": ("aevalsrc='sin(2*PI*(70-40*t)*t)*exp(-2.2*t)+0.4*sin(2*PI*35*t)*exp(-1.5*t)':d=1.8:s=44100",
-             "lowpass=f=500,aecho=0.6:0.5:120:0.3", 0.55),
+             "lowpass=f=500,aecho=0.6:0.5:120:0.3", 0.42),
     "beep": ("aevalsrc='sin(2*PI*1050*t)*(lt(t,0.1)+between(t,0.22,0.32))':d=0.4:s=44100", "lowpass=f=5000", 0.1),
     "riser": ("anoisesrc=d=1.6:c=white:a=0.5:r=44100",
               "highpass=f=300,lowpass=f=5000,volume='pow(t/1.6,2)':eval=frame,afade=t=out:st=1.5:d=0.1", 0.28),
