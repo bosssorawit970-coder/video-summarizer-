@@ -374,7 +374,7 @@ details.adv[open] summary{margin-bottom:8px}
         <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center">
           <span class="hint">ตัวหนังสือ</span><select id="thSide" style="width:auto"><option value="left">ซ้าย</option><option value="right">ขวา</option><option value="center">กลางล่าง</option></select>
           <span class="hint">สีคำเด่น</span><select id="thColor" style="width:auto"><option value="yellow">เหลือง</option><option value="pink">ชมพู</option><option value="cyan">ฟ้า</option><option value="orange">ส้ม</option><option value="red">แดง</option></select>
-          <span class="hint">ชื่อช่อง</span><input type="text" id="thBrand" maxlength="30" value="Wait What!" style="width:130px">
+          <span class="hint">ชื่อช่องบนปก (เว้นว่าง = ไม่ใส่)</span><input type="text" id="thBrand" maxlength="30" value="" style="width:130px">
         </div>
         <div class="row" style="gap:8px;margin-top:10px;align-items:center"><button type="button" class="primary" id="thMake">🎨 ทำปก</button><span class="hint" id="thMsg"></span></div>
       </div>
@@ -3022,7 +3022,6 @@ document.querySelectorAll(".thOpen").forEach(b => b.onclick = () => {
   thFrom = inJob ? job.id : "";
   const t = inJob ? (job.plan?.title || job.opts?.title || "") : "";
   if (t && !$("#thTitle").value) $("#thTitle").value = t;
-  if (!$("#thBrand").value) $("#thBrand").value = $("#channel")?.value || "Wait What!";
   $("#thM").classList.remove("hidden");
 });
 $("#thClose").onclick = () => $("#thM").classList.add("hidden");
