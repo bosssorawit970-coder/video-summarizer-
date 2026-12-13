@@ -222,16 +222,21 @@ def fetch(progress=lambda p, m: None, limit: int = 150, curves: int = 60) -> lis
 
 
 # ───────────── วิเคราะห์ ─────────────
-def ret_at(v: dict, sec: float) -> float | None:
-    """สัดส่วนคนที่ยังดูอยู่ ณ วินาที sec (จากกราฟ)"""
-    c, d = v.get("curve") or [], float(v.get("dur") or 0)
-    if not c or d <= 0:
-        return None
-    x = min(1.0, max(0.0, sec / d))
+def _raw_at(c: list, x: float) -> float:
     for (x0, y0), (x1, y1) in zip(c, c[1:]):
         if x0 <= x <= x1:
             return y0 + (y1 - y0) * ((x - x0) / (x1 - x0) if x1 > x0 else 0)
     return c[0][1] if x < c[0][0] else c[-1][1]
+
+
+def ret_at(v: dict, sec: float) -> float | None:
+    """สัดส่วนคนที่ยังดูอยู่ ณ วินาที sec เทียบกับตอนเริ่มคลิป (0-1)
+    Shorts เล่นวนซ้ำ → YouTube ให้ค่าเกิน 100% ได้ → หารด้วยค่าตอนเริ่ม แล้วไม่ให้เกิน 1"""
+    c, d = v.get("curve") or [], float(v.get("dur") or 0)
+    if not c or d <= 0:
+        return None
+    y0 = max(_raw_at(c, 0.0), max(y for _, y in c[:3]), 1e-6)
+    return max(0.0, min(1.0, _raw_at(c, min(1.0, max(0.0, sec / d))) / y0))
 
 
 def _norm_title(t: str) -> str:
@@ -261,6 +266,7 @@ def match_jobs(videos: list[dict], jobs: list[dict]) -> None:
             v.pop("job", None)
 
 
+OUTRO = re.compile(r"ติดตาม|คอมเมนต์|กดไลก์|กดแชร์|กระดิ่ง|ซับสไครบ์|subscribe", re.I)
 HOOK_Q = re.compile(r"\?|ไหม|มั้ย|ทำไม|อะไร|ใคร|ยังไง|อย่างไร|เท่าไ|หรือเปล่า|รึเปล่า")
 HOOK_N = re.compile(r"\d")
 
@@ -318,7 +324,8 @@ def analyze(videos: list[dict], plans: dict[str, dict]) -> tuple[dict, list[str]
         for k, s in enumerate(sc):
             a = st[k]
             b = st[k + 1] if k + 1 < len(st) else v["dur"]
-            if b - a < 0.8 or k == 0 or k == len(sc) - 1:  # ฉากแรก/สุดท้าย คนหลุดเป็นธรรมชาติ
+            if (b - a < 0.8 or k == 0 or k == len(sc) - 1 or a > v["dur"] * 0.85
+                    or OUTRO.search(s.get("narration", ""))):  # ฉากแรก/ท้ายคลิป/ชวนติดตาม คนหลุดเป็นธรรมชาติ
                 continue
             ya, yb = ret_at(v, a), ret_at(v, b)
             if ya is None or yb is None or ya <= 0:
@@ -343,7 +350,13 @@ def analyze(videos: list[dict], plans: dict[str, dict]) -> tuple[dict, list[str]
             ins.append(f"🎬 ฉากที่เป็นวิดีโอจริง คนหลุดน้อยกว่าภาพนิ่ง {round((1 - F / S) * 100)}% — แทรกวิดีโอเพิ่มคุ้ม")
         elif F > S * 1.2:
             ins.append("🎬 ฉากวิดีโอที่แทรกยังไม่ช่วยให้คนอยู่ต่อ — อาจเพราะคลิปไม่ตรงบท")
-    for score, v, k, a, s in sorted(worst, key=lambda x: -x[0])[:3]:
+    seen_v = set()
+    top = []
+    for w in sorted(worst, key=lambda x: -x[0]):  # คลิปละ 1 จุด
+        if w[1]["id"] not in seen_v:
+            seen_v.add(w[1]["id"])
+            top.append(w)
+    for score, v, k, a, s in top[:3]:
         ins.append(f"📉 \"{v['title'][:40]}\" คนหลุดเยอะที่ {int(a) // 60}:{int(a) % 60:02d} (ฉาก {k + 1}: {s.get('narration', '')[:40]}…)")
     # ── หัวข้อที่แมส ──
     now = time.time()
@@ -391,6 +404,21 @@ def ai_rules(rows: list[dict], channel: str) -> str:
         return ""
 
 
+ANALYZE_VER = 2
+
+
+def reanalyze(jobs: list[dict], plans: dict[str, dict]) -> bool:
+    """สูตรวิเคราะห์เปลี่ยน → คำนวณใหม่จากข้อมูลเดิม (ไม่ต้องดึงจาก YouTube ใหม่ ไม่ต้องรอ)"""
+    s = stats()
+    if not s.get("videos") or s.get("ver") == ANALYZE_VER:
+        return False
+    match_jobs(s["videos"], jobs)
+    s["rules"], s["insights"], _ = analyze(s["videos"], plans)
+    s["ver"] = ANALYZE_VER
+    _save(STATS, s)
+    return True
+
+
 def sync(jobs: list[dict], plans: dict[str, dict], progress=lambda p, m: None) -> dict:
     """ดึง → จับคู่ → วิเคราะห์ → บันทึก"""
     vids = fetch(progress)
@@ -400,7 +428,7 @@ def sync(jobs: list[dict], plans: dict[str, dict], progress=lambda p, m: None) -
     old = stats()
     s = {"at": time.strftime("%Y-%m-%d %H:%M"), "videos": vids, "rules": rules, "insights": ins,
          "ai_rules": ai_rules(rows, (cred().get("channel") or {}).get("title", "")) or old.get("ai_rules", ""),
-         "use_rules": old.get("use_rules", True)}
+         "use_rules": old.get("use_rules", True), "ver": ANALYZE_VER}
     _save(STATS, s)
     progress(100, "เสร็จ")
     return s

@@ -1593,6 +1593,11 @@ def do_yt_sync() -> None:
 async def yt_api(req: Request):
     import ytstats as YS
     if req.method == "GET":
+        if YT_SYNC.get("status") != "working":
+            try:
+                YS.reanalyze(*_yt_jobs())
+            except Exception as e:
+                print("วิเคราะห์สถิติใหม่ไม่ได้:", e)
         st = YS.status()
         names = {jid: ((j.get("plan") or {}).get("title") or j.get("name", "")) for jid, j in jobs.items()}
         for v in st["videos"]:
