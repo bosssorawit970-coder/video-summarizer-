@@ -68,6 +68,10 @@ Step 2 — for EACH scene write:
 - "search": 2-4 English words to search a stock-photo site for this scene (e.g. "shark swimming deep ocean").
   If the scene is about a specific real person/event/place/product, the search MUST contain its exact English name
   (e.g. "Stan Lee", "Fantastic Four 1961 comic") so a real photo can be found.
+  BUT every scene needs a DIFFERENT photo: search for what THIS scene's narration shows (the exact place, event,
+  object, year or action it mentions), not only the main person's name. When the main person appears in many scenes,
+  add the scene's own subject ("Rocafonda Mataro neighbourhood", "La Masia academy Barcelona", "Euro 2024 final trophy");
+  never give two scenes the same search words.
 {graphic_rules}
 {mood_rules}
 {badge_rules}
@@ -1352,6 +1356,12 @@ def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
     if photo_scenes and vision_ready() and not quick:
         rank_photos(photo_scenes, scene_dir, plan.get("title") or "", lambda m: progress(99, m))
     dedupe_images(plan, scene_dir)
+    try:
+        nd = diversify_images(plan, scene_dir, lambda m: progress(99, m))
+        if nd:
+            plan["note"] = ((plan.get("note") or "") + f" · 🔎 หาภาพใหม่ให้ {nd} ฉากที่ภาพซ้ำกัน (ค้นตามเนื้อหาฉาก)").strip(" ·")
+    except Exception as e:
+        print("หาภาพแทนภาพซ้ำไม่ได้:", str(e)[-200:])
     auto = sum(1 for s in plan["scenes"] if s.get("auto_photo"))
     if auto:
         plan["note"] = ((plan.get("note") or "") + f" · AI คิดภาพไม่ได้ {auto} ฉาก จึงใช้ภาพถ่ายฟรีที่ค้นจากคำสำคัญในบทแทน — "
@@ -1408,6 +1418,82 @@ def dedupe_images(plan: dict, scene_dir: Path, max_repeat: int = 1) -> int:
                 if ho is not None:
                     seen.append(ho)
                     count[ho] = 1
+                changed += 1
+                break
+    return changed
+
+
+ALT_QUERY_PROMPT = """You pick web photos for a Thai documentary video about: {topic}
+These scenes currently share the SAME photo as another scene, so they need different photos.
+For each scene give 3 DIFFERENT English photo-search queries (2-5 words each) for what THAT scene's narration
+actually shows: the specific place, event, object, year or action mentioned. Do NOT just repeat the main person's name;
+use the person's name only if it helps find a different kind of photo (e.g. "<name> childhood", "<name> trophy").
+Order from most specific to more general. Queries must differ between scenes.
+Reply JSON only: {{"scenes": [{{"id": 1, "queries": ["...", "...", "..."]}}]}}
+
+{items}"""
+
+
+def diversify_images(plan: dict, scene_dir: Path, progress=None, max_scenes: int = 40) -> int:
+    """🔎 ภาพซ้ำกันหลายฉาก (ค้นด้วยชื่อคนเดิมทุกฉากเลยได้ภาพยอดนิยมใบเดียว) → ค้นใหม่ตามเนื้อหาของแต่ละฉาก
+    ใช้ AI คิดคำค้น 3 แบบต่อฉาก (สถานที่/เหตุการณ์/สิ่งของในบท) แล้วเลือกภาพที่ยังไม่ถูกใช้ — คืนจำนวนฉากที่เปลี่ยนภาพ"""
+    scenes = plan["scenes"]
+    hashes: dict[int, int | None] = {}
+    for k, s in enumerate(scenes):
+        hashes[k] = _ahash(scene_dir / s["img"]) if s.get("img") and not is_video(s["img"]) else None
+    first: list[int] = []
+    dup: list[int] = []
+    for k, s in enumerate(scenes):
+        h = hashes[k]
+        if h is None or s.get("img_locked") or s.get("ref_direct") or s.get("own_video") or s.get("footage"):
+            continue
+        if any(_same(hashes[j], h) for j in first):
+            dup.append(k)
+        else:
+            first.append(k)
+    if not dup:
+        return 0
+    dup = dup[:max_scenes]
+    topic = plan.get("title") or ""
+    queries: dict[int, list[str]] = {}
+    try:
+        items = "\n".join(f'{k + 1}. {scenes[k].get("narration", "")[:220]}' for k in dup)
+        data = P._parse_json(P._ask_gemini(ALT_QUERY_PROMPT.format(topic=topic, items=items), lite_first=True))
+        for it in data.get("scenes") or []:
+            k = int(it.get("id", 0)) - 1
+            qs = [str(q).strip()[:60] for q in it.get("queries") or [] if str(q).strip()]
+            if k in dup and qs:
+                queries[k] = qs[:3]
+    except Exception as e:
+        print("AI คิดคำค้นใหม่ไม่ได้ ใช้คำสำคัญจากบทแทน:", str(e)[-160:])
+    seen = [h for h in hashes.values() if h is not None]
+    changed = 0
+    for n_, k in enumerate(dup):
+        s = scenes[k]
+        qs = queries.get(k) or []
+        th = thai_keywords(s.get("narration") or "")
+        if th:
+            qs = qs + [th]
+        if progress:
+            progress(f"🔎 หาภาพใหม่ให้ฉากที่ {k + 1} ({n_ + 1}/{len(dup)})")
+        for q in qs:
+            try:
+                got = photo_options(s, k, scene_dir, 4, query=q)
+            except Exception as e:
+                print("ค้นภาพไม่ได้:", str(e)[-120:])
+                continue
+            pick = None
+            for name in got:
+                h = _ahash(scene_dir / name)
+                if h is not None and not any(_same(x, h) for x in seen):
+                    pick = (name, h)
+                    break
+            if pick:
+                s["options"] = list(dict.fromkeys([pick[0]] + got + (s.get("options") or [])))
+                s["img"] = pick[0]
+                s["search"] = q if re.search(r"[A-Za-z]", q) else s.get("search", "")
+                s["diversified"] = True
+                seen.append(pick[1])
                 changed += 1
                 break
     return changed

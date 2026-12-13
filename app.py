@@ -106,7 +106,7 @@ class JobCancelled(Exception):
 
 def save(jid: str, **changes) -> None:
     # ผู้ใช้กดยกเลิก → หยุดงานตรงจุดรายงานความคืบหน้าถัดไป
-    if jobs.get(jid, {}).get("cancel") and not ({"status", "capcut", "fb", "ccd", "cutcc", "retime", "sfoot", "cut", "scut", "foot", "gshorts", "preview_progress", "cancel"} & changes.keys()):
+    if jobs.get(jid, {}).get("cancel") and not ({"status", "capcut", "fb", "ccd", "cutcc", "retime", "sfoot", "simg", "cut", "scut", "foot", "gshorts", "preview_progress", "cancel"} & changes.keys()):
         raise JobCancelled()
     with lock:  # มีหลายเธรดเขียนพร้อมกัน (ถอดเสียง + วิดีโอตัวอย่าง)
         _done_watch(jid, changes)
@@ -194,6 +194,8 @@ def load_existing() -> None:
             j["retime"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
         if (j.get("sfoot") or {}).get("status") == "working":
             j["sfoot"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
+        if (j.get("simg") or {}).get("status") == "working":
+            j["simg"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
         if (j.get("review") or {}).get("status") == "working":
             j["review"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองตรวจใหม่"}
         if (j.get("cut") or {}).get("status") == "working":
@@ -1463,6 +1465,35 @@ async def story_foot_api(req: Request):
     return JSONResponse({"ok": True})
 
 
+def do_story_imgfix(jid: str) -> None:
+    """🔎 แก้ภาพซ้ำ: ฉากที่ได้ภาพเดียวกับฉากอื่น → ค้นภาพใหม่ตามเนื้อหาฉากนั้น (ไม่แตะรูปของบอสเอง) → สร้างวิดีโอใหม่เฉพาะฉากที่เปลี่ยน"""
+    d, j = job_dir(jid), jobs[jid]
+    try:
+        plan = j["plan"]
+        save(jid, simg={"status": "working", "progress": 5, "message": "กำลังหาภาพซ้ำ…"})
+        n = ST.diversify_images(plan, d / "scenes", lambda m: save(jid, simg={"status": "working", "progress": 50, "message": m}),
+                                max_scenes=60)
+        save(jid, plan=plan, simg={"status": "done", "progress": 100, "n": n,
+                                   "message": f"หาภาพใหม่ให้ {n} ฉาก" if n else "ไม่มีฉากที่ภาพซ้ำ (หรือหาภาพใหม่ไม่เจอ)"})
+    except Exception as e:
+        traceback.print_exc()
+        save(jid, simg={"status": "error", "progress": 0, "message": P.error_text(e)})
+
+
+async def story_imgfix_api(req: Request):
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    if not j.get("plan"):
+        return JSONResponse({"error": "งานนี้ยังไม่มีบท"}, status_code=400)
+    if (j.get("simg") or {}).get("status") == "working":
+        return JSONResponse({"error": "กำลังหาภาพอยู่"}, status_code=409)
+    save(jid, simg={"status": "working", "progress": 0, "message": "รอคิว"})
+    executor.submit(do_story_imgfix, jid)
+    return JSONResponse({"ok": True})
+
+
 # ───────────────────────── 🎨 ปกคลิปยาว (ภาพวาด AI + ตัวหนังสือไทย) ─────────────────────────
 async def thumb_idea(req: Request):
     import thumbart as TA
@@ -2633,7 +2664,7 @@ def do_capcut(jid: str) -> None:
 def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
-            "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver")
+            "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
     out["thumb"] = (job_dir(j["id"]) / "thumb.jpg").exists()
@@ -4609,6 +4640,7 @@ app = Starlette(routes=[
     Route("/api/assets/{kind}/{name}", delete_asset, methods=["DELETE"]),
     Route("/api/jobs/{jid}/footage", footage_export, methods=["POST"]),
     Route("/api/jobs/{jid}/storyfoot", story_foot_api, methods=["POST"]),
+    Route("/api/jobs/{jid}/storyimgfix", story_imgfix_api, methods=["POST"]),
     Route("/api/jobs/{jid}/review", review_api, methods=["POST"]),
     Route("/api/jobs/{jid}/review/fix", review_fix, methods=["POST"]),
     Route("/api/jobs/{jid}/review/rerender", review_rerender, methods=["POST"]),
