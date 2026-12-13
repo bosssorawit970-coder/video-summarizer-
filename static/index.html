@@ -1007,7 +1007,8 @@ details.adv[open] summary{margin-bottom:8px}
       <b>🎬 ตัดต่อให้เสร็จทั้งคลิป</b>
       <div class="hint" style="margin:4px 0 8px">ได้ไฟล์วิดีโอพร้อมอัปเลย: รูป/คลิปของบอสตรงช็อต · กล้องขยับ · ทรานซิชัน · ซับตามเสียง · กราฟิกตัวเลข · เสียงประกอบ · เสียงพากย์ของบอสทั้งไฟล์ (ไม่ตัดเสียงเลย ตรงเวลาเป๊ะ)</div>
       <div class="hint">ช็อตที่ยังไม่มีรูป:</div>
-      <label class="hint"><input type="radio" name="cutFill" value="reuse" checked> 🔁 ใช้รูปของบอสซ้ำ สลับมุมกล้อง</label><br>
+      <label class="hint"><input type="radio" name="cutFill" value="mixed" checked> 🧩 <b>ให้โปรแกรมหาภาพเอง (แนะนำ)</b> — ฉากคน/เหตุการณ์จริง = ภาพจริงจากเน็ต · ฉากอื่น = AI วาดมุมไม่เพี้ยน · ตรวจว่าตรงบท · ไม่ใช้ภาพซ้ำ</label><br>
+      <label class="hint"><input type="radio" name="cutFill" value="reuse"> 🔁 ใช้รูปของบอสซ้ำ สลับมุมกล้อง</label><br>
       <label class="hint"><input type="radio" name="cutFill" value="photos"> 📷 หาภาพฟรีให้ (ต้องมีคีย์ Pexels/Pixabay) ที่เหลือใช้รูปของบอสซ้ำ</label><br>
       <div class="gpBlock" style="margin:6px 0"><div class="hint">🎨 สไตล์กราฟิก:</div><select id="cutGstyle"><option value="neon">🌈 นีออนเกมมิ่ง</option><option value="classic">🌙 การ์ดเข้มแบบเดิม</option><option value="white_gold">🤍 ขาวล้วน + ทอง (หรู)</option><option value="ivory">📰 งาช้าง + ดำ (นิตยสาร)</option><option value="glass">🪟 กระจกขาวฝ้า</option></select></div>
       <label class="hint"><input type="checkbox" id="cutSubs" checked> ซับตามเสียง</label>
@@ -2897,7 +2898,7 @@ function shotTable() {
   const sh = job.shots || [], ts = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
   const KIND = {clip: "🎬 คลิป", photo: "🖼 ภาพ", graphic: "🔤 กราฟิก"};
   const isV = n => /\.(mp4|mov|m4v|webm|mkv)$/i.test(n || "");
-  const photos = document.querySelector("input[name=cutFill]:checked")?.value === "photos";
+  const photos = ["photos", "mixed"].includes(document.querySelector("input[name=cutFill]:checked")?.value);
   const src = n => `/api/jobs/${job.id}/own/${encodeURIComponent(n)}`;
   // ภาพที่จะขึ้นจริงของช็อตที่ไม่ได้ใส่ภาพ = ภาพก่อนหน้า (ต้นคลิปใช้ภาพถัดไป) — ตรงกับ autocut._fill_gaps
   const body = sh.map((x, i) => i).filter(i => !sh[i].head && (sh[i].text || "").trim());
@@ -2916,7 +2917,7 @@ function shotTable() {
        <td>${x.show ? `<b>${KIND[x.type] || ""}</b> ${esc(x.show)}` : '<span class="s">—</span>'}${x.search ? `<div class="s">🔍 ${esc(x.search)}</div>` : ""}${x.onscreen ? `<div class="s">📝 ${esc(x.onscreen)}</div>` : ""}</td>
        <td class="own" data-i="${i}">${x.own
          ? `<img src="${src(x.own)}" alt="">${isV(x.own) ? '<span class="s">🎬 คลิป</span>' : ""}<div style="display:flex;gap:4px;margin-top:3px"><button class="ownPick" style="padding:2px 8px;font-size:12px">🖼 เปลี่ยน</button><button class="ownDel" title="ไม่ใส่ (ใช้ภาพก่อนหน้าต่อ)" style="padding:2px 6px;font-size:12px">✕</button></div>`
-         : inh[i] ? `<img class="inh" src="${src(inh[i])}" alt=""><span class="s">${photos && x.search ? "📷 หาภาพฟรี (ไม่เจอ = ↩ ภาพเดิม)" : "↩ ภาพเดิมต่อ"}</span><div style="margin-top:3px"><button class="ownPick" style="padding:2px 8px;font-size:12px">🖼 ใส่ภาพ</button></div>`
+         : inh[i] ? `<img class="inh" src="${src(inh[i])}" alt=""><span class="s">${photos && x.search ? (document.querySelector("input[name=cutFill]:checked")?.value === "mixed" ? "🧩 โปรแกรมหา/วาดภาพให้ (ไม่ได้ = ↩ ภาพเดิม)" : "📷 หาภาพฟรี (ไม่เจอ = ↩ ภาพเดิม)") : "↩ ภาพเดิมต่อ"}</span><div style="margin-top:3px"><button class="ownPick" style="padding:2px 8px;font-size:12px">🖼 ใส่ภาพ</button></div>`
          : `<button class="ownPick" style="padding:4px 8px;font-size:13px">🖼 ใส่ภาพ</button>`}</td></tr>`).join("");
 }
 let ownIdx = -1, pickPool = [];

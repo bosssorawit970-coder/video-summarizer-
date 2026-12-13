@@ -433,10 +433,93 @@ def _channels(f: Path) -> int:
         return 2
 
 
+MIX_PROMPT = """You choose pictures for shots of a Thai documentary video (topic: {topic}).
+For each numbered shot you get the Thai narration line and an English search hint.
+Decide per shot: "real": true ONLY if it needs a real identifiable thing a generic picture cannot show (a specific match, trophy,
+ceremony, the named person's face, a famous place). Atmosphere, childhood, feelings, generic sport, streets, objects, crowds -> false.
+For every shot also write "image": an English painting prompt (15-30 words) of exactly what THAT narration line shows,
+with NO real people's names; people only as silhouettes/from behind/distant; no text, no logos.
+Reply JSON only: {{"shots": [{{"id": 1, "real": false, "image": "..."}}]}}
+
+{items}"""
+
+
+def _fill_mixed(scenes: list[dict], sc: list[dict], sd: Path, topic: str, progress) -> dict:
+    """🧩 ช็อตที่ยังไม่มีรูป: ฉากเหตุการณ์/คนจริง = ภาพจริงจากเน็ต · ฉากอื่น = AI วาดมุมที่ไม่เพี้ยน → ตรวจว่าตรงบท → แก้ภาพซ้ำ"""
+    import re as _re
+    want = [i for i, x in enumerate(scenes) if not x.get("img") and (sc[i].get("text") or "").strip()]
+    st = {"real": 0, "painted": 0, "redo": 0, "diverse": 0, "want": len(want)}
+    if not want:
+        return st
+    kinds: dict[int, tuple[bool, str]] = {}
+    for g in range(0, len(want), 30):
+        grp = want[g:g + 30]
+        items = "\n".join(f'{k + 1}. {sc[i]["text"][:200]} | hint: {sc[i].get("search", "")[:80]}' for k, i in enumerate(grp))
+        try:
+            data = P._parse_json(P._ask_gemini(MIX_PROMPT.format(topic=topic, items=items), lite_first=True))
+            for it in data.get("shots") or []:
+                k = int(it.get("id", 0)) - 1
+                if 0 <= k < len(grp):
+                    kinds[grp[k]] = (bool(it.get("real")), str(it.get("image") or "")[:300])
+        except Exception as e:
+            print("AI แยกภาพจริง/วาดไม่ได้ ใช้กติกาง่ายๆ แทน:", str(e)[-160:])
+    for i in want:
+        if i not in kinds:  # ไม่มี AI → ช็อตที่มีชื่อ/ปีในคำค้น = ภาพจริง ที่เหลือวาดจากคำค้น
+            q = sc[i].get("search") or ""
+            kinds[i] = (bool(_re.search(r"\b(19|20)\d\d\b", q)) and sc[i].get("type") in ("clip", "photo"), q)
+    can_paint = IG_available() or ST._gem_img_ok()
+    for n_, i in enumerate(want):
+        real, img_prompt = kinds[i]
+        x = scenes[i]
+        d = {"narration": sc[i]["text"], "search": sc[i].get("search") or "", "image": img_prompt or sc[i].get("search") or "",
+             "real": real}
+        progress(2 + 10 * n_ / max(1, len(want)), f"หา/วาดภาพให้ช็อตที่ว่าง {n_ + 1}/{len(want)}")
+        names: list[str] = []
+        painted = False
+        try:
+            if real or not can_paint:
+                names = ST.photo_options(d, i, sd, 4 if ST._smart_ok() else 3, query=d["search"] or d["image"])
+            if not names and can_paint:
+                names, ok = ST.ai_variants(d, i, sd, "cinematic", 1, tall=False, safe=True, gemini_first=ST._gem_img_ok())
+                painted = bool(ok)
+                if not ok:
+                    names = []
+            if not names:
+                names = ST.photo_options(d, i, sd, 3, query=d["search"] or d["image"])
+        except Exception as e:
+            print(f"ช็อต {i + 1} หาภาพไม่ได้:", str(e)[:120])
+        if names:
+            x.update(img=names[0], options=names, search=d["search"], image=d["image"])
+            if painted:
+                x["ai_painted"] = True
+                st["painted"] += 1
+            else:
+                st["real"] += 1
+    plan = {"title": topic, "scenes": scenes}
+    try:
+        ST.clip_rank_photos([scenes[i] for i in want if len(scenes[i].get("options") or []) > 1], sd)
+    except Exception as e:
+        print("การ์ดจอเลือกภาพไม่ได้:", str(e)[-200:])
+    try:
+        st["redo"] = ST.redo_weak_painted(plan, sd, "original", "cinematic", lambda m: progress(12, m))
+    except Exception as e:
+        print("ตรวจภาพที่ AI วาดไม่ได้:", str(e)[-200:])
+    try:
+        st["diverse"] = ST.diversify_images(plan, sd, lambda m: progress(12, m))
+    except Exception as e:
+        print("แก้ภาพซ้ำไม่ได้:", str(e)[-200:])
+    return st
+
+
+def IG_available() -> bool:
+    import imagegen as IG
+    return IG.available()
+
+
 def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: Path, out: Path, *,
           fill: str = "reuse", subtitles: bool = True, sfx: bool = True, brand: dict | None = None,
           music: Path | None = None, music_volume: float = 0.2, progress=lambda p, m: None,
-          layout: str = "original", endscreen: bool = False, keep_dir: Path | None = None) -> dict:
+          layout: str = "original", endscreen: bool = False, keep_dir: Path | None = None, topic: str = "") -> dict:
     import imagegen as IG
     workdir = workdir.resolve()
     shutil.rmtree(workdir, ignore_errors=True)
@@ -489,6 +572,9 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
                 ST.clip_rank_photos([scenes[i] for i in want if len(scenes[i].get("options") or []) > 1], sd)
             except Exception as e:
                 print("การ์ดจอเลือกภาพไม่ได้:", str(e)[-200:])
+    if fill == "mixed":
+        mx = _fill_mixed(scenes, sc, sd, topic, progress)
+        print(f"ภาพผสม: ภาพจริง {mx['real']} · AI วาด {mx['painted']} · วาดใหม่ {mx['redo']} · แก้ภาพซ้ำ {mx['diverse']} (ช็อตที่ว่าง {mx['want']})")
     reused = _fill_gaps(scenes, sc, own_dir, sd)
     reused += ST.fill_with_refs({"scenes": scenes}, sd)
     scenes, sc = _merge(scenes, sc)

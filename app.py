@@ -1120,7 +1120,7 @@ def do_autocut(jid: str, o: dict) -> None:
                      brand={"sfx_lib": True, "amb_bed": False, "gfx_style": o.get("gfx_style") or "neon"},
                      music=asset_path("music", o.get("music") or ""),
                      music_volume=o.get("music_volume", 0.2), progress=prog, endscreen=bool(o.get("endscreen")),
-                     keep_dir=d / "cut_cc")
+                     keep_dir=d / "cut_cc", topic=str(j.get("name") or ""))
         tmp.replace(d / "final.mp4")
         nm = tmp.with_name(tmp.stem + "_nomusic.mp4")
         if nm.exists():
@@ -2252,7 +2252,7 @@ async def autocut_export(req: Request):
         body = await req.json()
     except Exception:
         body = {}
-    o = {"fill": "photos" if body.get("fill") == "photos" else "reuse",
+    o = {"fill": body.get("fill") if body.get("fill") in ("photos", "mixed") else "reuse",
          "subtitles": _bool(body.get("subtitles"), True), "sfx": _bool(body.get("sfx"), True),
          "music": str(body.get("music") or ""), "music_volume": max(0.0, min(1.0, _num(body.get("music_volume"), 0.2))),
          "endscreen": _bool(body.get("endscreen"), False),
