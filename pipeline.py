@@ -1059,6 +1059,33 @@ def thai_fix(t: str) -> str:
     return re.sub(f"([{_TONE}])\\1+", r"\1", t)
 
 
+_TC = r"\d{1,2}:\d{2}(?::\d{2})?"
+_TC_HEAD = re.compile(rf"^\s*(?:[\[(【]\s*{_TC}(?:\s*(?:-|–|—|~|to|ถึง)\s*{_TC})?\s*[\])】]"
+                      rf"|{_TC}\s*(?:-|–|—|~|to|ถึง)\s*{_TC})\s*[:：\-–—|.]?\s*(.*)$", re.I)  # [เวลา] หรือ ช่วงเวลา a-b (เวลาเดี่ยวไม่มีวงเล็บ เช่น "12:30 น." = คำพากย์)
+_BR_HEAD = re.compile(r"^\s*[\[【]\s*([^\]】]{1,40}?)\s*[\]】]\s*$")
+
+
+def script_heading(line: str) -> tuple[str | None, str]:
+    """บรรทัดในบทที่เป็นหัวข้อ/เวลา ไม่ใช่คำพากย์ เช่น "[00:00-00:50] เปิดเรื่อง" "(1:20) ช่วงที่ 2" "[เปิดเรื่อง]"
+    คืน (ชื่อหัวข้อ หรือ None ถ้าไม่ใช่หัวข้อ, คำพากย์ที่เหลือในบรรทัดนั้น)
+    · มีแต่เวลา → ("", "") · เวลา + ประโยคยาว → (None, ประโยค) (ตัดเวลาทิ้ง พากย์ส่วนที่เหลือ)"""
+    t = (line or "").strip()
+    if not t:
+        return None, ""
+    m = _TC_HEAD.match(t)
+    if m:
+        rest = m.group(1).strip()
+        if not rest:
+            return "", ""
+        if len(rest) <= 40 and not re.search(r"[.!?…]\s*$", rest):
+            return rest.strip("[]()【】#*-–: ").strip(), ""
+        return None, rest
+    m = _BR_HEAD.match(t)
+    if m:
+        return m.group(1).strip(), ""
+    return None, line
+
+
 def clean_text(t: str) -> str:
     t = re.sub(r"[\U0001F000-\U0001FAFF☀-➿*#_`~]", "", t)
     return thai_fix(re.sub(r"\s+", " ", t).strip())
@@ -1565,9 +1592,29 @@ def _words(text: str) -> list[str]:
                 cur += ("\u200b" if cur else "") + t
         if cur:
             out.append(cur)
-        return out
+        return _glue_marks(out)
     except Exception:
-        return text.split()
+        return _glue_marks(text.split())
+
+
+_GLUE = set("ๆฯ!?.,…)]”\"'") | _TH_AFTER
+
+
+def glue_mai_yamok(t: str) -> str:
+    """ "ต่าง ๆ" → "ต่างๆ" กันซับ/ช็อตขึ้นต้นด้วย ๆ"""
+    return re.sub(r"(?<=\S)[ \t\u00a0]+(?=[ๆฯ])", "", t or "")
+
+
+def _glue_marks(ws: list[str]) -> list[str]:
+    """ไม้ยมก/ฯ/เครื่องหมายวรรคตอน/สระตามหลัง ห้ามขึ้นต้นบรรทัดซับ → ติดกับคำก่อนหน้า ("ต่าง ๆ" → "ต่างๆ")"""
+    out: list[str] = []
+    for w in ws:
+        p = w.replace("\u200b", "")
+        if out and p and p[0] in _GLUE:
+            out[-1] = out[-1] + w
+        else:
+            out.append(w)
+    return out
 
 
 _TH_SILENT = set("ัิีึืฺุู็่้๊๋์ํ")  # สระบน/ล่าง/วรรณยุกต์ ไม่กินเวลาพูดเพิ่ม

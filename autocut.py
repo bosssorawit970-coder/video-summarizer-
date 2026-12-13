@@ -392,7 +392,7 @@ def _fill_gaps(scenes: list[dict], sc: list[dict], own_dir: Path, sd: Path) -> i
     return filled
 
 
-MAX_HOLD = 10.0  # ภาพเดียวกันต่อเนื่องเป็นฉากเดียวได้ยาวสุดเท่านี้ (วิ) แล้วตัดเปลี่ยนมุม (ไม่ใช้ทรานซิชัน)
+MAX_HOLD = 6.0  # ภาพเดียวกันต่อเนื่องเป็นฉากเดียวได้ยาวสุดเท่านี้ (วิ) แล้วตัดเปลี่ยนมุม (ไม่ใช้ทรานซิชัน)
 
 
 def _merge(scenes: list[dict], sc: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -421,6 +421,86 @@ def _merge(scenes: list[dict], sc: list[dict]) -> tuple[list[dict], list[dict]]:
             y["_cues"] = [[max(0.0, float(p["start"]) - g["a"]),
                            max(0.3, min(float(p.get("_said") or p["end"]), p["b"]) - float(p["start"])), p["text"]] for p in g["_parts"]]
     return ms, mc
+
+
+HOLD_MAX = 7.0  # ภาพเดียวกันค้างบนจอได้ไม่เกินเท่านี้ (วิ) — เกินแล้วหาภาพใหม่ให้ช่วงถัดไป (คลิปอีมู: ภาพเดียวค้าง 45 วิ)
+
+
+def _hold_segments(scenes: list[dict], sc: list[dict]) -> list[list[int]]:
+    """ช่วงที่ภาพเดียวกันค้างนานเกิน HOLD_MAX → แบ่งเป็นท่อนละ ~HOLD_MAX วิ · คืนรายการท่อนที่ต้องหาภาพใหม่ (ไม่รวมท่อนแรก)"""
+    out, n, i = [], len(scenes), 0
+    while i < n:
+        img, j = scenes[i].get("img"), i
+        while j + 1 < n and scenes[j + 1].get("img") == img:
+            j += 1
+        if img and not ST.is_video(img) and sc[j]["b"] - sc[i]["a"] > HOLD_MAX + 1.0:
+            seg, t0 = [], sc[i]["a"]
+            for k in range(i + 1, j + 1):
+                if sc[k]["a"] - t0 >= HOLD_MAX - 1.0 and sc[j]["b"] - sc[k]["a"] >= 2.5:
+                    if seg:
+                        out.append(seg)
+                    seg, t0 = [k], sc[k]["a"]
+                elif seg:
+                    seg.append(k)
+            if seg:
+                out.append(seg)
+        i = j + 1
+    return out
+
+
+def _break_long_holds(scenes: list[dict], sc: list[dict], sd: Path, own_dir: Path, fill: str, topic: str,
+                      progress, own_src: dict[str, Path] | None = None) -> int:
+    """🖼 ภาพค้างนาน → ช่วงหลังได้ภาพใหม่ที่ตรงกับที่พูด: โหมดหา/วาดภาพ = หาหรือวาดใหม่ · โหมดรูปของฉัน = รูปอื่นของบอสที่ตรงเรื่อง
+    หาไม่ได้ → ใช้ภาพเดิมต่อ (ตัดฉับเปลี่ยนมุมกล้องทุก MAX_HOLD วิ)"""
+    segs = _hold_segments(scenes, sc)
+    if not segs:
+        return 0
+    keep = {seg[0]: {k: dict(scenes[k]) for k in seg} for seg in segs}
+    heads = [seg[0] for seg in segs]
+    for k in heads:
+        for key in ("img", "options", "img_locked", "ref_direct", "ref_reuse", "own_video"):
+            scenes[k].pop(key, None)
+    progress(12, f"ภาพค้างนาน {len(heads)} ช่วง — หาภาพใหม่ให้")
+    if fill in ("mixed", "photos"):
+        try:
+            _fill_mixed(scenes, sc, sd, topic, progress)
+        except Exception as e:
+            print("หาภาพใหม่ให้ช่วงภาพค้างไม่ได้:", str(e)[-200:])
+    else:
+        pool = _pool(own_dir)
+        if len(pool) > 1:
+            try:
+                pick = assign_own([sc[k]["text"] for k in heads], pool, [sc[k].get("search") or "" for k in heads])
+            except Exception as e:
+                print("จับคู่รูปของบอสให้ช่วงภาพค้างไม่ได้:", str(e)[-200:])
+                pick = [None] * len(heads)
+            inv = {str(own_dir / o): dst.name for o, dst in (own_src or {}).items()}  # รูปที่คัดลอกไว้แล้ว ใช้ไฟล์เดิม
+            for k, r in zip(heads, pick):
+                if r is None:
+                    continue
+                src = pool[r]
+                old = keep[k][k].get("img")
+                nm = inv.get(str(src))
+                if not nm:
+                    nm = f"own_h{r:03}{src.suffix.lower()}"
+                    if not (sd / nm).exists():
+                        shutil.copy(src, sd / nm)
+                if nm == old:
+                    continue
+                scenes[k].update(img=nm, options=[nm], img_locked=True, ref_direct=True, own_video=ST.is_video(nm))
+    changed = 0
+    for seg in segs:
+        h = seg[0]
+        if scenes[h].get("img") and scenes[h]["img"] != keep[h][h].get("img"):
+            changed += 1
+            for k in seg[1:]:  # ทั้งท่อนใช้ภาพใหม่ (ไม่สลับภาพทุกประโยค)
+                for key in ("img", "options", "img_locked", "ref_direct", "own_video", "ai_painted", "search", "image"):
+                    if key in scenes[h]:
+                        scenes[k][key] = scenes[h][key]
+        else:
+            scenes[h].clear()
+            scenes[h].update(keep[h][h])  # หาไม่ได้ → ภาพเดิม
+    return changed
 
 
 def _channels(f: Path) -> int:
@@ -577,6 +657,12 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         print(f"ภาพผสม: ภาพจริง {mx['real']} · AI วาด {mx['painted']} · วาดใหม่ {mx['redo']} · แก้ภาพซ้ำ {mx['diverse']} (ช็อตที่ว่าง {mx['want']})")
     reused = _fill_gaps(scenes, sc, own_dir, sd)
     reused += ST.fill_with_refs({"scenes": scenes}, sd)
+    try:
+        nb = _break_long_holds(scenes, sc, sd, own_dir, fill, topic, progress, own_copy)
+        if nb:
+            print(f"ภาพค้างนาน: เปลี่ยนภาพใหม่ {nb} ช่วง")
+    except Exception as e:
+        print("แก้ภาพค้างนานไม่ได้:", str(e)[-200:])
     scenes, sc = _merge(scenes, sc)
     n = len(scenes)
     for k in range(1, n):  # ภาพเดียวกันต่อจากฉากก่อน → มุมกล้องต่างกัน (ตัดฉับ)

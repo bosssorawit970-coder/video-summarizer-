@@ -348,7 +348,7 @@ def _thai_boundary(p: str, n: int) -> int:
 
 def split_script(text: str, max_len: int = 110, cap: int = 40) -> list[str]:
     """แบ่งบทเป็นฉาก โดยเก็บทุกคำไว้ครบ (ฉากละ ~1-2 ประโยค / ไม่เกิน ~110 ตัวอักษร)"""
-    paras = [p.strip() for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
+    paras = [P.glue_mai_yamok(p.strip()) for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
     scenes = []
     for para in paras:
         cur = ""
@@ -384,6 +384,9 @@ def strip_labels(text: str) -> tuple[str, str]:
     คืน (บทที่ตัดป้ายออกแล้ว, ชื่อเรื่องถ้ามีบรรทัดชื่อเรื่อง) · บรรทัดชื่อเรื่องไม่ถูกพากย์ (ไปเป็นชื่อคลิปแทน)"""
     title, out = "", []
     for line in text.splitlines():
+        hd, line = P.script_heading(line)
+        if hd is not None:  # "[00:00-00:50] เปิดเรื่อง" = หัวข้อ/เวลาในบท ไม่ใช่คำพากย์
+            continue
         m = LABEL_RE.match(line)
         if m:
             label, rest = m.group(1).lower(), line[m.end():].strip()
@@ -562,6 +565,13 @@ def make_long_plan_verbatim(text: str, provider: str) -> dict:
     """📺 คลิปยาวจากบทของบอสเอง: พากย์ทุกคำ · บรรทัด "## ชื่อบท" / "บทที่ 2 ..." = เริ่มบทใหม่ (ชื่อขึ้นจอ + ไทม์สแตมป์)"""
     chs, cur = [], {"title": "เปิดเรื่อง", "text": ""}
     for line in text.splitlines():
+        hd, line = P.script_heading(line)
+        if hd is not None:  # "[00:00-00:50] เปิดเรื่อง" → บทใหม่ชื่อ "เปิดเรื่อง" (ไม่พากย์ตัวเลขเวลา)
+            if hd:
+                if cur["text"].strip():
+                    chs.append(cur)
+                cur = {"title": P.clean_text(hd)[:40], "text": ""}
+            continue
         m = _HEAD.match(line)
         if m and len(line.strip()) <= 64 and not re.search(r"[.!?。ๆ]\s*$", line.strip()[:-1] or ""):
             if cur["text"].strip():
@@ -1697,7 +1707,7 @@ def full_frame_ok(img: Path, W: int, H: int) -> bool:
             from PIL import Image
             with Image.open(img) as im:
                 w, h = im.size
-            return w / max(1, h) >= 1.45
+            return w / max(1, h) >= 1.25  # 4:3 ขึ้นไป = เต็มจอ (ครอปบน-ล่างนิดหน่อย ดีกว่าขอบเบลอสองข้าง)
         from PIL import Image
         with Image.open(img) as im:
             w, h = im.size
@@ -1782,7 +1792,7 @@ def _video_layout(video: Path, W: int, H: int) -> str:
         vw, vh = int(info.get("width") or 0), int(info.get("height") or 0)
     except Exception:
         vw = vh = 0
-    same = vw and vh and ((vh > vw) == (H > W)) and abs(vw / vh - W / H) < 0.35
+    same = vw and vh and ((vh > vw) == (H > W)) and (vw / vh >= 1.25 if W > H else abs(vw / vh - W / H) < 0.35)
     if same:
         return (f"[0:v]setpts=PTS-STARTPTS,scale={W}:{H}:force_original_aspect_ratio=increase,"
                 f"crop={W}:{H},setsar=1[mv]")

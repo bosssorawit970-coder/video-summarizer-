@@ -25,11 +25,14 @@ def split_script(text: str, lo: int = 40, hi: int = 95) -> list[dict]:
     shots, chapter, no = [], "", 0
     for para in re.split(r"\n\s*\n|\n", text or ""):
         m = HEAD.match(para)
-        if m:
-            chapter, no = m.group(1).strip()[:60], no + 1
-            shots.append({"chapter": chapter, "chapter_no": no, "text": "", "head": True})
+        hd, rest = (m.group(1).strip(), "") if m else P.script_heading(para)
+        if hd is not None:  # "## ชื่อบท" · "[00:00-00:50] เปิดเรื่อง" · "[เปิดเรื่อง]" = หัวข้อ ไม่พากย์/ไม่ขึ้นซับ
+            if hd:
+                chapter, no = hd[:60], no + 1
+                shots.append({"chapter": chapter, "chapter_no": no, "text": "", "head": True})
             continue
-        words = [w for w in re.split(r"(?<=[\s.!?。…,;:])", para.strip()) if w.strip()]
+        para = P.glue_mai_yamok(rest)
+        words = [w for w in re.split(r"(?<=[\s.!?。…,;:])", para.strip()) if w]
         cur = ""
         for w in words:
             if cur and len(_norm(cur + w)) > hi:
