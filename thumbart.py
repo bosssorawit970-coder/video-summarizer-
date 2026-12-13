@@ -14,7 +14,7 @@ import cover as CV
 import pipeline as P
 
 W, H = 1280, 720
-YELLOW, RED, WHITE, BLACK = "FFD400", "FF2D2D", "FFFFFF", "000000"
+YELLOW, RED, WHITE, BLACK = "FFD400", "E81515", "FFFFFF", "000000"
 ACCENTS = {"yellow": "FFD400", "pink": "FF4FA3", "cyan": "34E1FF", "orange": "FF8A00", "red": "FF2D2D"}
 
 IDEA_PROMPT = """You design YouTube thumbnails for a Thai storytelling channel "{page}" (history, games, pop culture, "wait, what?" facts).
@@ -122,61 +122,111 @@ def _accent(text: str, word: str, color: str, back: str) -> str:
     return t
 
 
+ASS_EM = 0.68  # Kanit: ขนาด \\fs ของ libass = ความสูงบรรทัด → ตัวอักษรแคบกว่าขนาด PIL เดียวกัน
+
+
+def _measurer():
+    """ความกว้างข้อความ (หน่วย em) จากฟอนต์จริง Kanit Black Italic — ไม่มีฟอนต์ → ประมาณ"""
+    f = next((P.FONT_DIR / n for n in ("Kanit-BlackItalic.ttf", "Kanit-Black.ttf", "Kanit-Bold.ttf")
+              if (P.FONT_DIR / n).exists()), None)
+    if f is None:
+        return lambda t: _vlen(t) * 1.12
+    from PIL import ImageFont
+    font = ImageFont.truetype(str(f), 100)
+    return lambda t: max(0.5, font.getlength(t or " ") / 100 * ASS_EM)  # libass \\fs เล็กกว่าขนาด PIL
+
+
+def _strip(im, x0: float, x1: float, yc: float, h: float, slope: float, seed: int = 7):
+    """แถบพู่กันเหลืองเอียง ขอบหยัก (แบบปกช่องไทยที่แมส) — วาดลงภาพก่อนใส่ตัวหนังสือ"""
+    import random
+    from PIL import ImageDraw
+    rnd = random.Random(seed)
+    yat = lambda x: yc - (x - (x0 + x1) / 2) * slope
+    top = [(x, yat(x) - h / 2 + rnd.uniform(-h * 0.06, h * 0.06)) for x in range(int(x0), int(x1), 22)]
+    bot = [(x, yat(x) + h / 2 + rnd.uniform(-h * 0.06, h * 0.06)) for x in range(int(x1), int(x0), -22)]
+    # ปลายพู่กันแตกเป็นเส้นๆ
+    tail = [(x1 + rnd.uniform(0, h * 0.35), yat(x1) + h * (k / 6 - 0.5)) for k in range(7)]
+    head = [(x0 - rnd.uniform(0, h * 0.25), yat(x0) + h * (0.5 - k / 6)) for k in range(7)]
+    ImageDraw.Draw(im).polygon(top + tail + bot + head, fill=(255, 232, 0))
+
+
 def compose(img: Path, out: Path, top: str = "", main: str = "", accent: str = "", banner: str = "",
             num: str = "", side: str = "left", brand: str = "", accent_color: str = "yellow",
             workdir: Path | None = None) -> Path:
+    """ตัวหนังสือสไตล์ปกที่แมส (เรียนจากปกที่ ChatGPT ทำ):
+    ตัวหนาเอียง "บีบแคบแต่สูง" · 3 ชั้นเรียงชิดกัน กว้างเท่ากัน · ทุกบรรทัดเอียงขึ้นเท่ากัน
+    แถบพู่กันเหลืองขอบหยัก ตัวหนังสือเต็มความสูงแถบ · คำเด่นในแถบ = แดงขอบขาว+ขอบดำ ขนาดเท่าคำอื่น"""
     workdir = Path(workdir or out.parent)
     workdir.mkdir(parents=True, exist_ok=True)
     side = side if side in ("left", "right", "center") else "left"
     bg = _side_shade(CV._punch(_fit(img, side)), side)
-    base = workdir / (out.stem + "_base.png")
-    bg.save(base)
     acc = ACCENTS.get(accent_color, YELLOW)
+    cx_ = 0.82                                   # บีบแนวนอน → ตัวสูงขึ้นในความกว้างเท่าเดิม
+    maxw = W * (0.92 if side == "center" else 0.7)
+    x0 = W * 0.03 if side != "right" else W * 0.97 - maxw
     if side == "center":
-        cx, an, maxw = W // 2, 5, W * 0.9
-    else:
-        cx, an, maxw = (int(W * 0.035) if side == "left" else int(W * 0.965)), (4 if side == "left" else 6), W * 0.6
-    tilt = "\\frz4" if side != "right" else "\\frz-4"
-    ev = []
+        x0 = (W - maxw) / 2
+    an = 4 if side != "right" else 6
+    ax = x0 if side != "right" else x0 + maxw
+    if side == "center":
+        an, ax = 5, W / 2
+    rot = 4
+    slope = 0.07                                  # tan(4°)
+    em = _measurer()
+    wid = lambda t, fs: em(t) * fs * cx_
+    ms = int(min(H * 0.4, maxw / (em(main) * cx_))) if main else 0
+    ts = int(min(H * 0.26, maxw * 0.96 / (em(top) * cx_), ms * 0.75 if ms else H)) if top else 0
+    bs = int(min(H * 0.22, maxw * 0.98 / (em(banner) * cx_))) if banner else 0
     heavy = CV._heavy()
-    # ขนาดตัวอักษร: หัวข้อยักษ์ใหญ่สุดที่พอดีความกว้าง
-    ms = int(min(H * 0.34, maxw / (_vlen(main) * 0.92))) if main else 0
-    ts = int(min(H * 0.105, maxw / (_vlen(top) * 0.95))) if top else 0
-    bs = int(min(H * 0.085, maxw / ((_vlen(banner) + (_vlen(num) * 0.5 if num else 0)) * 0.95))) if banner else 0
-    y = H - int(H * 0.06)
-    if banner:  # แถบเหลือง เอียง · ตัวเลขแดงตัวใหญ่
+    ev = []
+    y = H * 0.93
+    if banner:  # แถบเหลือง + ตัวหนังสือเต็มแถบ
+        h = bs * 0.98
+        yc = y - h / 2
+        tw = wid(banner, bs)
+        sx0 = ax - 18 if an == 4 else ax - tw - 18 if an == 6 else ax - tw / 2 - 18
+        _strip(bg, max(-30, sx0), sx0 + tw + 46, yc, h, slope)
         b = P.ass_text(banner)
-        if num and num in banner:
+        red = P._ass_color(RED)
+        base = f"\\an{an}\\pos({int(ax)},{int(yc)})\\fs{bs}{heavy}\\i1\\frz{rot}\\fscx{int(cx_ * 100)}\\shad0"
+        if num and num in banner:  # คำเด่น: แดง ขอบขาวด้านใน + ขอบดำด้านนอก (2 ชั้น)
             n = P.ass_text(num)
             i = b.find(n)
-            b = (b[:i] + "{\\c" + P._ass_color(RED) + "&\\fs" + str(int(bs * 1.55)) + "}" + n
-                 + "{\\c" + P._ass_color(BLACK) + "&\\fs" + str(bs) + "}" + b[i + len(n):])
-        yb = y - int(bs * 0.75)
-        ev.append(CV._ev("Box", b, f"\\an{an}\\pos({cx + (14 if side == 'left' else -14 if side == 'right' else 0)},{yb})"
-                                   f"\\fs{bs}{heavy}{tilt}\\i1\\bord{int(bs * 0.28)}\\c&H000000&", layer=2))
-        y = yb - int(bs * (1.0 if not num else 1.25))
+            hide = "{\\alpha&HFF&}"
+            show = "{\\alpha&H00&}"
+            outer = hide + b[:i] + show + n + hide + b[i + len(n):]
+            ev.append(CV._ev("Hook", outer, base + f"\\c{red}&\\3c&H000000&\\bord{max(6, int(bs * 0.13))}", layer=2))
+            ev.append(CV._ev("Hook", outer, base + f"\\c{red}&\\3c&HFFFFFF&\\bord{max(3, int(bs * 0.055))}", layer=3))
+            rest = b[:i] + hide + n + show + b[i + len(n):]
+            ev.append(CV._ev("Hook", rest, base + "\\c&H000000&\\bord0", layer=3))
+        else:
+            ev.append(CV._ev("Hook", b, base + "\\c&H000000&\\bord0", layer=3))
+        y = yc - h / 2 + bs * 0.12              # หัวข้อเกยแถบนิดๆ แบบปกจริง
     if main:
-        ym = y - int(ms * 0.45)
+        yc = y - ms * 0.36
         ev.append(CV._ev("Hook", _accent(main, accent, acc, WHITE),
-                         f"\\an{an}\\pos({cx},{ym})\\fs{ms}{heavy}{tilt}\\i1\\bord{max(8, int(ms * 0.09))}"
-                         f"\\shad{max(5, int(ms * 0.07))}\\4c&H000000&", layer=3))
-        y = ym - int(ms * 0.55)
+                         f"\\an{an}\\pos({int(ax)},{int(yc)})\\fs{ms}{heavy}\\i1\\frz{rot}\\fscx{int(cx_ * 100)}"
+                         f"\\bord{max(8, int(ms * 0.085))}\\shad{max(5, int(ms * 0.06))}\\4c&H000000&", layer=4))
+        y = yc - ms * 0.36
     if top:
-        yt = max(int(ts * 0.7), y - int(ts * 0.45))
+        yc = max(ts * 0.6, y - ts * 0.38)
         ev.append(CV._ev("Hook", P.ass_text(top),
-                         f"\\an{an}\\pos({cx + (10 if side == 'left' else -10 if side == 'right' else 0)},{yt})"
-                         f"\\fs{ts}{heavy}{tilt}\\i1\\bord{max(5, int(ts * 0.1))}\\shad{max(3, int(ts * 0.06))}", layer=3))
-    if brand:  # ชื่อช่องตัวเล็กมุมบน (ฝั่งข้อความ)
+                         f"\\an{an}\\pos({int(ax)},{int(yc)})\\fs{ts}{heavy}\\i1\\frz{rot}\\fscx{int(cx_ * 100)}"
+                         f"\\bord{max(6, int(ts * 0.1))}\\shad{max(4, int(ts * 0.07))}\\4c&H000000&", layer=4))
+    if brand:  # ชื่อช่องตัวเล็กมุมบน
         bsz = int(H * 0.042)
-        ev.append(CV._ev("Brand", P.ass_text(brand),
-                         f"\\an{7 if side != 'right' else 9}\\pos({int(W * 0.03) if side != 'right' else int(W * 0.97)},{int(H * 0.035)})\\fs{bsz}"))
+        ev.append(CV._ev("Hook", P.ass_text(brand),
+                         f"\\an{7 if side != 'right' else 9}\\pos({int(W * 0.02) if side != 'right' else int(W * 0.98)},{int(H * 0.025)})"
+                         f"\\fs{bsz}{heavy}\\i1\\bord3\\shad2"))
+    base_png = workdir / (out.stem + "_base.png")
+    bg.save(base_png)
     ass = workdir / (out.stem + ".ass")
     CV._ass(W, H, ev, ass)
     try:
-        P.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", base.name, "-vf", P.ass_filter(ass.name),
+        P.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", base_png.name, "-vf", P.ass_filter(ass.name),
                "-frames:v", "1", "-q:v", "2", str(out.resolve())], cwd=workdir)
     finally:
-        base.unlink(missing_ok=True)
+        base_png.unlink(missing_ok=True)
         ass.unlink(missing_ok=True)
     return out
 
@@ -196,12 +246,14 @@ def text_prompt(base: str, top: str = "", main: str = "", accent: str = "", bann
                      f'drop shadow, slightly tilted' + (f', the word "{accent}" filled with a glowing colorful gradient' if accent else ""))
     if banner:
         lines.append(f'3) a tilted bright-yellow banner strip with black bold Thai text: "{banner}"'
-                     + (f', where "{num}" is much bigger in red with a white outline' if num else ""))
+                     + (f', where "{num}" is red with a white inner outline and black outer outline' if num else ""))
     if brand:
         lines.append(f'4) tiny channel name "{brand}" in a top corner, small and subtle')
     return (f"{base} Composition: main characters large on the {'right' if side == 'left' else 'left' if side == 'right' else 'upper'} "
             f"part, text block on the {where}.\n"
-            "Add this EXACT text, typography like a viral Thai YouTube thumbnail (Kanit-style heavy Thai font):\n"
+            "Add this EXACT text, typography like a viral Thai YouTube thumbnail: heavy bold italic condensed letters "
+            "(tall and narrow, Kanit Black style), all lines tilted up ~4 degrees, stacked tightly with no gaps and about "
+            "the same width, the yellow banner is a rough brush stroke and its text fills the banner height:\n"
             + "\n".join(lines) +
             "\nSpell the Thai text exactly as written, character by character — do not change, translate or add any words. "
             "No other text, no logos, no watermark. 16:9, 1280x720.")
