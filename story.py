@@ -1546,8 +1546,30 @@ CAMS = ("zoom_in", "pan_right", "zoom_out", "pan_left", "pan_up", "pan_down")
 def scene_style(scene: dict, i: int) -> dict:
     mood = scene.get("mood") if scene.get("mood") in MOOD_STYLE else "calm"
     st = MOOD_STYLE[mood]
+    if scene.get("_calm_vis"):  # 🎬 ลดความจัดจ้าน: ไม่แฟลชขาว/ไม่กระชากซูม/ไม่จางขาว (ฉากอื่นใกล้ๆ ทำไปแล้ว)
+        st = {**st, "flash": False, "tr": "fade" if st.get("tr") in ("fadewhite",) else st.get("tr", "fade"),
+              "cam": ["zoom_in", "pan_right", "pan_left"] if st["cam"] == ["punch"] else st["cam"]}
     cam = scene.get("cam") if scene.get("cam") in CAMS else st["cam"][i % len(st["cam"])]  # รูปซ้ำ → บังคับมุมกล้องไม่ซ้ำ
     return {**st, "mood": mood, "cam": cam}
+
+
+def calm_visual(scenes: list[dict], gap: int = 4) -> int:
+    """🎬 ตัดต่อให้เนียนตา: แฟลช/กระชากซูม/จางขาว (ฉากฮุก-ช็อก) ห่างกันอย่างน้อย {gap} ฉาก — ฉากแรกได้เสมอ
+    คืนจำนวนฉากที่ถูกทำให้นุ่มลง"""
+    last, n = -99, 0
+    for k, s in enumerate(scenes):
+        loud = s.get("mood") in ("hook", "shock") or s.get("cam") in ("punch", "punch_shake")
+        s.pop("_calm_vis", None)
+        if not loud:
+            continue
+        if k == 0 or k - last >= gap:
+            last = k
+        else:
+            s["_calm_vis"] = True
+            n += 1
+            if s.get("cam") in ("punch", "punch_shake"):
+                s["cam"] = "zoom_in"
+    return n
 
 
 def fill_with_refs(plan: dict, scene_dir: Path) -> int:
@@ -2230,6 +2252,8 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
             s["_ed"] = prev = ED.pick_layout(s, i, prev)
             s["_title"] = plan.get("title") or ""
     heavy = heavy_plan(scenes) if (brand or {}).get("sfx_calm", True) else [True] * len(scenes)
+    if (brand or {}).get("sfx_calm", True):
+        calm_visual(scenes)
     for k, s in enumerate(scenes):
         i = ids[k]  # ลำดับฉากเดิมในบท (กล้อง/สไตล์/แคชตรงกับคลิปหลัก)
         text, narr = texts[k], narrs[k]

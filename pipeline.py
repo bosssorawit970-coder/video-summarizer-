@@ -2060,20 +2060,59 @@ def make_cover_clip(img: Path, like: Path, out: Path, seconds: float = 0.4) -> N
          "-ac", "2", "-shortest", str(out)])
 
 
+def _music_bed(music: Path, dur: float, out: Path) -> Path:
+    """เพลงสั้นกว่าคลิป → ต่อตัวเองแบบจางซ้อน (crossfade) ให้รอยต่อเนียน ไม่สะดุดตอนวนรอบ
+    คืน music เดิมถ้ายาวพอ"""
+    try:
+        L = float(probe(music)["duration"])
+    except Exception:
+        return music
+    if L <= 0 or L >= dur + 0.5:
+        return music
+    X = max(0.8, min(4.0, L * 0.2))        # ช่วงจางซ้อน
+    n = int((dur - X) / max(0.5, L - X)) + 2
+    n = max(2, min(n, 80))
+    args, parts, last = [], [], "[0:a]"
+    norm = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
+    for _ in range(n):
+        args += ["-i", str(music)]
+    parts.append(f"[0:a]{norm}[b0]")
+    last = "[b0]"
+    for k in range(1, n):
+        parts.append(f"[{k}:a]{norm}[x{k}]")
+        parts.append(f"{last}[x{k}]acrossfade=d={X:.2f}:c1=qsin:c2=qsin[b{k}]")
+        last = f"[b{k}]"
+    run(["ffmpeg", "-y", "-hide_banner", *args, "-filter_complex", ";".join(parts), "-map", last,
+         "-t", f"{dur + 1:.2f}", "-c:a", "aac", "-b:a", "192k", str(out)])
+    return out
+
+
 def add_music(video: Path, music: Path, volume: float, out: Path) -> None:
-    """ใส่เพลงประกอบทั้งคลิป (วนซ้ำถ้าสั้น, เฟดเข้า-ออก) ภาพไม่ต้องแปลงใหม่"""
+    """ใส่เพลงประกอบทั้งคลิป — เนี้ยบแบบคลิปสารคดี:
+    · เพลงสั้นกว่าคลิป → ต่อวนแบบจางซ้อน (ไม่มีรอยต่อ) · เพลงแต่ละไฟล์ปรับให้ดังเท่ากันก่อน
+    · เว้นช่องให้เสียงพูด: ตัดความถี่เสียงคนในเพลงเล็กน้อย + เบาลงนุ่มๆ ตอนมีเสียงพากย์ แล้วค่อยๆ ดังคืนตอนเว้นช่วง (ไม่กระตุก)
+    · เฟดเข้า 2 วิ / เฟดออกยาวตามความยาวคลิป · ภาพไม่ต้องแปลงใหม่"""
     dur = probe(video)["duration"]
     norm = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
-    # เพลงแต่ละไฟล์ดังไม่เท่ากัน (เพลงแอ็กชันบางเพลงดังมาก) → ปรับให้ดังมาตรฐานก่อน แล้วค่อยใช้ระดับที่ตั้ง
-    # + เบาลงอัตโนมัติตอนมีเสียงพากย์ (ducking) แล้วดังขึ้นตอนเว้นช่วง
-    fc = (f"[1:a]{norm},loudnorm=I=-20:TP=-2,{norm},volume={volume * 1.6:.3f},atrim=0:{dur:.3f},"
-          f"afade=t=in:st=0:d=1,afade=t=out:st={max(0.0, dur - 1.5):.3f}:d=1.5[m0];"
-          f"[0:a]{norm},asplit=2[g][key];"
-          f"[m0][key]sidechaincompress=threshold=0.02:ratio=6:attack=20:release=450:makeup=1[m];"
-          f"[g][m]amix=inputs=2:duration=first:dropout_transition=0,volume=2[a]")
-    run(["ffmpeg", "-y", "-hide_banner", "-i", str(video), "-stream_loop", "-1", "-i", str(music),
-         "-filter_complex", fc, "-map", "0:v", "-map", "[a]", "-c:v", "copy",
-         "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-t", f"{dur:.3f}", str(out)])
+    bed = Path(out).with_name(Path(out).stem + "_bed.m4a")
+    try:
+        src = _music_bed(Path(music), dur, bed)
+        loop = []  # สั้นกว่าคลิปและต่อไม่ได้ → วนแบบเดิม
+        if src == Path(music) and float(probe(src).get("duration") or 0) < dur - 0.5:
+            loop = ["-stream_loop", "-1"]
+        fo = 1.5 if dur < 90 else min(5.0, 1.5 + dur / 120)
+        fc = (f"[1:a]{norm},loudnorm=I=-20:TP=-2,{norm},"
+              f"equalizer=f=2200:t=q:w=0.8:g=-3,volume={volume * 1.6:.3f},atrim=0:{dur:.3f},"
+              f"afade=t=in:st=0:d=2,afade=t=out:st={max(0.0, dur - fo):.3f}:d={fo:.2f}[m0];"
+              f"[0:a]{norm},asplit=2[g][key];"
+              f"[m0][key]sidechaincompress=threshold=0.02:ratio=5:attack=60:release=900:makeup=1[m];"
+              f"[g][m]amix=inputs=2:duration=first:dropout_transition=0,volume=2,"
+              f"alimiter=limit=0.95[a]")
+        run(["ffmpeg", "-y", "-hide_banner", "-i", str(video), *loop, "-i", str(src),
+             "-filter_complex", fc, "-map", "0:v", "-map", "[a]", "-c:v", "copy",
+             "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-t", f"{dur:.3f}", str(out)])
+    finally:
+        bed.unlink(missing_ok=True)
 
 
 # สเปกไฟล์สุดท้าย: H.264 High 4.1 / yuv420p / 30fps คงที่ / AAC 44.1kHz — มือถือทุกรุ่นเล่นได้
