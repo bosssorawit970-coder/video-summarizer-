@@ -26,14 +26,15 @@ Return JSON only:
  "top": "<Thai, 2-5 words, small slanted line above the headline, sets up curiosity, e.g. 'กว่าจะมาเป็น'>",
  "main": "<the BIG headline, 1-3 short words, the subject people recognize instantly (names/English allowed), e.g. 'GTA VI'>",
  "accent": "<part of main to color (usually the last word), or ''>",
- "banner": "<Thai, short punchline on a yellow strip, may contain one number, e.g. 'กับการรอคอยกว่า 13 ปี!'>",
+ "banner": "<Thai, short punchline on a yellow strip — prefer a curiosity hook with a real number from the title/summary, e.g. 'กับการรอคอยกว่า 13 ปี!'>",
  "num": "<the number or key word inside banner to make huge & red, or ''>",
  "side": "left" or "right"  (where the text goes; the main subject of the art goes on the OTHER side)}}
 
 Rules for "prompt":
 - Cinematic, ultra-detailed digital painting, dramatic lighting, vivid saturated colors, high contrast, sharp focus, 16:9 (1280x720).
-- One clear main subject (or two) large and close on the {subject_side} 55% of the frame, looking strong/emotional; rich background that tells the story.
-- Keep the {text_side} 45% and the lower third simpler / darker so big text can be placed there later.
+- Packed composition, NO empty areas: main subject(s) HUGE and close-up (faces/expressions clearly visible), leaning toward the {subject_side} side but filling most of the frame; rich detailed background everywhere.
+- Tell the story visually (e.g. a timeline of panels, before/after, the key object or event), not just characters standing.
+- Only a slightly darker band toward the {text_side} edge (about 25%) so overlaid text stays readable — the art must still continue there.
 - ABSOLUTELY NO text, letters, numbers, logos, watermarks, captions or UI in the image.
 - Describe what to paint concretely (people, place, era, objects, mood, color palette). 60-110 words.
 Rules for the Thai text: punchy, natural Thai, no emoji, do not invent facts that are not in the title/summary."""
@@ -57,7 +58,7 @@ def idea(title: str, summary: str = "", page: str = "Wait What!") -> dict:
         except Exception as e:
             print("คิดปกด้วย Gemini ไม่ได้ ใช้แม่แบบ:", str(e)[-200:])
     if out.get("side") == "right":
-        out["prompt"] = out["prompt"].replace("right 55%", "left 55%").replace("left 45%", "right 45%")
+        out["prompt"] = out["prompt"].replace("on the right", "on the left").replace("toward the left edge", "toward the right edge")
     out["prompt"] = out["prompt"].rstrip(". ") + ". No text, no letters, no logos, no watermark. Aspect ratio 16:9."
     return out
 
@@ -71,9 +72,9 @@ def fallback(title: str, page: str = "") -> dict:
     banner = " ".join(words[k:])[:34]
     num = (re.findall(r"\d[\d,.]*", banner) or [""])[0]
     return {"prompt": (f"Cinematic ultra-detailed digital painting for a YouTube thumbnail about: {t}. "
-                       "One large dramatic main subject on the right 55% of the frame, emotional expression, "
-                       "rich story background, vivid saturated colors, golden-hour or neon lighting, high contrast. "
-                       "Keep the left 45% and the lower third simpler and darker for text"),
+                       "Packed composition with no empty areas: huge close-up main subject on the right, emotional expression, "
+                       "visual storytelling details filling the frame, vivid saturated colors, golden-hour or neon lighting, "
+                       "high contrast. Only a slightly darker band toward the left edge so overlaid text stays readable"),
             "top": "", "main": main, "accent": words[k - 1] if k > 1 and words else "",
             "banner": banner, "num": num, "side": "left", "ai": False}
 
@@ -184,7 +185,8 @@ def text_prompt(base: str, top: str = "", main: str = "", accent: str = "", bann
                 side: str = "left", brand: str = "") -> str:
     """🖋 prompt แบบให้ AI วาดตัวหนังสือในภาพเลย (รอบเดียวจบ · ChatGPT สะกดไทยแม่นกว่า Gemini)"""
     base = re.sub(r"\s*No text, no letters[^.]*\.?", "", base or "").strip()
-    base = re.sub(r"Keep the (left|right) 4\d% [^.]*\.", "", base).strip()
+    base = re.sub(r"Keep the (left|right) 4\d% [^.]*\.", "", base)
+    base = re.sub(r"Only a slightly darker band[^.]*\.?", "", base).strip()
     where = {"left": "left side", "right": "right side", "center": "bottom center"}.get(side, "left side")
     lines = []
     if top:
