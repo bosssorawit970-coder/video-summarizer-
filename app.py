@@ -78,6 +78,7 @@ import mascot as MS  # noqa: E402
 JOBS_DIR = Path(os.environ.get("JOBS_DIR", BASE / "jobs")).resolve()
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
 POST_DIR = JOBS_DIR / "_posts"  # 📣 รูปประกอบโพสต์
+THUMB_DIR = JOBS_DIR / "_thumbs"  # 🎨 ปกคลิปยาว (ภาพวาด AI + ตัวหนังสือ)
 KEYS_FILE = JOBS_DIR / ".keys.json"  # คีย์ที่ใส่ผ่านหน้าโปรแกรม (ElevenLabs) — อยู่ในโฟลเดอร์งาน (Colab = Drive) ไม่ขึ้น GitHub
 try:
     for _k, _v in json.loads(KEYS_FILE.read_text("utf-8")).items():
@@ -1462,6 +1463,79 @@ async def story_foot_api(req: Request):
     return JSONResponse({"ok": True})
 
 
+# ───────────────────────── 🎨 ปกคลิปยาว (ภาพวาด AI + ตัวหนังสือไทย) ─────────────────────────
+async def thumb_idea(req: Request):
+    import thumbart as TA
+    b = await req.json()
+    title, summary = str(b.get("title") or "").strip(), str(b.get("summary") or "")
+    jid = str(b.get("job") or "")
+    if jid in jobs and not title:
+        j = jobs[jid]
+        p = j.get("plan") or {}
+        title = p.get("title") or j.get("opts", {}).get("title") or Path(j.get("name", "")).stem
+        summary = summary or p.get("summary") or ""
+    if not title:
+        return JSONResponse({"error": "ใส่ชื่อคลิป/หัวข้อก่อน"}, status_code=400)
+    page = str(b.get("page") or "").strip()[:40] or "Wait What!"
+    r = await asyncio.to_thread(TA.idea, title[:200], summary[:1500], page)
+    return JSONResponse({**r, "title": title})
+
+
+async def thumb_upload(req: Request):
+    from PIL import Image, ImageOps
+    form = await req.form()
+    f = form.get("file")
+    if not f or not getattr(f, "filename", ""):
+        return JSONResponse({"error": "ไม่มีไฟล์ภาพ"}, status_code=400)
+    THUMB_DIR.mkdir(parents=True, exist_ok=True)
+    tid = secrets.token_hex(6)
+    dst = THUMB_DIR / f"{tid}_src.jpg"
+    try:
+        data = await f.read()
+        tmp = THUMB_DIR / f"{tid}_up"
+        tmp.write_bytes(data)
+        im = ImageOps.exif_transpose(Image.open(tmp)).convert("RGB")
+        im.thumbnail((2560, 2560))
+        im.save(dst, quality=93)
+        tmp.unlink(missing_ok=True)
+    except Exception:
+        return JSONResponse({"error": "เปิดไฟล์ภาพไม่ได้ (ใช้ JPG/PNG/WebP)"}, status_code=400)
+    return JSONResponse({"id": tid, "w": im.width, "h": im.height})
+
+
+async def thumb_make(req: Request):
+    import thumbart as TA
+    b = await req.json()
+    tid = str(b.get("id") or "")
+    src = THUMB_DIR / f"{tid}_src.jpg"
+    if not re.fullmatch(r"[0-9a-f]{12}", tid) or not src.exists():
+        return JSONResponse({"error": "ไม่เจอภาพ — อัปภาพใหม่อีกครั้ง"}, status_code=400)
+    t = lambda k, n=40: str(b.get(k) or "").strip()[:n]
+    if not (t("main") or t("banner") or t("top")):
+        return JSONResponse({"error": "ใส่ข้อความบนปกอย่างน้อย 1 ช่อง"}, status_code=400)
+    n = int(time.time() * 1000) % 10**9
+    out = THUMB_DIR / f"{tid}_{n}.jpg"
+    try:
+        await asyncio.to_thread(TA.compose, src, out, t("top"), t("main", 24), t("accent", 24), t("banner", 48),
+                                t("num", 12), t("side", 6) or "left", t("brand"), t("color", 8) or "yellow",
+                                _work(JOBS_DIR, "_thumbwork"))
+    except Exception as e:
+        return JSONResponse({"error": "ทำปกไม่ได้: " + P.error_text(e)[:200]}, status_code=500)
+    for old in THUMB_DIR.glob(f"{tid}_*.jpg"):  # เก็บแค่ภาพต้นฉบับ + ปกล่าสุด
+        if old != out and not old.name.endswith("_src.jpg"):
+            old.unlink(missing_ok=True)
+    return JSONResponse({"url": f"/api/thumb/img/{out.name}", "name": out.name})
+
+
+async def thumb_img(req: Request):
+    name = req.path_params["name"]
+    f = THUMB_DIR / name
+    if not re.fullmatch(r"[0-9a-f]{12}_\d+\.jpg", name) or not f.exists():
+        return JSONResponse({"error": "ไม่พบภาพ"}, status_code=404)
+    dl = req.query_params.get("download")
+    return FileResponse(f, filename=f"ปก_{name}" if dl else None)
+
+
 # ───────────────────────── 👀 ตรวจคลิปก่อนอัป ─────────────────────────
 def do_review(jid: str) -> None:
     import review as RV
@@ -1857,6 +1931,9 @@ def auto_clean() -> int:
         for d in (POST_DIR.iterdir() if POST_DIR.exists() else []):
             if d.is_dir() and d.stat().st_mtime < old:
                 shutil.rmtree(d, ignore_errors=True)
+        for f in (THUMB_DIR.iterdir() if THUMB_DIR.exists() else []):
+            if f.is_file() and f.stat().st_mtime < old:
+                f.unlink(missing_ok=True)
     except Exception:
         pass
     days = float(_storage_cfg().get("auto_days") or 0)
@@ -4527,6 +4604,10 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/review/fix", review_fix, methods=["POST"]),
     Route("/api/jobs/{jid}/review/rerender", review_rerender, methods=["POST"]),
     Route("/api/yt", yt_api, methods=["GET", "POST"]),
+    Route("/api/thumb/idea", thumb_idea, methods=["POST"]),
+    Route("/api/thumb/upload", thumb_upload, methods=["POST"]),
+    Route("/api/thumb/make", thumb_make, methods=["POST"]),
+    Route("/api/thumb/img/{name}", thumb_img),
     Route("/api/yt/connect", yt_connect),
     Route("/api/yt/callback", yt_callback),
     Route("/api/jobs/{jid}/shots/{idx:int}/own", shot_own, methods=["POST", "DELETE"]),
