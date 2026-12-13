@@ -706,6 +706,11 @@ def _rewrite_once(text: str, provider: str, target: float, extra: str = "") -> d
     global LAST_AI_ERROR
     n = max(3, min(15, round(target / 7)))
     budget = speech_budget(target)
+    try:  # 📊 กฎของช่องจากสถิติจริง (ถ้าเชื่อม YouTube แล้ว)
+        import ytstats as YS
+        extra = (extra + "\n" + YS.prompt_rules()).strip("\n")
+    except Exception as e:
+        print("อ่านกฎช่องไม่ได้:", e)
     try:
         prompt = STORY_PROMPT.format(target=int(target), n=n, text=text, graphic_rules=_graphic_rules(), mood_rules=MOOD_RULES, badge_rules=_badge_rules(),
                                      extra=extra, budget=budget, per_scene=max(40, min(110, budget // n)))
@@ -2280,11 +2285,13 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
     joined = workdir / "joined.mp4"
     join_xfade(files, durs, joined, workdir, [scene_style(s, ids[k])["tr"] for k, s in enumerate(scenes)])
     seq = [joined]
+    plan["t0"] = 0.0  # 👀 ตรวจคลิป: เวลาเริ่มฉากในคลิปจริง = t0 + s["t"]
     if cover and not clean and Path(cover).exists():
         cv = workdir / "cover.mp4"
         try:
             P.make_cover_clip(Path(cover), joined, cv)
             seq.insert(0, cv)
+            plan["t0"] = 0.4
         except RuntimeError as e:
             print("ใส่ภาพปกต้นคลิปไม่ได้:", e)
     P.concat(seq, out, workdir)  # เข้ารหัสใหม่เป็นสเปกมาตรฐาน (มือถือเล่นได้แน่นอน)

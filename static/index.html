@@ -41,7 +41,7 @@ label.f{display:block;font-weight:600;font-size:14px;margin:14px 0 6px}
 .evtsel{font-size:12px;font-weight:700;padding:2px 4px;width:auto;max-width:130px;background:#fff4d6;color:#7a5200;border-radius:6px}
 .tag{font-size:11px;padding:1px 7px;border-radius:99px;background:var(--line);color:var(--muted)}
 .tag.ok{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
-select,input[type=text],input[type=number],textarea{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:8px 10px;width:100%}
+select,input[type=text],input[type=password],input[type=number],textarea{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:8px 10px;width:100%}
 textarea{resize:vertical;min-height:72px}
 input[type=range]{width:100%;accent-color:var(--accent)}
 button{font:inherit;font-weight:600;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:9px 16px;cursor:pointer}
@@ -117,6 +117,14 @@ select.gpHidden{display:none!important}
 #s-upload.motion > :not(#modeSeg):not(#modeHint):not(.modeQ):not(.motionOnly):not(.smartRow){display:none!important}
 #s-upload.shots > :not(#modeSeg):not(#modeHint):not(.modeQ):not(.shotsOnly):not(.smartRow){display:none!important}
 #s-upload.post > :not(#modeSeg):not(#modeHint):not(.postOnly){display:none!important}
+#s-upload.stats > :not(#modeSeg):not(#modeHint):not(.statsOnly){display:none!important}
+.rvi{border:1.5px solid var(--line);border-radius:12px;padding:9px 11px;margin:6px 0;background:var(--card,#fff)}
+.rvi.done{opacity:.55}.rvi .at{font-weight:700;color:var(--accent);margin-right:6px}
+.rvi .hk{display:block;width:100%;text-align:left;margin-top:6px;white-space:normal}
+.rvScore{font-size:22px;font-weight:800}
+.ytv{width:100%;border-collapse:collapse;font-size:13px}.ytv td,.ytv th{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left}
+.ytv td.n{text-align:right;white-space:nowrap}
+.ins{background:var(--accent-soft);border-radius:10px;padding:8px 11px;margin:5px 0}
 .idea{border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0;background:var(--card,#fff)}
 .idea .sc{display:inline-block;min-width:34px;text-align:center;border-radius:8px;padding:1px 6px;font-weight:700;color:#fff;background:#999}
 .idea .sc.hot{background:#e8452c}.idea .sc.warm{background:#f0a020}
@@ -212,7 +220,7 @@ h2{font-size:20px;font-weight:600;letter-spacing:0;margin-bottom:16px}
 label.f{font-size:13.5px;font-weight:600;margin:18px 0 8px;color:var(--ink)}
 .hint{font-size:12.5px;line-height:1.55}
 /* ช่องกรอก */
-select,input[type=text],input[type=number],textarea{background:var(--field);border:1px solid var(--line);border-radius:12px;padding:10px 13px;
+select,input[type=text],input[type=password],input[type=number],textarea{background:var(--field);border:1px solid var(--line);border-radius:12px;padding:10px 13px;
   transition:border-color .15s,box-shadow .15s,background .15s}
 select:focus,input:focus,textarea:focus{outline:none;border-color:var(--accent);box-shadow:var(--ring);background:var(--card)}
 select{appearance:none;-webkit-appearance:none;padding-right:34px;
@@ -352,8 +360,45 @@ details.adv[open] summary{margin-bottom:8px}
       <label><input type="radio" name="mode" value="product"><span class="mi">🛒</span><span class="mt">ป้ายยาสินค้า</span><span class="md">ข้อมูลสินค้า → คลิปขายของ</span></label>
       <label><input type="radio" name="mode" value="motion"><span class="mi">✨</span><span class="mt">ภาพนิ่ง → ขยับ</span><span class="md">ทำรูปให้เคลื่อนไหว</span></label>
       <label><input type="radio" name="mode" value="post"><span class="mi">📣</span><span class="mt">โพสต์ <span class="newTag">ใหม่</span></span><span class="md">หากระแสตอนนี้ → โพสต์ภาษาคน</span></label>
+      <label><input type="radio" name="mode" value="stats"><span class="mi">📊</span><span class="mt">สถิติช่อง <span class="newTag">ใหม่</span></span><span class="md">เรียนรู้จากยอดวิว → บทแบบที่คนดูชอบ</span></label>
     </div>
     <div class="hint" id="modeHint" style="margin:8px 2px 16px"></div>
+    <div class="statsOnly hidden" id="statsPanel">
+      <div id="ytSetup" class="hidden" style="background:#f6f7fb;border-radius:12px;padding:12px 14px;margin-bottom:12px">
+        <b>🔗 เชื่อมช่อง YouTube (ทำครั้งเดียว ~10 นาที)</b>
+        <ol class="hint" style="margin:6px 0 8px 18px;padding:0;line-height:1.7">
+          <li>เข้า <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud</a> → สร้างโปรเจกต์ใหม่ (ฟรี ไม่ต้องใส่บัตร)</li>
+          <li>เปิด API 2 ตัว: <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> และ <a href="https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com" target="_blank" rel="noopener">YouTube Analytics API</a> → กด Enable</li>
+          <li><a href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener">OAuth consent screen</a> → External → ใส่ชื่อแอปอะไรก็ได้ + อีเมลบอส → Audience: กด <b>Publish app</b> (ให้เป็น In production — ไม่งั้นต้องล็อกอินใหม่ทุก 7 วัน)</li>
+          <li><a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Credentials</a> → Create credentials → OAuth client ID → <b>Web application</b> → ช่อง Authorized redirect URIs ใส่:
+            <div class="row" style="gap:6px;margin:4px 0;flex-wrap:nowrap"><input type="text" id="ytRedir" readonly style="flex:1;min-width:0;font-size:12px"><button type="button" id="ytRedirCopy">📋</button></div>
+            <span>ถ้าที่อยู่ลิงก์โปรแกรมเปลี่ยนบ่อย (cloudflared แบบสุ่ม) ให้ทำขั้นนี้ที่คอมผ่าน <b>http://localhost</b> — ล็อกอินครั้งเดียวแล้วใช้จากมือถือได้ตลอด</span></li>
+          <li>คัดลอก Client ID + Client secret มาใส่ข้างล่าง → กดเชื่อมช่อง → ตอน Google เตือน "unverified app" กด Advanced → ไปต่อ (แอปของบอสเอง)</li>
+        </ol>
+        <input type="text" id="ytCid" placeholder="Client ID (….apps.googleusercontent.com)" autocomplete="off">
+        <input type="password" id="ytSec" placeholder="Client secret" autocomplete="off" style="margin-top:6px">
+        <div class="row" style="gap:8px;margin-top:8px;align-items:center"><button class="primary" type="button" id="ytSave">💾 บันทึก แล้วเชื่อมช่อง</button><span class="hint" id="ytSetMsg"></span></div>
+        <p class="hint" style="margin:6px 0 0">🔒 ขอสิทธิ์แค่ "อ่าน" ช่อง — โปรแกรมลบ/โพสต์/แก้อะไรในช่องไม่ได้ · คีย์เก็บในเครื่องบอสเท่านั้น ไม่ขึ้น GitHub</p>
+      </div>
+      <div id="ytMain" class="hidden">
+        <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+          <b id="ytCh"></b><span class="hint" id="ytAt"></span><span class="spacer"></span>
+          <button class="primary" type="button" id="ytSync">🔄 ดึงสถิติล่าสุด</button>
+          <a id="ytReconnect" href="/api/yt/connect"><button type="button" class="ghost">🔗 เชื่อมใหม่</button></a>
+          <button type="button" class="ghost" id="ytOff">ยกเลิกการเชื่อม</button>
+        </div>
+        <div class="hint" id="ytMsg" style="margin:6px 0"></div>
+        <div id="ytIns"></div>
+        <div id="ytRulesBox" class="hidden" style="background:#eef7ff;border-radius:12px;padding:10px 12px;margin:10px 0">
+          <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="ytUse"> <b>🧠 ใช้กฎของช่องตอนเขียนบท + ตรวจคลิป</b></label>
+          <div id="ytRules" style="white-space:pre-wrap;font-size:14px;line-height:1.6;margin:6px 0 0"></div>
+        </div>
+        <details style="margin-top:8px"><summary>📋 คลิปในช่อง (<span id="ytN">0</span>) · จับคู่กับงานในโปรแกรม <span id="ytM">0</span></summary>
+          <div style="overflow-x:auto"><table class="ytv" id="ytTable"></table></div>
+          <p class="hint">จับคู่จากชื่อคลิป/ความยาว — คลิปที่จับคู่ได้ โปรแกรมรู้ว่าแต่ละวินาทีเป็นฉากอะไร เลยบอกได้ว่าคนหลุดเพราะฉากไหน · กราฟคนหลุดของคลิปใหม่จะมาหลังอัปประมาณ 2-3 วัน</p>
+        </details>
+      </div>
+    </div>
     <div class="postOnly hidden" id="postPanel">
       <div class="opts">
         <div><label class="f">แนวเพจ / ช่อง</label><input type="text" id="pNiche" placeholder="เช่น หนัง เกม เรื่องลึกลับ ข่าวแปลก ทฤษฎีแฟนหนัง"></div>
@@ -1030,6 +1075,11 @@ details.adv[open] summary{margin-bottom:8px}
     <label class="f">สรุปเนื้อหา <button class="ghost" id="copySum">คัดลอก</button></label>
     <div class="summary" id="doneSum"></div>
 
+    <div class="capcut" id="rvBox">
+      <div class="row"><b>👀 ตรวจคลิปก่อนอัป</b><span class="spacer"></span><button id="rvGo" class="primary">ตรวจคลิปนี้</button></div>
+      <p class="hint" id="rvHint">AI ดูคลิปแล้วชี้จุดที่น่าจะทำให้คนเลื่อนหนี: ภาพไม่ตรงบท · ภาพค้างนาน · ช่วงเงียบ · 3 วิแรก · เพลงกลบเสียง — ข้อไหนแก้อัตโนมัติได้จะมีปุ่ม "แก้ให้"</p>
+      <div id="rvOut"></div>
+    </div>
     <div class="capcut" id="fbBox">
       <div class="row"><b>📘 เวอร์ชัน Facebook Reels</b><span class="spacer"></span>
         <button id="fbBtn">ทำเวอร์ชัน Facebook</button></div>
@@ -1261,7 +1311,8 @@ async function init() {
   loadJobs();
   loadAssets().then(presetLoad);
   const id = location.hash.slice(1);
-  if (id.startsWith("m=")) { document.querySelector("input[name=mode][value=motion]").checked = true; modeChanged(); mWatch(id.slice(2)); }
+  if (id === "stats") { document.querySelector("input[name=mode][value=stats]").checked = true; modeChanged(); }
+  else if (id.startsWith("m=")) { document.querySelector("input[name=mode][value=motion]").checked = true; modeChanged(); mWatch(id.slice(2)); }
   else if (id.startsWith("b=")) openBatch(id.slice(2)); else if (id) openJob(id);
 }
 
@@ -1360,6 +1411,7 @@ const MODE_HINT = {
   talk: "ถอดคำพูดในคลิป ให้ AI สรุปเนื้อหา เลือกช่วงสำคัญ แล้วพากย์เสียงไทยทับ",
   shots: "คลิปยาว: ใส่บทพูด + ไฟล์เสียง + รูป → ให้โปรแกรมตัดต่อเสร็จทั้งคลิป หรือเอาไปตัดเองใน CapCut · ระบบหาเวลาของทุกประโยคจากเสียงจริง แบ่งเป็นช็อตละ 3-7 วิ ให้ AI แนะนำว่าแต่ละช็อตควรใส่ภาพ/คลิปอะไร (พร้อมคำค้น) แล้วทำวิดีโอไกด์ + ซับให้",
   motion: "ใส่รูป → ได้วิดีโอสั้น 1-6 วินาทีที่ขยับนิดๆ (ซูม · เลื่อนกล้อง · 3D ลอยมิติ · แสงวิ้ง) — หรือให้ AI ขยับของในภาพ (ต้องมีการ์ดจอ) · เอาไปใช้เป็นฉากในคลิป/สตอรี่/โพสต์ได้เลย",
+  stats: "เชื่อมช่อง YouTube (อ่านอย่างเดียว) → ดูว่าคลิปไหนแมส คนหลุดวินาทีไหน เพราะฉากอะไร → AI สรุปเป็นกฎของช่อง แล้วใช้ตอนเขียนบทคลิปใหม่ + ตรวจคลิปก่อนอัป",
   post: "หากระแสที่คนไทยค้นหาพุ่งขึ้นตอนนี้ + ข่าวล่าสุด → AI เลือกเรื่องที่น่าจะแมสสำหรับเพจ แล้วเขียนโพสต์ภาษาคน พร้อมก๊อปไปโพสต์ Facebook / TikTok / IG / X / Threads",
   game: "หาช็อตเด็ดจากเสียงประกาศในเกม (Double Kill, Maniac, Savage, Lord…) ใส่ป้ายตัวใหญ่ + พากย์แบบแคสเตอร์ · ตอนอัดหน้าจอต้องเปิดเสียงเกมด้วย",
 };
@@ -1380,6 +1432,10 @@ function modeChanged() {
   const po = mode() === "post";
   $("#s-upload").classList.toggle("post", po);
   document.querySelectorAll(".postOnly").forEach(e => e.classList.toggle("hidden", !po));
+  const so = mode() === "stats";
+  $("#s-upload").classList.toggle("stats", so);
+  document.querySelectorAll(".statsOnly").forEach(e => e.classList.toggle("hidden", !so));
+  if (so && typeof ytLoad === "function") ytLoad();
   document.querySelectorAll(".shotsOnly").forEach(e => e.classList.toggle("hidden", !sh));
   document.querySelectorAll(".mediaOnly").forEach(e => e.classList.toggle("hidden", st));
   if (pr && cfg) { if (cfg.gemini_tts) $("#voice0").value = "gemini:Leda";
@@ -2911,11 +2967,108 @@ function enterDone() {
   }
   ccBlobs = null; capcutView(job.capcut); if (job.capcut?.status === "working") watchCapcut();
   gpView(); if (job.gshorts?.status === "working") watchGs();
+  rvView(job.review); if (job.review?.status === "working") rvWatch();
   $("#fbBox").classList.toggle("hidden", job.opts?.mode !== "story");
   fbView(job.fb); if (job.fb?.status === "working") watchFb();
   const probe = new File([""], "x.mp4", {type: "video/mp4"});
   $("#shareBtn").classList.toggle("hidden", !(navigator.canShare && navigator.canShare({files: [probe]})));
 }
+// ── 👀 ตรวจคลิปก่อนอัป ──
+let rvPoll = null;
+function rvView(rv) {
+  const o = $("#rvOut"); const st = rv?.status;
+  $("#rvGo").disabled = st === "working";
+  $("#rvGo").textContent = st === "done" ? "🔄 ตรวจใหม่" : "ตรวจคลิปนี้";
+  if (st === "working") { o.innerHTML = `<div class="bar"><i style="width:${rv.progress || 0}%"></i></div><div class="msg">${esc(rv.message || "")}</div>`; return; }
+  if (st === "error") { o.innerHTML = `<p class="err">${esc(rv.message || "")}</p>`; return; }
+  if (st !== "done") { o.innerHTML = ""; return; }
+  const iss = rv.issues || [];
+  const sc = rv.score ?? 0, col = sc >= 85 ? "#2f9e44" : sc >= 65 ? "#e8590c" : "#c92a2a";
+  let h = `<div class="row" style="align-items:center;gap:10px;margin:6px 0"><span class="rvScore" style="color:${col}">${sc}/100</span>
+    <span class="hint">${iss.length ? `เจอ ${iss.length} จุด${rv.rules ? " · ใช้เกณฑ์จากสถิติช่องบอส" : ""}` : "ไม่เจอจุดเสี่ยง พร้อมอัป 👍"}</span></div>`;
+  for (const x of iss) {
+    const f = x.fix;
+    let btn = "";
+    if (f && !x.done) {
+      if (f.type === "hook") btn = (f.choices || []).map((c, k) => `<button type="button" class="hk" data-rv="${x.id}" data-ch="${k}">✨ ${esc(c)}</button>`).join("");
+      else btn = `<button type="button" data-rv="${x.id}" style="margin-top:6px">🔧 ${esc(f.label || "แก้ให้")}</button>`;
+    }
+    const img = x.kind === "img" && f?.img ? `<img src="/api/jobs/${job.id}/scenes/${encodeURIComponent(f.img.replace(/\.mp4$/i, ".png"))}" style="height:70px;border-radius:6px;margin-top:6px" onerror="this.remove()">` : "";
+    h += `<div class="rvi${x.done ? " done" : ""}">${x.icon} ${x.at ? `<span class="at">${x.at}</span>` : ""}${x.scene != null ? `<b>ฉาก ${x.scene + 1}</b> · ` : ""}${esc(x.msg)}${x.done ? " <b>✅ แก้แล้ว</b>" : ""}<div>${img}</div>${btn}</div>`;
+  }
+  if ((rv.notes || []).length) h += `<p class="hint">ℹ️ ${rv.notes.map(esc).join(" · ")}</p>`;
+  if (rv.dirty) h += `<div class="row" style="gap:8px;margin-top:8px;align-items:center"><button class="primary" type="button" id="rvRe">🔁 สร้างวิดีโอใหม่ (เฉพาะฉากที่แก้)</button><span class="hint">ฉากอื่นใช้ของเดิม ไม่เสียเวลาเรนเดอร์ทั้งคลิป</span></div>`;
+  o.innerHTML = h;
+  o.querySelectorAll("[data-rv]").forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const r = await api(`/api/jobs/${job.id}/review/fix`, {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({id: +b.dataset.rv, choice: +(b.dataset.ch || 0)})});
+      job = await api(`/api/jobs/${job.id}`);
+      if (r.reload) $("#outVid").src = `/api/jobs/${job.id}/output?t=${Date.now()}`;
+      rvView(job.review);
+    } catch (e) { alert(e.message); b.disabled = false; }
+  });
+  const re = $("#rvRe");
+  if (re) re.onclick = async () => {
+    re.disabled = true;
+    try { await api(`/api/jobs/${job.id}/review/rerender`, {method: "POST"}); $("#outVid").pause(); openJob(job.id); }
+    catch (e) { alert(e.message); re.disabled = false; }
+  };
+}
+async function rvWatch() {
+  clearTimeout(rvPoll);
+  const j = await api(`/api/jobs/${job.id}`).catch(() => null); if (!j || j.id !== job?.id) return;
+  job.review = j.review; rvView(j.review);
+  if (j.review?.status === "working") rvPoll = setTimeout(rvWatch, 1500);
+}
+$("#rvGo").onclick = async () => {
+  try { await api(`/api/jobs/${job.id}/review`, {method: "POST"}); rvWatch(); } catch (e) { alert(e.message); }
+};
+
+// ── 📊 สถิติช่อง YouTube ──
+let ytPoll = null;
+const ytPost = b => api("/api/yt", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(b)});
+async function ytLoad() {
+  clearTimeout(ytPoll);
+  const y = await api("/api/yt").catch(e => ({error: e.message}));
+  if (y.error) { $("#ytSetMsg").textContent = y.error; return; }
+  $("#ytRedir").value = y.redirect || "";
+  $("#ytSetup").classList.toggle("hidden", y.connected);
+  $("#ytMain").classList.toggle("hidden", !y.connected);
+  if (!y.connected) { $("#ytSetMsg").textContent = y.configured ? "บันทึกคีย์แล้ว — กดปุ่มเพื่อเชื่อมช่อง" : ""; return; }
+  $("#ytCh").textContent = "📺 " + (y.channel?.title || "ช่องของฉัน");
+  $("#ytAt").textContent = y.at ? `อัปเดต ${y.at}` : "ยังไม่ได้ดึงข้อมูล";
+  const sy = y.sync || {};
+  $("#ytSync").disabled = sy.status === "working";
+  $("#ytMsg").innerHTML = sy.status === "working" ? `⏳ ${sy.progress || 0}% · ${esc(sy.message || "")}`
+    : sy.status === "error" ? `<span class="err">${esc(sy.message || "")}</span>` : (!y.at ? "กด 🔄 ดึงสถิติล่าสุด เพื่อเริ่ม (ครั้งแรก 1-3 นาที)" : "");
+  $("#ytIns").innerHTML = (y.insights || []).map(t => `<div class="ins">${esc(t)}</div>`).join("")
+    || (y.at ? `<p class="hint">ข้อมูลยังน้อยเกินจะสรุปแพทเทิร์น — ทำคลิปด้วยโปรแกรมแล้วอัปเพิ่ม ยิ่งเยอะยิ่งแม่น</p>` : "");
+  const rules = [y.ai_rules, y.rules?.scene_max ? `- ภาพนิ่งไม่ควรค้างเกิน ${y.rules.scene_max} วิ` : "",
+    y.rules?.len_best ? `- ความยาวที่คนดูจบเยอะ: ${y.rules.len_best[0]}-${y.rules.len_best[1]} วิ` : "",
+    y.rules?.hook === "question" ? "- เปิดคลิปด้วยคำถาม" : y.rules?.hook === "number" ? "- เปิดคลิปด้วยตัวเลข/ข้อเท็จจริงน่าทึ่ง" : ""].filter(Boolean).join("\n");
+  $("#ytRulesBox").classList.toggle("hidden", !rules);
+  $("#ytRules").textContent = rules; $("#ytUse").checked = y.use_rules !== false;
+  $("#ytN").textContent = y.n || 0; $("#ytM").textContent = y.matched || 0;
+  $("#ytTable").innerHTML = `<tr><th>คลิป</th><th>วิว</th><th>ดูเฉลี่ย</th><th>อยู่ถึงวิ 3</th><th>ยาว</th></tr>` + (y.videos || []).map(v =>
+    `<tr><td><a href="https://youtu.be/${esc(v.id)}" target="_blank" rel="noopener">${esc(v.title)}</a>${v.job ? `<br><span class="hint">🔗 ${esc(v.job_name || "งานในโปรแกรม")}</span>` : ""}</td>
+     <td class="n">${(v.views || 0).toLocaleString()}</td><td class="n">${v.avg_pct != null ? Math.round(v.avg_pct) + "%" : "-"}</td>
+     <td class="n">${v.hold3 != null ? v.hold3 + "%" : "-"}</td><td class="n">${Math.round(v.dur || 0)}s</td></tr>`).join("");
+  if (sy.status === "working") ytPoll = setTimeout(ytLoad, 2000);
+}
+$("#ytRedirCopy").onclick = () => { navigator.clipboard?.writeText($("#ytRedir").value); $("#ytRedirCopy").textContent = "✅"; };
+$("#ytSave").onclick = async () => {
+  const cid = $("#ytCid").value.trim(), sec = $("#ytSec").value.trim();
+  try {
+    if (cid || sec) await ytPost({action: "setup", client_id: cid, client_secret: sec});
+    location.href = "/api/yt/connect";
+  } catch (e) { $("#ytSetMsg").textContent = e.message; }
+};
+$("#ytSync").onclick = async () => { try { await ytPost({action: "sync"}); ytLoad(); } catch (e) { alert(e.message); } };
+$("#ytOff").onclick = async () => { if (!confirm("ยกเลิกการเชื่อมช่อง?")) return; await ytPost({action: "disconnect"}); ytLoad(); };
+$("#ytUse").onchange = () => ytPost({action: "use", on: $("#ytUse").checked});
+
 // ── 🎮 แพ็กลงคลิป + Shorts ──
 function gpView() {
   const pk = job.gpack, on = job.opts?.mode === "game" && !!pk;
@@ -3147,9 +3300,9 @@ const PRE_SKIP = new Set(["url", "footUrls", "shFootUrls", "ep", "presetSel", "y
 function presetSnap() {
   const root = $("#s-upload"), data = {r: {}, v: {}, c: {}};
   root.querySelectorAll("input[type=radio]:checked").forEach(el => { if (el.name && el.name !== "prov") data.r[el.name] = el.value; });  // ไม่จำตัว AI (เลือกตามคีย์ที่มีเอง)
-  root.querySelectorAll("input[type=checkbox][id]").forEach(el => { if (!PRE_SKIP.has(el.id)) data.c[el.id] = el.checked; });
+  root.querySelectorAll("input[type=checkbox][id]").forEach(el => { if (!PRE_SKIP.has(el.id) && !el.closest("#statsPanel")) data.c[el.id] = el.checked; });
   root.querySelectorAll("select[id], input[type=range][id], input[type=number][id], input[type=text][id]").forEach(el => {
-    if (!PRE_SKIP.has(el.id) && !el.closest("#ytm")) data.v[el.id] = el.value; });
+    if (!PRE_SKIP.has(el.id) && !el.closest("#ytm") && !el.closest("#statsPanel")) data.v[el.id] = el.value; });
   return data;
 }
 function presetApply(d) {

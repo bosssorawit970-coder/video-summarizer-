@@ -8,6 +8,7 @@ import asyncio
 import io
 import hashlib
 import hmac
+import html
 import json
 import os
 import re
@@ -192,6 +193,8 @@ def load_existing() -> None:
             j["retime"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
         if (j.get("sfoot") or {}).get("status") == "working":
             j["sfoot"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
+        if (j.get("review") or {}).get("status") == "working":
+            j["review"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองตรวจใหม่"}
         if (j.get("cut") or {}).get("status") == "working":
             j["cut"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
         if (j.get("scut") or {}).get("status") == "working":
@@ -1459,6 +1462,206 @@ async def story_foot_api(req: Request):
     return JSONResponse({"ok": True})
 
 
+# ───────────────────────── 👀 ตรวจคลิปก่อนอัป ─────────────────────────
+def do_review(jid: str) -> None:
+    import review as RV
+    import ytstats as YS
+    d, j = job_dir(jid), jobs[jid]
+
+    def prog(pct, msg):
+        save(jid, review={"status": "working", "progress": round(pct), "message": msg})
+    try:
+        out = d / "output.mp4"
+        if not out.exists():
+            raise RuntimeError("ยังไม่มีคลิปที่ทำเสร็จ")
+        rv = RV.run(j.get("plan") or {}, out, d / "scenes", _work(d, "work_review"), j.get("render_opts") or {},
+                    nomusic=d / "nomusic.mp4", rules=YS.review_rules(), progress=prog)
+        shutil.rmtree(_work(d, "work_review"), ignore_errors=True)
+        save(jid, review={"status": "done", "progress": 100, "at": time.strftime("%H:%M"), **rv})
+    except Exception as e:
+        traceback.print_exc()
+        save(jid, review={"status": "error", "progress": 0, "message": P.error_text(e)})
+
+
+async def review_api(req: Request):
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    if j.get("status") != "done":
+        return JSONResponse({"error": "ทำคลิปให้เสร็จก่อนค่อยตรวจ"}, status_code=400)
+    if (j.get("review") or {}).get("status") == "working":
+        return JSONResponse({"error": "กำลังตรวจอยู่"}, status_code=409)
+    save(jid, review={"status": "working", "progress": 0, "message": "รอคิว"})
+    executor.submit(do_review, jid)
+    return JSONResponse({"ok": True})
+
+
+async def review_fix(req: Request):
+    """กดแก้ตามที่ตรวจเจอ → แก้บท/ภาพในงาน (กด 🔁 สร้างใหม่ ทีหลัง = เรนเดอร์เฉพาะฉากที่เปลี่ยน)"""
+    import review as RV
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    rv = j.get("review") or {}
+    if rv.get("status") != "done":
+        return JSONResponse({"error": "ตรวจคลิปก่อน"}, status_code=400)
+    b = await req.json()
+    plan = j.get("plan") or {}
+    try:
+        msg = RV.apply_fix(plan, rv, int(b.get("id", -1)), int(b.get("choice") or 0))
+    except (ValueError, IndexError, KeyError) as e:
+        return JSONResponse({"error": str(e) or "แก้ไม่ได้"}, status_code=400)
+    if msg == "music":  # เพลงดังเกิน → ลดเพลงแล้วผสมใหม่ (ไม่ต้องเรนเดอร์)
+        x = next(i for i in rv["issues"] if i.get("id") == int(b.get("id", -1)))
+        r = j.get("render_opts") or {}
+        music = asset_path("music", r.get("music") or "")
+        src = job_dir(jid) / "nomusic.mp4"
+        if not (music and src.exists()):
+            x.pop("done", None)
+            return JSONResponse({"error": "ไม่เจอไฟล์เพลง/คลิปไม่มีเพลง — ปรับในกล่อง 🎵 แทน"}, status_code=400)
+        tmp = job_dir(jid) / "output_music.mp4"
+        await asyncio.to_thread(P.add_music, src, music, x["fix"]["vol"], tmp)
+        tmp.replace(job_dir(jid) / "output.mp4")
+        r["music_volume"] = x["fix"]["vol"]
+        save(jid, render_opts=r, review=rv, music_ver=int(j.get("music_ver") or 0) + 1)
+        return JSONResponse({"ok": True, "message": f"ลดเพลงเหลือ {round(x['fix']['vol'] * 100)}% แล้ว", "reload": True})
+    save(jid, plan=plan, review=rv)
+    return JSONResponse({"ok": True, "message": msg})
+
+
+async def review_rerender(req: Request):
+    """🔁 สร้างใหม่หลังกดแก้ — ใช้บท/ตั้งค่าเดิม เรนเดอร์เฉพาะฉากที่เปลี่ยน (ที่เหลือใช้แคช)"""
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    if j["status"] in ("queued", "analyzing", "rendering"):
+        return JSONResponse({"error": "งานนี้กำลังทำอยู่"}, status_code=409)
+    if j.get("opts", {}).get("mode") != "story" or not (j.get("plan") or {}).get("scenes"):
+        return JSONResponse({"error": "สร้างใหม่อัตโนมัติได้เฉพาะโหมดบท → Shorts — กด \"แก้บทแล้วสร้างใหม่\" แทน"}, status_code=400)
+    d = job_dir(jid)
+    (d / "output.mp4").unlink(missing_ok=True)
+    shutil.rmtree(d / "capcut", ignore_errors=True)
+    (d / "capcut.zip").unlink(missing_ok=True)
+    (d / "facebook.mp4").unlink(missing_ok=True)
+    j.pop("capcut", None)
+    j.pop("fb", None)
+    j.pop("review", None)
+    save(jid, status="rendering", step="render", progress=0, message="สร้างใหม่ (เฉพาะฉากที่แก้)", cancel=False)
+    executor.submit(do_render, jid)
+    return JSONResponse({"ok": True})
+
+
+# ───────────────────────── 📊 สถิติช่อง YouTube ─────────────────────────
+YT_SYNC: dict = {}
+YT_STATE: dict = {}
+
+
+def _yt_redirect(req: Request) -> str:
+    base = str(req.url).split("/api/yt")[0].rstrip("/")
+    proto = req.headers.get("x-forwarded-proto")
+    if proto and "://" in base:
+        base = proto.split(",")[0].strip() + base[base.index("://"):]
+    return base + "/api/yt/callback"
+
+
+def _yt_jobs() -> tuple[list[dict], dict]:
+    lst, plans = [], {}
+    for jid, j in list(jobs.items()):
+        if j.get("status") != "done":
+            continue
+        p = j.get("plan") or {}
+        lst.append({"id": jid, "title": p.get("title") or Path(j.get("name", "")).stem, "dur": j.get("output_duration")})
+        if p.get("scenes"):
+            plans[jid] = p
+    return lst, plans
+
+
+def do_yt_sync() -> None:
+    import ytstats as YS
+    try:
+        lst, plans = _yt_jobs()
+        YS.sync(lst, plans, lambda p, m: YT_SYNC.update(status="working", progress=round(p), message=m))
+        YT_SYNC.update(status="done", progress=100, message="อัปเดตแล้ว")
+    except Exception as e:
+        traceback.print_exc()
+        YT_SYNC.update(status="error", progress=0, message=P.error_text(e))
+
+
+async def yt_api(req: Request):
+    import ytstats as YS
+    if req.method == "GET":
+        st = YS.status()
+        names = {jid: ((j.get("plan") or {}).get("title") or j.get("name", "")) for jid, j in jobs.items()}
+        for v in st["videos"]:
+            v.pop("curve", None)
+            if v.get("job"):
+                v["job_name"] = names.get(v["job"], "")
+            v["hold3"] = None
+        full = {v["id"]: v for v in YS.stats().get("videos") or []}
+        for v in st["videos"]:
+            r3 = YS.ret_at(full.get(v["id"], {}), 3)
+            v["hold3"] = round(r3 * 100) if r3 is not None else None
+        return JSONResponse({**st, "redirect": _yt_redirect(req), "sync": YT_SYNC})
+    b = await req.json()
+    act = b.get("action")
+    if act == "setup":
+        cid, sec = str(b.get("client_id") or "").strip(), str(b.get("client_secret") or "").strip()
+        if not cid.endswith(".apps.googleusercontent.com") or len(sec) < 10:
+            return JSONResponse({"error": "Client ID ต้องลงท้ายด้วย .apps.googleusercontent.com และต้องมี Client secret"}, status_code=400)
+        YS.set_client(cid, sec)
+        return JSONResponse({"ok": True})
+    if act == "disconnect":
+        YS.disconnect()
+        return JSONResponse({"ok": True})
+    if act == "use":
+        YS.set_use(bool(b.get("on")))
+        return JSONResponse({"ok": True})
+    if act == "sync":
+        if not YS.cred().get("refresh_token"):
+            return JSONResponse({"error": "เชื่อมช่องก่อน"}, status_code=400)
+        if YT_SYNC.get("status") == "working":
+            return JSONResponse({"error": "กำลังดึงข้อมูลอยู่"}, status_code=409)
+        YT_SYNC.update(status="working", progress=0, message="เริ่ม")
+        executor.submit(do_yt_sync)
+        return JSONResponse({"ok": True})
+    return JSONResponse({"error": "ไม่รู้จักคำสั่ง"}, status_code=400)
+
+
+async def yt_connect(req: Request):
+    import ytstats as YS
+    if not YS.status()["configured"]:
+        return HTMLResponse("ใส่ Client ID / secret ในโปรแกรมก่อน", status_code=400)
+    state = secrets.token_urlsafe(16)
+    YT_STATE.clear()
+    YT_STATE[state] = time.time()
+    return RedirectResponse(YS.auth_url(_yt_redirect(req), state), status_code=302)
+
+
+async def yt_callback(req: Request):
+    import ytstats as YS
+    q = req.query_params
+    home = str(req.url).split("/api/yt")[0].rstrip("/") + "/#stats"
+
+    def page(msg, ok):
+        return HTMLResponse(f"""<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width">
+<body style="font:17px system-ui;padding:24px;text-align:center"><h2>{'✅' if ok else '❌'} {html.escape(msg)}</h2>
+<a href="{html.escape(home)}" style="font-size:18px">← กลับไปที่โปรแกรม</a>
+{'<script>setTimeout(()=>location.href=' + json.dumps(home) + ',1500)</script>' if ok else ''}</body>""")
+    if q.get("error"):
+        return page("ยกเลิก/ไม่อนุญาต: " + q.get("error", ""), False)
+    if not q.get("state") or q.get("state") not in YT_STATE or time.time() - YT_STATE[q["state"]] > 900:
+        return page("ลิงก์หมดอายุ — กดเชื่อมช่องใหม่อีกครั้ง", False)
+    YT_STATE.clear()
+    try:
+        await asyncio.to_thread(YS.exchange, q.get("code", ""), _yt_redirect(req))
+    except Exception as e:
+        return page(str(e), False)
+    return page("เชื่อมช่อง " + ((YS.cred().get("channel") or {}).get("title") or "") + " แล้ว", True)
+
+
 def do_footage(jid: str, o: dict) -> None:
     """🎬 ลิงก์คลิปต้นฉบับ → AI หาช่วงที่ตรงกับแต่ละช็อต → ใส่เป็นคลิปประกอบของช็อตนั้น"""
     import footage as FT
@@ -2339,7 +2542,7 @@ def do_capcut(jid: str) -> None:
 def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
-            "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver")
+            "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
     out["thumb"] = (job_dir(j["id"]) / "thumb.jpg").exists()
@@ -4315,6 +4518,12 @@ app = Starlette(routes=[
     Route("/api/assets/{kind}/{name}", delete_asset, methods=["DELETE"]),
     Route("/api/jobs/{jid}/footage", footage_export, methods=["POST"]),
     Route("/api/jobs/{jid}/storyfoot", story_foot_api, methods=["POST"]),
+    Route("/api/jobs/{jid}/review", review_api, methods=["POST"]),
+    Route("/api/jobs/{jid}/review/fix", review_fix, methods=["POST"]),
+    Route("/api/jobs/{jid}/review/rerender", review_rerender, methods=["POST"]),
+    Route("/api/yt", yt_api, methods=["GET", "POST"]),
+    Route("/api/yt/connect", yt_connect),
+    Route("/api/yt/callback", yt_callback),
     Route("/api/jobs/{jid}/shots/{idx:int}/own", shot_own, methods=["POST", "DELETE"]),
     Route("/api/jobs/{jid}/ownpool", own_pool),
     Route("/api/jobs/{jid}/ownmatch", own_rematch, methods=["POST"]),
