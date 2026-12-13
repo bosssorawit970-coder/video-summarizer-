@@ -109,7 +109,7 @@ BADGE_RULES = """- "badge": ONLY for true stories (history, sports, news, real p
   like "1 พ.ค. 2019 · คัมป์นู" or "ปี 1969 · ดวงจันทร์". Use only facts you are sure of; otherwise "". Fiction/general topics: "".
 - "quote": a short famous line really said in this moment (max 30 characters, Thai or original language), e.g. "Never Give Up".
   Only if it is a well-known real quote; otherwise "". Never invent quotes.
-- "real": true if the scene shows real, specific people, teams, places or events (so real photos should be searched), else false.
+- "real": true ONLY if the scene needs a real, identifiable face/event/place that a generic picture cannot show (a specific match, trophy, ceremony, the named person's face, a famous landmark). Atmosphere, childhood, feelings, generic football/sport, objects, streets, crowds → false, and write a vivid "image" prompt for them.
 - "amb": quiet background ambience that puts the viewer IN this scene's place/feeling, one of:
   "space", "signal" (radio static + beeps), "tension" (dark mysterious drone), "heart" (heartbeat, suspense),
   "clock" (ticking, time running out), "wind" (cold/wind/snow/desert), "rain", "waves" (sea/beach),
@@ -805,15 +805,25 @@ def video_options(s: dict, i: int, scene_dir: Path, n: int = 4, query: str = "")
     return [p.name for p in got]
 
 
+SAFE_COMPOSITION = (", wide cinematic establishing shot, any people seen from behind, as silhouettes or tiny figures in the distance; "
+                    "no close-up faces, no visible hands, no crowds of detailed faces, no text, no logos, no watermark")
+
+
 def ai_variants(s: dict, i: int, scene_dir: Path, style: str, n: int, progress=None,
-                tall: bool = False) -> tuple[list[str], bool]:
-    """AI วาด n ภาพ (คนละแบบ) คืน (ชื่อไฟล์, วาดด้วย AI ได้ไหม)"""
+                tall: bool = False, safe: bool = False, gemini_first: bool = False) -> tuple[list[str], bool]:
+    """AI วาด n ภาพ (คนละแบบ) คืน (ชื่อไฟล์, วาดด้วย AI ได้ไหม)
+    safe=True: สั่งมุมที่ AI ไม่เพี้ยนง่าย (ภาพกว้าง เงาคน ไม่มีใบหน้า/มือใกล้ๆ) · gemini_first: ลอง Gemini ก่อน แล้วค่อยการ์ดจอ"""
     import random
     names, ai = [], True
+    base = s.get("image") or GENERIC_IMAGES[0]
+    prompt = (base.rstrip(". ") + SAFE_COMPOSITION) if safe else base
     for k, p in enumerate(next_names(scene_dir, i, n)):
         if progress:
             progress(f"วาดภาพที่ {k + 1}/{n}")
-        ai = imagegen.generate(s.get("image") or GENERIC_IMAGES[0], p, 1024, 1792 if tall else 1024, style,
+        if gemini_first and imagegen.gemini_image(prompt, p, tall=tall):
+            names.append(p.name)
+            continue
+        ai = imagegen.generate(prompt, p, 1024, 1792 if tall else 1024, style,
                                seed=random.randint(1, 2**31 - 1), progress=progress) and ai
         names.append(p.name)
     return names, ai
@@ -1298,6 +1308,19 @@ def add_videos(plan: dict, scene_dir: Path, progress, idxs: list[int] | None = N
     return len(done)
 
 
+def _gem_img_ok() -> bool:
+    """Gemini วาดภาพได้ไหม (มีคีย์ + รุ่นทำภาพ + โควตาวันนี้ยังไม่หมด)"""
+    try:
+        import os, time as _t
+        if not (os.environ.get("GEMINI_API_KEY") or "").strip():
+            return False
+        if imagegen._img_quota_day[0] == _t.strftime("%Y-%m-%d", _t.gmtime(_t.time() - 8 * 3600)):
+            return False
+        return bool(P.gemini_models("image"))
+    except Exception:
+        return False
+
+
 def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
                 only_missing: bool = True, source: str = "ai", quick: bool = False) -> int:
     """หาภาพทุกฉาก (AI วาด หรือภาพถ่ายจริง) คืนจำนวนฉากที่ได้ภาพจริง (ไม่ใช่ภาพไล่สี)
@@ -1305,6 +1328,9 @@ def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
     scene_dir.mkdir(parents=True, exist_ok=True)
     n, ok = len(plan["scenes"]), 0
     photo_err = None
+    if source == "mixed" and not imagegen.available() and not _gem_img_ok():
+        source = "photo"
+        plan["note"] = "เครื่องนี้วาดภาพ AI ไม่ได้ (ไม่มีการ์ดจอ/โควตา Gemini) โหมดผสมจึงใช้ภาพถ่ายจริงทั้งหมด"
     if source == "ai" and not imagegen.available():  # ไม่มีการ์ดจอ → ใช้ภาพถ่ายจริงแทน
         source = "photo"
         plan["note"] = f"เครื่องนี้ไม่มีการ์ดจอ จึงใช้ภาพถ่ายจริงจาก {imagegen.photo_source()} แทนการวาดด้วย AI"
@@ -1314,7 +1340,9 @@ def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
             continue
         # AI คิดภาพไม่ได้ (ภาพทั่วไปไม่เกี่ยวกับเรื่อง) → ใช้ภาพถ่ายฟรีจากคำสำคัญในบทแทนการวาด
         # ฉากเหตุการณ์/บุคคล/สถานที่จริง → ภาพจริง (Wikimedia Commons ก่อน) ดีกว่าให้ AI วาดหน้าคนจริง
-        if (source == "photo" or s.get("generic") or s.get("real")) and not photo_err:
+        want_photo = (source == "photo" or s.get("real")
+                      or (s.get("generic") and not (source == "mixed" and (imagegen.available() or _gem_img_ok()))))
+        if want_photo and not photo_err:
             progress(i / n * 100, f"หาภาพ{'จริง' if s.get('real') else 'ถ่าย'}ฉากที่ {i + 1}/{n}")
             try:
                 names = photo_options(s, i, scene_dir, 3 if quick else 6 if vision_ready() else 4)
@@ -1336,18 +1364,28 @@ def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
                 photo_err = P.error_text(e)
                 plan["note"] = f"หาภาพถ่ายไม่ได้ ({photo_err}) จึงให้ AI วาดแทน"
         progress(i / n * 100, f"วาดภาพฉากที่ {i + 1}/{n}")
+        mixed, painted = source == "mixed", True
         names, ai = ai_variants(s, i, scene_dir, style, 1, lambda m: progress(i / n * 100, f"ฉากที่ {i + 1}/{n}: {m}"),
-                                tall=layout != "original")
+                                tall=layout != "original", safe=mixed, gemini_first=mixed)
         if not ai and not photo_err:  # วาดไม่ได้ (ได้แค่ภาพไล่สี) → ลองภาพถ่ายฟรีแทน
             try:
                 got = photo_options(s, i, scene_dir, 6 if vision_ready() or _smart_ok() else 4)
                 if got:
-                    names, ai = got, True
+                    names, ai, painted = got, True, False
                     photo_scenes.append(s)
             except Exception as e:
                 photo_err = P.error_text(e)
         s["options"], s["img"] = names, names[0]
+        if mixed and ai and painted:
+            s["ai_painted"] = True
         ok += 1 if ai else 0
+    if source == "mixed" and not quick:
+        try:
+            nr = redo_weak_painted(plan, scene_dir, layout, style, lambda m: progress(98, m))
+            if nr:
+                plan["note"] = ((plan.get("note") or "") + f" · 🎨 วาดใหม่ {nr} ฉากที่ภาพไม่ตรงบท").strip(" ·")
+        except Exception as e:
+            print("ตรวจภาพที่ AI วาดไม่ได้:", str(e)[-200:])
     if photo_scenes and not quick:
         try:  # 🧠 การ์ดจอเรียงก่อน (ฟรี เร็ว) → Gemini ตรวจซ้ำถ้ามีคีย์
             clip_rank_photos(photo_scenes, scene_dir, lambda m: progress(99, m))
@@ -1375,6 +1413,47 @@ def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
         plan["note"] = ((plan.get("note") or "") + f" · AI ดูแล้วว่าฉาก {', '.join(weak)} ยังไม่มีภาพที่ตรงบทนัก "
                         "ลองพิมพ์คำค้นเอง หรือใช้ 📁 รูปของฉัน").strip(" ·")
     return ok
+
+
+def redo_weak_painted(plan: dict, scene_dir: Path, layout: str, style: str, progress=None,
+                      tries: int = 2, max_redo: int = 20) -> int:
+    """🎨 ภาพที่ AI วาดแล้วไม่ตรงบท (การ์ดจอเทียบภาพกับคำบรรยายของฉาก) → วาดใหม่ (ปรับเป็นภาพกว้างปลอดภัย) เก็บภาพที่ตรงที่สุด
+    ต้องมีการ์ดจอ (CLIP) — ไม่มี = ข้าม · คืนจำนวนฉากที่ได้ภาพใหม่"""
+    import numpy as np
+    import smart as SM
+    if not SM.ready():
+        return 0
+    todo = [(k, s) for k, s in enumerate(plan["scenes"]) if s.get("ai_painted") and s.get("img")
+            and (scene_dir / s["img"]).exists() and (s.get("image") or s.get("search"))]
+    if not todo:
+        return 0
+    desc = lambda s: (s.get("image") or s.get("search") or "")[:200]
+    Q = SM.text_emb([desc(s) for _, s in todo])
+    E = SM.image_emb([scene_dir / s["img"] for _, s in todo])
+    sc = np.einsum("ij,ij->i", E, Q)
+    cut = max(0.18, float(np.median(sc)) - 0.04)
+    weak = [j for j in np.argsort(sc) if sc[j] < cut][:max_redo]
+    redone = 0
+    for n_, j in enumerate(weak):
+        k, s = todo[j]
+        best, best_sc = s["img"], float(sc[j])
+        for _ in range(tries):
+            if progress:
+                progress(f"🎨 ฉากที่ {k + 1} ภาพไม่ตรงบท — วาดใหม่ ({n_ + 1}/{len(weak)})")
+            names, ai = ai_variants(s, k, scene_dir, style, 1, tall=layout != "original", safe=True, gemini_first=_gem_img_ok())
+            if not ai:
+                break
+            e2 = SM.image_emb([scene_dir / names[0]])
+            s2 = float((e2 @ Q[j])[0])
+            if s2 > best_sc + 0.01:
+                best, best_sc = names[0], s2
+            if best_sc >= cut:
+                break
+        if best != s["img"]:
+            s["options"] = list(dict.fromkeys([best] + (s.get("options") or [])))
+            s["img"] = best
+            redone += 1
+    return redone
 
 
 def _ahash(f: Path) -> int | None:

@@ -119,7 +119,7 @@ def save(jid: str, **changes) -> None:
 
 # 🔔 งานเสร็จ/พัง → เด้งแจ้งเตือนเข้ามือถือ (ntfy ช่องเดียวกับลิงก์เปิดโปรแกรม)
 NOTIFY_TASKS = {"status": "", "cut": "ตัดต่อคลิปยาว", "gshorts": "Shorts", "capcut": "ส่งออก CapCut",
-                "scut": "Shorts จากคลิปยาว", "foot": "หาคลิปประกอบ", "fb": "คลิป Facebook"}
+                "scut": "Shorts จากคลิปยาว", "foot": "หาคลิปประกอบ", "fb": "คลิป Facebook", "review": "ตรวจคลิปอัตโนมัติ"}
 PREFS_FILE = JOBS_DIR / "_assets" / "prefs.json"
 
 
@@ -145,6 +145,18 @@ def _done_watch(jid: str, changes: dict) -> None:
         msg = (changes.get("message") if k == "status" else (changes[k] or {}).get("message")) or ""
         name = changes.get("name") or j.get("name") or "งาน"
         threading.Thread(target=_push_done, args=(jid, name, what, new != "error", msg), daemon=True).start()
+    # 👀 คลิปยาวทำเสร็จ → ตรวจคลิปให้เองทันที (บอสไม่ต้องนั่งกด) แล้วแจ้งคะแนนเข้ามือถือ
+    if changes.get("status") == "done" and j.get("status") in ("rendering", "analyzing", "queued") \
+            and (j.get("opts") or {}).get("longform") and _prefs().get("auto_review", True) is not False \
+            and (j.get("review") or {}).get("status") != "working":
+        def _go():
+            try:
+                if (jobs.get(jid) or {}).get("status") == "done" and (job_dir(jid) / "output.mp4").exists():
+                    save(jid, review={"status": "working", "progress": 0, "message": "ตรวจอัตโนมัติ"})
+                    do_review(jid)
+            except Exception:
+                traceback.print_exc()
+        threading.Timer(4.0, lambda: executor.submit(_go)).start()
 
 
 def _push_done(jid: str, name: str, what: str, ok: bool, msg: str) -> None:
@@ -154,7 +166,7 @@ def _push_done(jid: str, name: str, what: str, ok: bool, msg: str) -> None:
     try:
         url = (PHONE.get("url") or "").rstrip("/")
         title = f"{'✅' if ok else '❌'} {what}{'' if 'รอ' in what else (' เสร็จแล้ว' if ok else ' ไม่สำเร็จ')}"
-        body = f"{name}" + (f"\n{msg[:200]}" if not ok and msg else "")
+        body = f"{name}" + (f"\n{msg[:200]}" if (not ok or what.startswith("ตรวจ")) and msg else "")
         h = {"Title": "Sarup Clip", "Tags": "white_check_mark" if ok else "x", "Priority": "default" if ok else "high"}
         if url:
             h["Click"] = f"{url}/#{jid}"
@@ -1591,7 +1603,9 @@ def do_review(jid: str) -> None:
         rv = RV.run(j.get("plan") or {}, out, d / "scenes", _work(d, "work_review"), j.get("render_opts") or {},
                     nomusic=d / "nomusic.mp4", rules=YS.review_rules(), progress=prog)
         shutil.rmtree(_work(d, "work_review"), ignore_errors=True)
-        save(jid, review={"status": "done", "progress": 100, "at": time.strftime("%H:%M"), **rv})
+        n_iss = len(rv.get("issues") or [])
+        save(jid, review={"status": "done", "progress": 100, "at": time.strftime("%H:%M"), **rv,
+                          "message": f"คะแนน {rv.get('score', '?')}/100 · " + (f"พบ {n_iss} จุดที่ควรดู" if n_iss else "ไม่พบจุดที่ต้องแก้")})
     except Exception as e:
         traceback.print_exc()
         save(jid, review={"status": "error", "progress": 0, "message": P.error_text(e)})
@@ -2790,7 +2804,8 @@ def job_opts(form) -> dict:
         opts["style"] = str(form.get("style") or "") if form.get("style") in imagegen.STYLES else "cinematic"
         opts["script_mode"] = "rewrite" if form.get("script_mode") == "rewrite" or opts.get("source_url") \
             else "verbatim"
-        opts["image_source"] = "photo" if form.get("image_source") in ("photo", "editorial", "cartoon") else "ai"
+        opts["image_source"] = ("mixed" if form.get("image_source") == "mixed" else
+                                "photo" if form.get("image_source") in ("photo", "editorial", "cartoon") else "ai")
         if form.get("image_source") == "cartoon" or form.get("clip_style") == "cartoon" or _bool(form.get("cartoon"), False):
             opts["cartoon"] = True
         elif form.get("clip_style") == "hybrid":
