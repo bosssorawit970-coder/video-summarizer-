@@ -817,6 +817,17 @@ def video_options(s: dict, i: int, scene_dir: Path, n: int = 4, query: str = "")
 
 SAFE_COMPOSITION = (", wide cinematic establishing shot, any people seen from behind, as silhouettes or tiny figures in the distance; "
                     "no close-up faces, no visible hands, no crowds of detailed faces, no text, no logos, no watermark")
+# ฉากที่บทไม่มีคน → ไม่พูดถึงคนเลย (เดิมสั่ง "คนหันหลังไกลๆ" ทุกฉาก → ภาพปลาหมึกมีคนโผล่มายืน)
+SAFE_NO_PEOPLE = ", wide cinematic establishing shot, no text, no logos, no watermark"
+_PEOPLE = re.compile(r"\b(man|men|woman|women|person|persons|people|boy|boys|girl|girls|child|children|kids?|baby|"
+                     r"soldiers?|warriors?|kings?|queens?|princes?|princess|crowds?|humans?|figures?|players?|athletes?|"
+                     r"footballers?|scientists?|farmers?|workers?|hunters?|villagers?|family|couple|fishermen|fisherman|"
+                     r"monks?|pilots?|drivers?|sailors?|explorers?|doctors?|nurses?|students?|teachers?|police|army|troops|"
+                     r"he|she|his|her|they|someone|faces?|hands?|silhouettes?)\b", re.I)
+
+
+def safe_suffix(prompt: str) -> str:
+    return SAFE_COMPOSITION if _PEOPLE.search(prompt or "") else SAFE_NO_PEOPLE
 
 
 def ai_variants(s: dict, i: int, scene_dir: Path, style: str, n: int, progress=None,
@@ -826,7 +837,7 @@ def ai_variants(s: dict, i: int, scene_dir: Path, style: str, n: int, progress=N
     import random
     names, ai = [], True
     base = s.get("image") or GENERIC_IMAGES[0]
-    prompt = (base.rstrip(". ") + SAFE_COMPOSITION) if safe else base
+    prompt = (base.rstrip(". ") + safe_suffix(base)) if safe else base
     for k, p in enumerate(next_names(scene_dir, i, n)):
         if progress:
             progress(f"วาดภาพที่ {k + 1}/{n}")

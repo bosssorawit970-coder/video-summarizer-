@@ -3451,7 +3451,9 @@ def _make_post(jid: str, quiet: bool = False) -> None:
             note = f"เกม {G.game_info(o.get('game'))['name']}" + (f" · {note}" if note else "")
             if o.get("series"):
                 plan["longform"] = True  # คลิปยาวลง YouTube ไม่ใช่ Shorts
-        save(jid, post=P.make_post(plan, o.get("mode", "talk"), o.get("provider", "none"), note))
+        with P.gemini_deadline(20):  # ⏱ แคปชันเป็นขั้นสุดท้าย: Gemini ยุ่งเกิน 20 วิ → ให้ Ollama ในเครื่องเขียนแทน ไม่ให้รอนานก่อนขึ้น "เสร็จ"
+            post = P.make_post(plan, o.get("mode", "talk"), o.get("provider", "none"), note)
+        save(jid, post=post)
     except Exception as e:
         print("ทำแคปชันไม่ได้:", e)
 

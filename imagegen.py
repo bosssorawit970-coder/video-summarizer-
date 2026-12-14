@@ -153,6 +153,36 @@ def available() -> bool:
         return False
 
 
+_NEG = re.compile(r"(?i)(?:^|(?<=[,;.]))\s*(?:no|without|avoid|never)\s[^,;.]*")
+
+
+def fit_prompt(prefix: str, prompt: str, tok=None, limit: int = 75) -> str:
+    """คำสั่งวาดของโมเดลในเครื่องอ่านได้แค่ 77 โทเคน ที่เกินถูกตัดทิ้งเงียบๆ (เคยตัด "no text, no logos" หายทุกภาพ)
+    · ตัดคำว่า "no …" ออก (โมเดลนี้ไม่เข้าใจคำปฏิเสธ ใส่ "no text" กลับได้ตัวหนังสือในภาพ)
+    · ยังยาวเกิน → ตัด "highly detailed" → ย่อสไตล์ → ตัดท้ายคำบรรยายฉาก (ส่วนต้นคือตัวหลักของภาพ เก็บไว้)"""
+    def clean(t: str) -> str:
+        t = _NEG.sub("", t or "")
+        return re.sub(r"\s*[,;]\s*(?=[,;]|$)", "", re.sub(r"\s+", " ", t)).strip(" ,;.")
+
+    def n(t: str) -> int:
+        if tok is not None:
+            try:
+                return len(tok(t, truncation=False)["input_ids"]) - 2
+            except Exception:
+                pass
+        return len(re.findall(r"\w+|[^\w\s]", t))  # ประมาณ: 1 คำ/เครื่องหมาย ≈ 1 โทเคน
+
+    body, pre = clean(prompt), clean(prefix)
+    for t in (f"{pre}, {body}, highly detailed, sharp focus", f"{pre}, {body}"):
+        if n(t) <= limit:
+            return t
+    pre = ", ".join(pre.split(", ")[:2])
+    words = body.split(" ")
+    while len(words) > 4 and n(f"{pre}, {' '.join(words)}") > limit:
+        words.pop()
+    return f"{pre}, {' '.join(words).rstrip(' ,;')}"
+
+
 def generate(prompt: str, out: Path, width: int = 1024, height: int = 1024, style: str = "cinematic",
              seed: int | None = None, progress=None) -> bool:
     """วาดภาพ 1 ภาพ (จัตุรัส หรือแนวตั้งถ้า height > width) คืน True ถ้าวาดด้วย AI ได้ (False = ใช้ภาพไล่สีแทน)"""
@@ -163,6 +193,7 @@ def generate(prompt: str, out: Path, width: int = 1024, height: int = 1024, styl
     with _lock:  # การ์ดจอใช้ทีละงาน
         pipe = _load(progress)
         if pipe is not None:
+            full = fit_prompt(prefix, prompt, getattr(pipe, "tokenizer", None))
             try:
                 import torch
                 g = torch.Generator(device="cpu").manual_seed(seed)  # แบบโหลดทีละส่วน pipe.device = cpu อยู่แล้ว
