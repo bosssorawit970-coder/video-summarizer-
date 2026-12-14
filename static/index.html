@@ -433,6 +433,11 @@ h2{font-family:"Kanit","Anuphan",sans-serif;font-weight:600}
 #renderBtn{min-height:52px;font-size:17px}
 #jobs a.cur{background:var(--accent-soft)}
 .jobs .st.busy{background:color-mix(in srgb,var(--accent) 14%,transparent);border-color:transparent;color:var(--accent);font-weight:600}
+/* ตัวเลือกแบบวงกลม (radio) ที่เป็นข้อความยาว: วงกลมอยู่ซ้าย ข้อความไม่ไหลไปใต้วงกลม · เป็นการ์ดแตะง่าย */
+label.hint:has(> input[type=radio]),label.hint:has(> input[type=checkbox]){display:flex;gap:10px;align-items:flex-start;padding:10px 12px;margin:6px 0;border:1px solid var(--line);border-radius:12px;background:var(--card);cursor:pointer;font-size:13.5px;color:var(--ink)}
+label.hint:has(> input[type=radio]) > input,label.hint:has(> input[type=checkbox]) > input{margin-top:3px;flex:none;accent-color:var(--accent)}
+label.hint:has(> input:checked){border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:var(--accent-soft)}
+label.hint:has(> input[type=radio]) + br,label.hint:has(> input[type=checkbox]) + br{display:none}
 </style>
 </head>
 <body>
@@ -3136,7 +3141,7 @@ function shotTable() {
   $("#brdStat").innerHTML = `ใส่ภาพแล้ว <b>${mine}</b> · ↩ ใช้ภาพก่อนหน้าต่อ <b>${cont}</b>${none ? ` · <span style="color:var(--err)">ยังไม่มีภาพ ${none}</span>` : ""} · จาก ${body.length} ช็อต`;
   let k = 0;
   $("#shotTbl").innerHTML = "<tr><th>#</th><th>เวลา</th><th>ประโยคที่พูด</th><th>AI แนะนำ</th><th>ภาพที่จะขึ้น</th></tr>" + sh.map((x, i) => x.head
-    ? `<tr class="ch"><td></td><td class="t">${ts(x.start)}</td><td colspan="3">บท: ${esc(x.chapter)}</td></tr>`
+    ? `<tr class="ch"><td></td><td class="t">${x.start === "" || x.start == null || isNaN(+x.start) ? "" : ts(+x.start)}</td><td colspan="3">บท: ${esc(x.chapter)}</td></tr>`
     : `<tr data-t="${x.start}" data-e="${x.end}"><td>${++k}</td><td class="t">▶ ${ts(x.start)}<br><span class="s">${(x.end - x.start).toFixed(1)} วิ</span></td><td>${esc(x.text)}</td>
        <td>${x.show ? `<b>${KIND[x.type] || ""}</b> ${esc(x.show)}` : '<span class="s">—</span>'}${x.search ? `<div class="s">🔍 ${esc(x.search)}</div>` : ""}${x.onscreen ? `<div class="s">📝 ${esc(x.onscreen)}</div>` : ""}</td>
        <td class="own" data-i="${i}">${x.own
