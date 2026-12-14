@@ -902,7 +902,10 @@ def _ask_ollama(prompt: str, timeout: float = 900) -> str:
     req = urllib.request.Request(f"{OLLAMA_URL}/api/chat", data=body,
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read())["message"]["content"]
+        out = json.loads(r.read())["message"]["content"]
+    # Typhoon บางรุ่น "คิดออกเสียง" เป็นภาษาอังกฤษก่อนตอบ (…</think>) + แท็กเกิน </response> → ตัดทิ้ง
+    out = re.sub(r"(?s)^.*?</think>", "", out) if "</think>" in out else out
+    return re.sub(r"</?(response|answer)>", "", out).strip()
 
 
 def _plan_without_ai(segs: list[dict], target: float) -> dict:
