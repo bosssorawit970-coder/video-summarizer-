@@ -1432,6 +1432,7 @@ def tts_all(texts: list[str], workdir: Path, voice: str, rate: int, tone: str,
             failed = []
             for i, text in enumerate(texts):
                 if text:
+                    progress(total, f"สร้างเสียงท่อนที่ {i + 1}/{n} ด้วยอีกรุ่น")
                     u = tts(text, outs[i], voice, rate, tone, switch=False)
                     used[i] = u or ""
                     if u is None:
@@ -1444,7 +1445,8 @@ def tts_all(texts: list[str], workdir: Path, voice: str, rate: int, tone: str,
         progress(total, f"บางท่อนสร้างเสียงไม่ได้ — รอแล้วลองใหม่ด้วยเสียงเดิม ({len(failed)} ท่อน)")
         time.sleep(10 * (rnd + 1))
         again = []
-        for i in failed:
+        for k_, i in enumerate(failed):
+            progress(total, f"ลองสร้างเสียงท่อนที่ {i + 1} ใหม่ ({k_ + 1}/{len(failed)})")  # จุดเช็กปุ่มยกเลิกด้วย
             u = tts(texts[i], outs[i], cur, rate, tone, switch=False)
             if u is None:
                 again.append(i)
