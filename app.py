@@ -411,6 +411,27 @@ def analyze_story(jid: str) -> dict:
         ST.set_budget(None)
 
 
+def _preload_painter(o: dict) -> None:
+    """⚡ โหลดโมเดลวาดภาพ (~30-40 วิ) ไปพร้อมกับขั้นแบ่งฉาก (รอ Gemini อยู่แล้ว) — งานที่จะให้ AI วาดเท่านั้น
+    ไม่เพิ่มเวลา: ถ้าโหลดอยู่ ขั้นวาดภาพจะรอต่อจากจุดนั้น ไม่โหลดซ้ำ · โมเดลอยู่ใน RAM ไม่ค้างการ์ดจอ (โหลดทีละส่วน)"""
+    if o.get("ref_only") or o.get("cartoon") or o.get("editorial") or o.get("image_source", "ai") not in ("ai", "mixed"):
+        return
+    try:
+        import imagegen
+        if imagegen._pipe is not None or imagegen._pipe_err is not None or not imagegen.available():
+            return
+    except Exception:
+        return
+
+    def go():
+        try:
+            with imagegen._lock:
+                imagegen._load()
+        except Exception as e:
+            print("โหลดโมเดลวาดภาพล่วงหน้าไม่ได้:", e)
+    threading.Thread(target=go, daemon=True).start()
+
+
 def _analyze_story(jid: str) -> dict:
     d, j = job_dir(jid), jobs[jid]
     o = j["opts"]
@@ -418,6 +439,7 @@ def _analyze_story(jid: str) -> dict:
         return analyze_product(jid)
     rewrite = o.get("script_mode") == "rewrite"
     text, extra, source = o.get("text", ""), "", None
+    _preload_painter(o)
     if o.get("research"):
         if o["provider"] == "none" or not provider_available(o["provider"]):
             raise RuntimeError("โหมดพิมพ์แค่หัวข้อต้องใช้ AI เขียนบท — เลือก Gemini (ฟรี) หรือ Claude แล้วลองใหม่")
@@ -2184,6 +2206,43 @@ def _env_lines() -> list[str]:
     return out
 
 
+_LOG_HOT = re.compile(r"ไม่ได้|ผิดพลาด|ล้มเหลว|Error|Exception|Traceback|⏱|🦙|ยุ่ง|โควตา|ไม่ตอบ|FAILED", re.I)
+
+
+def _log_lines(j: dict, limit: int = 18) -> list[str]:
+    """📝 บรรทัดสำคัญจาก jobs/_log.txt ช่วงเวลาที่งานนี้ทำ (error/ช้า/Gemini ยุ่ง) → แนบในรายงาน ให้ Claude เห็นสาเหตุจริง"""
+    f = JOBS_DIR / "_log.txt"
+    tl = j.get("timeline") or []
+    t0 = float(j.get("created") or (tl[0]["t"] if tl else 0))
+    t1 = float(tl[-1]["t"] if tl else j.get("updated") or 0) + 10
+    if not f.exists() or not t0 or time.time() - t0 > 3 * 86400:
+        return []
+    try:
+        with open(f, "rb") as fh:
+            fh.seek(max(0, f.stat().st_size - 600_000))
+            raw = fh.read().decode("utf-8", "replace").splitlines()
+    except Exception:
+        return []
+    day = time.strftime("%Y-%m-%d", time.localtime(t0))
+    out = []
+    for ln in raw:
+        m = re.match(r"(\d\d):(\d\d):(\d\d) (.*)", ln)
+        if not m or not _LOG_HOT.search(m.group(4)):
+            continue
+        try:
+            t = time.mktime(time.strptime(f"{day} {m.group(1)}:{m.group(2)}:{m.group(3)}", "%Y-%m-%d %H:%M:%S"))
+        except Exception:
+            continue
+        if t < t0 - 5 and t + 86400 <= t1:  # ข้ามเที่ยงคืน
+            t += 86400
+        if t0 - 5 <= t <= t1:
+            ln = re.sub(r"https?://\S+", "<ลิงก์>", ln)
+            out.append(ln[:180])
+    if not out:
+        return []
+    return [f"บันทึกช่วงทำงานนี้ ({min(len(out), limit)} บรรทัดล่าสุด):"] + ["  " + x for x in out[-limit:]]
+
+
 def job_report(j: dict) -> str:
     d = job_dir(j["id"])
     lines = ["🩺 รายงานจากโปรแกรมสรุปคลิป (ส่งให้ Claude)",
@@ -2218,6 +2277,7 @@ def job_report(j: dict) -> str:
         v = j.get(name)
         if isinstance(v, dict) and v.get("status") == "error":
             lines.append(f"งานย่อย {STEP_TH.get(name, name)} ผิดพลาด: {str(v.get('message'))[:300]}")
+    lines += _log_lines(j)
     lines += _env_lines()
     txt = "\n".join(lines)
     for secret in (os.environ.get("GEMINI_API_KEY"), os.environ.get("ANTHROPIC_API_KEY"), os.environ.get("APP_PIN")):

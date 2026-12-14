@@ -432,6 +432,7 @@ GEMINI_FALLBACK = ["gemini-3-flash", "gemini-3-flash-preview", "gemini-3.1-flash
                    "gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
 _gemini_list: list[dict] | None = None
 _gemini_dead: set[str] = set()  # รุ่นที่ตอบ 404 แล้ว ไม่ต้องลองซ้ำ
+_gemini_busy: dict[str, float] = {}  # รุ่น → เวลาที่ตอบ "คนใช้เยอะ" ล่าสุด
 
 
 def gemini_model_list() -> list[dict]:
@@ -650,6 +651,9 @@ def _ask_gemini_once(prompt: str, extra_parts: list | None, lite_first: bool) ->
     models = gemini_models() or GEMINI_FALLBACK
     if lite_first:
         models = [m for m in models if "lite" in m] + [m for m in models if "lite" not in m]
+    import time as _tb
+    # รุ่นที่เพิ่งตอบ "คนใช้เยอะ" ใน 5 นาที → ไว้ท้ายสุด (เดิมทุกคำถามไปรอรุ่นเดิม 5+12+25 วิ ซ้ำๆ)
+    models = sorted(models, key=lambda m: _tb.time() - _gemini_busy.get(m, 0) < 300)
     if _quick():  # ช่วงหาภาพ: ลองแค่ 2 รุ่น ไม่ไล่ทุกรุ่น (รุ่นละ ~45 วิ ถ้าค้าง)
         models = models[:2]
     minute_wait = 0.0
@@ -670,6 +674,7 @@ def _ask_gemini_once(prompt: str, extra_parts: list | None, lite_first: bool) ->
         except urllib.error.HTTPError as e:
             msg = getattr(e, "_msg_text", "") or e.read().decode("utf-8", "replace")[:300]
             if e.code in (500, 502, 503, 504):  # เซิร์ฟเวอร์ Google คนใช้เยอะชั่วคราว (ลองซ้ำแล้ว) → ลองรุ่นถัดไป
+                _gemini_busy[model] = _tb.time()
                 tried.append(f"{model}: คนใช้เยอะ")
                 last = "เซิร์ฟเวอร์ Gemini คนใช้เยอะชั่วคราว ลองใหม่อีกสักครู่ (" + ", ".join(tried[-3:]) + ")"
                 continue
@@ -717,7 +722,8 @@ def _gemini_post(model: str, body: bytes, key: str) -> dict:
     import urllib.error
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     net_fail = 0
-    for wait in ((None,) if _quick() else (5, 12, 25, None)):
+    recent_busy = _t.time() - _gemini_busy.get(model, 0) < 300
+    for wait in ((None,) if _quick() or recent_busy else (5, 12, 25, None)):
         req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json",
                                                               "x-goog-api-key": key})
         left = _time_left()
@@ -736,6 +742,8 @@ def _gemini_post(model: str, body: bytes, key: str) -> dict:
                 print(f"⏱ Gemini {model} ตอบช้า {_t.time() - t0:.0f} วิ")
             return data
         except urllib.error.HTTPError as e:
+            if e.code in (500, 502, 503, 504):
+                _gemini_busy[model] = _t.time()
             if e.code in (500, 502, 503, 504) and wait:
                 print(f"Gemini {model} ยุ่ง ({e.code}) รอ {wait} วิแล้วลองใหม่")
                 _t.sleep(wait)
