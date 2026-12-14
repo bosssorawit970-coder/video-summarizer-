@@ -82,6 +82,17 @@ def _clap():
         return _models["clap"]
 
 
+def _feat(x):
+    """transformers 5.x: get_*_features คืนเป็นกล่อง (ค่าจริงอยู่ใน pooler_output) · รุ่นเก่าคืนเป็นตัวเลขตรงๆ
+    (เครื่องบอส transformers 5.22 → เดิมตรวจภาพพังทุกครั้ง: 'BaseModelOutputWithPooling' has no attribute 'float')"""
+    if not hasattr(x, "float"):
+        for k in ("pooler_output", "image_embeds", "text_embeds", "audio_embeds"):
+            v = getattr(x, k, None)
+            if v is not None:
+                return v
+    return x
+
+
 def _norm(x: np.ndarray) -> np.ndarray:
     x = np.asarray(x, dtype=np.float32)
     return x / np.maximum(1e-6, np.linalg.norm(x, axis=-1, keepdims=True))
@@ -94,7 +105,7 @@ def text_emb(texts: list[str]) -> np.ndarray:
     for i in range(0, len(texts), 64):
         inp = pr(text=[t[:300] or "a photo" for t in texts[i:i + 64]], return_tensors="pt", padding=True, truncation=True)
         with torch.no_grad():
-            out.append(m.get_text_features(**{k: v.to(_dev()) for k, v in inp.items()}).float().cpu().numpy())
+            out.append(_feat(m.get_text_features(**{k: v.to(_dev()) for k, v in inp.items()})).float().cpu().numpy())
     return _norm(np.concatenate(out)) if out else np.zeros((0, 512), np.float32)
 
 
@@ -115,7 +126,7 @@ def image_emb(paths: list[Path], progress=lambda p, m: None) -> np.ndarray:
         inp = pr(images=ims, return_tensors="pt")
         with torch.no_grad():
             px = inp["pixel_values"].to(_dev(), dtype=next(m.parameters()).dtype)
-            out.append(m.get_image_features(pixel_values=px).float().cpu().numpy())
+            out.append(_feat(m.get_image_features(pixel_values=px)).float().cpu().numpy())
         progress(100 * min(len(paths), i + B) / max(1, len(paths)), f"การ์ดจอดูภาพ {min(len(paths), i + B)}/{len(paths)}")
     return _norm(np.concatenate(out)) if out else np.zeros((0, 512), np.float32)
 
@@ -135,7 +146,7 @@ def audio_emb(paths: list[Path], progress=lambda p, m: None) -> np.ndarray:
         wavs = [_load_audio(p) for p in paths[i:i + 16]]
         inp = pr(audios=wavs, sampling_rate=48000, return_tensors="pt")
         with torch.no_grad():
-            out.append(m.get_audio_features(**{k: v.to(_dev()) for k, v in inp.items()}).float().cpu().numpy())
+            out.append(_feat(m.get_audio_features(**{k: v.to(_dev()) for k, v in inp.items()})).float().cpu().numpy())
         progress(100 * min(len(paths), i + 16) / max(1, len(paths)), f"การ์ดจอฟังเสียง {min(len(paths), i + 16)}/{len(paths)}")
     return _norm(np.concatenate(out)) if out else np.zeros((0, 512), np.float32)
 
@@ -145,7 +156,7 @@ def audio_text_emb(texts: list[str]) -> np.ndarray:
     m, pr = _clap()
     inp = pr(text=[t[:200] or "sound" for t in texts], return_tensors="pt", padding=True)
     with torch.no_grad():
-        e = m.get_text_features(**{k: v.to(_dev()) for k, v in inp.items()}).float().cpu().numpy()
+        e = _feat(m.get_text_features(**{k: v.to(_dev()) for k, v in inp.items()})).float().cpu().numpy()
     return _norm(e)
 
 
