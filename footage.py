@@ -22,7 +22,9 @@ Below are numbered script lines, then contact sheets of frames from the footage.
 For each line, pick the ONE frame whose moment best SHOWS what the line is about (same character/object/action/place).
 Rules:
 - Only match when the frame really depicts the line. If nothing fits, skip that line (do not guess).
-- Prefer frames with clear action or a clear view of the subject; avoid title cards, black frames, logos, subtitles-only frames.
+- Prefer frames with clear action or a clear view of the subject.
+- NEVER pick frames with burned-in subtitles/captions or any text overlay, channel logos/watermarks, title cards, end screens
+  ("subscribe", channel logo on plain background), news tickers, or a person just talking to the camera (news anchor, interview, vlog).
 - Do not use the same frame code twice, and avoid frames within 2 codes of each other for different lines when possible.
 - score 0-10 = how well it matches (8+ = clearly the same thing).
 Reply JSON only: {{"matches": [{{"line": <line number>, "frame": "<code>", "score": <0-10>}}]}}
@@ -30,6 +32,101 @@ Reply JSON only: {{"matches": [{{"line": <line number>, "frame": "<code>", "scor
 Topic: {topic}
 Script lines:
 {lines}"""
+
+
+# ---------------- 🧹 กันขยะจากคลิปคนอื่น: ซับ/ตัวหนังสือฝัง · โลโก้ช่องที่มุมจอ · หน้าจบช่อง (Subscribe) · อินโทร ----------------
+# (คลิปพญานาค: ซับอังกฤษตัวใหญ่ฝังในภาพ + โลโก้ "TH" มุมขวาบน · คลิป Punch: ซับญี่ปุ่น + หน้าจบช่อง DRM NEWS)
+TEXT_T = 10.0       # คะแนน "มีตัวหนังสือฝัง" (เส้นตัวอักษรต่อแถว) — ภาพธรรมดา ≤ 8 · ซับ/คำบรรยายฝัง 11-30
+_TEXTY: dict[str, list[float]] = {}   # คลิป → เวลาที่มีตัวหนังสือฝัง (ใช้ตอนตัด ไม่ให้ยาวเลยเข้าไปช่วงมีซับ)
+_LOGO: dict[str, float] = {}          # คลิป → ซูมเท่าไรถึงตัดโลโก้มุมจอออก (1 = ไม่มีโลโก้)
+
+
+def text_score(img) -> float:
+    """ภาพนี้มีตัวหนังสือฝังมากแค่ไหน: นับ "เส้นตัวอักษร" (จุดสว่างจัดติดขอบเข้ม เช่น ตัวหนังสือขาวขอบดำ) ต่อแถว
+    ในแถบที่หนาแน่นที่สุด (สูง 7% ของภาพ) — ไม่ต้องมี OpenCV/OCR"""
+    from PIL import Image, ImageFilter
+    im = img if hasattr(img, "convert") else Image.open(img)
+    g = im.convert("L")
+    W = 320
+    H = max(40, int(g.height * W / max(1, g.width)))
+    g = g.resize((W, H))
+    a = np.asarray(g, np.int16)
+    mn = np.asarray(g.filter(ImageFilter.MinFilter(5)), np.int16)
+    m = (a > 200) & (a - mn > 110)
+    tr = (m[:, 1:] & ~m[:, :-1]).sum(1).astype(np.float32)
+    bh = max(3, int(H * 0.07))
+    return float((np.convolve(tr, np.ones(bh), "valid") / bh).max())
+
+
+def usable_span(dur: float) -> tuple[float, float]:
+    """ช่วงที่ใช้ได้ของคลิปต้นทาง: ข้ามอินโทร 1.5 วิแรก และหน้าจบช่อง (YouTube ให้ใส่ได้ถึง 20 วิท้าย)"""
+    if dur <= 20:
+        return 0.0, dur
+    tail = 20.0 if dur > 90 else dur * 0.15
+    return 1.5, max(2.0, dur - tail)
+
+
+def logo_zoom(imgs: list) -> float:
+    """โลโก้/ลายน้ำนิ่งๆ ที่มุมจอ (ภาพเปลี่ยนแต่จุดนั้นไม่เปลี่ยน) → ซูมเท่าไรถึงตัดออก (สูงสุด 1.35 · ไม่มี = 1.0)"""
+    from PIL import Image
+    if len(imgs) < 6:
+        return 1.0
+    W, arr = 160, []
+    for f in imgs:
+        try:
+            with Image.open(f) as im:
+                g = im.convert("L")
+                arr.append(np.asarray(g.resize((W, max(20, int(g.height * W / g.width)))), np.float32))
+        except Exception:
+            continue
+    if len(arr) < 6 or len({x.shape for x in arr}) != 1:
+        return 1.0
+    A = np.stack(arr)
+    std, mean = A.std(0), A.mean(0)
+    edge = np.maximum(np.abs(np.diff(mean, axis=1, prepend=mean[:, :1])), np.abs(np.diff(mean, axis=0, prepend=mean[:1])))
+    m = (std < 10) & (edge > 30)
+    H = m.shape[0]
+    cw, ch = int(W * 0.25), int(H * 0.25)
+    zoom = 1.0
+    for top in (True, False):
+        for left in (True, False):
+            ys = slice(0, ch) if top else slice(H - ch, H)
+            xs = slice(0, cw) if left else slice(W - cw, W)
+            sub = m[ys, xs]
+            if sub.sum() < 8:
+                continue
+            yy, xx = np.nonzero(sub)
+            y0, y1, x0, x1 = yy.min(), yy.max(), xx.min(), xx.max()
+            if y1 - y0 < 2 or x1 - x0 < 2:
+                continue
+            inner_x = x1 >= cw - 2 if left else x0 <= 1      # ลากยาวเลยมุม = ไม่ใช่โลโก้ (เส้นขอบ/แถบดำ)
+            inner_y = y1 >= ch - 2 if top else y0 <= 1
+            if inner_x or inner_y:
+                continue
+            # ระยะจากขอบภาพถึงด้านในของโลโก้ (สัดส่วน) + เผื่อ 2%
+            dx = ((x1 + 1) / W if left else (W - (xs.start + x0)) / W) + 0.02
+            dy = ((y1 + 1) / H if top else (H - (ys.start + y0)) / H) + 0.02
+            z = min(1 / max(0.1, 1 - 2 * dx), 1 / max(0.1, 1 - 2 * dy))
+            if z <= 1.35:
+                zoom = max(zoom, z)
+    return round(zoom, 3)
+
+
+def _crop_vf(video: Path) -> str:
+    z = _LOGO.get(str(video), 1.0)
+    return f"crop=iw/{z:.3f}:ih/{z:.3f}," if z > 1.001 else ""
+
+
+def _clean_len(video: Path, start: float, length: float) -> float:
+    """ตัดให้จบก่อนถึงช่วงที่มีตัวหนังสือฝัง/หน้าจบช่อง (คืนความยาวที่ใช้ได้)"""
+    dur = P.probe(video)["duration"]
+    _, t1 = usable_span(dur)
+    end = min(start + length, t1)
+    for t in _TEXTY.get(str(video), []):
+        if start + 0.3 < t < end:
+            end = t - 0.2
+            break
+    return max(0.0, end - start)
 
 
 def fetch(urls: list[str], outdir: Path, progress=lambda p, m: None) -> list[Path]:
@@ -72,14 +169,24 @@ def _frames(videos: list[Path], work: Path) -> list[dict]:
         d.mkdir(parents=True)
         P.run(["ffmpeg", "-y", "-v", "error", "-i", str(v), "-vf", f"fps=1/{step:.3f},scale={TILE_W}:-2",
                "-q:v", "5", str(d / "f_%04d.jpg")])
-        for k, f in enumerate(sorted(d.glob("f_*.jpg"))):
+        t0, t1 = usable_span(dur)
+        files = sorted(d.glob("f_*.jpg"))
+        mid = [f for k, f in enumerate(files) if t0 <= (k + 0.5) * step <= t1]  # โลโก้: ดูเฉพาะเนื้อคลิป (ไม่รวมหน้าจบ)
+        _LOGO[str(v)] = logo_zoom(mid[:: max(1, len(mid) // 30)])
+        texty = _TEXTY[str(v)] = []
+        for k, f in enumerate(files):
             t = min(dur - 0.5, (k + 0.5) * step)
             try:
                 with Image.open(f) as im:  # ข้ามเฟรมดำ/ขาวล้วน
                     lo, hi = im.convert("L").getextrema()
+                    if text_score(im) >= TEXT_T:  # 🧹 มีซับ/ตัวหนังสือฝัง → ไม่ให้ AI เลือก
+                        texty.append(t)
+                        continue
                 if hi - lo < 25:
                     continue
             except Exception:
+                continue
+            if not t0 <= t <= t1:  # 🧹 อินโทร/หน้าจบช่อง
                 continue
             out.append({"code": f"{letters[vi]}{k + 1}", "video": v, "t": t, "img": f})
     return out
@@ -158,9 +265,13 @@ def cut(video: Path, t: float, length: float, out: Path) -> Path:
     """ตัดคลิปรอบจุดที่ AI เลือก (เริ่มก่อน 1 วิ) ไม่มีเสียง + ภาพตัวอย่าง .png"""
     dur = P.probe(video)["duration"]
     length = max(2.0, min(length, 8.0, dur))
-    s = max(0.0, min(t - 1.0, dur - length))
+    s = max(usable_span(dur)[0] if dur > 20 else 0.0, min(t - 1.0, dur - length))
+    ok = _clean_len(video, s, length)
+    if ok < 1.5:
+        raise RuntimeError("ช่วงนี้มีซับ/ตัวหนังสือฝังหรือเป็นหน้าจบช่อง")
+    length = ok
     P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{s:.2f}", "-i", str(video), "-t", f"{length:.2f}", "-an",
-           "-vf", "scale='min(1280,iw)':-2,fps=30,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+           "-vf", _crop_vf(video) + "scale='min(1280,iw)':-2,fps=30,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
            str(out)])
     P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{min(1.0, length / 2):.2f}", "-i", str(out), "-frames:v", "1",
            "-vf", "scale=640:-2", str(out.with_suffix(".png"))])
@@ -227,7 +338,8 @@ def auto_urls(lines: list[str], title: str = "", provider: str = "gemini", n_vid
 
 # ---------------- 🧠 จับคู่ด้วยการ์ดจอ (CLIP) — ดูทุกครึ่งวินาที · ตัดตรงรอยต่อซีน · ไม่ใช้ช่วงซ้ำ ----------------
 FPS_SMART = 2.0
-SUBS_PROMPTS = ("a video frame with subtitles or caption text", "a frame with a big logo or watermark text overlay")
+SUBS_PROMPTS = ("a video frame with subtitles or caption text", "a frame with a big logo or watermark text overlay",
+                "a youtube end screen with a subscribe button", "a news anchor or person talking to the camera")
 CLEAN_PROMPTS = ("a cinematic movie frame", "a scene from a film")
 
 
@@ -245,18 +357,27 @@ def _smart_frames(videos: list[Path], work: Path, progress=lambda p, m: None) ->
         progress(100 * vi / max(1, len(videos)), f"ดึงเฟรมคลิป {vi + 1}/{len(videos)} (ทุกครึ่งวินาที)")
         P.run(["ffmpeg", "-y", "-v", "error", "-i", str(v), "-vf", f"fps={FPS_SMART},scale=224:-2", "-q:v", "6",
                str(d / "f_%05d.jpg")])
-        for k, f in enumerate(sorted(d.glob("f_*.jpg"))):
+        t0, t1 = usable_span(dur)
+        files = sorted(d.glob("f_*.jpg"))
+        mid = [f for k, f in enumerate(files) if t0 <= k / FPS_SMART <= t1]
+        _LOGO[str(v)] = logo_zoom(mid[:: max(1, len(mid) // 30)])
+        texty = _TEXTY[str(v)] = []
+        for k, f in enumerate(files):
             t = k / FPS_SMART
             if t > dur - 0.3:
                 break
             try:
                 with Image.open(f) as im:
                     g = im.convert("L").resize((112, 63))
+                    tx = text_score(im) >= TEXT_T
                 lo, hi = g.getextrema()
                 sharp = float(np.asarray(g.filter(ImageFilter.FIND_EDGES), np.float32).var())
             except Exception:
                 continue
-            out.append({"video": v, "vi": vi, "t": t, "img": f, "range": hi - lo, "sharp": sharp})
+            if tx:
+                texty.append(t)
+            out.append({"video": v, "vi": vi, "t": t, "img": f, "range": hi - lo, "sharp": sharp,
+                        "texty": tx, "edge": not t0 <= t <= t1})
     return out
 
 
@@ -283,6 +404,8 @@ def smart_match(queries: list[str], lens: list[float], videos: list[Path], work:
     S = Q @ E.T                                                         # (ประโยค, เฟรม)
     S = S - 0.6 * np.clip(textish, 0, None)[None, :]
     S[:, bad] -= 0.08
+    junk = np.array([f.get("texty") or f.get("edge") for f in frames], bool)
+    S[:, junk] -= 1.0                                                   # 🧹 ซับฝัง/อินโทร/หน้าจบช่อง = ห้ามใช้
     # รอยต่อซีน: เฟรมติดกันต่างกันมาก (ในคลิปเดียวกัน)
     cut = np.zeros(len(frames), bool)
     for k in range(1, len(frames)):
@@ -337,8 +460,12 @@ def cut_at(video: Path, start: float, length: float, out: Path) -> Path:
     dur = P.probe(video)["duration"]
     length = max(1.5, min(length, 15.0, dur))
     s = max(0.0, min(start, dur - length))
+    ok = _clean_len(video, s, length)
+    if ok < 1.5:
+        raise RuntimeError("ช่วงนี้มีซับ/ตัวหนังสือฝังหรือเป็นหน้าจบช่อง")
+    length = ok
     P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{s:.2f}", "-i", str(video), "-t", f"{length:.2f}", "-an",
-           "-vf", "scale='min(1280,iw)':-2,fps=30,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+           "-vf", _crop_vf(video) + "scale='min(1280,iw)':-2,fps=30,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
            str(out)])
     P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{min(1.0, length / 2):.2f}", "-i", str(out), "-frames:v", "1",
            "-vf", "scale=640:-2", str(out.with_suffix(".png"))])

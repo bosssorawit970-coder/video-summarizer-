@@ -1850,15 +1850,19 @@ def do_footage(jid: str, o: dict) -> None:
             prog(85 + 15 * n / max(1, len(m)), f"ตัดคลิป {n + 1}/{len(m)}")
             ln = float(sh[k].get("end", 0)) - float(sh[k].get("start", 0)) + 0.8
             out = d / "own" / f"foot_{k:03}.mp4"
-            if how == "smart":
-                FT.cut_at(r["video"], r["start"], max(ln, r["len"]), out)
-            else:
-                FT.cut(r["video"], r["t"], ln, out)
+            try:
+                if how == "smart":
+                    FT.cut_at(r["video"], r["start"], max(ln, r["len"]), out)
+                else:
+                    FT.cut(r["video"], r["t"], ln, out)
+            except Exception as e:  # 🧹 ช่วงนั้นมีซับฝัง/หน้าจบช่อง → ช็อตนี้ไม่ใช้คลิป (ใช้ภาพอื่นแทน)
+                print(f"ไม่ใช้คลิปช็อต {k + 1}:", str(e)[:150])
+                continue
             sh[k]["own"] = out.name
         (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
         shutil.rmtree(_work(d, "work_foot"), ignore_errors=True)
         save(jid, shots=_shots_public(sh),
-             foot={"status": "done", "progress": 100, "message": "เสร็จแล้ว", "matched": len(m), "total": len(want), "how": how})
+             foot={"status": "done", "progress": 100, "message": "เสร็จแล้ว (ข้ามช่วงที่มีซับฝัง/โลโก้/หน้าจบช่อง)", "matched": sum(1 for k in want if str(sh[k].get("own") or "").startswith("foot_")), "total": len(want), "how": how})
     except Exception as e:
         traceback.print_exc()
         save(jid, foot={"status": "error", "progress": 0, "message": P.error_text(e)})
