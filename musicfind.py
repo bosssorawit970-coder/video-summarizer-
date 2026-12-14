@@ -136,8 +136,11 @@ def find_music(title: str, summary: str, dest: Path, n: int = 4, progress=None, 
         say(f"ค้นเพลง: {q}")
         try:
             for t in search(q, n, nc):
-                if t["url"] not in seen:
-                    seen.add(t["url"])
+                # เพลงเดียวกันคนละเวอร์ชัน ("… - Edit", "(Short)", "Remix") ของคนเดียวกัน = ซ้ำ → เอาอันเดียว
+                base = re.sub(r"\s*[-–(\[].*$", "", str(t.get("title") or "")).strip().lower()
+                key = f"{base}|{str(t.get('creator') or '').strip().lower()}"
+                if t["url"] not in seen and key not in seen:
+                    seen.update((t["url"], key))
                     t["query"] = q
                     found.append(t)
         except Exception as e:
