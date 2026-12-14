@@ -421,9 +421,10 @@ h2{font-family:"Kanit","Anuphan",sans-serif;font-weight:600}
 }
 /* คอม: ใช้พื้นที่กว้างขึ้นนิด อ่านสบาย */
 @media (min-width:1200px){.wrap{max-width:1180px}}
-.vchips{display:grid!important;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
-.vchips button{padding:6px 4px!important;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-@media (max-width:640px){.vchips{grid-template-columns:repeat(3,minmax(0,1fr))}}
+/* ปุ่มเลือกความดัง/ความเร็ว: กว้างอย่างน้อยพออ่านชื่อครบ ที่ไม่พอ = ขึ้นแถวใหม่ (เดิมบังคับ 6 ช่อง ชื่อถูกตัดเป็น "เบ…") */
+.vchips{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:6px}
+.vchips[data-for=rate]{grid-template-columns:repeat(auto-fill,minmax(112px,1fr))}
+.vchips button{padding:6px 6px!important;font-size:14px;white-space:nowrap}
 .seg .tag{white-space:nowrap;font-size:10.5px}
 /* วิดีโอไม่สูงล้นจอ (คอม: เดิมสูงเกือบเต็มจอต้องเลื่อนหาปุ่ม) */
 #outVid,#cutVid,#srcVid{max-height:62vh;width:100%;background:#0b0d12;object-fit:contain;display:block}
