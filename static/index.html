@@ -434,10 +434,11 @@ h2{font-family:"Kanit","Anuphan",sans-serif;font-weight:600}
 #jobs a.cur{background:var(--accent-soft)}
 .jobs .st.busy{background:color-mix(in srgb,var(--accent) 14%,transparent);border-color:transparent;color:var(--accent);font-weight:600}
 /* ตัวเลือกแบบวงกลม (radio) ที่เป็นข้อความยาว: วงกลมอยู่ซ้าย ข้อความไม่ไหลไปใต้วงกลม · เป็นการ์ดแตะง่าย */
-label.hint:has(> input[type=radio]),label.hint:has(> input[type=checkbox]){display:flex;gap:10px;align-items:flex-start;padding:10px 12px;margin:6px 0;border:1px solid var(--line);border-radius:12px;background:var(--card);cursor:pointer;font-size:13.5px;color:var(--ink)}
-label.hint:has(> input[type=radio]) > input,label.hint:has(> input[type=checkbox]) > input{margin-top:3px;flex:none;accent-color:var(--accent)}
+label.hint:has(> input[type=radio]),label.hint:has(> input[type=checkbox]){display:block;position:relative;padding:10px 12px 10px 40px;margin:6px 0;border:1px solid var(--line);border-radius:12px;background:var(--card);cursor:pointer;font-size:13.5px;color:var(--ink)}
+label.hint:has(> input[type=radio]) > input,label.hint:has(> input[type=checkbox]) > input{position:absolute;left:13px;top:12px;margin:0;accent-color:var(--accent)}
 label.hint:has(> input:checked){border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:var(--accent-soft)}
 label.hint:has(> input[type=radio]) + br,label.hint:has(> input[type=checkbox]) + br{display:none}
+.mbox .mgo button{white-space:nowrap;font-size:15px}.mbox .mgo #mixOff{flex:1 1 0;padding-left:8px;padding-right:8px}
 </style>
 </head>
 <body>
