@@ -14,7 +14,8 @@ import pipeline as P
 
 UA = {"User-Agent": "sarupclip/1.0 (video summarizer; music search)"}
 API = "https://api.openverse.org/v1/audio/?"
-OK_LICENSES = ("cc0", "pdm", "by")  # ไม่เอา NC (ห้ามใช้เชิงพาณิชย์) / ND / SA
+OK_LICENSES = ("cc0", "pdm", "by")  # ใช้ได้แม้ช่องเปิดรายได้
+NC_LICENSES = ("by-sa", "by-nc", "by-nc-sa")  # 🆓 ช่องยังไม่เปิดรายได้: ห้ามใช้เชิงพาณิชย์ก็ใช้ได้ (ไม่เอา ND = ห้ามดัดแปลง)
 
 # อารมณ์ → คำค้นภาษาอังกฤษ (ใช้เมื่อไม่มี Gemini)
 MOODS = [
@@ -62,28 +63,30 @@ def _get_json(url: str) -> dict:
         return json.loads(r.read())
 
 
-def search(query: str, n: int = 6) -> list[dict]:
-    """ค้นเพลงบรรเลงฟรีใน Openverse → [{title, creator, license, url, link, duration}] (ยาว ≥ 45 วิ)"""
-    params = {"q": query, "license": ",".join(OK_LICENSES), "category": "music", "page_size": max(10, n * 3),
+def search(query: str, n: int = 6, nc: bool = False) -> list[dict]:
+    """ค้นเพลงบรรเลงฟรีใน Openverse → [{title, creator, license, url, link, duration}] (ยาว ≥ 45 วิ)
+    nc=True: รวมเพลง "ห้ามใช้เชิงพาณิชย์" (ช่องที่ยังไม่เปิดรายได้)"""
+    lics = OK_LICENSES + (NC_LICENSES if nc else ())
+    params = {"q": query, "license": ",".join(lics), "category": "music", "page_size": max(10, n * 3),
               "mature": "false"}
     res = _get_json(API + urllib.parse.urlencode(params)).get("results") or []
     out = []
     for r in res:
         dur = (r.get("duration") or 0) / 1000
         lic = str(r.get("license") or "").lower()
-        if not r.get("url") or lic not in OK_LICENSES or (dur and dur < 45):
+        if not r.get("url") or lic not in lics or (dur and dur < 45):
             continue
         out.append({"title": str(r.get("title") or "untitled")[:80], "creator": str(r.get("creator") or "")[:60],
                     "license": lic, "license_version": r.get("license_version") or "", "url": r["url"],
                     "link": r.get("foreign_landing_url") or "", "duration": round(dur), "source": r.get("source") or ""})
-    out.sort(key=lambda t: OK_LICENSES.index(t["license"]))  # CC0/PD ก่อน (ไม่ต้องให้เครดิต)
+    out.sort(key=lambda t: lics.index(t["license"]))  # CC0/PD ก่อน (ไม่ต้องให้เครดิต) → BY → NC
     return out[:n]
 
 
 def credit_line(t: dict) -> str:
     if t["license"] in ("cc0", "pdm"):
         return f'🎵 "{t["title"]}" โดย {t["creator"] or "ไม่ระบุ"} (สาธารณสมบัติ / CC0)'
-    return (f'🎵 "{t["title"]}" โดย {t["creator"] or "ไม่ระบุ"} · CC BY {t["license_version"]}'.strip()
+    return (f'🎵 "{t["title"]}" โดย {t["creator"] or "ไม่ระบุ"} · CC {t["license"].upper()} {t["license_version"]}'.strip()
             + (f" · {t['link']}" if t.get("link") else ""))
 
 
@@ -122,7 +125,7 @@ def download(t: dict, dest: Path, max_sec: int = 420) -> Path | None:
         raw.unlink(missing_ok=True)
 
 
-def find_music(title: str, summary: str, dest: Path, n: int = 4, progress=None) -> dict:
+def find_music(title: str, summary: str, dest: Path, n: int = 4, progress=None, nc: bool = False) -> dict:
     """✨ หาเพลงให้คลิป: คิดอารมณ์ → ค้น → โหลดมาให้กดฟัง n เพลง (ไม่ซ้ำกัน)
     คืน {"mood", "queries", "tracks": [{name, title, creator, license, credit, duration, link}]}"""
     say = progress or (lambda m: None)
@@ -132,7 +135,7 @@ def find_music(title: str, summary: str, dest: Path, n: int = 4, progress=None) 
     for q in queries:
         say(f"ค้นเพลง: {q}")
         try:
-            for t in search(q, n):
+            for t in search(q, n, nc):
                 if t["url"] not in seen:
                     seen.add(t["url"])
                     t["query"] = q

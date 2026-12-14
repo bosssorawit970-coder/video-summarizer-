@@ -1791,15 +1791,18 @@ document.addEventListener("click", async e => {
   const lab = b.textContent; b.disabled = true; b.textContent = "กำลังหาเพลง…";
   out.innerHTML = `<div class="hint">🎧 กำลังดูอารมณ์ของคลิปแล้วค้นเพลงฟรีที่เข้ากัน (ประมาณ 20–60 วิ)</div>`;
   try {
-    const r = await api(`/api/jobs/${job.id}/musicfind`, {method: "POST"});
+    const r = await api(`/api/jobs/${job.id}/musicfind`, {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({nc: store.get("mfNc", "1") === "1"})});
     await loadAssets();
     out.innerHTML = `<div class="hint" style="margin:6px 0">✨ เพลงที่เข้ากับคลิปนี้${r.mood ? " (อารมณ์: " + esc(r.mood) + ")" : ""} — กด ▶ ฟัง แล้วกด เลือก</div>` +
+      `<label class="hint mfNcRow"><input type="checkbox" class="mfNc" ${store.get("mfNc", "1") === "1" ? "checked" : ""}> รวมเพลง "ห้ามใช้เชิงพาณิชย์" (ใช้ได้ตอนช่องยังไม่เปิดรายได้ · เพลงเยอะกว่ามาก) — เปลี่ยนแล้วกดหาเพลงใหม่</label>` +
       r.tracks.map(t => `<div class="mfRow"><button type="button" class="mPlay" data-name="${esc(t.name)}" title="ฟังเพลง">▶</button>
-        <div class="mfInfo"><b>${esc(t.title)}</b><div class="hint">${esc(t.creator || "ไม่ระบุผู้แต่ง")} · ${t.license === "by" ? "CC BY (ต้องใส่เครดิต)" : "ฟรี ไม่ต้องใส่เครดิต"}${t.duration ? " · " + Math.floor(t.duration / 60) + ":" + String(t.duration % 60).padStart(2, "0") : ""}</div></div>
-        <button type="button" class="mfPick" data-name="${esc(t.name)}" data-credit="${esc(t.license === "by" ? t.credit : "")}">เลือก</button></div>`).join("");
+        <div class="mfInfo"><b>${esc(t.title)}</b><div class="hint">${esc(t.creator || "ไม่ระบุผู้แต่ง")} · ${t.license.includes("nc") ? "ห้ามใช้เชิงพาณิชย์ (ต้องใส่เครดิต)" : t.license.startsWith("by") ? "ต้องใส่เครดิต" : "ฟรี ไม่ต้องใส่เครดิต"}${t.duration ? " · " + Math.floor(t.duration / 60) + ":" + String(t.duration % 60).padStart(2, "0") : ""}</div></div>
+        <button type="button" class="mfPick" data-name="${esc(t.name)}" data-credit="${esc(t.license.startsWith("by") ? t.credit : "")}" data-nc="${t.license.includes("nc") ? 1 : ""}">เลือก</button></div>`).join("");
   } catch (err) { out.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
   finally { b.disabled = false; b.textContent = lab; }
 });
+document.addEventListener("change", e => { if (e.target.classList?.contains("mfNc")) store.set("mfNc", e.target.checked ? "1" : "0"); });
 document.addEventListener("click", e => {
   const b = e.target.closest(".mfPick");
   if (!b) return;
@@ -1811,7 +1814,7 @@ document.addEventListener("click", e => {
   let hint = box.querySelector(".mfNext");
   if (!hint) { hint = document.createElement("div"); hint.className = "hint mfNext"; box.appendChild(hint); }
   const next = box.dataset.for === "mixMusic" ? "กด <b>ใช้เพลงนี้</b> เพื่อใส่ในคลิป" : box.dataset.for === "cutMusic" ? "กด <b>🎵 เปลี่ยนเพลง</b> เพื่อใส่ในคลิป" : "เพลงนี้จะใส่ตอนสร้างวิดีโอ";
-  hint.innerHTML = "✅ " + next + (b.dataset.credit ? `<br>📋 ใส่เครดิตนี้ในคำอธิบายคลิป: <code style="user-select:all">${b.dataset.credit}</code>` : "");
+  hint.innerHTML = "✅ " + next + (b.dataset.nc ? "<br>⚠️ เพลงนี้ห้ามใช้เชิงพาณิชย์ — ถ้าช่องเปิดรายได้ภายหลัง ควรเปลี่ยนเพลงในคลิปนี้" : "") + (b.dataset.credit ? `<br>📋 ใส่เครดิตนี้ในคำอธิบายคลิป: <code style="user-select:all">${b.dataset.credit}</code>` : "");
 });
 $("#mixGo").onclick = () => { if (!$("#mixMusic").value) return alert("เลือกเพลงก่อน (หรือกด ไม่ใส่เพลง)"); remix("output", $("#mixMusic").value, $("#mixVol").value / 100, $("#mixGo"), $("#mixMsg")); };
 $("#mixOff").onclick = () => { $("#mixMusic").value = ""; remix("output", "", $("#mixVol").value / 100, $("#mixOff"), $("#mixMsg")); };

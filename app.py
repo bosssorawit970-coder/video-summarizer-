@@ -2076,7 +2076,11 @@ async def musicfind_api(req: Request):
     title = plan.get("title") or j.get("name") or ""
     summary = plan.get("summary") or " ".join(s.get("narration", "") for s in (plan.get("scenes") or [])[:8])
     try:
-        r = await asyncio.to_thread(MF.find_music, title, summary, ASSETS / "music", 4)
+        try:
+            body = await req.json()
+        except Exception:
+            body = {}
+        r = await asyncio.to_thread(MF.find_music, title, summary, ASSETS / "music", 4, None, bool(body.get("nc")))
     except Exception as e:
         return JSONResponse({"error": P.error_text(e)}, status_code=400)
     if not r["tracks"]:
