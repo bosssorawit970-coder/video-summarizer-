@@ -110,11 +110,66 @@ def save(jid: str, **changes) -> None:
         raise JobCancelled()
     with lock:  # มีหลายเธรดเขียนพร้อมกัน (ถอดเสียง + วิดีโอตัวอย่าง)
         _done_watch(jid, changes)
+        _timeline(jobs[jid], changes)
         jobs[jid].update(changes, updated=time.time())
         f = job_dir(jid) / "job.json"
         tmp = f.with_suffix(".tmp")
         tmp.write_text(json.dumps(jobs[jid], ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.replace(f)
+
+
+# ⏱ บันทึกเวลาแต่ละขั้นของทุกงาน (เปลี่ยนขั้น/สถานะ/งานย่อย → จดเวลา) — ช้าที่ไหนรู้ทันที ไม่ต้องเดา
+SUBTASKS = ("cut", "scut", "capcut", "fb", "foot", "gshorts", "review", "ccd", "simg", "sfoot", "retime", "cutcc")
+
+
+def _timeline(j: dict, ch: dict) -> None:
+    tl = j.setdefault("timeline", [])
+    now = round(time.time(), 1)
+    st, step = ch.get("status", j.get("status")), ch.get("step", j.get("step"))
+    if "status" in ch or "step" in ch:
+        k = f"{st}:{step}" if st in ("queued", "analyzing", "rendering") else str(st)
+        if not tl or tl[-1].get("k") != k:
+            tl.append({"k": k, "t": now})
+    for name in SUBTASKS:
+        v = ch.get(name)
+        if isinstance(v, dict) and v.get("status"):
+            k = f"{name}:{v['status']}"
+            if not any(e.get("k") == k and now - e["t"] < 2 for e in tl[-3:]) and \
+                    not (tl and tl[-1].get("k") == k):
+                tl.append({"k": k, "t": now})
+    if len(tl) > 300:
+        del tl[:len(tl) - 300]
+
+
+STEP_TH = {"queued": "รอคิว", "download": "โหลดคลิป", "transcribe": "ถอดเสียง", "plan": "เขียนบท/แบ่งฉาก",
+           "images": "หาภาพ/วาดภาพ", "render": "ตัดต่อ+พากย์", "preview": "ทำวิดีโอตัวอย่าง", "shots": "แบ่งช็อต",
+           "cut": "ตัดต่อคลิปยาว", "scut": "ตัด Shorts", "capcut": "ส่งออก CapCut", "fb": "เวอร์ชัน Facebook",
+           "foot": "หาคลิปประกอบ", "gshorts": "Shorts เกม", "review": "ตรวจคลิป", "ccd": "CapCut ภาพดิบ",
+           "simg": "หาภาพแทนภาพซ้ำ", "sfoot": "แทรกวิดีโอ", "retime": "ฟังเสียงใหม่", "cutcc": "CapCut คลิปยาว"}
+
+
+def timing(j: dict) -> list[tuple[str, float]]:
+    """timeline → [(ชื่อขั้น, วินาที)] เฉพาะช่วงที่โปรแกรมทำงาน (ไม่นับเวลาที่รอบอสตรวจบท)"""
+    tl = j.get("timeline") or []
+    out: list[tuple[str, float]] = []
+    open_sub: dict[str, float] = {}
+    main = [e for e in tl if ":" not in e["k"] or e["k"].split(":")[0] in ("queued", "analyzing", "rendering")
+            or e["k"] in ("review", "done", "error", "cancelled")]
+    for a, b in zip(main, main[1:]):
+        st, _, step = a["k"].partition(":")
+        if st in ("queued", "analyzing", "rendering"):
+            out.append((STEP_TH.get(step, step or st), b["t"] - a["t"]))
+    for e in tl:
+        name, _, st = e["k"].partition(":")
+        if name in SUBTASKS:
+            if st in ("working", "queued"):
+                open_sub.setdefault(name, e["t"])
+            elif name in open_sub:
+                out.append((STEP_TH.get(name, name), e["t"] - open_sub.pop(name)))
+    merged: dict[str, float] = {}
+    for k, v in out:  # ขั้นเดียวกันหลายรอบ (สร้างใหม่) → รวม
+        merged[k] = merged.get(k, 0) + v
+    return [(k, round(v, 1)) for k, v in merged.items()]
 
 
 # 🔔 งานเสร็จ/พัง → เด้งแจ้งเตือนเข้ามือถือ (ntfy ช่องเดียวกับลิงก์เปิดโปรแกรม)
@@ -2091,6 +2146,105 @@ async def musicfind_api(req: Request):
     return JSONResponse(r)
 
 
+# ───────── 🩺 รายงานส่ง Claude + ทดสอบตัวเอง ─────────
+def _env_lines() -> list[str]:
+    """ข้อมูลเครื่อง (ไม่มีคีย์/PIN/อีเมล) — ให้ Claude รู้ว่าเครื่องบอสทำอะไรได้บ้าง"""
+    import platform
+    out = [f"เครื่อง: {platform.system()} {platform.release()} · Python {platform.python_version()}"]
+    ver = ""
+    try:
+        ver = (Path(__file__).parent / ".version").read_text().strip()[:7]
+    except Exception:
+        try:
+            ver = __import__("subprocess").run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+                                 cwd=Path(__file__).parent, timeout=5).stdout.strip()
+        except Exception:
+            pass
+    out.append(f"เวอร์ชันโปรแกรม: {ver or 'ไม่ทราบ'}")
+    try:
+        import smart as SM
+        smart = SM.ready()
+    except Exception:
+        smart = False
+    out.append(f"วาดภาพด้วยการ์ดจอ: {'ได้' if imagegen.available() else 'ไม่ได้'} · สมองการ์ดจอ: {'พร้อม' if smart else 'ไม่พร้อม'}"
+               f" · เข้ารหัสวิดีโอด้วยการ์ดจอ: {'ได้' if P._has_nvenc() else 'ไม่ได้'}")
+    out.append(f"คีย์ Gemini: {'มี' if ST.vision_ready() else 'ไม่มี'} · คลังภาพฟรี: {imagegen.photo_source()}")
+    try:
+        free = shutil.disk_usage(JOBS_DIR).free / 1e9
+        out.append(f"ที่ว่างในดิสก์: {free:.0f} GB")
+    except Exception:
+        pass
+    return out
+
+
+def job_report(j: dict) -> str:
+    d = job_dir(j["id"])
+    lines = ["🩺 รายงานจากโปรแกรมสรุปคลิป (ส่งให้ Claude)",
+             f"งาน: {j.get('name', '')} · id {j['id']} · โหมด {(j.get('opts') or {}).get('mode', '-')} · สถานะ {j.get('status')}"]
+    if j.get("message"):
+        lines.append(f"ข้อความล่าสุด: {str(j['message'])[:200]}")
+    tm = timing(j)
+    if tm:
+        tot = sum(v for _, v in tm)
+        lines.append("เวลาแต่ละขั้น: " + " · ".join(f"{k} {int(v // 60)}:{int(v % 60):02d}" for k, v in tm)
+                     + f" (รวม {int(tot // 60)}:{int(tot % 60):02d})")
+    for name in ("output.mp4", "final.mp4"):
+        f = d / name
+        if f.exists():
+            try:
+                pr = P.probe(f)
+                lines.append(f"ไฟล์ {name}: ยาว {pr['duration']:.1f} วิ · {pr.get('width')}x{pr.get('height')} · "
+                             f"{f.stat().st_size / 1e6:.1f} MB · เสียง {'มี' if pr.get('has_audio') else 'ไม่มี ⚠️'}")
+            except Exception as e:
+                lines.append(f"ไฟล์ {name}: อ่านไม่ได้ ({str(e)[:80]})")
+    sc = (j.get("plan") or {}).get("scenes") or []
+    if sc:
+        c = lambda k: sum(1 for x in sc if x.get(k))
+        lines.append(f"ฉาก: {len(sc)} · วิดีโอจากลิงก์ {c('footage')} · AI วาด {c('ai_painted')} · รูปของบอส {c('ref_direct')} "
+                     f"· ภาพถ่ายอัตโนมัติ {c('auto_photo')} · ไม่มีภาพ {sum(1 for x in sc if not x.get('img'))}")
+    note = (j.get("plan") or {}).get("note") or j.get("warn")
+    if note:
+        lines.append(f"หมายเหตุ: {str(note)[:600]}")
+    if j.get("status") == "error" and j.get("detail"):
+        lines.append("รายละเอียดข้อผิดพลาด:\n" + str(j["detail"])[-1500:])
+    for name in SUBTASKS:
+        v = j.get(name)
+        if isinstance(v, dict) and v.get("status") == "error":
+            lines.append(f"งานย่อย {STEP_TH.get(name, name)} ผิดพลาด: {str(v.get('message'))[:300]}")
+    lines += _env_lines()
+    txt = "\n".join(lines)
+    for secret in (os.environ.get("GEMINI_API_KEY"), os.environ.get("ANTHROPIC_API_KEY"), os.environ.get("APP_PIN")):
+        if secret and len(secret) > 3:
+            txt = txt.replace(secret, "•••")  # กันคีย์/PIN หลุดไปในรายงาน
+    return txt
+
+
+async def report_api(req: Request):
+    j, err = _get(req.path_params["jid"])
+    if err:
+        return err
+    return JSONResponse({"text": await asyncio.to_thread(job_report, j)})
+
+
+SELFTEST_TEXT = ("รู้ไหมว่า ปลาหมึกยักษ์มีหัวใจถึงสามดวง และเลือดของมันเป็นสีฟ้า\n\n"
+                 "หัวใจสองดวงสูบเลือดไปที่เหงือก ส่วนอีกดวงส่งเลือดไปทั่วร่างกาย\n\n"
+                 "ที่แปลกกว่านั้นคือ เวลามันว่ายน้ำ หัวใจดวงหลักจะหยุดเต้นชั่วคราว\n\n"
+                 "นี่อาจเป็นเหตุผลที่ปลาหมึกชอบคลานมากกว่าว่ายน้ำ แล้วคุณเคยรู้เรื่องนี้ไหม")
+
+
+async def selftest_api(req: Request):
+    """🩺 ทดสอบโปรแกรมทั้งระบบ: คลิปสั้น 4 ฉาก (เสียงฟรี ไม่เสียเครดิต Paxa/ElevenLabs) ทำจนเสร็จอัตโนมัติ → ดูเวลาแต่ละขั้น + รายงาน"""
+    music = sorted(p.name for p in (ASSETS / "music").glob("*") if p.suffix.lower() in ASSET_EXT["music"]) \
+        if (ASSETS / "music").is_dir() else []
+    form = {"mode": "story", "text": SELFTEST_TEXT, "provider": "gemini" if ST.vision_ready() else "none",
+            "target_seconds": "30", "auto": "1", "image_source": "mixed", "verify": "1", "graphics": "1",
+            "voice": P.THAI_VOICES[0]["id"], "rate": "10", "layout": "vertical_crop", "subtitles": "1",
+            "music": music[0] if music else "", "music_volume": "0.25", "script_mode": "verbatim"}
+    opts = job_opts(form)
+    opts["selftest"] = True
+    return JSONResponse({"id": new_job("🩺 ทดสอบโปรแกรม", "", None, opts)})
+
+
 # ───────── 🎵 เพลงจากลิงก์ YouTube: โหลดเสียง → บอสเลือกท่อน → บันทึกเป็นเพลงประกอบ ─────────
 YTM: dict[str, dict] = {}
 YTM_MAX = 15 * 60
@@ -2723,9 +2877,13 @@ def do_capcut(jid: str) -> None:
 def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
-            "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver", "music_credit")
+            "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver", "music_credit", "timeline")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
+    try:
+        out["timing"] = timing(j)
+    except Exception:
+        out["timing"] = []
     out["thumb"] = (job_dir(j["id"]) / "thumb.jpg").exists()
     out["multi"] = bool(j.get("multi"))
     out["batch"] = j.get("batch") or ""
@@ -4699,6 +4857,8 @@ app = Starlette(routes=[
     Route("/api/storage", storage_api, methods=["GET", "POST"]),
     Route("/api/jobs/{jid}/music", music_api, methods=["POST"]),
     Route("/api/jobs/{jid}/musicfind", musicfind_api, methods=["POST"]),
+    Route("/api/jobs/{jid}/report", report_api),
+    Route("/api/selftest", selftest_api, methods=["POST"]),
     Route("/api/ytmusic", ytmusic_api, methods=["GET", "POST"]),
     Route("/api/prefs", prefs_api, methods=["GET", "POST"]),
     Route("/api/assets/{kind}/{name}", delete_asset, methods=["DELETE"]),

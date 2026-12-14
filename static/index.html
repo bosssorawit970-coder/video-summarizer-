@@ -439,6 +439,8 @@ label.hint:has(> input[type=radio]) > input,label.hint:has(> input[type=checkbox
 label.hint:has(> input:checked){border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:var(--accent-soft)}
 label.hint:has(> input[type=radio]) + br,label.hint:has(> input[type=checkbox]) + br{display:none}
 .mbox .mgo button{white-space:nowrap;font-size:15px}.mbox .mgo #mixOff{flex:1 1 0;padding-left:8px;padding-right:8px}
+.tmLine{display:block;margin-top:6px;font-size:12.5px}.tmLine:empty{display:none}
+.tmRow{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin:-6px 0 10px}.tmRow .repBtn{min-height:34px;padding:4px 10px;font-size:13px}
 </style>
 </head>
 <body>
@@ -985,9 +987,10 @@ label.hint:has(> input[type=radio]) + br,label.hint:has(> input[type=checkbox]) 
     <div class="steps" id="steps"></div>
     <div class="bar"><i id="bar"></i></div>
     <div class="msg" id="msg">กำลังอัปโหลด…</div>
+    <div class="hint tmLine" id="progTiming"></div>
     <div class="row hidden" id="cancelRow" style="margin-top:12px"><span class="spacer"></span><button id="cancelBtn" class="ghost">✕ ยกเลิกงานนี้</button></div>
     <div class="row hidden" id="errRow" style="margin-top:12px">
-      <button id="retryBack">← กลับไปแก้ไข</button><button id="retryJob" class="primary">🔁 ลองใหม่</button><button id="restart">เริ่มคลิปใหม่</button>
+      <button id="retryBack">← กลับไปแก้ไข</button><button id="retryJob" class="primary">🔁 ลองใหม่</button><button id="restart">เริ่มคลิปใหม่</button><button type="button" class="repBtn">📋 ก๊อปรายงานส่ง Claude</button>
     </div>
   </section>
 
@@ -1219,6 +1222,7 @@ label.hint:has(> input[type=radio]) + br,label.hint:has(> input[type=checkbox]) 
 
   <section id="s-done" class="card hidden">
     <h2 id="doneTitle">วิดีโอสรุปพร้อมแล้ว</h2>
+    <div class="tmRow"><span class="hint tmLine" id="doneTiming"></span><button type="button" class="repBtn ghost">📋 ก๊อปรายงานส่ง Claude</button></div>
     <p class="hint hidden" id="doneWarn" style="background:#fff4d6;color:#7a5200;padding:8px;border-radius:8px"></p>
     <video id="outVid" controls></video>
     <div id="mixBox" class="mbox">
@@ -1341,7 +1345,7 @@ label.hint:has(> input[type=radio]) + br,label.hint:has(> input[type=checkbox]) 
   </section>
 
   <section class="card" id="s-jobs">
-    <div class="row"><h2 style="margin:0">งานล่าสุด</h2><button id="stBtn" class="ghost" type="button">💾 จัดการพื้นที่</button><button class="ghost thOpen" type="button">🎨 ทำปก YouTube</button></div>
+    <div class="row"><h2 style="margin:0">งานล่าสุด</h2><button id="stBtn" class="ghost" type="button">💾 จัดการพื้นที่</button><button id="selfTest" class="ghost" type="button">🩺 ทดสอบโปรแกรม</button><button class="ghost thOpen" type="button">🎨 ทำปก YouTube</button></div>
     <div id="stBox" class="hidden" style="margin:10px 0;padding:12px;border:1px solid var(--line,#ddd);border-radius:12px">
       <div class="row"><b id="stFree">กำลังดูพื้นที่…</b></div>
       <div class="row" style="margin-top:8px;gap:8px;align-items:center"><span class="hint">ลบไฟล์ต้นฉบับอัตโนมัติ (เก็บคลิปที่ทำเสร็จไว้):</span>
@@ -2197,7 +2201,7 @@ function setSteps(cur, kind) {
   $("#steps").innerHTML = list.map(([k, t], n) => `<div class="${n < i ? "done" : n === i ? "on" : ""}">${t}</div>`).join("");
 }
 function fail(m, detail) {
-  show("s-progress"); $("#cancelRow").classList.add("hidden");
+  show("s-progress"); $("#cancelRow").classList.add("hidden"); $("#progTiming").textContent = timingText(job);
   $("#msg").innerHTML = `<span class="err">เกิดข้อผิดพลาด: ${esc(m || "ไม่ทราบสาเหตุ")}</span>` +
     (detail ? `<details style="margin-top:8px"><summary class="hint">รายละเอียดสำหรับแจ้งปัญหา (แคปหน้าจอส่งได้)</summary><pre style="white-space:pre-wrap;font-size:11px;max-height:260px;overflow:auto">${esc(detail)}</pre></details>` : ""); $("#errRow").classList.remove("hidden"); $("#retryBack").classList.toggle("hidden", !job?.plan); $("#retryJob").classList.toggle("hidden", !!job?.plan); }
 
@@ -2216,9 +2220,40 @@ async function openJob(id) {
   setSteps(st === "rendering" ? "render" : job.step === "queued" ? (story ? "plan" : job.url ? "download" : "transcribe") : job.step === "extract" ? "transcribe" : job.step, story ? "story" : "media");
   $("#bar").style.width = (job.progress || 0) + "%";
   $("#msg").textContent = job.message || "";
+  $("#progTiming").textContent = timingText(job) ? timingText(job).replace("⏱ ", "⏱ ขั้นที่เสร็จแล้ว: ") : "";
   poll = setTimeout(() => openJob(id), 1200);
 }
 
+
+// ⏱ เวลาแต่ละขั้น + 📋 รายงานส่ง Claude + 🩺 ทดสอบโปรแกรม
+const mmss = v => `${Math.floor(v / 60)}:${String(Math.round(v % 60)).padStart(2, "0")}`;
+function timingText(j) {
+  const t = j?.timing || []; if (!t.length) return "";
+  const tot = t.reduce((a, [, v]) => a + v, 0);
+  return "⏱ " + t.map(([k, v]) => `${k} ${mmss(v)}`).join(" · ") + ` (รวม ${mmss(tot)})`;
+}
+async function copyReport(btn) {
+  if (!job) return;
+  const lab = btn.textContent; btn.disabled = true; btn.textContent = "กำลังเตรียมรายงาน…";
+  try {
+    const r = await api(`/api/jobs/${job.id}/report`);
+    let ok = false;
+    try { await navigator.clipboard.writeText(r.text); ok = true; } catch {}
+    if (ok) { btn.textContent = "✅ ก๊อปแล้ว — วางในแชทกับ Claude ได้เลย"; setTimeout(() => { btn.textContent = lab; }, 4000); }
+    else {  // มือถือบางรุ่นไม่ให้ก๊อปอัตโนมัติ → เปิดกล่องให้กดค้างก๊อปเอง
+      const m = document.createElement("div"); m.className = "modal";
+      m.innerHTML = `<div class="card"><b>📋 รายงานส่ง Claude</b><p class="hint">กดค้างในกล่อง → เลือกทั้งหมด → คัดลอก แล้ววางในแชท</p><textarea readonly style="min-height:260px;font-size:13px"></textarea><div class="row" style="margin-top:10px"><span class="spacer"></span><button type="button">ปิด</button></div></div>`;
+      m.querySelector("textarea").value = r.text; document.body.appendChild(m);
+      m.querySelector("button").onclick = () => m.remove(); btn.textContent = lab;
+    }
+  } catch (e) { alert(e.message); btn.textContent = lab; }
+  btn.disabled = false;
+}
+document.addEventListener("click", e => { const b = e.target.closest(".repBtn"); if (b) { e.preventDefault(); copyReport(b); } });
+$("#selfTest").onclick = async () => {
+  if (!confirm("🩺 ทดสอบโปรแกรมทั้งระบบ: ทำคลิปสั้น 4 ฉากจนเสร็จ (เสียงพากย์ฟรี ไม่เสียเครดิต Paxa/ElevenLabs)\nใช้เวลาประมาณ 2-10 นาที · เสร็จแล้วกด \"ก๊อปรายงานส่ง Claude\" แล้ววางในแชท\n\nเริ่มเลยไหม?")) return;
+  try { const r = await api("/api/selftest", {method: "POST"}); location.hash = r.id; openJob(r.id); } catch (e) { alert(e.message); }
+};
 // ── ตรวจบท ──
 const isStory = () => job?.opts?.mode === "story";
 function enterReview() {
@@ -3246,6 +3281,7 @@ function enterDone() {
   show("s-done"); loadJobs();
   const p = job.plan || {};
   $("#doneTitle").textContent = p.title || job.name || "วิดีโอสรุปพร้อมแล้ว";
+  $("#doneTiming").textContent = timingText(job);
   $("#outVid").src = `/api/jobs/${job.id}/output?t=${Date.now()}`;
   $("#mixMusic").value = (assets.music || []).includes(job.render_opts?.music) ? job.render_opts.music : "";
   $("#mixVol").value = Math.round((job.render_opts?.music_volume ?? 0.25) * 100); $("#mixVolV").textContent = $("#mixVol").value + "%"; $("#mixMsg").textContent = "";
