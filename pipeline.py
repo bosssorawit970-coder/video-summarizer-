@@ -514,6 +514,28 @@ def __getattr__(name):  # โค้ดเก่าที่อ้าง P.GEMINI
     raise AttributeError(name)
 
 
+import threading as _threading
+from contextlib import contextmanager as _ctx
+
+_GQ = _threading.local()
+
+
+@_ctx
+def gemini_quick():
+    """⚡ ช่วงหาภาพ: เรียก Gemini แบบไม่รอ — เน็ตช้า/คนใช้เยอะ/โควตาเต็ม → ข้ามทันที ไม่รอเป็นนาทีๆ
+    (เดิมฉากละหลายคำถาม × รอ 5+12+25 วิ × หลายรุ่น → คลิป 50 วิ ใช้เวลาเป็นชั่วโมง)"""
+    old = getattr(_GQ, "on", False)
+    _GQ.on = True
+    try:
+        yield
+    finally:
+        _GQ.on = old
+
+
+def _quick() -> bool:
+    return bool(getattr(_GQ, "on", False))
+
+
 def _ask_gemini(prompt: str, extra_parts: list | None = None, lite_first: bool = False) -> str:
     """Google Gemini (มีโควตาฟรี) — ขอคีย์ได้ที่ aistudio.google.com
     extra_parts: ส่วนเพิ่ม เช่น รูปภาพ {"inline_data": {"mime_type": "image/jpeg", "data": base64}}
@@ -524,7 +546,7 @@ def _ask_gemini(prompt: str, extra_parts: list | None = None, lite_first: bool =
         try:
             return _ask_gemini_once(prompt, extra_parts, lite_first)
         except _GeminiMinuteLimit as e:
-            if attempt == 2 or lite_first:  # งานเล็ก (ให้คะแนน/ตรวจภาพ) ไม่รอ — ข้ามไปเลย ไม่ให้งานยาวค้างเป็นชั่วโมง
+            if attempt == 2 or lite_first or _quick():  # งานเล็ก (ให้คะแนน/ตรวจภาพ) ไม่รอ — ข้ามไปเลย ไม่ให้งานยาวค้างเป็นชั่วโมง
                 raise RuntimeError(str(e)) from None
             wait = min(65, max(10, e.wait))
             print(f"Gemini โควตาต่อนาทีเต็ม รอ {wait:.0f} วิแล้วลองใหม่")
@@ -546,6 +568,8 @@ def _ask_gemini_once(prompt: str, extra_parts: list | None, lite_first: bool) ->
     models = gemini_models() or GEMINI_FALLBACK
     if lite_first:
         models = [m for m in models if "lite" in m] + [m for m in models if "lite" not in m]
+    if _quick():  # ช่วงหาภาพ: ลองแค่ 2 รุ่น ไม่ไล่ทุกรุ่น (รุ่นละ ~45 วิ ถ้าค้าง)
+        models = models[:2]
     minute_wait = 0.0
     if not models:
         raise RuntimeError("โควตา Gemini ฟรีของวันนี้หมดทุกรุ่นแล้ว — รีเซ็ตราวบ่าย 3 โมงเวลาไทย")
@@ -607,13 +631,13 @@ def _gemini_post(model: str, body: bytes, key: str) -> dict:
     import urllib.error
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     net_fail = 0
-    for wait in (5, 12, 25, None):
+    for wait in ((None,) if _quick() else (5, 12, 25, None)):
         req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json",
                                                               "x-goog-api-key": key})
         try:
             # งานใหญ่ (สรุปคลิปยาว = ข้อความถอดเสียงยาว) รุ่นหลักต้องคิดนาน → ให้เวลามากขึ้นตามขนาดงาน
             # (เดิมตัดที่ 2.5 นาทีเท่ากันหมด → รุ่นหลักโดนตัดทิ้ง ตกไปใช้รุ่น lite สรุปห่วยลง)
-            with urllib.request.urlopen(req, timeout=min(330, 120 + len(body) // 2000)) as r:
+            with urllib.request.urlopen(req, timeout=45 if _quick() else min(330, 120 + len(body) // 2000)) as r:
                 return json.loads(r.read())
         except urllib.error.HTTPError as e:
             if e.code in (500, 502, 503, 504) and wait:

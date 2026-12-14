@@ -936,6 +936,23 @@ Look at the reference and reply JSON only:
 FIT_OK = 6  # คะแนนความตรงขั้นต่ำ (0-10) ที่ยอมรับภาพ
 
 
+import threading as _threading
+import time as _time
+
+_BUD = _threading.local()
+
+
+def set_budget(seconds: float | None) -> None:
+    """⏱ งบเวลาของงาน "ทำให้ภาพดีขึ้น" (ตรวจภาพ/วาดใหม่/หาภาพแทนภาพซ้ำ/ทำภาพคล้ายรูปตัวอย่าง)
+    เกินงบ → ข้ามงานเสริม ใช้ภาพที่มีอยู่ (ทุกฉากยังได้ภาพครบ) — กันคลิปสั้นใช้เวลาเป็นชั่วโมง"""
+    _BUD.until = _time.time() + seconds if seconds else None
+
+
+def over_budget() -> bool:
+    u = getattr(_BUD, "until", None)
+    return bool(u and _time.time() > u)
+
+
 def verify_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
                   only: list[int] | None = None, force: bool = False) -> int:
     """🧠 ตรวจภาพทุกฉากด้วย Gemini ว่าตรงบทไหม — ไม่ตรง (< 6/10) → หาภาพถ่ายจริง + เขียนคำสั่งวาดใหม่ให้ชัดขึ้น
@@ -951,6 +968,9 @@ def verify_images(plan: dict, scene_dir: Path, layout: str, style: str, progress
             continue
         if not img or is_video(img) or img.startswith("anim_") or (s.get("img_locked") and not force):
             continue
+        if over_budget() and not force:
+            print("⏱ เกินงบเวลา ข้ามการตรวจภาพที่เหลือ")
+            break
         progress(i / len(scenes) * 100, f"🧠 ตรวจว่าภาพตรงบท ฉากที่ {i + 1}/{len(scenes)}")
         tmp = {"narration": s.get("narration", ""), "options": [img]}
         score = _rank_one(tmp, scene_dir, topic)
@@ -999,6 +1019,8 @@ def from_reference(s: dict, i: int, scene_dir: Path, ref: Path, layout: str, sty
     คืนรายชื่อไฟล์เรียงจากดีสุด (รูปตัวอย่างเองอยู่ท้ายสุด เผื่อจะใช้ตรงๆ)"""
     tall = layout != "original"
     say = progress or (lambda m: None)
+    if over_budget():  # เกินงบเวลา → ใช้รูปของบอสตรงๆ
+        return []
     part = _thumb_part(ref)
     data = P._parse_json(P._ask_gemini(REF_PROMPT.format(narration=s.get("narration", ""), topic=topic),
                                        [part] if part else None))
@@ -1015,7 +1037,7 @@ def from_reference(s: dict, i: int, scene_dir: Path, ref: Path, layout: str, sty
             cands.append(out.name)
     except Exception as e:
         print("Gemini ทำภาพตามรูปตัวอย่างไม่ได้:", e)
-    if imagegen.available():
+    if imagegen.available() and not cands:  # Gemini วาดได้แล้ว → ไม่ต้องวาดซ้ำในเครื่อง
         say("AI ในเครื่องกำลังวาด")
         try:
             names, ai = ai_variants(s, i, scene_dir, style, 1, tall=tall)
@@ -1025,10 +1047,10 @@ def from_reference(s: dict, i: int, scene_dir: Path, ref: Path, layout: str, sty
             print("วาดในเครื่องไม่ได้:", e)
     say("ค้นภาพถ่ายที่คล้ายกัน")
     try:
-        cands += [o for o in photo_options(s, i, scene_dir, 4) if o not in cands]
+        cands += [o for o in photo_options(s, i, scene_dir, 3) if o not in cands]
     except Exception as e:
         print("ค้นภาพถ่ายไม่ได้:", e)
-    if want_video and imagegen.videos_available():
+    if want_video and imagegen.videos_available() and not over_budget():
         say("ค้นวิดีโอที่คล้ายกัน")
         try:
             cands += [o for o in video_options(s, i, scene_dir, 3, s.get("search", "")) if o not in cands]
@@ -1401,7 +1423,7 @@ def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
             clip_rank_photos(photo_scenes, scene_dir, lambda m: progress(99, m))
         except Exception as e:
             print("การ์ดจอเลือกภาพไม่ได้:", str(e)[-200:])
-    if photo_scenes and vision_ready() and not quick:
+    if photo_scenes and vision_ready() and not quick and not over_budget():
         rank_photos(photo_scenes, scene_dir, plan.get("title") or "", lambda m: progress(99, m))
     dedupe_images(plan, scene_dir)
     try:
@@ -1431,7 +1453,7 @@ def redo_weak_painted(plan: dict, scene_dir: Path, layout: str, style: str, prog
     ต้องมีการ์ดจอ (CLIP) — ไม่มี = ข้าม · คืนจำนวนฉากที่ได้ภาพใหม่"""
     import numpy as np
     import smart as SM
-    if not SM.ready():
+    if not SM.ready() or over_budget():
         return 0
     todo = [(k, s) for k, s in enumerate(plan["scenes"]) if s.get("ai_painted") and s.get("img")
             and (scene_dir / s["img"]).exists() and (s.get("image") or s.get("search"))]
@@ -1527,6 +1549,8 @@ def diversify_images(plan: dict, scene_dir: Path, progress=None, max_scenes: int
     """🔎 ภาพซ้ำกันหลายฉาก (ค้นด้วยชื่อคนเดิมทุกฉากเลยได้ภาพยอดนิยมใบเดียว) → ค้นใหม่ตามเนื้อหาของแต่ละฉาก
     ใช้ AI คิดคำค้น 3 แบบต่อฉาก (สถานที่/เหตุการณ์/สิ่งของในบท) แล้วเลือกภาพที่ยังไม่ถูกใช้ — คืนจำนวนฉากที่เปลี่ยนภาพ"""
     scenes = plan["scenes"]
+    if over_budget():
+        return 0
     hashes: dict[int, int | None] = {}
     for k, s in enumerate(scenes):
         hashes[k] = _ahash(scene_dir / s["img"]) if s.get("img") and not is_video(s["img"]) else None

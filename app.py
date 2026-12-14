@@ -346,6 +346,14 @@ def analyze_product(jid: str) -> dict:
 
 
 def analyze_story(jid: str) -> dict:
+    try:
+        return _analyze_story(jid)
+    finally:  # ปิดโหมด Gemini ไม่รอ + งบเวลา (เธรดนี้อาจไปทำงานอื่นต่อ)
+        P._GQ.on = False
+        ST.set_budget(None)
+
+
+def _analyze_story(jid: str) -> dict:
     d, j = job_dir(jid), jobs[jid]
     o = j["opts"]
     if o.get("product_info"):
@@ -396,6 +404,13 @@ def analyze_story(jid: str) -> dict:
         for s_ in plan["scenes"]:
             s_["real"] = True
     save(jid, plan=plan, step="images", progress=20, message=f"ได้บท {len(plan['scenes'])} ฉาก — เริ่มหาภาพ")
+    _t0 = time.time()
+    ST.set_budget(150 + 35 * len(plan["scenes"]))  # ⏱ งานเสริมความสวยของภาพ: คลิป 15 ฉาก ≈ 11 นาทีรวม เกินแล้วข้าม
+    P._GQ.on = True  # ⚡ ช่วงหาภาพ: Gemini ไม่ตอบ/ยุ่ง/โควตาเต็ม → ข้ามทันที ไม่รอเป็นนาที
+
+    def _tm(m: str) -> str:
+        e = int(time.time() - _t0)
+        return f"{m} · ⏱ {e // 60}:{e % 60:02d}"
     refs = sorted(r for r in Path(o["ref_dir"]).glob("ref_*")  # ไม่นับภาพตัวอย่าง .png ของคลิป
                   if not (r.suffix == ".png" and r.with_suffix(".mp4").exists())) if o.get("ref_dir") else []
     direct = o.get("ref_use", "direct") == "direct"
@@ -404,11 +419,11 @@ def analyze_story(jid: str) -> dict:
     def _refs(p0: float) -> int:
         n_ = ST.apply_refs(plan, refs, d / "scenes", o["render"].get("layout", "vertical_crop"),
                            o.get("style", "cinematic"), o.get("ref_use", "direct"),
-                           lambda pct, msg: save(jid, step="images", progress=p0 + pct * 0.05, message=msg),
+                           lambda pct, msg: save(jid, step="images", progress=p0 + pct * 0.05, message=_tm(msg)),
                            want_video=bool(o.get("videos")))
         ST.dedupe_images(plan, d / "scenes")
         return n_
-    if refs and direct:  # 🖼 รูปของบอสได้ลงฉากก่อนเสมอ (เดิมคลิปจากลิงก์ลงก่อนจนรูปของบอสไม่มีที่ลง)
+    if refs:  # 🖼 รูปของบอสได้ลงฉากก่อนเสมอ · 🎨 แบบ "ทำให้คล้าย" ก็ทำก่อน → ฉากนั้นไม่ต้องวาดซ้ำอีกรอบ (เดิมวาดทุกฉากก่อนแล้วทำทับ)
         nr = _refs(20)
 
     def _fnote(t: str) -> None:
@@ -416,7 +431,7 @@ def analyze_story(jid: str) -> dict:
     if o.get("foot_auto") or o.get("foot_urls"):  # 🎬 วิดีโอจริงจากลิงก์/YouTube ลงฉากที่ตรง (ก่อนหาภาพฉากที่เหลือ)
         try:
             _n, msg = story_footage(plan, d, o.get("foot_urls") or [], bool(o.get("foot_auto")),
-                                    lambda p, m: save(jid, step="images", progress=20 + p * 0.06, message=m),
+                                    lambda p, m: save(jid, step="images", progress=20 + p * 0.06, message=_tm(m)),
                                     skip=lambda x: bool(x.get("img")))
             _fnote(msg)
         except Exception as e:
@@ -427,10 +442,8 @@ def analyze_story(jid: str) -> dict:
         if nre:
             plan["note"] = ((plan.get("note") or "") + f" · 🔁 ใช้รูปของบอสซ้ำใน {nre} ฉาก (สลับมุมกล้องไม่ให้ดูซ้ำ)").strip(" ·")
     ok = ST.draw_images(plan, d / "scenes", o["render"].get("layout", "vertical_crop"), o.get("style", "cinematic"),
-                        lambda pct, msg: save(jid, step="images", progress=25 + pct * 0.65, message=msg),
+                        lambda pct, msg: save(jid, step="images", progress=25 + pct * 0.65, message=_tm(msg)),
                         source=o.get("image_source", "ai"), quick=bool(o.get("quick")))
-    if refs and not direct:  # 🎨 ทำภาพให้คล้ายรูป: ต้องมีภาพฉากก่อน
-        nr = _refs(90)
     if nr:
         plan["note"] = ((plan.get("note") or "") + f" · 🎯 ใช้รูปของบอสใน {nr} ฉาก (ฉากที่มี 🎯)").strip(" ·")
         ok = max(ok, 1)
@@ -440,17 +453,17 @@ def analyze_story(jid: str) -> dict:
         if risky:
             try:
                 ST.verify_images(plan, d / "scenes", o["render"].get("layout", "vertical_crop"), o.get("style", "cinematic"),
-                                 lambda pct, msg: save(jid, step="images", progress=95, message=msg), only=risky)
+                                 lambda pct, msg: save(jid, step="images", progress=95, message=_tm(msg)), only=risky)
             except Exception as e:
                 print("ตรวจภาพฉากเสี่ยงไม่ได้:", e)
     if o.get("verify", True) and ST.vision_ready():  # 🧠 ตรวจว่าภาพตรงบท ไม่ตรง → หาภาพ/วาดใหม่
         nf = ST.verify_images(plan, d / "scenes", o["render"].get("layout", "vertical_crop"), o.get("style", "cinematic"),
-                              lambda pct, msg: save(jid, step="images", progress=90 + pct * 0.07, message=msg))
+                              lambda pct, msg: save(jid, step="images", progress=90 + pct * 0.07, message=_tm(msg)))
         if nf:
             plan["note"] = ((plan.get("note") or "") + f" · 🧠 AI ตรวจแล้วเปลี่ยนภาพที่ไม่ตรงบท {nf} ฉาก").strip(" ·")
     if o.get("videos"):  # แทรกวิดีโอฟรีบางฉาก
         nv = ST.add_videos(plan, d / "scenes",
-                           lambda pct, msg: save(jid, step="images", progress=97, message=msg),
+                           lambda pct, msg: save(jid, step="images", progress=97, message=_tm(msg)),
                            [i for i in ST.video_scenes(plan["scenes"]) if not plan["scenes"][i].get("img_locked")])
         if nv:
             plan["note"] = ((plan.get("note") or "") + f" · แทรกวิดีโอฟรีแล้ว {nv} ฉาก (▶) — ภาพนิ่งเดิมยังเลือกกลับได้").strip(" ·")
