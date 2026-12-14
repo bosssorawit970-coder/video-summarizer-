@@ -929,23 +929,42 @@ def _ask_claude(prompt: str) -> str:
     return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
 
 
+_OLL_NOFMT: set[str] = set()  # รุ่นที่สั่ง format=json แล้วพัง → ไม่สั่งอีก (ขอ JSON ในคำสั่งแทน)
+
+
 def _ask_ollama(prompt: str, timeout: float = 900) -> str:
     # context พอดีกับความยาวคำสั่ง (ภาษาไทย ~1 token ต่อ 1-2 ตัวอักษร) — ใหญ่เกินจะช้าและกินการ์ดจอ
     # keep_alive 0 = ตอบเสร็จคืนการ์ดจอทันที (ไม่แย่งกับงานวาดภาพ)
-    ctx = min(32768, max(4096, 1 << (len(prompt) + 3000).bit_length()))
-    body = json.dumps({"model": ollama_model() or DEFAULT_OLLAMA_MODEL, "stream": False, "format": "json",
-                       "options": {"num_ctx": ctx, "temperature": 0.3}, "keep_alive": 0,
-                       "messages": [{"role": "user", "content": prompt}]}).encode()
-    req = urllib.request.Request(f"{OLLAMA_URL}/api/chat", data=body,
-                                 headers={"Content-Type": "application/json"})
     import time as _t
+    import urllib.error
+    ctx = min(32768, max(4096, 1 << (len(prompt) + 3000).bit_length()))
+    model = ollama_model() or DEFAULT_OLLAMA_MODEL
     t0 = _t.time()
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        out = json.loads(r.read())["message"]["content"]
+
+    def call(fmt: bool) -> str:
+        d = {"model": model, "stream": False, "options": {"num_ctx": ctx, "temperature": 0.3}, "keep_alive": 0,
+             "messages": [{"role": "user", "content": prompt}]}
+        if fmt:
+            d["format"] = "json"
+        req = urllib.request.Request(f"{OLLAMA_URL}/api/chat", data=json.dumps(d).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=max(5, timeout - (_t.time() - t0))) as r:
+            return json.loads(r.read())["message"]["content"]
+    try:
+        out = call(model not in _OLL_NOFMT)
+    except urllib.error.HTTPError as e:
+        msg = e.read().decode("utf-8", "replace")[:200]
+        # Typhoon 2.1 (gemma3) บน Ollama บางเวอร์ชัน: format=json → 400 "Failed to initialize samplers" → ถามแบบไม่บังคับรูปแบบ
+        if e.code != 400 or model in _OLL_NOFMT:
+            raise RuntimeError(f"Ollama ตอบผิดพลาด ({e.code}): {msg}") from None
+        print(f"🦙 {model} ใช้โหมดบังคับ JSON ไม่ได้ ({msg[:80]}) → ถามแบบปกติแทน")
+        _OLL_NOFMT.add(model)
+        out = call(False)
     print(f"⏱ Ollama ตอบใน {_t.time() - t0:.0f} วิ")
     # Typhoon บางรุ่น "คิดออกเสียง" เป็นภาษาอังกฤษก่อนตอบ (…</think>) + แท็กเกิน </response> → ตัดทิ้ง
     out = re.sub(r"(?s)^.*?</think>", "", out) if "</think>" in out else out
-    return re.sub(r"</?(response|answer)>", "", out).strip()
+    out = re.sub(r"</?(response|answer)>", "", out).strip()
+    return re.sub(r"^```(?:json)?\s*|\s*```$", "", out).strip()
 
 
 def _plan_without_ai(segs: list[dict], target: float) -> dict:
