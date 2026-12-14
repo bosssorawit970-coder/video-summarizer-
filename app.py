@@ -111,6 +111,9 @@ def save(jid: str, **changes) -> None:
     with lock:  # มีหลายเธรดเขียนพร้อมกัน (ถอดเสียง + วิดีโอตัวอย่าง)
         _done_watch(jid, changes)
         _timeline(jobs[jid], changes)
+        m = changes.get("message")
+        if isinstance(m, str) and m and re.sub(r" · ⏱ .*$", "", m) != re.sub(r" · ⏱ .*$", "", str(jobs[jid].get("message") or "")):
+            print(f"[{jid}] {m}")  # 📝 ลง _log.txt พร้อมเวลา → รู้ว่าแต่ละขั้นย่อยใช้เวลาเท่าไร
         jobs[jid].update(changes, updated=time.time())
         f = job_dir(jid) / "job.json"
         tmp = f.with_suffix(".tmp")
@@ -4921,8 +4924,71 @@ def _no_quickedit() -> None:
         pass
 
 
+class _LogTee:
+    """📝 ข้อความในหน้าต่างดำ → เก็บลง jobs/_log.txt ด้วย (มีเวลาทุกบรรทัด · ปิดบังคีย์/PIN · เกิน 2 MB เก็บไฟล์เก่าไว้ 1 ไฟล์)
+    ให้ Claude อ่านสาเหตุ error/ความช้าจริงได้เอง ไม่ต้องเดา"""
+    MAX = 2_000_000
+
+    def __init__(self, orig, path: Path, lock: threading.Lock):
+        self.orig, self.path, self.lock, self.bol = orig, path, lock, True
+
+    @staticmethod
+    def _mask(s: str) -> str:
+        for k, v in os.environ.items():
+            if v and len(v) >= 4 and re.search(r"KEY|TOKEN|SECRET|PIN|PASS", k):
+                s = s.replace(v, "•••")
+        return re.sub(r"AIza[0-9A-Za-z_\-]{20,}|sk-[A-Za-z0-9_\-]{16,}", "•••", s)
+
+    def write(self, s):
+        try:
+            n = self.orig.write(s) if self.orig else len(s)
+        except Exception:
+            n = len(s)
+        try:
+            with self.lock:
+                out = []
+                for part in self._mask(str(s)).splitlines(keepends=True):
+                    if self.bol and part.strip():
+                        out.append(time.strftime("%H:%M:%S ") + part)
+                    else:
+                        out.append(part)
+                    self.bol = part.endswith("\n")
+                if out:
+                    if self.path.exists() and self.path.stat().st_size > self.MAX:
+                        self.path.replace(self.path.with_name("_log_old.txt"))
+                    with open(self.path, "a", encoding="utf-8", errors="replace") as f:
+                        f.write("".join(out))
+        except Exception:
+            pass
+        return n
+
+    def flush(self):
+        try:
+            if self.orig:
+                self.orig.flush()
+        except Exception:
+            pass
+
+    def __getattr__(self, name):
+        return getattr(self.orig, name)
+
+
+def _start_log() -> None:
+    import sys
+    try:
+        p = JOBS_DIR / "_log.txt"
+        lock = threading.Lock()
+        sys.stdout = _LogTee(sys.stdout, p, lock)
+        sys.stderr = _LogTee(sys.stderr, p, lock)
+        print(f"\n===== เปิดโปรแกรม {time.strftime('%Y-%m-%d')} · เวอร์ชัน "
+              f"{(BASE / '.version').read_text().strip()[:7] if (BASE / '.version').exists() else '?'} =====")
+    except Exception as e:
+        print("เปิดไฟล์ log ไม่ได้:", e)
+
+
 if __name__ == "__main__":
     import uvicorn
+    _start_log()
     _no_quickedit()
     _fix_startup()
     _fetch_fonts()

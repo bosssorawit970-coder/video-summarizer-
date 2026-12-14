@@ -85,7 +85,12 @@ def _load(progress=None):
                 pipe = AutoPipelineForText2Image.from_pretrained(m, **kw).to("cuda" if cuda else "cpu")
             pipe.set_progress_bar_config(disable=True)
             _pipe, _model = pipe, m
-            print("ใช้โมเดลวาดภาพ:", m)
+            try:
+                free, tot = torch.cuda.mem_get_info() if cuda else (0, 0)
+                print(f"ใช้โมเดลวาดภาพ: {m} · การ์ดจอ {torch.cuda.get_device_name(0) if cuda else '-'} "
+                      f"ว่าง {free / 2**30:.1f}/{tot / 2**30:.1f} GB หลังโหลด")
+            except Exception:
+                print("ใช้โมเดลวาดภาพ:", m)
             return _pipe
         except Exception as e:
             print(f"โหลดโมเดล {m} ไม่สำเร็จ:", e)
@@ -130,9 +135,12 @@ def generate(prompt: str, out: Path, width: int = 1024, height: int = 1024, styl
                     (pw, ph), steps = ((512, 896) if tall else (512, 512)), 4
                 else:
                     (pw, ph), steps = ((512, 768) if tall else (512, 512)), 3
+                import time as _t
+                t0 = _t.time()
                 img = pipe(prompt=full, num_inference_steps=steps, guidance_scale=0.0,
                            width=pw, height=ph, generator=g).images[0]
                 img.save(out)
+                print(f"⏱ การ์ดจอวาด {_model} {pw}x{ph} ใน {_t.time() - t0:.1f} วิ")
                 return True
             except Exception as e:
                 print("วาดภาพไม่สำเร็จ ใช้ภาพไล่สีแทน:", e)

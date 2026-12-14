@@ -696,8 +696,12 @@ def _gemini_post(model: str, body: bytes, key: str) -> dict:
         try:
             # งานใหญ่ (สรุปคลิปยาว = ข้อความถอดเสียงยาว) รุ่นหลักต้องคิดนาน → ให้เวลามากขึ้นตามขนาดงาน
             # (เดิมตัดที่ 2.5 นาทีเท่ากันหมด → รุ่นหลักโดนตัดทิ้ง ตกไปใช้รุ่น lite สรุปห่วยลง)
+            t0 = _t.time()
             with urllib.request.urlopen(req, timeout=45 if _quick() else min(330, 120 + len(body) // 2000)) as r:
-                return json.loads(r.read())
+                data = json.loads(r.read())
+            if _t.time() - t0 > 8:
+                print(f"⏱ Gemini {model} ตอบช้า {_t.time() - t0:.0f} วิ")
+            return data
         except urllib.error.HTTPError as e:
             if e.code in (500, 502, 503, 504) and wait:
                 print(f"Gemini {model} ยุ่ง ({e.code}) รอ {wait} วิแล้วลองใหม่")
@@ -901,8 +905,11 @@ def _ask_ollama(prompt: str, timeout: float = 900) -> str:
                        "messages": [{"role": "user", "content": prompt}]}).encode()
     req = urllib.request.Request(f"{OLLAMA_URL}/api/chat", data=body,
                                  headers={"Content-Type": "application/json"})
+    import time as _t
+    t0 = _t.time()
     with urllib.request.urlopen(req, timeout=timeout) as r:
         out = json.loads(r.read())["message"]["content"]
+    print(f"⏱ Ollama ตอบใน {_t.time() - t0:.0f} วิ")
     # Typhoon บางรุ่น "คิดออกเสียง" เป็นภาษาอังกฤษก่อนตอบ (…</think>) + แท็กเกิน </response> → ตัดทิ้ง
     out = re.sub(r"(?s)^.*?</think>", "", out) if "</think>" in out else out
     return re.sub(r"</?(response|answer)>", "", out).strip()
@@ -1268,12 +1275,16 @@ def _edge_tts(text: str, out_mp3: Path, voice: str, rate: int, switch: bool = Tr
     voices = _edge_order(voice)
     tries = [(voice, rate)] * 3 + [(voice, 0)] + ([(x, 0) for x in voices[1:]] if switch else [])
     last = None
+    t0 = time.time()
     for attempt, (v, r) in enumerate(tries):
         try:
             out_mp3.unlink(missing_ok=True)
             asyncio.run(go(v, r))
             if out_mp3.exists() and out_mp3.stat().st_size > 800:
+                if time.time() - t0 > 4:
+                    print(f"⏱ Edge TTS ช้า {time.time() - t0:.0f} วิ (ลอง {attempt + 1} ครั้ง)")
                 return v
+            print(f"Edge TTS ลองครั้งที่ {attempt + 1} ได้ไฟล์ว่าง ({v})")
         except Exception as e:
             last = e
             print(f"Edge TTS ลองครั้งที่ {attempt + 1} ไม่ได้ ({v}): {e}")
