@@ -2186,6 +2186,7 @@ async def delete_asset(req: Request):
     if not f.is_file():
         return JSONResponse({"error": "ไม่พบไฟล์"}, status_code=404)
     f.unlink()
+    f.with_name(f.name + ".credit.json").unlink(missing_ok=True)  # ✨ เครดิตของเพลงที่โปรแกรมหาให้
     return JSONResponse({"ok": True})
 
 
