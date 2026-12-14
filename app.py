@@ -2057,7 +2057,31 @@ async def music_api(req: Request):
                                 max(0.0, min(1.0, _num(body.get("music_volume"), 0.25))), target)
     except Exception as e:
         return JSONResponse({"error": P.error_text(e)}, status_code=400)
+    cf = ASSETS / "music" / (str(body.get("music") or "") + ".credit.json")
+    try:  # ✨ เพลงที่โปรแกรมหาให้ (CC BY ต้องให้เครดิต) → จำไว้แสดงให้ใส่คำอธิบายคลิป
+        save(jid, music_credit=json.loads(cf.read_text(encoding="utf-8")).get("credit") if body.get("music") and cf.exists() else None)
+    except Exception:
+        pass
     return JSONResponse({"ok": True, "job": public(jobs[jid])})
+
+
+async def musicfind_api(req: Request):
+    """✨ หาเพลงประกอบให้คลิปนี้ (ดูอารมณ์จากชื่อเรื่อง/สรุป → เพลงฟรี CC0/CC BY) โหลดมาให้กดฟัง/เลือกใช้"""
+    import musicfind as MF
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    plan = j.get("plan") or {}
+    title = plan.get("title") or j.get("name") or ""
+    summary = plan.get("summary") or " ".join(s.get("narration", "") for s in (plan.get("scenes") or [])[:8])
+    try:
+        r = await asyncio.to_thread(MF.find_music, title, summary, ASSETS / "music", 4)
+    except Exception as e:
+        return JSONResponse({"error": P.error_text(e)}, status_code=400)
+    if not r["tracks"]:
+        return JSONResponse({"error": "ไม่เจอเพลงที่เข้ากับคลิปนี้ ลองกด 🔗 เพลงจาก YouTube หรือ + เพิ่มเพลง"}, status_code=404)
+    return JSONResponse(r)
 
 
 # ───────── 🎵 เพลงจากลิงก์ YouTube: โหลดเสียง → บอสเลือกท่อน → บันทึกเป็นเพลงประกอบ ─────────
@@ -2691,7 +2715,7 @@ def do_capcut(jid: str) -> None:
 def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
-            "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver")
+            "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver", "music_credit")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
     out["thumb"] = (job_dir(j["id"]) / "thumb.jpg").exists()
@@ -4683,6 +4707,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/gshorts", game_shorts_export, methods=["POST"]),
     Route("/api/storage", storage_api, methods=["GET", "POST"]),
     Route("/api/jobs/{jid}/music", music_api, methods=["POST"]),
+    Route("/api/jobs/{jid}/musicfind", musicfind_api, methods=["POST"]),
     Route("/api/ytmusic", ytmusic_api, methods=["GET", "POST"]),
     Route("/api/prefs", prefs_api, methods=["GET", "POST"]),
     Route("/api/assets/{kind}/{name}", delete_asset, methods=["DELETE"]),

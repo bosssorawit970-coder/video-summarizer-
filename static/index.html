@@ -372,6 +372,7 @@ textarea,input[type=text],input[type=number],input[type=password],select{font-si
   .urlrow>select{flex:1 1 100%;min-width:0}
   .urlrow>button{flex:1 1 auto;min-width:44px}
 }
+.mfRow{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid #eee}.mfInfo{flex:1;min-width:0}.mfInfo b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mfRow .mPlay,.mfRow .mfPick{flex:0 0 auto}.mfPick.on{background:#1a9e55;color:#fff}.mFindOut:empty{display:none}
 </style>
 </head>
 <body>
@@ -994,8 +995,8 @@ textarea,input[type=text],input[type=number],input[type=password],select{font-si
               <input type="range" id="vol" min="0" max="100" step="5" value="15"></div>
             <div><label class="f">สัดส่วนวิดีโอ</label><select id="layout"></select></div>
             <div><label class="f">เพลงประกอบ</label>
-              <div class="urlrow"><select id="music"></select><button type="button" class="mPlay" data-for="music" title="ฟังเพลง">▶</button><button type="button" data-up="music" data-to="music">+ เพิ่มเพลง</button><button type="button" class="ytmOpen" data-to="music">🔗 จาก YouTube</button><button type="button" class="assetDel" data-kind="music" data-for="music" title="ลบเพลงที่เลือกออกจากโปรแกรม">🗑</button></div>
-              <label class="f" style="margin-top:6px">ความดังเพลง: <span id="mvolV" class="stat">25%</span></label><input type="range" id="mvol" min="5" max="60" step="5" value="25"></div>
+              <div class="urlrow"><select id="music"></select><button type="button" class="mPlay" data-for="music" title="ฟังเพลง">▶</button><button type="button" data-up="music" data-to="music">+ เพิ่มเพลง</button><button type="button" class="mFind" data-to="music">✨ หาเพลงให้</button><button type="button" class="ytmOpen" data-to="music">🔗 จาก YouTube</button><button type="button" class="assetDel" data-kind="music" data-for="music" title="ลบเพลงที่เลือกออกจากโปรแกรม">🗑</button></div>
+              <div class="mFindOut" data-for="music"></div><label class="f" style="margin-top:6px">ความดังเพลง: <span id="mvolV2" class="stat">25%</span></label><input type="range" id="mvol" min="5" max="60" step="5" value="25"></div>
             <div><label class="f">🎧 เสียงเอฟเฟกต์ของฉัน <span class="hint">(อัปแล้วเลือกใส่ในแต่ละฉากด้านล่างได้)</span></label>
               <div class="urlrow"><select id="sfxListR"></select><button type="button" class="mPlay" data-for="sfxListR" data-sfx="1" title="ฟังเสียง">▶</button><button type="button" data-up="sfx" data-to="sfxListR">+ เพิ่มเสียง</button><button type="button" class="assetDel" data-kind="sfx" data-for="sfxListR" title="ลบเสียงนี้ออกจากโปรแกรม">🗑</button></div></div>
             <div><label class="f">ชื่อช่อง</label><input type="text" id="channel" maxlength="40"></div>
@@ -1092,8 +1093,8 @@ textarea,input[type=text],input[type=number],input[type=password],select{font-si
       </div>
       <video id="cutVid" class="hidden" controls playsinline preload="metadata" style="width:100%;border-radius:12px;background:#000;margin-top:8px"></video>
       <div id="cutMix" class="hidden row" style="margin-top:6px;gap:8px;align-items:center;flex-wrap:wrap">
-        <button type="button" class="ytmOpen" data-to="cutMusic">🔗 เพลงจาก YouTube</button><span class="hint">🎵 เปลี่ยนเพลงอย่างเดียว (ไม่ต้องตัดใหม่): เลือกเพลงด้านบนแล้วกด</span>
-        <span class="hint">ดัง</span><input type="range" id="cutVol" min="5" max="60" step="5" value="20" style="width:100px">
+        <button type="button" class="mFind" data-to="cutMusic">✨ หาเพลงให้</button><button type="button" class="ytmOpen" data-to="cutMusic">🔗 เพลงจาก YouTube</button><span class="hint">🎵 เปลี่ยนเพลงอย่างเดียว (ไม่ต้องตัดใหม่): เลือกเพลงด้านบนแล้วกด</span>
+        <span class="hint">ดัง</span><input type="range" id="cutVol" min="5" max="60" step="5" value="20" style="flex:1 1 140px;min-width:140px"><span id="cutVolV" class="hint">20%</span><div class="mFindOut" data-for="cutMusic" style="width:100%"></div>
         <button type="button" id="cutMixGo">🎵 เปลี่ยนเพลง</button><span id="cutMixMsg" class="hint"></span></div>
       <div style="border-top:1px dashed #f0c9ad;margin-top:12px;padding-top:10px">
         <b>✂️ ตัด Shorts จากคลิปนี้</b>
@@ -1154,9 +1155,10 @@ textarea,input[type=text],input[type=number],input[type=password],select{font-si
     <div id="mixBox" class="row" style="margin:10px 0 0;gap:8px;align-items:center;flex-wrap:wrap;background:#f6f7fb;padding:10px 12px;border-radius:12px">
       <b>🎵 เพลงประกอบ</b><select id="mixMusic" style="max-width:220px"></select>
       <button type="button" class="mPlay" data-for="mixMusic" title="ฟังเพลง">▶</button>
-      <span class="hint">ดัง</span><input type="range" id="mixVol" min="5" max="60" step="5" value="25" style="width:110px"><span id="mixVolV" class="hint">25%</span>
-      <button type="button" class="ytmOpen" data-to="mixMusic">🔗 จาก YouTube</button><button type="button" id="mixGo">ใช้เพลงนี้</button><button type="button" id="mixOff" class="ghost">🔇 ไม่ใส่เพลง</button>
+      <span class="hint">ดัง</span><input type="range" id="mixVol" min="5" max="60" step="5" value="25" style="flex:1 1 140px;min-width:140px"><span id="mixVolV" class="hint">25%</span>
+      <button type="button" class="mFind" data-to="mixMusic">✨ หาเพลงให้</button><button type="button" class="ytmOpen" data-to="mixMusic">🔗 จาก YouTube</button><button type="button" id="mixGo">ใช้เพลงนี้</button><button type="button" id="mixOff" class="ghost">🔇 ไม่ใส่เพลง</button>
       <span id="mixMsg" class="hint"></span>
+      <div class="mFindOut" data-for="mixMusic" style="width:100%"></div>
       <div class="hint" style="width:100%">เปลี่ยน/ลบเพลงได้ทันทีในไม่กี่วินาที ไม่ต้องสร้างวิดีโอใหม่ · เพลงใหม่: กด 🔗 จาก YouTube หรือ + เพิ่มเพลงที่หน้าแรก</div>
     </div>
     <div class="row" style="margin:14px 0">
@@ -1778,16 +1780,49 @@ async function remix(target, music, vol, btn, msgEl) {
   finally { btn.disabled = false; btn.textContent = lab; }
 }
 $("#mixVol").oninput = () => $("#mixVolV").textContent = $("#mixVol").value + "%";
+$("#cutVol").oninput = () => $("#cutVolV").textContent = $("#cutVol").value + "%";
+// ✨ หาเพลงให้: AI ดูอารมณ์คลิป → เพลงฟรี (CC0/CC BY) โหลดมาให้กดฟัง แล้วกด "เลือก"
+document.addEventListener("click", async e => {
+  const b = e.target.closest(".mFind");
+  if (!b) return;
+  e.preventDefault();
+  if (!job) return alert("เปิดงานก่อน");
+  const out = document.querySelector(`.mFindOut[data-for="${b.dataset.to}"]`);
+  const lab = b.textContent; b.disabled = true; b.textContent = "กำลังหาเพลง…";
+  out.innerHTML = `<div class="hint">🎧 กำลังดูอารมณ์ของคลิปแล้วค้นเพลงฟรีที่เข้ากัน (ประมาณ 20–60 วิ)</div>`;
+  try {
+    const r = await api(`/api/jobs/${job.id}/musicfind`, {method: "POST"});
+    await loadAssets();
+    out.innerHTML = `<div class="hint" style="margin:6px 0">✨ เพลงที่เข้ากับคลิปนี้${r.mood ? " (อารมณ์: " + esc(r.mood) + ")" : ""} — กด ▶ ฟัง แล้วกด เลือก</div>` +
+      r.tracks.map(t => `<div class="mfRow"><button type="button" class="mPlay" data-name="${esc(t.name)}" title="ฟังเพลง">▶</button>
+        <div class="mfInfo"><b>${esc(t.title)}</b><div class="hint">${esc(t.creator || "ไม่ระบุผู้แต่ง")} · ${t.license === "by" ? "CC BY (ต้องใส่เครดิต)" : "ฟรี ไม่ต้องใส่เครดิต"}${t.duration ? " · " + Math.floor(t.duration / 60) + ":" + String(t.duration % 60).padStart(2, "0") : ""}</div></div>
+        <button type="button" class="mfPick" data-name="${esc(t.name)}" data-credit="${esc(t.license === "by" ? t.credit : "")}">เลือก</button></div>`).join("");
+  } catch (err) { out.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+  finally { b.disabled = false; b.textContent = lab; }
+});
+document.addEventListener("click", e => {
+  const b = e.target.closest(".mfPick");
+  if (!b) return;
+  e.preventDefault();
+  const box = b.closest(".mFindOut"), sel = $("#" + box.dataset.for);
+  sel.value = b.dataset.name; sel.dispatchEvent(new Event("change", {bubbles: true}));
+  box.querySelectorAll(".mfPick").forEach(x => { x.textContent = "เลือก"; x.classList.remove("on"); });
+  b.textContent = "✓ เลือกแล้ว"; b.classList.add("on");
+  let hint = box.querySelector(".mfNext");
+  if (!hint) { hint = document.createElement("div"); hint.className = "hint mfNext"; box.appendChild(hint); }
+  const next = box.dataset.for === "mixMusic" ? "กด <b>ใช้เพลงนี้</b> เพื่อใส่ในคลิป" : box.dataset.for === "cutMusic" ? "กด <b>🎵 เปลี่ยนเพลง</b> เพื่อใส่ในคลิป" : "เพลงนี้จะใส่ตอนสร้างวิดีโอ";
+  hint.innerHTML = "✅ " + next + (b.dataset.credit ? `<br>📋 ใส่เครดิตนี้ในคำอธิบายคลิป: <code style="user-select:all">${b.dataset.credit}</code>` : "");
+});
 $("#mixGo").onclick = () => { if (!$("#mixMusic").value) return alert("เลือกเพลงก่อน (หรือกด ไม่ใส่เพลง)"); remix("output", $("#mixMusic").value, $("#mixVol").value / 100, $("#mixGo"), $("#mixMsg")); };
 $("#mixOff").onclick = () => { $("#mixMusic").value = ""; remix("output", "", $("#mixVol").value / 100, $("#mixOff"), $("#mixMsg")); };
 $("#cutMixGo").onclick = () => remix("final", $("#cutMusic").value, $("#cutVol").value / 100, $("#cutMixGo"), $("#cutMixMsg"));
-$("#mvol").oninput = () => $("#mvolV").textContent = $("#mvol").value + "%";
+$("#mvol").oninput = () => $("#mvolV2").textContent = $("#mvol").value + "%";
 let mAudio = null, mBtn = null;
 document.addEventListener("click", async e => {
   const p = e.target.closest(".mPlay");
   if (p) {  // ▶ ฟังเพลง/เสียงที่เลือก (กดซ้ำ = หยุด)
     e.preventDefault();
-    const v = $("#" + p.dataset.for).value;
+    const v = p.dataset.name || $("#" + p.dataset.for).value;
     if (mAudio) { mAudio.pause(); const same = mBtn === p; mAudio = null; if (mBtn) mBtn.textContent = "▶"; mBtn = null; if (same) return; }
     if (!v) return alert(p.dataset.sfx ? "ยังไม่ได้เลือกเสียง" : "ยังไม่ได้เลือกเพลง");
     mAudio = new Audio(p.dataset.sfx ? `/api/sound/preview?ref=${encodeURIComponent("file:" + v)}` : `/api/assets/music/${encodeURIComponent(v)}`);
@@ -2109,7 +2144,7 @@ function enterReview() {
   $("#s-review .card.sticky").classList.toggle("hidden", multi);
   $("#addClip").classList.toggle("hidden", multi);
   $("#starBtn").classList.toggle("hidden", multi || !isGame()); $("#starHint").classList.toggle("hidden", multi || !isGame());
-  if (r) { $("#music").value = assets.music.includes(r.music) ? r.music : ""; $("#mvol").value = Math.round((r.music_volume ?? 0.25) * 100); $("#endScreen").checked = !!r.endscreen; $("#gstyle").value = r.gfx_style || "neon"; $("#mvolV").textContent = $("#mvol").value + "%"; $("#channel").value = r.channel || ""; $("#mascot").value = (assets.mascot || []).includes(r.mascot) ? r.mascot : ""; $("#toptext").value = r.toptext || ""; $("#coverText").value = r.cover_text || "";
+  if (r) { $("#music").value = assets.music.includes(r.music) ? r.music : ""; $("#mvol").value = Math.round((r.music_volume ?? 0.25) * 100); $("#endScreen").checked = !!r.endscreen; $("#gstyle").value = r.gfx_style || "neon"; $("#mvolV2").textContent = $("#mvol").value + "%"; $("#channel").value = r.channel || ""; $("#mascot").value = (assets.mascot || []).includes(r.mascot) ? r.mascot : ""; $("#toptext").value = r.toptext || ""; $("#coverText").value = r.cover_text || "";
            $("#fx").checked = !!r.fx; $("#cover").checked = r.cover !== false; $("#gfxSfx").checked = r.gfx_sfx !== false; $("#ambience").checked = r.ambience !== false; $("#ambBed").checked = !!r.amb_bed; $("#sfxCalm").checked = r.sfx_calm !== false; $("#aiMotion").checked = !!r.ai_motion; $("#frameSel").value = r.frame || "full"; $("#lessText").checked = r.less_text !== false; }
   if (r) { $("#layout").value = r.layout || "original"; $("#voice").value = r.voice; $("#tone").value = r.tone || "natural"; voiceChanged(); $("#rate").value = r.rate; $("#vol").value = Math.round(r.orig_volume*100); $("#origMode").value = r.orig_mode || (isGame() ? "all" : "key"); origChanged(); $("#subs").checked = r.subtitles; { const ss = document.querySelector(`input[name=sub_style][value=${r.sub_style || "pop"}]`); if (ss) ss.checked = true; } $("#rate").oninput({target:$("#rate")}); $("#vol").oninput({target:$("#vol")}); }
   drawClips();
@@ -2935,7 +2970,7 @@ function cutView(c) {
   $("#cutMix").classList.toggle("hidden", st !== "done");
   $("#cutCcBox").classList.toggle("hidden", st !== "done"); cutCcView(job.cutcc); rtView(job.retime); if (job.retime?.status === "working") watchRt();
   $("#ccdBox").classList.toggle("hidden", st === "done" && !ccdForce);  // ตัดเสร็จแล้ว → ใช้ปุ่มแบบที่ Claude ตัด (ปุ่มเก่าหาภาพใหม่ ภาพไม่ตรงบท)
-  if (st === "done" && c.music !== undefined) { $("#cutMusic").value = c.music || ""; $("#cutVol").value = Math.round((c.music_volume ?? 0.2) * 100); }
+  if (st === "done" && c.music !== undefined) { $("#cutMusic").value = c.music || ""; $("#cutVol").value = Math.round((c.music_volume ?? 0.2) * 100); $("#cutVolV").textContent = $("#cutVol").value + "%"; }
 }
 function cutCcView(c) {
   const st = c?.status, b = $("#cutCcBtn");
