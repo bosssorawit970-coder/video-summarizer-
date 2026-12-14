@@ -414,6 +414,7 @@ def smart_match(queries: list[str], lens: list[float], videos: list[Path], work:
     cut[0] = True
     progress(80, "เลือกช่วงที่ตรงบทที่สุดของแต่ละช็อต")
     vids_of = np.array([f["vi"] for f in frames])
+    cj = np.concatenate([[0], np.cumsum(junk.astype(int))])
     cands = []  # (คะแนนมั่นใจ, ประโยค, เฟรมเริ่ม, จำนวนเฟรม)
     for r, i in enumerate(idx):
         n = max(2, int(round(min(15.0, max(1.5, lens[i])) * FPS_SMART)))
@@ -424,6 +425,8 @@ def smart_match(queries: list[str], lens: list[float], videos: list[Path], work:
         for st in range(0, len(frames) - 1):
             en = min(len(frames), st + n)
             if vids_of[en - 1] != vids_of[st]:
+                continue
+            if cj[en] - cj[st]:  # ช่วงที่มีซับฝัง/หน้าจบ = ห้ามใช้ และไม่เอามาคิดสถิติ (เดิมคะแนน -1 ทำให้ z ต่ำจนไม่ผ่านสักช็อต)
                 continue
             mean = (cs[en] - cs[st]) / (en - st)
             ncut = cc[en] - cc[st + 1]                                  # รอยต่อซีนกลางช่วง
