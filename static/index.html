@@ -373,6 +373,7 @@ textarea,input[type=text],input[type=number],input[type=password],select{font-si
   .urlrow>button{flex:1 1 auto;min-width:44px}
 }
 .mfRow{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid #eee}.mfInfo{flex:1;min-width:0}.mfInfo b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mfRow .mPlay,.mfRow .mfPick{flex:0 0 auto}.mfPick.on{background:#1a9e55;color:#fff}.mFindOut:empty{display:none}
+.vchips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px;flex:1 1 100%}.vchips button{flex:1 1 auto;min-height:40px;padding:6px 10px;border-radius:999px;background:#f3f4f8;border:1px solid #e3e5ee;color:inherit;font-weight:600;width:auto}.vchips button.on{background:var(--accent,#e8455a);border-color:transparent;color:#fff}
 </style>
 </head>
 <body>
@@ -1610,6 +1611,31 @@ $("#longform").onchange = () => {
 $("#rate").oninput = e => $("#rateV").textContent = (e.target.value > 0 ? "+" : "") + e.target.value + "%";
 $("#vol").oninput = e => $("#volV").textContent = e.target.value + "%";
 $("#rate").oninput({target: $("#rate")});
+// 👆 หลอดเลื่อน → ปุ่มเลือก (กันนิ้วโดนตอนปัดจอแล้วค่าวิ่ง เช่น ความเร็วพูดกลายเป็น -30%)
+const CHIP_SETS = {
+  rate: [[-20, "ช้ามาก −20%"], [-10, "ช้าลง −10%"], [0, "ปกติ"], [10, "เร็วขึ้นนิด +10%"], [20, "เร็ว +20%"], [30, "เร็วมาก +30%"]],
+  vol: [[0, "ปิด"], [10, "10%"], [15, "15%"], [25, "25%"], [40, "40%"], [60, "60%"]],
+  mvol: [[10, "เบามาก"], [15, "เบา"], [20, "พอดี"], [25, "ปกติ"], [35, "ดัง"], [50, "ดังมาก"]],
+};
+const CHIP_OF = {rate: "rate", vol: "vol", mvol: "mvol", mvol0: "mvol", cutVol: "mvol", mixVol: "mvol"};
+function chipify(id) {
+  const r = $("#" + id); if (!r || r.dataset.chips) return;
+  r.dataset.chips = "1"; r.style.display = "none";
+  const box = document.createElement("div"); box.className = "vchips"; box.dataset.for = id;
+  box.innerHTML = CHIP_SETS[CHIP_OF[id]].map(([v, t]) => `<button type="button" data-v="${v}">${t}</button>`).join("");
+  r.after(box);
+  box.onclick = e => { const b = e.target.closest("button"); if (!b) return; e.preventDefault();
+    r.value = b.dataset.v; r.dispatchEvent(new Event("input", {bubbles: true})); r.dispatchEvent(new Event("change", {bubbles: true})); syncChips(box); };
+  syncChips(box);
+}
+function syncChips(box) {
+  const r = $("#" + box.dataset.for), v = +r.value, bs = [...box.children];
+  const best = bs.reduce((a, b) => Math.abs(+b.dataset.v - v) < Math.abs(+a.dataset.v - v) ? b : a, bs[0]);
+  bs.forEach(b => b.classList.toggle("on", b === best));
+}
+Object.keys(CHIP_OF).forEach(chipify);
+setInterval(() => document.querySelectorAll(".vchips").forEach(b => { if (b.offsetParent) syncChips(b); }), 600);  // ค่าที่โปรแกรมตั้งให้ (จากงานเดิม) → ปุ่มตรงกัน
+
 
 const drop = $("#drop");
 drop.onclick = () => $("#file").click();
