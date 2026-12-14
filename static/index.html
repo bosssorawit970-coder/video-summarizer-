@@ -379,6 +379,58 @@ textarea,input[type=text],input[type=number],input[type=password],select{font-si
 #coverPick .cps img{width:100%!important;height:auto;aspect-ratio:auto;border-radius:8px;border:3px solid transparent;cursor:pointer;opacity:.75;display:block}
 #coverPick .cps img.on{border-color:var(--accent);opacity:1}
 @media (max-width:640px){#thumbBox{flex-direction:column;align-items:stretch}#thumbBox>#thumbImg{width:100%!important;max-width:220px;margin:0 auto}#thumbBox>div{min-width:0;width:100%}}
+
+/* ═════════ ✨ ขัดเงา UX/UI รอบใหญ่ (คอม + มือถือ) ═════════ */
+:root{--accent:#ff5a36;--accent2:#ff2e7e;--accent-soft:#fff2ee;--field:#f6f7fb;--line:#e7e9f1;--ink:#141824;--muted:#687083}
+body{font-size:15.5px}
+/* กล่องเพลง: เรียงเป็นแถวชัดๆ ไม่กระจัดกระจาย */
+.mbox{background:var(--field);border:1px solid var(--line);border-radius:16px;padding:14px;margin:12px 0 0;display:flex;flex-direction:column;gap:10px}
+.mbox .mhead{display:flex;flex-direction:column;gap:2px}
+.mbox .mhead b{font-family:"Kanit","Anuphan",sans-serif;font-weight:600;font-size:16px}
+.mbox .mline{display:flex;gap:8px;align-items:center}
+.mbox .mline select{flex:1;min-width:0}
+.mbox .mline .mPlay{flex:0 0 48px}
+.mbox .mtools button{flex:1 1 0;white-space:nowrap}
+.mbox .mgo button{flex:1 1 0}
+.mbox .mgo button.primary{flex:2 1 0;padding:12px 16px}
+.mbox .mvol .vchips{margin-top:6px}
+.mbox .mFindOut{background:var(--card);border-radius:12px;padding:4px 10px}
+.mbox #mixMsg:empty,.mbox #cutMixMsg:empty{display:none}
+/* ติ๊กเลือก: ติ๊กแล้วพื้นอ่อน ไม่ใช่กรอบแดงทุกอัน (เดิมดูรก) */
+.seg label:has(input[type=checkbox]:checked){box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 40%,transparent) inset;background:var(--accent-soft)}
+input[type=checkbox]{accent-color:var(--accent);width:18px;height:18px}
+/* ปุ่มเล็กแตะง่าย · ปุ่มรองดูสะอาด */
+button{min-height:42px}
+button.ghost{min-height:auto}
+.vchips button{min-height:40px}
+/* การ์ด/หัวข้อ */
+.card{border-radius:20px}
+h2{font-family:"Kanit","Anuphan",sans-serif;font-weight:600}
+/* แถบลัดล่างจอ: เว้นที่ท้ายหน้าไม่ให้บังของสุดท้าย */
+.wrap{padding-bottom:150px}
+.stepBar{box-shadow:0 -8px 24px -12px rgba(16,24,40,.18)}
+/* ข้อความยาวไม่ล้นจอ */
+.hint,label,b,p,summary{overflow-wrap:anywhere}
+/* ตัวเลือก AI/ผู้ให้บริการบนมือถือ: 2 คอลัมน์เท่ากัน */
+@media (max-width:640px){
+  .seg:not(.mode):has(input[type=radio]){display:grid!important;grid-template-columns:1fr 1fr;gap:8px}
+  .seg:not(.mode):has(input[type=radio]) label{display:flex!important;align-items:center}
+  .card{padding:16px;border-radius:18px}
+  h2{font-size:19px}
+  .mbox{padding:12px}
+}
+/* คอม: ใช้พื้นที่กว้างขึ้นนิด อ่านสบาย */
+@media (min-width:1200px){.wrap{max-width:1180px}}
+.vchips{display:grid!important;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.vchips button{padding:6px 4px!important;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:640px){.vchips{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.seg .tag{white-space:nowrap;font-size:10.5px}
+/* วิดีโอไม่สูงล้นจอ (คอม: เดิมสูงเกือบเต็มจอต้องเลื่อนหาปุ่ม) */
+#outVid,#cutVid,#srcVid{max-height:62vh;width:100%;background:#0b0d12;object-fit:contain;display:block}
+/* หน้าตรวจบท: ปุ่มหลักมีอันเดียว (สร้างวิดีโอ) — ปุ่มงานเสริมเป็นปุ่มรอง ไม่แย่งสายตา */
+#s-review button.primary:not(#renderBtn):not(.stepBar *){background:var(--card);color:var(--accent);border:1.5px solid color-mix(in srgb,var(--accent) 55%,var(--line));box-shadow:none}
+#s-review button.primary:not(#renderBtn):not(.stepBar *):hover{background:var(--accent-soft)}
+#renderBtn{min-height:52px;font-size:17px}
 </style>
 </head>
 <body>
@@ -389,7 +441,7 @@ textarea,input[type=text],input[type=number],input[type=password],select{font-si
     <span style="margin-left:auto;display:flex;gap:8px">
       <button id="phoneBtn" class="ghost hidden" style="padding:7px 14px;font-size:14px">📱 เปิดในมือถือ</button>
       <button id="restartBtn" class="ghost hidden" style="padding:7px 10px;font-size:14px">🔄 อัปเดต</button>
-      <button id="powerBtn" class="ghost hidden" style="padding:7px 14px;font-size:14px">⏻ ปิดคอม</button>
+      <button id="powerBtn" class="ghost hidden" style="padding:7px 14px;font-size:14px">🔌 ปิดคอม</button>
     </span>
   </header>
   <dialog id="phoneDlg" style="border:none;border-radius:18px;padding:22px;max-width:360px;text-align:center">
@@ -1098,10 +1150,13 @@ textarea,input[type=text],input[type=number],input[type=password],select{font-si
         <div class="hint" style="margin-top:6px">ทุกฉากเป็นชิ้นแยกบนไทม์ไลน์ (กล้องขยับ/กราฟิก/เสียงประกอบติดมาครบ) · เสียงพากย์กับเพลงแยกแทร็ก · ภาพไหนไม่ชอบ คลิกขวาที่ฉาก → แทนที่ · Dissolve ติดมาในภาพแล้ว · ลากขอบฉากยืดได้</div>
       </div>
       <video id="cutVid" class="hidden" controls playsinline preload="metadata" style="width:100%;border-radius:12px;background:#000;margin-top:8px"></video>
-      <div id="cutMix" class="hidden row" style="margin-top:6px;gap:8px;align-items:center;flex-wrap:wrap">
-        <button type="button" class="mFind" data-to="cutMusic">✨ หาเพลงให้</button><button type="button" class="ytmOpen" data-to="cutMusic">🔗 เพลงจาก YouTube</button><span class="hint">🎵 เปลี่ยนเพลงอย่างเดียว (ไม่ต้องตัดใหม่): เลือกเพลงด้านบนแล้วกด</span>
-        <span class="hint">ดัง</span><input type="range" id="cutVol" min="5" max="60" step="5" value="20" style="flex:1 1 140px;min-width:140px"><span id="cutVolV" class="hint">20%</span><div class="mFindOut" data-for="cutMusic" style="width:100%"></div>
-        <button type="button" id="cutMixGo">🎵 เปลี่ยนเพลง</button><span id="cutMixMsg" class="hint"></span></div>
+      <div id="cutMix" class="hidden mbox" style="margin-top:8px">
+        <div class="mhead"><b>🎵 เปลี่ยนเพลงอย่างเดียว</b><span class="hint">ไม่ต้องตัดใหม่ — เลือกเพลงด้านบนแล้วกดเปลี่ยนเพลง</span></div>
+        <div class="mline mtools"><button type="button" class="mFind" data-to="cutMusic">✨ หาเพลงให้</button><button type="button" class="ytmOpen" data-to="cutMusic">🔗 จาก YouTube</button></div>
+        <div class="mFindOut" data-for="cutMusic"></div>
+        <div class="mvol"><span class="hint">ความดังเพลง: <b id="cutVolV">20%</b></span><input type="range" id="cutVol" min="5" max="60" step="5" value="20"></div>
+        <div class="mline mgo"><button type="button" id="cutMixGo" class="primary">🎵 เปลี่ยนเพลง</button></div>
+        <div id="cutMixMsg" class="hint"></div></div>
       <div style="border-top:1px dashed #f0c9ad;margin-top:12px;padding-top:10px">
         <b>✂️ ตัด Shorts จากคลิปนี้</b>
         <div class="hint" style="margin:4px 0 8px">AI เลือกช่วงที่เด็ดที่สุด 3 ช่วง (ช่วงละ 25-58 วิ เปิดด้วยประโยคที่ดึงคน) → ได้ Shorts แนวตั้ง 3 ตัว ใช้เสียงพากย์กับรูปเดิม ไม่เสียค่าพากย์เพิ่ม · ตอนอัป Shorts ให้ตั้ง "วิดีโอที่เกี่ยวข้อง" เป็นคลิปเต็มนี้ คนดูจะกดไปดูคลิปยาวต่อ</div>
@@ -1158,14 +1213,14 @@ textarea,input[type=text],input[type=number],input[type=password],select{font-si
     <h2 id="doneTitle">วิดีโอสรุปพร้อมแล้ว</h2>
     <p class="hint hidden" id="doneWarn" style="background:#fff4d6;color:#7a5200;padding:8px;border-radius:8px"></p>
     <video id="outVid" controls></video>
-    <div id="mixBox" class="row" style="margin:10px 0 0;gap:8px;align-items:center;flex-wrap:wrap;background:#f6f7fb;padding:10px 12px;border-radius:12px">
-      <b>🎵 เพลงประกอบ</b><select id="mixMusic" style="max-width:220px"></select>
-      <button type="button" class="mPlay" data-for="mixMusic" title="ฟังเพลง">▶</button>
-      <span class="hint">ดัง</span><input type="range" id="mixVol" min="5" max="60" step="5" value="25" style="flex:1 1 140px;min-width:140px"><span id="mixVolV" class="hint">25%</span>
-      <button type="button" class="mFind" data-to="mixMusic">✨ หาเพลงให้</button><button type="button" class="ytmOpen" data-to="mixMusic">🔗 จาก YouTube</button><button type="button" id="mixGo">ใช้เพลงนี้</button><button type="button" id="mixOff" class="ghost">🔇 ไม่ใส่เพลง</button>
-      <span id="mixMsg" class="hint"></span>
-      <div class="mFindOut" data-for="mixMusic" style="width:100%"></div>
-      <div class="hint" style="width:100%">เปลี่ยน/ลบเพลงได้ทันทีในไม่กี่วินาที ไม่ต้องสร้างวิดีโอใหม่ · เพลงใหม่: กด 🔗 จาก YouTube หรือ + เพิ่มเพลงที่หน้าแรก</div>
+    <div id="mixBox" class="mbox">
+      <div class="mhead"><b>🎵 เพลงประกอบ</b><span class="hint">เปลี่ยน/ลบเพลงได้ในไม่กี่วินาที ไม่ต้องสร้างวิดีโอใหม่</span></div>
+      <div class="mline"><select id="mixMusic"></select><button type="button" class="mPlay" data-for="mixMusic" title="ฟังเพลง">▶</button></div>
+      <div class="mline mtools"><button type="button" class="mFind" data-to="mixMusic">✨ หาเพลงให้</button><button type="button" class="ytmOpen" data-to="mixMusic">🔗 จาก YouTube</button></div>
+      <div class="mFindOut" data-for="mixMusic"></div>
+      <div class="mvol"><span class="hint">ความดังเพลง: <b id="mixVolV">25%</b></span><input type="range" id="mixVol" min="5" max="60" step="5" value="25"></div>
+      <div class="mline mgo"><button type="button" id="mixGo" class="primary">✅ ใช้เพลงนี้</button><button type="button" id="mixOff">🔇 ไม่ใส่เพลง</button></div>
+      <div id="mixMsg" class="hint"></div>
     </div>
     <div class="row" style="margin:14px 0">
       <a id="dl"><button class="primary">ดาวน์โหลดวิดีโอ</button></a>
@@ -1371,7 +1426,7 @@ async function powerCheck() {
     const p = await api("/api/power");
     const b = $("#powerBtn");
     b.classList.toggle("hidden", !p.ok); $("#restartBtn").classList.toggle("hidden", !p.ok);
-    b.textContent = p.pending === "after_jobs" ? "⏻ จะปิดคอมเมื่องานเสร็จ (กดยกเลิก)" : p.pending === "now" ? "⏻ กำลังปิดคอม (กดยกเลิก)" : "⏻ ปิดคอม";
+    b.textContent = p.pending === "after_jobs" ? "🔌 จะปิดคอมเมื่องานเสร็จ (กดยกเลิก)" : p.pending === "now" ? "🔌 กำลังปิดคอม (กดยกเลิก)" : "🔌 ปิดคอม";
     b.onclick = async () => {
       const cur = await api("/api/power");
       let action;
