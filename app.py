@@ -413,7 +413,6 @@ def _analyze_story(jid: str) -> dict:
         return f"{m} · ⏱ {e // 60}:{e % 60:02d}"
     refs = sorted(r for r in Path(o["ref_dir"]).glob("ref_*")  # ไม่นับภาพตัวอย่าง .png ของคลิป
                   if not (r.suffix == ".png" and r.with_suffix(".mp4").exists())) if o.get("ref_dir") else []
-    direct = o.get("ref_use", "direct") == "direct"
     nr = 0
 
     def _refs(p0: float) -> int:
@@ -3321,7 +3320,7 @@ async def get_job(req: Request):
 
 async def list_jobs(_: Request):
     items = sorted(jobs.values(), key=lambda j: j.get("created", 0), reverse=True)
-    return JSONResponse([{k: j.get(k) for k in ("id", "name", "status", "created")}
+    return JSONResponse([{k: j.get(k) for k in ("id", "name", "status", "created", "step", "progress")}
                          for j in items[:20]])
 
 
@@ -4053,23 +4052,6 @@ def _is_local(scope) -> bool:
     if not LOCAL_FREE[0] or (scope.get("client") or ("",))[0] not in ("127.0.0.1", "::1"):
         return False
     return not any(k in (b"cf-connecting-ip", b"x-forwarded-for", b"cf-ray") for k, _ in scope.get("headers", []))
-
-
-def _keep_awake() -> None:
-    """คอม Windows: ระหว่างมีงานทำอยู่ ห้ามคอมหลับเอง (หลับ = งานค้าง/ลิงก์มือถือหลุด) · ไม่มีงาน → หลับได้ตามปกติ"""
-    if os.name != "nt":
-        return
-    import ctypes
-    ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
-    while True:
-        busy = any(j.get("status") in ("queued", "analyzing", "rendering")
-                   or "working" in ((j.get("capcut") or {}).get("status"), (j.get("fb") or {}).get("status"))
-                   for j in list(jobs.values()))
-        try:
-            ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if busy else 0))
-        except Exception:
-            return
-        time.sleep(30)
 
 
 def _phone_topic() -> str:

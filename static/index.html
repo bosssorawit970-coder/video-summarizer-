@@ -431,6 +431,8 @@ h2{font-family:"Kanit","Anuphan",sans-serif;font-weight:600}
 #s-review button.primary:not(#renderBtn):not(.stepBar *){background:var(--card);color:var(--accent);border:1.5px solid color-mix(in srgb,var(--accent) 55%,var(--line));box-shadow:none}
 #s-review button.primary:not(#renderBtn):not(.stepBar *):hover{background:var(--accent-soft)}
 #renderBtn{min-height:52px;font-size:17px}
+#jobs a.cur{background:var(--accent-soft)}
+.jobs .st.busy{background:color-mix(in srgb,var(--accent) 14%,transparent);border-color:transparent;color:var(--accent);font-weight:600}
 </style>
 </head>
 <body>
@@ -3686,10 +3688,19 @@ $("#presetDel").onclick = async () => {
   await api("/api/prefs", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({preset: {name: n, data: null}})});
   await presetLoad();
 };
+let jobsPoll = null;
 async function loadJobs() {
   const list = await api("/api/jobs").catch(() => []);
   const th = {queued:"รอคิว", analyzing:"กำลังวิเคราะห์", review:"รอตรวจบท", rendering:"กำลังตัดต่อ", done:"เสร็จ", error:"ผิดพลาด", cancelled:"ยกเลิก"};
-  $("#jobs").innerHTML = list.length ? list.map(j => `<a href="#${j.id}">🎬 <span class="nm">${esc(j.name)}</span><span class="st">${th[j.status] || j.status}</span>
+  const stepTh = {download:"กำลังโหลดคลิป", transcribe:"กำลังถอดเสียง", plan:"กำลังเขียนบท", images:"กำลังหาภาพ/วาดภาพ", render:"กำลังตัดต่อ"};
+  const lab = j => {  // งานที่กำลังทำ: บอกขั้นจริง + % (เดิมขึ้น "กำลังวิเคราะห์" ทั้งที่วาดภาพอยู่ ดูเหมือนมี 2 งาน)
+    if (!["analyzing", "rendering"].includes(j.status)) return th[j.status] || j.status;
+    const t = stepTh[j.step] || th[j.status];
+    return t + (j.progress != null ? ` ${Math.round(j.progress)}%` : "");
+  };
+  clearTimeout(jobsPoll);
+  if (list.some(j => ["queued", "analyzing", "rendering"].includes(j.status))) jobsPoll = setTimeout(loadJobs, 5000);
+  $("#jobs").innerHTML = list.length ? list.map(j => `<a href="#${j.id}" class="${job?.id === j.id ? "cur" : ""}">🎬 <span class="nm">${esc(j.name)}${job?.id === j.id ? ' <span class="hint">· เปิดอยู่</span>' : ""}</span><span class="st ${["analyzing", "rendering"].includes(j.status) ? "busy" : ""}">${lab(j)}</span>
       ${["analyzing", "rendering"].includes(j.status) ? "" : `<button class="ghost del" data-del="${j.id}" title="ลบงานนี้">🗑</button>`}</a>`).join("")
     : `<span class="hint">ยังไม่มี</span>`;
 }
