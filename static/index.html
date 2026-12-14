@@ -374,6 +374,11 @@ textarea,input[type=text],input[type=number],input[type=password],select{font-si
 }
 .mfRow{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid #eee}.mfInfo{flex:1;min-width:0}.mfInfo b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mfRow .mPlay,.mfRow .mfPick{flex:0 0 auto}.mfPick.on{background:#1a9e55;color:#fff}.mFindOut:empty{display:none}
 .vchips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px;flex:1 1 100%}.vchips button{flex:1 1 auto;min-height:40px;padding:6px 10px;border-radius:999px;background:#f3f4f8;border:1px solid #e3e5ee;color:inherit;font-weight:600;width:auto}.vchips button.on{background:var(--accent,#e8455a);border-color:transparent;color:#fff}
+/* 🖼 ภาพปก: มือถือ = เรียงลงล่าง · ตัวเลือกปกเป็นตาราง 3 ช่อง ไม่ล้นจอ (เดิมเรียงแถวเดียว แบบที่ 4-6 หลุดขอบ เลื่อนไม่ได้) */
+#coverPick .cps{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:10px;overflow:visible}
+#coverPick .cps img{width:100%!important;height:auto;aspect-ratio:auto;border-radius:8px;border:3px solid transparent;cursor:pointer;opacity:.75;display:block}
+#coverPick .cps img.on{border-color:var(--accent);opacity:1}
+@media (max-width:640px){#thumbBox{flex-direction:column;align-items:stretch}#thumbBox>#thumbImg{width:100%!important;max-width:220px;margin:0 auto}#thumbBox>div{min-width:0;width:100%}}
 </style>
 </head>
 <body>
@@ -3538,7 +3543,8 @@ $("#coverMineFile").onchange = async () => {  // 📷 ปกจากรูป�
     const r = await api(`/api/jobs/${job.id}/cover_custom`, {method: "POST", body: fd});
     job.covers = r.covers; job.cover_pick = r.pick;
     $("#coverPick .cps").innerHTML = r.covers.map(n => `<img src="/api/jobs/${job.id}/${n}?t=${Date.now()}" data-cover="${n}" class="${n === r.pick ? "on" : ""}">`).join("");
-    m.textContent = "✓ ได้ปกจากรูปของคุณ 3 แบบ (เลือกแบบแรกให้แล้ว แตะเปลี่ยนได้)";
+    $("#thumbImg").src = `/api/jobs/${job.id}/thumb.jpg?t=${Date.now()}`;
+    m.textContent = "✓ ได้ปกจากรูปของคุณ 3 แบบ (3 รูปล่าง · เลือกแบบแรกให้แล้ว แตะเปลี่ยนได้)";
   } catch (e) { m.textContent = ""; alert(e.message); }
   $("#coverMine").disabled = false;
 };
