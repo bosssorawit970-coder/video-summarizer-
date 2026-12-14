@@ -2168,7 +2168,8 @@ def _env_lines() -> list[str]:
         smart = False
     out.append(f"วาดภาพด้วยการ์ดจอ: {'ได้' if imagegen.available() else 'ไม่ได้'} · สมองการ์ดจอ: {'พร้อม' if smart else 'ไม่พร้อม'}"
                f" · เข้ารหัสวิดีโอด้วยการ์ดจอ: {'ได้' if P._has_nvenc() else 'ไม่ได้'}")
-    out.append(f"คีย์ Gemini: {'มี' if ST.vision_ready() else 'ไม่มี'} · คลังภาพฟรี: {imagegen.photo_source()}")
+    out.append(f"คีย์ Gemini: {'มี' if ST.vision_ready() else 'ไม่มี'} · คลังภาพฟรี: {imagegen.photo_source()}"
+               f" · Ollama: {P.ollama_model() or 'ไม่ได้เปิด/ไม่มีรุ่น'}")
     try:
         free = shutil.disk_usage(JOBS_DIR).free / 1e9
         out.append(f"ที่ว่างในดิสก์: {free:.0f} GB")

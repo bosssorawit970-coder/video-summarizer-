@@ -536,7 +536,66 @@ def _quick() -> bool:
     return bool(getattr(_GQ, "on", False))
 
 
+_OLL = {"t": 0.0, "model": None}
+OLLAMA_SMALL_TIMEOUT = 60   # ⏱ งานเล็กให้ Ollama ตอบไม่เกินนี้ ไม่งั้นข้ามไป Gemini
+
+
+def ollama_model() -> str | None:
+    """Ollama เปิดอยู่ไหม + ใช้รุ่นไหน (ตั้ง OLLAMA_MODEL เองได้ · ไม่ตั้ง = เลือก Typhoon ก่อน เพราะเก่งภาษาไทยที่สุด)
+    เช็คทุก 60 วิ (เรียกเร็ว ไม่ถ่วงงาน)"""
+    import time as _t
+    if _t.time() - _OLL["t"] < 60:
+        return _OLL["model"]
+    _OLL["t"], _OLL["model"] = _t.time(), None
+    try:
+        with urllib.request.urlopen(f"{OLLAMA_URL}/api/tags", timeout=2) as r:
+            names = [m.get("name", "") for m in json.loads(r.read()).get("models", [])]
+    except Exception:
+        return None
+    want = os.environ.get("OLLAMA_MODEL")
+    pick = (want if want and any(n == want or n.split(":")[0] == want.split(":")[0] for n in names) else None) \
+        or next((n for n in sorted(names, key=lambda n: "4b" not in n.lower()) if "typhoon" in n.lower()), None) \
+        or (DEFAULT_OLLAMA_MODEL if DEFAULT_OLLAMA_MODEL in names else None) \
+        or next((n for n in names if "embed" not in n.lower()), None)
+    _OLL["model"] = pick
+    return pick
+
+
+def _gpu_busy_painting() -> bool:
+    """การ์ดจอกำลังถือโมเดลวาดภาพอยู่ → Ollama จะช้ามาก (หน่วยความจำ 8GB ไม่พอทั้งคู่) อย่าให้งานเล็กไปรอ"""
+    try:
+        import imagegen
+        return imagegen._pipe is not None
+    except Exception:
+        return False
+
+
 def _ask_gemini(prompt: str, extra_parts: list | None = None, lite_first: bool = False) -> str:
+    """🦙 Gemini + Ollama ช่วยกัน:
+    · งานเล็ก (lite_first) ที่เป็นข้อความล้วน → Ollama ในเครื่องก่อน (ประหยัดโควตา Gemini) · ช้า/ตอบเพี้ยน → Gemini
+    · งานใหญ่ (เขียนบท) → Gemini ก่อน · Gemini ล่ม/โควตาเต็ม/เน็ตสะดุด → Ollama สำรอง งานไม่พังกลางทาง
+    · งานที่ต้องดูภาพ → Gemini เท่านั้น (Ollama รุ่นข้อความดูภาพไม่ได้)"""
+    text_only = not extra_parts
+    if text_only and lite_first and not _gpu_busy_painting() and ollama_model():
+        try:
+            out = _ask_ollama(prompt, timeout=OLLAMA_SMALL_TIMEOUT)
+            _parse_json(out)  # ตอบ JSON เพี้ยน → ไป Gemini
+            return out
+        except Exception as e:
+            print("🦙 Ollama ตอบงานเล็กไม่ได้ ใช้ Gemini แทน:", str(e)[:120])
+    try:
+        return _ask_gemini_core(prompt, extra_parts, lite_first)
+    except Exception as e:
+        if text_only and ollama_model():
+            print("🦙 Gemini ใช้ไม่ได้ตอนนี้ → ใช้ Ollama ในเครื่องแทน:", str(e)[:150])
+            try:
+                return _ask_ollama(prompt, timeout=45 if _quick() else 600)
+            except Exception as e2:
+                print("🦙 Ollama ก็ใช้ไม่ได้:", str(e2)[:120])
+        raise
+
+
+def _ask_gemini_core(prompt: str, extra_parts: list | None = None, lite_first: bool = False) -> str:
     """Google Gemini (มีโควตาฟรี) — ขอคีย์ได้ที่ aistudio.google.com
     extra_parts: ส่วนเพิ่ม เช่น รูปภาพ {"inline_data": {"mime_type": "image/jpeg", "data": base64}}
     lite_first: งานเล็ก (ให้คะแนนภาพ/ตรวจภาพ) ใช้รุ่น lite ก่อน — เก็บโควตารุ่นหลักไว้เขียนบท
@@ -833,15 +892,16 @@ def _ask_claude(prompt: str) -> str:
     return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
 
 
-def _ask_ollama(prompt: str) -> str:
+def _ask_ollama(prompt: str, timeout: float = 900) -> str:
     # context พอดีกับความยาวคำสั่ง (ภาษาไทย ~1 token ต่อ 1-2 ตัวอักษร) — ใหญ่เกินจะช้าและกินการ์ดจอ
+    # keep_alive 0 = ตอบเสร็จคืนการ์ดจอทันที (ไม่แย่งกับงานวาดภาพ)
     ctx = min(32768, max(4096, 1 << (len(prompt) + 3000).bit_length()))
-    body = json.dumps({"model": DEFAULT_OLLAMA_MODEL, "stream": False, "format": "json",
+    body = json.dumps({"model": ollama_model() or DEFAULT_OLLAMA_MODEL, "stream": False, "format": "json",
                        "options": {"num_ctx": ctx, "temperature": 0.3}, "keep_alive": 0,
                        "messages": [{"role": "user", "content": prompt}]}).encode()
     req = urllib.request.Request(f"{OLLAMA_URL}/api/chat", data=body,
                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=900) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read())["message"]["content"]
 
 
