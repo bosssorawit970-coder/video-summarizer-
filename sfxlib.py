@@ -28,6 +28,25 @@ MAP = {  # จับจาก "ชื่อไฟล์" เท่านั้�
     "beep": ["beep", "blip"],
     "heart": ["heartbeat", "heart-beat", "heart"],
 }
+# 🚫 เสียงที่ไม่หยิบไปใช้อัตโนมัติ (คำในชื่อไฟล์) — trailer-hit ดังกระแทก น่ารำคาญ (บอสขอเอาออก)
+# เพิ่มเองได้ที่ <คลังเสียง>/_blocked.txt บรรทัดละคำ · ยังเลือกเองรายฉากได้ถ้าอยากใช้
+BLOCK_DEFAULT = ("trailer",)
+
+
+def blocked() -> tuple[str, ...]:
+    extra = ()
+    try:
+        extra = tuple(w.strip().lower() for w in (ROOT / "_blocked.txt").read_text(encoding="utf-8").splitlines() if w.strip())
+    except Exception:
+        pass
+    return BLOCK_DEFAULT + extra
+
+
+def _ok_auto(f: Path) -> bool:
+    n = f.stem.lower()
+    return not any(b in n for b in blocked())
+
+
 # หมวดที่บอสเลือกเองเท่านั้น — ไม่หยิบไปใช้อัตโนมัติ (มีเสียงมีม/เกมที่อาจโดนลิขสิทธิ์)
 MANUAL_ONLY = {"ปรับแต่ง", "เสียงของฉัน", "game", "fight", "weapons", "horror"}
 
@@ -91,7 +110,7 @@ def substitute(name: str, seed: int = 0) -> Path | None:
         return None
     hits = []
     for rank, k in enumerate(keys):  # คำแรกในรายการ = ตรงที่สุด
-        hits = [f for f in sorted(base.glob("*/*.m4a")) if f.parent.name not in MANUAL_ONLY and k in f.stem.lower()]
+        hits = [f for f in sorted(base.glob("*/*.m4a")) if f.parent.name not in MANUAL_ONLY and k in f.stem.lower() and _ok_auto(f)]
         if hits:
             break
     if not hits:
@@ -181,7 +200,7 @@ def clear() -> None:
 
 
 def pick_random(kind: str = "fx", seed: int = 0) -> Path | None:
-    files = sorted((ROOT / kind).glob("*/*.m4a"))
+    files = [f for f in sorted((ROOT / kind).glob("*/*.m4a")) if _ok_auto(f) and f.parent.name not in MANUAL_ONLY]
     return random.Random(seed).choice(files) if files else None
 
 
@@ -220,7 +239,7 @@ def auto_categories(kind: str = "fx") -> list[str]:
     if not base.is_dir():
         return []
     ok = lambda n: n not in MANUAL_ONLY and (kind != "amb" or n in AMB_AUTO)
-    return sorted(d.name for d in base.iterdir() if d.is_dir() and ok(d.name) and any(d.glob("*.m4a")))
+    return sorted(d.name for d in base.iterdir() if d.is_dir() and ok(d.name) and any(_ok_auto(f) for f in d.glob("*.m4a")))
 
 
 def ai_rules() -> str:
@@ -251,7 +270,7 @@ def resolve(kind: str, cat: str, used: dict) -> str:
     """หมวด → "lib:<kind>/<หมวด>/<ไฟล์>" สลับไฟล์ไม่ให้ซ้ำในคลิปเดียว"""
     if cat not in auto_categories(kind):
         return ""
-    files = sorted(f.name for f in (ROOT / kind / cat).glob("*.m4a"))
+    files = sorted(f.name for f in (ROOT / kind / cat).glob("*.m4a") if _ok_auto(f))
     if not files:
         return ""
     k = used.get((kind, cat), 0)
@@ -296,7 +315,7 @@ def resolve_smart(kind: str, cat: str, used: dict, text: str, emb=None) -> str:
     import smart as SM
     if not text or cat not in auto_categories(kind) or not (emb or SM.ready()):
         return resolve(kind, cat, used)
-    files = sorted(f.name for f in (ROOT / kind / cat).glob("*.m4a"))
+    files = sorted(f.name for f in (ROOT / kind / cat).glob("*.m4a") if _ok_auto(f))
     if len(files) < 2:
         return resolve(kind, cat, used)
     try:

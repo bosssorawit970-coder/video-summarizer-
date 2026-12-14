@@ -1998,6 +1998,8 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     if extras and not anim and scene.get("quote") and D > 1.5:
         cues = cues + [(0.8, "pop")]
     cues = sorted(kin_cues + cues)
+    if scene.get("fx_user") and not fx:  # 🔇 บอสเลือก "ไม่มีเอฟเฟกต์" = ฉากนี้ไม่มีเสียงเอฟเฟกต์เลย (รวมเสียงตึ้ง/ฟิ้วอัตโนมัติ)
+        cues = []
     if scene.get("_noheavy"):  # 🔇 ลดเสียงตึ้ง: ฉากนี้ไม่ตึ้ง (ฉากใกล้ๆ ตึ้งไปแล้ว)
         cues = [c for c in cues if c[1] not in HEAVY]
     if cues and (brand or {}).get("sfx_calm", True):  # ไม่ให้เสียงเอฟเฟกต์ถี่ยิบในฉากเดียว (ห่างกัน ≥0.6 วิ · ไม่เกิน 3 เสียง)
@@ -2197,6 +2199,8 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
             if nm in sounds and not (use_lib and nm in SUB_LIB):
                 continue
             f = SL.path(nm) if nm.startswith("lib:") else (SL.substitute(nm, i) if use_lib and nm in SUB_LIB else None)
+            if f and nm.startswith("lib:") and not scene.get("fx_user") and not SL._ok_auto(f):
+                f = None  # 🚫 เสียงต้องห้าม (trailer-hit) ที่ AI เคยเลือกไว้ในงานเก่า → ไม่เล่น
             if f:
                 sounds[nm] = (f, LIB_VOL.get(nm, 0.4))
         cues = [c for c in cues if c[1] in sounds]
