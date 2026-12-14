@@ -536,6 +536,25 @@ def _quick() -> bool:
     return bool(getattr(_GQ, "on", False))
 
 
+@_ctx
+def gemini_deadline(seconds: float | None):
+    """⏱ เพดานเวลารวมของ Gemini ในช่วงนี้ (เช่น ขั้นแบ่งฉาก 60 วิ) — เลยเวลา/คนใช้เยอะ → ไม่รอซ้ำ ไปใช้ Ollama ในเครื่องแทน
+    (เคยวัดได้: บท 4 ฉาก Gemini ตอบ 503 วนรอซ้ำจนขั้นแบ่งฉากใช้ 2:19)"""
+    import time as _t
+    old = getattr(_GQ, "deadline", None)
+    _GQ.deadline = (_t.time() + seconds) if seconds else None
+    try:
+        yield
+    finally:
+        _GQ.deadline = old
+
+
+def _time_left() -> float | None:
+    import time as _t
+    d = getattr(_GQ, "deadline", None)
+    return None if d is None else d - _t.time()
+
+
 _OLL = {"t": 0.0, "model": None}
 OLLAMA_SMALL_TIMEOUT = 60   # ⏱ งานเล็กให้ Ollama ตอบไม่เกินนี้ ไม่งั้นข้ามไป Gemini
 
@@ -584,12 +603,15 @@ def _ask_gemini(prompt: str, extra_parts: list | None = None, lite_first: bool =
         except Exception as e:
             print("🦙 Ollama ตอบงานเล็กไม่ได้ ใช้ Gemini แทน:", str(e)[:120])
     try:
+        left = _time_left()
+        if left is not None and left <= 3:
+            raise RuntimeError("เกินเพดานเวลาที่ให้ Gemini แล้ว")
         return _ask_gemini_core(prompt, extra_parts, lite_first)
     except Exception as e:
         if text_only and ollama_model():
             print("🦙 Gemini ใช้ไม่ได้ตอนนี้ → ใช้ Ollama ในเครื่องแทน:", str(e)[:150])
             try:
-                return _ask_ollama(prompt, timeout=45 if _quick() else 600)
+                return _ask_ollama(prompt, timeout=45 if _quick() else 90 if _time_left() is not None else 600)
             except Exception as e2:
                 print("🦙 Ollama ก็ใช้ไม่ได้:", str(e2)[:120])
         raise
@@ -605,9 +627,10 @@ def _ask_gemini_core(prompt: str, extra_parts: list | None = None, lite_first: b
         try:
             return _ask_gemini_once(prompt, extra_parts, lite_first)
         except _GeminiMinuteLimit as e:
-            if attempt == 2 or lite_first or _quick():  # งานเล็ก (ให้คะแนน/ตรวจภาพ) ไม่รอ — ข้ามไปเลย ไม่ให้งานยาวค้างเป็นชั่วโมง
-                raise RuntimeError(str(e)) from None
             wait = min(65, max(10, e.wait))
+            left = _time_left()
+            if attempt == 2 or lite_first or _quick() or (left is not None and left < wait + 10):
+                raise RuntimeError(str(e)) from None  # งานเล็ก/เลยเพดานเวลา ไม่รอ — ข้ามไปเลย ไม่ให้งานค้างเป็นชั่วโมง
             print(f"Gemini โควตาต่อนาทีเต็ม รอ {wait:.0f} วิแล้วลองใหม่")
             _t.sleep(wait)
 
@@ -633,6 +656,10 @@ def _ask_gemini_once(prompt: str, extra_parts: list | None, lite_first: bool) ->
     if not models:
         raise RuntimeError("โควตา Gemini ฟรีของวันนี้หมดทุกรุ่นแล้ว — รีเซ็ตราวบ่าย 3 โมงเวลาไทย")
     for model in models:
+        left = _time_left()
+        if left is not None and left <= 3:
+            last = last or "Gemini ตอบไม่ทันเพดานเวลา"
+            break
         try:
             data = _gemini_post(model, body, key)
         except GeminiNetError as e:  # รุ่นนี้ตอบช้าเกิน/เน็ตหลุด → ลองรุ่นถัดไป (รุ่นเล็กมักเร็วกว่า)
@@ -693,11 +720,17 @@ def _gemini_post(model: str, body: bytes, key: str) -> dict:
     for wait in ((None,) if _quick() else (5, 12, 25, None)):
         req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json",
                                                               "x-goog-api-key": key})
+        left = _time_left()
+        if wait and left is not None and left < wait + 15:
+            wait = None  # เหลือเวลาไม่พอรอแล้วลองซ้ำ → ลองครั้งนี้ครั้งเดียว
         try:
             # งานใหญ่ (สรุปคลิปยาว = ข้อความถอดเสียงยาว) รุ่นหลักต้องคิดนาน → ให้เวลามากขึ้นตามขนาดงาน
             # (เดิมตัดที่ 2.5 นาทีเท่ากันหมด → รุ่นหลักโดนตัดทิ้ง ตกไปใช้รุ่น lite สรุปห่วยลง)
+            tmo = 45 if _quick() else min(330, 120 + len(body) // 2000)
+            if left is not None:
+                tmo = max(5, min(tmo, left))
             t0 = _t.time()
-            with urllib.request.urlopen(req, timeout=45 if _quick() else min(330, 120 + len(body) // 2000)) as r:
+            with urllib.request.urlopen(req, timeout=tmo) as r:
                 data = json.loads(r.read())
             if _t.time() - t0 > 8:
                 print(f"⏱ Gemini {model} ตอบช้า {_t.time() - t0:.0f} วิ")

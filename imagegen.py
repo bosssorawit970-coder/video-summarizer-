@@ -41,19 +41,56 @@ _model = ""
 _lock = threading.Lock()
 
 
+def _small_vram(torch) -> bool:
+    """การ์ดจอ VRAM น้อย (เช่น RTX 5050 8 GB): SDXL ทั้งชุด ~7 GB + ตอนวาด → ล้นไปใช้ RAM ช้าลง 10-20 เท่า (เคยวัดได้ 74 วิ/ภาพ)"""
+    try:
+        return torch.cuda.get_device_properties(0).total_memory < 11 * 2**30
+    except Exception:
+        return False
+
+
+def _fit_gpu(pipe, torch):
+    """VRAM น้อย → ย้ายเฉพาะส่วนที่กำลังใช้ขึ้นการ์ดจอทีละส่วน (ตัวอ่านคำสั่ง → ตัววาด → ตัวถอดภาพ) ไม่ล้น
+    VRAM เยอะ → ใส่การ์ดจอทั้งชุด (เร็วสุด) · ทำ offload ไม่ได้ (ไม่มี accelerate) → แบบเดิม"""
+    if _small_vram(torch):
+        try:
+            pipe.enable_model_cpu_offload()
+            print("การ์ดจอ VRAM น้อย → โหลดโมเดลขึ้นการ์ดจอทีละส่วน (กันล้นไป RAM)")
+            return pipe
+        except Exception as e:
+            print("ใช้แบบโหลดทีละส่วนไม่ได้ ใส่การ์ดจอทั้งชุดแทน:", e)
+    return pipe.to("cuda")
+
+
+def _fp16_vae(torch):
+    """ตัวถอดภาพ SDXL แบบ fp16 ที่แก้แล้ว (~160 MB โหลดครั้งเดียว) — ตัวเดิมต้องแปลงเป็น fp32 ตอนถอดภาพ
+    กินการ์ดจอเพิ่มอีกหลาย GB และช้า (วัดได้ ~40 วิ/ภาพบนการ์ด 8 GB) · โหลดไม่ได้ → ใช้ตัวเดิม"""
+    try:
+        from diffusers import AutoencoderKL
+        vae = AutoencoderKL.from_pretrained("madebyollin/sdxl-vae-fp16-fix", torch_dtype=torch.float16)
+        vae.config.force_upcast = False
+        return vae
+    except Exception as e:
+        print("โหลดตัวถอดภาพ fp16 ไม่ได้ ใช้ตัวเดิม:", str(e)[:150])
+        return None
+
+
 def _load_lightning(torch):
     """SDXL + Lightning 4 ขั้น (ByteDance) — คุณภาพระดับ SDXL ที่ 1024px แต่วาดเร็ว"""
     from diffusers import EulerDiscreteScheduler, StableDiffusionXLPipeline, UNet2DConditionModel
     from huggingface_hub import hf_hub_download
     from safetensors.torch import load_file
     base = "stabilityai/stable-diffusion-xl-base-1.0"
-    unet = UNet2DConditionModel.from_config(base, subfolder="unet").to("cuda", torch.float16)
+    unet = UNet2DConditionModel.from_config(base, subfolder="unet").to(torch.float16)
     unet.load_state_dict(load_file(hf_hub_download("ByteDance/SDXL-Lightning",
-                                                   "sdxl_lightning_4step_unet.safetensors"), device="cuda"))
-    pipe = StableDiffusionXLPipeline.from_pretrained(base, unet=unet, torch_dtype=torch.float16,
-                                                     variant="fp16").to("cuda")
+                                                   "sdxl_lightning_4step_unet.safetensors"), device="cpu"))
+    kw = {"unet": unet, "torch_dtype": torch.float16, "variant": "fp16"}
+    vae = _fp16_vae(torch)
+    if vae is not None:
+        kw["vae"] = vae
+    pipe = StableDiffusionXLPipeline.from_pretrained(base, **kw)
     pipe.scheduler = EulerDiscreteScheduler.from_config(pipe.scheduler.config, timestep_spacing="trailing")
-    return pipe
+    return _fit_gpu(pipe, torch)
 
 
 def _load(progress=None):
@@ -82,7 +119,8 @@ def _load(progress=None):
                 pipe = _load_lightning(torch)
             else:
                 kw = {"torch_dtype": torch.float16, "variant": "fp16"} if cuda else {}
-                pipe = AutoPipelineForText2Image.from_pretrained(m, **kw).to("cuda" if cuda else "cpu")
+                pipe = AutoPipelineForText2Image.from_pretrained(m, **kw)
+                pipe = _fit_gpu(pipe, torch) if cuda else pipe.to("cpu")
             pipe.set_progress_bar_config(disable=True)
             _pipe, _model = pipe, m
             try:
@@ -127,7 +165,7 @@ def generate(prompt: str, out: Path, width: int = 1024, height: int = 1024, styl
         if pipe is not None:
             try:
                 import torch
-                g = torch.Generator(device=pipe.device).manual_seed(seed)
+                g = torch.Generator(device="cpu").manual_seed(seed)  # แบบโหลดทีละส่วน pipe.device = cpu อยู่แล้ว
                 tall = height > width * 1.2  # ขอภาพแนวตั้ง (คลิปแนวตั้งเต็มจอ)
                 if _model == "lightning":
                     (pw, ph), steps = ((768, 1344) if tall else (1024, 1024)), 4

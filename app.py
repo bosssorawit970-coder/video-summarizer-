@@ -453,9 +453,12 @@ def _analyze_story(jid: str) -> dict:
     else:
         save(jid, status="analyzing", step="plan", progress=5,
              message="AI กำลังเรียบเรียงบทและแบ่งฉาก" if rewrite else "แบ่งฉากตามบท + คิดภาพประกอบ")
-    plan = ST.make_story_plan(text, o["provider"], o["target_seconds"],
-                              "rewrite" if rewrite else "verbatim", graphics=o.get("graphics", True), extra=extra,
-                              strict=bool(source), longform=bool(o.get("longform")))
+    # ⏱ เพดาน Gemini ขั้นแบ่งฉาก: บทของบอสเอง 60 วิ · ให้ AI เขียนบท 150 วิ · คลิปยาวไม่จำกัด (งานใหญ่จริง) → เลยแล้วใช้ Ollama
+    cap = None if o.get("longform") else 150 if (rewrite or source) else 60
+    with P.gemini_deadline(cap):
+        plan = ST.make_story_plan(text, o["provider"], o["target_seconds"],
+                                  "rewrite" if rewrite else "verbatim", graphics=o.get("graphics", True), extra=extra,
+                                  strict=bool(source), longform=bool(o.get("longform")))
     if source:
         plan["source"] = {k: source[k] for k in ("site", "url", "title")}
     if o.get("editorial"):  # 📰 สารคดีนิตยสาร: ทุกฉากใช้ภาพจริง (Wikimedia Commons ก่อน) ไม่ให้ AI วาดหน้าคนจริง
