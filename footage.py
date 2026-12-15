@@ -171,6 +171,9 @@ def persist_scan(files: list, mid: list[bool]) -> tuple[list[float], float]:
     return [_band(p_ & keep) for p_ in per], zoom
 
 
+LOOSE = [False]  # บอสสั่ง "ใส่มาเลย ไม่ซีเรียส" → ยอมให้มีโลโก้/ซับติดมา (ยังเลือกช่วงที่สะอาดกว่าก่อน) · ปกติ False
+
+
 class NoCleanFootage(RuntimeError):
     """ทุกคลิปติดโลโก้/ซับ — ไม่ต้องลองวิธีอื่นต่อ (Gemini ก็จะเจอคลิปเดิม)"""
 
@@ -239,7 +242,7 @@ def _clean_len(video: Path, start: float, length: float) -> float:
     dur = P.probe(video)["duration"]
     _, t1 = usable_span(dur)
     end = min(start + length, t1)
-    for t in _TEXTY.get(str(video), []):
+    for t in ([] if LOOSE[0] else _TEXTY.get(str(video), [])):
         if start + 0.3 < t < end:
             end = t - 0.2
             break
@@ -290,7 +293,7 @@ def _frames(videos: list[Path], work: Path) -> list[dict]:
         files = sorted(d.glob("f_*.jpg"))
         mid = [f for k, f in enumerate(files) if t0 <= (k + 0.5) * step <= t1]  # โลโก้: ดูเฉพาะเนื้อคลิป (ไม่รวมหน้าจบ)
         _, pz = persist_scan(files, [t0 <= (k + 0.5) * step <= t1 for k in range(len(files))])
-        if pz == 0.0:
+        if pz == 0.0 and not LOOSE[0]:
             print(f"🧹 คลิป {v.name}: มีโลโก้ช่องอื่นที่ตัดออกไม่ได้ — ข้ามคลิปนี้")
             continue
         _LOGO[str(v)] = max(pz, logo_zoom(mid[:: max(1, len(mid) // 30)]))
@@ -311,7 +314,7 @@ def _frames(videos: list[Path], work: Path) -> list[dict]:
                 continue
             out.append({"code": f"{letters[vi]}{k + 1}", "video": v, "t": t, "img": f})
         n_in = sum(1 for k in range(len(files)) if t0 <= (k + 0.5) * step <= t1)
-        if n_in and len([t for t in texty if t0 <= t <= t1]) >= 0.35 * n_in:  # ซับฝังเกือบทั้งคลิป → ไม่ใช้ทั้งคลิป
+        if n_in and len([t for t in texty if t0 <= t <= t1]) >= 0.35 * n_in and not LOOSE[0]:  # ซับฝังเกือบทั้งคลิป → ไม่ใช้ทั้งคลิป
             print(f"🧹 คลิป {v.name}: มีซับฝังเกือบทั้งคลิป — ข้ามคลิปนี้")
             out = [x for x in out if x["video"] != v]
     return out
@@ -486,6 +489,8 @@ def _smart_frames(videos: list[Path], work: Path, progress=lambda p, m: None) ->
         files = sorted(d.glob("f_*.jpg"))
         mid = [f for k, f in enumerate(files) if t0 <= k / FPS_SMART <= t1]
         pers, pz = persist_scan(files, [t0 <= k / FPS_SMART <= t1 for k in range(len(files))])
+        if pz == 0.0 and LOOSE[0]:
+            pz = 1.0
         if pz == 0.0:  # โลโก้ช่องอื่นใหญ่/ลึกเกินซูมตัด → ไม่ใช้คลิปนี้เลย
             print(f"🧹 คลิป {v.name}: มีโลโก้ช่องอื่นที่ตัดออกไม่ได้ — ข้ามคลิปนี้")
             _TEXTY[str(v)] = [0.0]
@@ -517,7 +522,7 @@ def _smart_frames(videos: list[Path], work: Path, progress=lambda p, m: None) ->
                 b["texty"] = True
                 texty.append(b["t"])
         body = [x for x in mine if not x["edge"]]
-        if body and sum(x["texty"] for x in body) >= 0.35 * len(body):
+        if body and sum(x["texty"] for x in body) >= 0.35 * len(body) and not LOOSE[0]:
             # 🧹 ซับฝังเกือบทั้งคลิป (ช่องรวมคลิป/รีโพสต์ใส่ซับ) → ช่วงที่ "ดูเหมือนไม่มีซับ" ก็มักมี แค่ตรวจไม่ติด → ไม่ใช้ทั้งคลิป
             print(f"🧹 คลิป {v.name}: มีซับฝัง {100 * sum(x['texty'] for x in body) // len(body)}% ของคลิป — ข้ามคลิปนี้")
             out = [x for x in out if x["vi"] != vi]
@@ -551,7 +556,7 @@ def smart_match(queries: list[str], lens: list[float], videos: list[Path], work:
     S = S - 0.6 * np.clip(textish, 0, None)[None, :]
     S[:, bad] -= 0.08
     junk = np.array([f.get("texty") or f.get("edge") for f in frames], bool)
-    S[:, junk] -= 1.0                                                   # 🧹 ซับฝัง/อินโทร/หน้าจบช่อง = ห้ามใช้
+    S[:, junk] -= 0.05 if LOOSE[0] else 1.0                             # 🧹 ซับฝัง/อินโทร/หน้าจบช่อง = ห้ามใช้ (โหมดไม่ซีเรียส: แค่เลือกทีหลัง)
     # รอยต่อซีน: เฟรมติดกันต่างกันมาก (ในคลิปเดียวกัน)
     cut = np.zeros(len(frames), bool)
     for k in range(1, len(frames)):
@@ -572,7 +577,7 @@ def smart_match(queries: list[str], lens: list[float], videos: list[Path], work:
             en = min(len(frames), st + n)
             if vids_of[en - 1] != vids_of[st]:
                 continue
-            if cj[en] - cj[st]:  # ช่วงที่มีซับฝัง/หน้าจบ = ห้ามใช้ และไม่เอามาคิดสถิติ (เดิมคะแนน -1 ทำให้ z ต่ำจนไม่ผ่านสักช็อต)
+            if cj[en] - cj[st] and not LOOSE[0]:  # ช่วงที่มีซับฝัง/หน้าจบ = ห้ามใช้ และไม่เอามาคิดสถิติ (เดิมคะแนน -1 ทำให้ z ต่ำจนไม่ผ่านสักช็อต)
                 continue
             mean = (cs[en] - cs[st]) / (en - st)
             ncut = cc[en] - cc[st + 1]                                  # รอยต่อซีนกลางช่วง

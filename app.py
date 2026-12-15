@@ -1916,6 +1916,7 @@ def do_footage(jid: str, o: dict) -> None:
 
     def prog(pct, msg):
         save(jid, foot={"status": "working", "progress": round(pct), "message": msg})
+    FT.LOOSE[0] = bool(o.get("loose"))  # บอสสั่งเองว่าไม่ซีเรียสโลโก้/ซับ (เฉพาะรอบนี้)
     try:
         urls = list(o["urls"])
         if o.get("auto"):  # 🤖 ให้ AI ค้น YouTube เอง
@@ -1974,6 +1975,8 @@ def do_footage(jid: str, o: dict) -> None:
     except Exception as e:
         traceback.print_exc()
         save(jid, foot={"status": "error", "progress": 0, "message": P.error_text(e)})
+    finally:
+        FT.LOOSE[0] = False
 
 
 async def footage_export(req: Request):
@@ -1993,7 +1996,8 @@ async def footage_export(req: Request):
     if not ST.vision_ready():
         return JSONResponse({"error": "ต้องตั้งค่าคีย์ Gemini ก่อน (AI ต้องดูภาพในคลิป)"}, status_code=400)
     save(jid, foot={"status": "working", "progress": 0, "message": "รอคิว"})
-    executor.submit(do_footage, jid, {"urls": urls, "replace": bool(body.get("replace")), "auto": auto})
+    executor.submit(do_footage, jid, {"urls": urls, "replace": bool(body.get("replace")), "auto": auto,
+                                      "loose": bool(body.get("loose"))})
     return JSONResponse({"ok": True})
 
 
@@ -2551,7 +2555,7 @@ async def autocut_export(req: Request):
          "music": str(body.get("music") or ""), "music_volume": max(0.0, min(1.0, _num(body.get("music_volume"), 0.2))),
          "endscreen": _bool(body.get("endscreen"), False),
          "gfx_style": str(body.get("gfx_style") or "neon") if str(body.get("gfx_style") or "neon") in G2.STYLES else "neon"}
-    save(jid, cut={"status": "working", "progress": 0, "message": "รอคิว"})
+    save(jid, cut={"status": "working", "progress": 0, "message": "รอคิว"}, cut_opts=o)
     executor.submit(do_autocut, jid, o)
     return JSONResponse({"ok": True})
 
