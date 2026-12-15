@@ -171,6 +171,10 @@ def persist_scan(files: list, mid: list[bool]) -> tuple[list[float], float]:
     return [_band(p_ & keep) for p_ in per], zoom
 
 
+class NoCleanFootage(RuntimeError):
+    """ทุกคลิปติดโลโก้/ซับ — ไม่ต้องลองวิธีอื่นต่อ (Gemini ก็จะเจอคลิปเดิม)"""
+
+
 def usable_span(dur: float) -> tuple[float, float]:
     """ช่วงที่ใช้ได้ของคลิปต้นทาง: ข้ามอินโทร 1.5 วิแรก และหน้าจบช่อง (YouTube ให้ใส่ได้ถึง 20 วิท้าย)"""
     if dur <= 20:
@@ -306,6 +310,10 @@ def _frames(videos: list[Path], work: Path) -> list[dict]:
             if not t0 <= t <= t1:  # 🧹 อินโทร/หน้าจบช่อง
                 continue
             out.append({"code": f"{letters[vi]}{k + 1}", "video": v, "t": t, "img": f})
+        n_in = sum(1 for k in range(len(files)) if t0 <= (k + 0.5) * step <= t1)
+        if n_in and len([t for t in texty if t0 <= t <= t1]) >= 0.35 * n_in:  # ซับฝังเกือบทั้งคลิป → ไม่ใช้ทั้งคลิป
+            print(f"🧹 คลิป {v.name}: มีซับฝังเกือบทั้งคลิป — ข้ามคลิปนี้")
+            out = [x for x in out if x["video"] != v]
     return out
 
 
@@ -502,6 +510,20 @@ def _smart_frames(videos: list[Path], work: Path, progress=lambda p, m: None) ->
                 texty.append(t)
             out.append({"video": v, "vi": vi, "t": t, "img": f, "range": hi - lo, "sharp": sharp,
                         "texty": tx, "edge": not t0 <= t <= t1})
+        mine = [x for x in out if x["vi"] == vi]
+        # ช่องว่างสั้นๆ ระหว่างเฟรมที่มีซับ (ตอนซับเปลี่ยนประโยค คะแนนตก) = ยังมีซับอยู่
+        for a, b, c in zip(mine, mine[1:], mine[2:]):
+            if a["texty"] and c["texty"] and not b["texty"]:
+                b["texty"] = True
+                texty.append(b["t"])
+        body = [x for x in mine if not x["edge"]]
+        if body and sum(x["texty"] for x in body) >= 0.35 * len(body):
+            # 🧹 ซับฝังเกือบทั้งคลิป (ช่องรวมคลิป/รีโพสต์ใส่ซับ) → ช่วงที่ "ดูเหมือนไม่มีซับ" ก็มักมี แค่ตรวจไม่ติด → ไม่ใช้ทั้งคลิป
+            print(f"🧹 คลิป {v.name}: มีซับฝัง {100 * sum(x['texty'] for x in body) // len(body)}% ของคลิป — ข้ามคลิปนี้")
+            out = [x for x in out if x["vi"] != vi]
+            _TEXTY[str(v)] = [0.0]
+        else:
+            texty.sort()
     return out
 
 
@@ -516,7 +538,7 @@ def smart_match(queries: list[str], lens: list[float], videos: list[Path], work:
     te, ie = emb or (SM.text_emb, SM.image_emb)
     frames = _smart_frames(videos, work, lambda p, m: progress(p * 0.25, m))
     if not frames:
-        raise RuntimeError("ดึงภาพจากคลิปไม่ได้")
+        raise NoCleanFootage("คลิปที่หาได้มีโลโก้ช่องอื่น/ซับฝังทั้งหมด — ไม่ใส่ฟุตเทจ (ใช้ภาพแทน)")
     E = ie([f["img"] for f in frames], lambda p, m: progress(25 + p * 0.5, m))
     idx = [i for i, q in enumerate(queries) if (q or "").strip()]
     Q = te([queries[i] for i in idx])

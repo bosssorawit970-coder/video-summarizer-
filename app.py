@@ -1928,6 +1928,9 @@ def do_footage(jid: str, o: dict) -> None:
             raise RuntimeError("โหลดคลิปจากลิงก์ไม่ได้เลย — ลองลิงก์อื่น หรือดาวน์โหลดแล้วอัปเป็นไฟล์ผ่าน 📎 แทน")
         sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
         body = [k for k, x in enumerate(sh) if not x.get("head") and (x.get("text") or "").strip()]
+        for k in body:  # ฟุตเทจที่หามาเองรอบก่อน (ไม่ใช่ของบอส) → ล้างก่อนหาใหม่ (รอบก่อนอาจติดซับ/โลโก้)
+            if str(sh[k].get("own") or "").startswith("foot_"):
+                sh[k]["own"] = ""
         want = body if o.get("replace") else _foot_slots(sh, body)
         if not want:
             raise RuntimeError("ทุกช็อตมีรูป/คลิปของบอสแล้ว (ไม่มีรูปที่ใช้ซ้ำ) — ติ๊ก \"แทนที่ของเดิม\" ถ้าอยากให้ใช้คลิปจากลิงก์แทน")
@@ -1939,6 +1942,10 @@ def do_footage(jid: str, o: dict) -> None:
                                    [float(sh[k].get("end", 0)) - float(sh[k].get("start", 0)) + 0.8 for k in want],
                                    vids, _work(d, "work_foot"), progress=lambda p, msg: prog(30 + p * 0.55, msg))
                 how = "smart"
+            except FT.NoCleanFootage:
+                (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
+                save(jid, shots=_shots_public(sh))
+                raise
             except Exception as e:
                 print("การ์ดจอจับคู่ฟุตเทจไม่สำเร็จ ใช้ Gemini แทน:", str(e)[-300:])
                 m = None
