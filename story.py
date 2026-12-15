@@ -1134,7 +1134,8 @@ def match_refs(scenes: list[dict], refs: list[Path], topic: str = "") -> dict[in
             parts += [{"text": f"Reference {k}:"}, img]
     lines = "\n".join(f"{i + 1}. {s.get('narration', '')[:200]}" for i, s in enumerate(scenes))
     try:
-        data = P._parse_json(P._ask_gemini(MATCH_PROMPT.format(n=len(refs), scenes=lines), parts))
+        with P.gemini_deadline(45):  # ⏱ Gemini ไม่ตอบ → กระจายรูปตามลำดับเรื่องแทน (เคยค้างหลายนาทีตอน Gemini ล่ม)
+            data = P._parse_json(P._ask_gemini(MATCH_PROMPT.format(n=len(refs), scenes=lines), parts))
         out = {}
         for r in data.get("scenes") or []:
             i, k = int(r.get("id") or 0) - 1, int(r.get("ref") or 0) - 1
