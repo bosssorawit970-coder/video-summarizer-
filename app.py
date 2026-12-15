@@ -1890,6 +1890,25 @@ async def yt_callback(req: Request):
     return page("เชื่อมช่อง " + ((YS.cred().get("channel") or {}).get("title") or "") + " แล้ว", True)
 
 
+_VID_EXT = (".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi")
+
+
+def _foot_slots(sh: list[dict], body: list[int]) -> list[int]:
+    """ช็อตที่ใส่ฟุตเทจได้โดยไม่ทับของบอส: ช็อตว่าง + ช็อตที่ใช้ "รูป" ของบอสซ้ำ (ครั้งที่ 2 เป็นต้นไป) ที่ AI อยากได้วิดีโอ
+    รูปของบอสแต่ละรูปยังได้ลงที่แรกเสมอ · วิดีโอของบอสไม่แตะ · หาคลิปไม่เจอ = ช็อตนั้นใช้รูปเดิม
+    (เดิม: รูป 20 รูปถูกวนใส่ 176 ช็อต → "ทุกช็อตมีรูปแล้ว" หาคลิปจาก YouTube ไม่ได้เลย)"""
+    seen, out = set(), []
+    for k in body:
+        own = str(sh[k].get("own") or "")
+        if not own:
+            out.append(k)
+        elif not own.lower().endswith(_VID_EXT):
+            if own in seen and sh[k].get("type") in ("clip", "", None):
+                out.append(k)
+            seen.add(own)
+    return out
+
+
 def do_footage(jid: str, o: dict) -> None:
     """🎬 ลิงก์คลิปต้นฉบับ → AI หาช่วงที่ตรงกับแต่ละช็อต → ใส่เป็นคลิปประกอบของช็อตนั้น"""
     import footage as FT
@@ -1909,9 +1928,9 @@ def do_footage(jid: str, o: dict) -> None:
             raise RuntimeError("โหลดคลิปจากลิงก์ไม่ได้เลย — ลองลิงก์อื่น หรือดาวน์โหลดแล้วอัปเป็นไฟล์ผ่าน 📎 แทน")
         sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
         body = [k for k, x in enumerate(sh) if not x.get("head") and (x.get("text") or "").strip()]
-        want = [k for k in body if o.get("replace") or not sh[k].get("own")]
+        want = body if o.get("replace") else _foot_slots(sh, body)
         if not want:
-            raise RuntimeError("ทุกช็อตมีรูป/คลิปของบอสแล้ว — ติ๊ก \"แทนที่ของเดิม\" ถ้าอยากให้ใช้คลิปจากลิงก์แทน")
+            raise RuntimeError("ทุกช็อตมีรูป/คลิปของบอสแล้ว (ไม่มีรูปที่ใช้ซ้ำ) — ติ๊ก \"แทนที่ของเดิม\" ถ้าอยากให้ใช้คลิปจากลิงก์แทน")
         import smart as SM
         m, how = None, "gemini"
         if SM.ready():  # 🧠 การ์ดจอดูทุกครึ่งวินาที ให้คะแนนทั้งช่วงช็อต · ตัดตรงรอยต่อซีน · ไม่ใช้ช่วงซ้ำ
