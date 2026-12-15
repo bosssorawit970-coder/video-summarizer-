@@ -376,6 +376,9 @@ textarea,input[type=text],input[type=number],input[type=password],select{font-si
 .mfRow{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid #eee}.mfInfo{flex:1;min-width:0}.mfInfo b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mfRow .mPlay,.mfRow .mfPick{flex:0 0 auto}.mfPick.on{background:#1a9e55;color:#fff}.mFindOut:empty{display:none}
 .qcBox{margin-top:8px;padding:8px 10px;border-radius:10px;font-size:13px;line-height:1.5;background:#eaf7ee;color:#1f6b35;overflow-wrap:anywhere}
 .qcBox.bad{background:#fff4d6;color:#7a5200}
+.mBadge{font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;white-space:nowrap}.mBadge.ok{background:#e6f6ec;color:#1f6b35}.mBadge.mid{background:#fff4d6;color:#7a5200}.mBadge.bad{background:#fde8e8;color:#a61b1b}
+.scene.weakM{box-shadow:0 0 0 2px #f2b8b8 inset,var(--shadow)}
+.mJump{border:0;background:none;color:inherit;text-decoration:underline;font-weight:700;padding:0 3px;min-height:0;cursor:pointer}
 .qcBox ul{margin:4px 0 0;padding-left:18px}
 .qcBox .qt{font-variant-numeric:tabular-nums;font-weight:600}
 .vchips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px;flex:1 1 100%}.vchips button{flex:1 1 auto;min-height:40px;padding:6px 10px;border-radius:999px;background:#f3f4f8;border:1px solid #e3e5ee;color:inherit;font-weight:600;width:auto}.vchips button.on{background:var(--accent,#e8455a);border-color:transparent;color:#fff}
@@ -1360,6 +1363,7 @@ label.hint:has(> input[type=radio]) + br,label.hint:has(> input[type=checkbox]) 
     <div class="tmRow"><span class="hint tmLine" id="doneTiming"></span><button type="button" class="repBtn ghost">📋 ก๊อปรายงานส่ง Claude</button></div>
     <p class="hint hidden" id="doneWarn" style="background:#fff4d6;color:#7a5200;padding:8px;border-radius:8px"></p>
     <div class="qcBox hidden" id="doneQc"></div>
+    <div class="qcBox bad hidden" id="doneMatch"></div>
     <video id="outVid" controls></video>
     <div id="mixBox" class="mbox">
       <div class="mhead"><b>🎵 เพลงประกอบ</b><span class="hint">เปลี่ยน/ลบเพลงได้ในไม่กี่วินาที ไม่ต้องสร้างวิดีโอใหม่</span></div>
@@ -2450,19 +2454,33 @@ async function watchPreview(id) {
   prevPoll = setTimeout(() => watchPreview(id), 2000);
 }
 
+// 🎯 คะแนนว่าภาพตรงบทแค่ไหน (การ์ดจอให้คะแนนตอนหาภาพ) — ใช้ค่าตัดเดียวกับฝั่งโปรแกรม (story.MATCH_OK / MATCH_WEAK)
+const matchOf = c => { const v = (c.opt_match || {})[c.img]; return typeof v === "number" ? v : null; };
+const matchLv = v => v == null ? null : v >= 0.26 ? ["ok", "✅ ภาพตรงบท"] : v >= 0.24 ? ["mid", "🟡 ภาพพอใช้"] : ["bad", "⚠️ ภาพอาจไม่ตรงบท"];
+const weakScenes = list => list.map((c, i) => matchLv(matchOf(c))?.[0] === "bad" ? i : -1).filter(i => i >= 0);
+function nextMatch(c) {  // 🔁 ภาพอื่นในฉากที่คะแนนดีกว่า (ไม่มี = ตัวถัดไปตามลำดับคะแนน วนรอบ)
+  const pool = Object.entries(c.opt_match || {}).filter(([n]) => n === c.img || (c.options || []).includes(n)).sort((a, b) => b[1] - a[1]);
+  if (pool.length < 2) return null;
+  const cur = matchOf(c) ?? -1, better = pool.find(([n, v]) => n !== c.img && v > cur + 0.005);
+  if (better) return better[0];
+  const k = pool.findIndex(([n]) => n === c.img);
+  return pool[(k + 1) % pool.length][0];
+}
 function drawScenes() {
   const src = n => `/api/jobs/${job.id}/scenes/${n}`;
+  const wk = weakScenes(clips);
   $("#clips").innerHTML = (job.plan?.note ? `<p class="hint" style="background:#fff4d6;color:#7a5200;padding:10px;border-radius:8px">⚠️ ${esc(job.plan.note)}</p>` : "")
+    + (wk.length ? `<div class="qcBox bad" style="margin-bottom:12px">🎯 <b>ภาพอาจไม่ตรงบท ${wk.length} ฉาก:</b> ${wk.map(i => `<button type="button" class="mJump" data-jump="${i}">ฉาก ${i + 1}</button>`).join(" ")}<br>แตะเลขฉากเพื่อไปที่ฉากนั้น แล้วกด 🔁 ภาพถัดไป (เลือกภาพที่ตรงกว่าให้) หรือ 📷 หาภาพใหม่</div>` : "")
     + (cfg.pexels ? `<button id="allPhotos" style="width:100%;margin-bottom:12px">📷 เปลี่ยนเป็นภาพถ่ายฟรีทุกฉาก (ใช้เมื่อภาพ AI ดูงงๆ)</button>` : "") + clips.map((c, i) => {
     const opts = [...new Set([...(c.options || []), ...(c.img ? [c.img] : [])])];
     return `
-    <div class="scene" data-i="${i}">
+    <div class="scene${matchLv(matchOf(c))?.[0] === "bad" ? " weakM" : ""}" data-i="${i}">
       <div class="pic">${!c.img ? `<div class="hint" style="padding:30px 8px;text-align:center">ยังไม่มีภาพ<br>กด 📷 หรือ 📁 ด้านล่าง</div>`
         : isVid(c.img) ? `<div class="zoomable" data-zoom="${src(c.img)}" data-vid="1"><video src="${src(c.img)}" poster="${src(posterOf(c.img))}" preload="metadata" muted playsinline></video><span class="playBadge">▶</span></div>`
         : `<div class="zoomable" data-zoom="${src(c.img)}"><img src="${src(c.img)}" alt="" onerror="imgRetry(this)"><span class="zoomBadge">⤢</span></div>`}</div>
       ${c.weak || c.weak_photo ? `<p class="hint" style="color:#b45309;margin:4px 0">⚠️ AI ดูแล้วว่าภาพยังไม่ค่อยตรงบท — ลองพิมพ์คำค้นเองแล้วกด 📷</p>` : ""}
       <div>
-        <div class="head"><span class="num">${String(i + 1).padStart(2, "0")}</span><span class="spacer"></span>
+        <div class="head"><span class="num">${String(i + 1).padStart(2, "0")}</span>${(lv => lv ? `<span class="mBadge ${lv[0]}" title="การ์ดจอให้คะแนนภาพเทียบกับคำบรรยายภาพของฉาก">${lv[1]}</span>` : "")(matchLv(matchOf(c)))}<span class="spacer"></span>
           <button class="ghost" data-a="up" title="เลื่อนขึ้น">↑</button><button class="ghost" data-a="del">ลบ</button></div>
         <input type="text" data-k="headline" maxlength="40" placeholder="ข้อความบนจอ (เว้นว่างได้)" value="${esc(c.headline || "")}">
         <textarea data-k="narration" rows="3" placeholder="บทพากย์ฉากนี้">${esc(c.narration || "")}</textarea>
@@ -2482,6 +2500,7 @@ function drawScenes() {
         ${c.generic ? `<div class="warn" style="margin-bottom:6px">⚠️ AI คิดภาพให้ฉากนี้ไม่ได้ ภาพอาจไม่เกี่ยวกับบท — เปิด "คำบรรยายภาพ" ด้านล่าง พิมพ์ภาพที่อยากได้ (อังกฤษ) แล้วกด 🎲</div>` : ""}
         ${opts.length > 1 ? `<div class="thumbs">${opts.map(n => `<span class="tw"><img data-pick="${esc(n)}" src="${src(posterOf(n))}" class="${n === c.img ? "on" : ""}" alt="">${isVid(n) ? "<b>▶</b>" : ""}</span>`).join("")}</div>` : ""}
         <div class="row imgbtns">
+          ${nextMatch(c) ? `<button data-a="nextMatch" title="สลับเป็นภาพอื่นในฉากนี้ที่การ์ดจอให้คะแนนว่าตรงบทกว่า">🔁 ภาพถัดไป</button>` : ""}
           <button data-a="regen">🎲 AI วาด 3 ภาพ</button>
           ${cfg.pexels ? `<button data-a="photo">📷 ภาพถ่ายจริง</button>` : ""}
           ${cfg.videos ? `<button data-a="video">📹 วิดีโอ</button>` : ""}
@@ -2618,7 +2637,10 @@ $("#clips").addEventListener("click", async e => {
   if (e.target.dataset.pick && isStory()) {
     const i = +e.target.closest(".scene").dataset.i; clips[i].img = e.target.dataset.pick; clips[i].weak = clips[i].weak_photo = false; return drawScenes();
   }
+  if (e.target.dataset.jump != null) { const el = document.querySelector(`#clips .scene[data-i="${e.target.dataset.jump}"]`); el?.scrollIntoView({behavior: "smooth", block: "start"}); return; }
   const a = e.target.dataset.a, i = +e.target.closest(isStory() ? ".scene" : ".clip")?.dataset.i; if (!a) return;
+  if (isStory() && a === "nextMatch") { const n = nextMatch(clips[i]); if (n) { clips[i].img = n; clips[i].weak = clips[i].weak_photo = false; drawScenes();
+    document.querySelector(`#clips .scene[data-i="${i}"]`)?.scrollIntoView({block: "nearest"}); } return; }
   if (isStory() && (a === "regen" || a === "photo" || a === "video")) {
     const card = e.target.closest(".scene"), b = e.target, label = b.textContent;
     card.querySelectorAll(".imgbtns button").forEach(x => x.disabled = true);
@@ -3456,6 +3478,11 @@ function enterDone() {
   showPost(job.post);
   $("#doneWarn").textContent = job.warn ? "ℹ️ " + job.warn : ""; $("#doneWarn").classList.toggle("hidden", !job.warn);
   qcView($("#doneQc"), job.qc, "#outVid");
+  { const wk = weakScenes(p.scenes || []), b = $("#doneMatch");
+    b.classList.toggle("hidden", !wk.length);
+    b.innerHTML = wk.length ? `🎯 <b>ภาพอาจไม่ตรงบท:</b> ฉาก ${wk.map(i => i + 1).join(", ")}<br><button type="button" id="fixMatch" style="margin-top:6px">🔁 แก้ภาพฉากพวกนี้</button>` : "";
+    if (wk.length) $("#fixMatch").onclick = () => { $("#outVid").pause(); enterReview();
+      setTimeout(() => document.querySelector(`#clips .scene[data-i="${wk[0]}"]`)?.scrollIntoView({behavior: "smooth", block: "start"}), 300); }; }
   $("#thumbBox").classList.toggle("hidden", !job.thumb);
   if (job.thumb) {
     $("#thumbImg").src = `/api/jobs/${job.id}/thumb.jpg?t=${Date.now()}`;

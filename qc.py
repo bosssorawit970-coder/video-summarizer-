@@ -107,3 +107,43 @@ def summary(q: dict | None, limit: int = 5) -> str:
     parts = [x["msg"] if x["kind"] in ("loud", "quiet", "clip") else f"{_fmt(x['t'])} {x['msg']}" for x in its[:limit]]
     more = f" (+อีก {len(its) - limit})" if len(its) > limit else ""
     return f"🩺 ตรวจคลิปเจอ {len(its)} จุด: " + " · ".join(parts) + more
+
+
+def contact_sheet(video: Path, out: Path, n: int = 6, cap: float = 40.0) -> Path | None:
+    """🖼 ภาพตัวอย่างจากคลิป n ภาพ (กระจายทั้งคลิป) เรียงเป็นตาราง 3 ช่อง → ส่งไปกับแจ้งเตือนมือถือ · เพดาน cap วิ"""
+    import json as _j
+    import subprocess as _sp
+    import tempfile
+    import time
+    from PIL import Image
+    t0 = time.time()
+    try:
+        info = _j.loads(_sp.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=width,height",
+                                 "-select_streams", "v:0", "-of", "json", str(video)],
+                                capture_output=True, text=True, timeout=15).stdout)
+        dur = float(info["format"]["duration"])
+        w, h = info["streams"][0]["width"], info["streams"][0]["height"]
+    except Exception:
+        return None
+    tw = 240 if h > w else 320
+    th = round(tw * h / w / 2) * 2
+    tiles = []
+    with tempfile.TemporaryDirectory() as td:
+        for k in range(n):
+            if time.time() - t0 > cap:
+                break
+            f = Path(td) / f"{k}.jpg"
+            _sp.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{dur * (k + 0.5) / n:.2f}", "-i", str(video), "-frames:v", "1",
+                     "-vf", f"scale={tw}:{th}", "-q:v", "4", str(f)], capture_output=True, timeout=20)
+            if f.is_file():
+                tiles.append(Image.open(f).convert("RGB"))
+        if not tiles:
+            return None
+        cols = 3
+        rows = (len(tiles) + cols - 1) // cols
+        g = 4
+        sheet = Image.new("RGB", (cols * tw + (cols + 1) * g, rows * th + (rows + 1) * g), (20, 20, 24))
+        for k, im in enumerate(tiles):
+            sheet.paste(im, (g + (k % cols) * (tw + g), g + (k // cols) * (th + g)))
+        sheet.save(out, "JPEG", quality=82)
+    return out

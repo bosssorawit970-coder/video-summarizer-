@@ -203,7 +203,11 @@ def _done_watch(jid: str, changes: dict) -> None:
         msg = (changes.get("message") if k == "status" else (changes[k] or {}).get("message")) or ""
         name = changes.get("name") or j.get("name") or "งาน"
         q_ = (changes.get("qc") or j.get("qc")) if k == "status" else (changes[k] or {}).get("qc")
-        threading.Thread(target=_push_done, args=(jid, name, what, new != "error", msg, q_), daemon=True).start()
+        vid = None
+        if new == "done":
+            vid = job_dir(jid) / ("final.mp4" if k == "cut" else "output.mp4" if k == "status" else "_none_")
+        weak = ((changes.get("plan") or j.get("plan") or {}).get("match_weak") or []) if k == "status" else []
+        threading.Thread(target=_push_done, args=(jid, name, what, new != "error", msg, q_, vid, weak), daemon=True).start()
     # 👀 คลิปยาวทำเสร็จ → ตรวจคลิปให้เองทันที (บอสไม่ต้องนั่งกด) แล้วแจ้งคะแนนเข้ามือถือ
     if changes.get("status") == "done" and j.get("status") in ("rendering", "analyzing", "queued") \
             and (j.get("opts") or {}).get("longform") and _prefs().get("auto_review", True) is not False \
@@ -232,7 +236,8 @@ def _run_qc(jid: str, out: Path, scenes: list[dict] | None = None) -> dict | Non
         return None
 
 
-def _push_done(jid: str, name: str, what: str, ok: bool, msg: str, q_: dict | None = None) -> None:
+def _push_done(jid: str, name: str, what: str, ok: bool, msg: str, q_: dict | None = None,
+               vid: Path | None = None, weak: list | None = None) -> None:
     if _prefs().get("notify", True) is False:
         return
     import urllib.request
@@ -246,9 +251,27 @@ def _push_done(jid: str, name: str, what: str, ok: bool, msg: str, q_: dict | No
                 body += "\n" + QC.summary(q_, 3)[:300]
         except Exception:
             pass
+        if ok and weak:
+            body += "\n🎯 ภาพอาจไม่ตรงบท: ฉาก " + ", ".join(map(str, weak[:12])) + " — เปิดงาน → แก้บทแล้วสร้างใหม่ → กด 🔁 ในฉากนั้น"
         h = {"Title": "Sarup Clip", "Tags": "white_check_mark" if ok else "x", "Priority": "default" if ok else "high"}
         if url:
             h["Click"] = f"{url}/#{jid}"
+        sheet = None
+        if ok and vid and Path(vid).is_file():  # 🖼 ภาพจากคลิป 6 ภาพ ดูในแจ้งเตือนได้เลย ไม่ต้องเปิดวิดีโอ (เพดาน 40 วิ · ทำหลังคลิปเสร็จ ไม่เพิ่มเวลาทำคลิป)
+            try:
+                import qc as QC
+                sheet = QC.contact_sheet(Path(vid), job_dir(jid) / "preview_sheet.jpg")
+            except Exception as e:
+                print("  (ทำภาพตัวอย่างแจ้งเตือนไม่ได้:", str(e)[:80], ")")
+        if sheet:
+            from urllib.parse import urlencode
+            qs = urlencode({"message": f"{title}\n{body}", "filename": "preview.jpg"})
+            req = urllib.request.Request(f"https://ntfy.sh/{_phone_topic()}?{qs}", data=sheet.read_bytes(), headers=h, method="PUT")
+            try:
+                urllib.request.urlopen(req, timeout=30).read()
+                return
+            except Exception as e:
+                print("  (ส่งภาพตัวอย่างไม่ได้ ส่งแค่ข้อความ:", str(e)[:80], ")")
         req = urllib.request.Request(f"https://ntfy.sh/{_phone_topic()}", data=f"{title}\n{body}".encode(), headers=h)
         urllib.request.urlopen(req, timeout=15).read()
     except Exception as e:
@@ -576,6 +599,8 @@ def _analyze_story(jid: str) -> dict:
             plan["note"] = ((plan.get("note") or "") + f" · แทรกวิดีโอฟรีแล้ว {nv} ฉาก (▶) — ภาพนิ่งเดิมยังเลือกกลับได้").strip(" ·")
     if ok == 0 and not plan.get("note"):
         plan["note"] = "วาดภาพด้วย AI ไม่ได้ (ไม่มีไลบรารี/การ์ดจอ) จึงใช้ภาพพื้นหลังไล่สีแทน"
+    save(jid, step="images", progress=98, message=_tm("🎯 ให้คะแนนว่าภาพตรงบทแค่ไหน"))
+    ST.match_scores(plan, d / "scenes", cap=25)  # ⏱ เพดาน 25 วิ
     return plan
 
 
@@ -1017,6 +1042,10 @@ def do_render_story(jid: str) -> None:
                                      plan.get("title") or j["name"], "", thumb, work, brand)
                 except Exception as e2:
                     print("ทำภาพปกไม่ได้:", e2)
+        try:  # 🎯 ภาพที่บอสเปลี่ยนเองตอนตรวจบท ยังไม่มีคะแนน → ให้คะแนนเฉพาะภาพที่ใช้จริง (เพดาน 10 วิ)
+            plan["match_weak"] = [k + 1 for k in ST.match_scores(plan, d / "scenes", cap=10, current_only=True)]
+        except Exception as e:
+            print("ให้คะแนนภาพไม่ได้:", e)
         ST.render_story(plan, d / "scenes", work, out, voice=r["voice"], tone=r.get("tone", "natural"), rate=r["rate"], layout=layout,
                         sfx=r.get("gfx_sfx", True), ai_motion=bool(r.get("ai_motion")),
                         ambience=r.get("ambience", True), sound_dir=ASSETS / "sfx",
@@ -2395,6 +2424,10 @@ def job_report(j: dict) -> str:
     note = (j.get("plan") or {}).get("note") or j.get("warn")
     if note:
         lines.append(f"หมายเหตุ: {str(note)[:600]}")
+    if sc and any(x.get("opt_match") for x in sc):
+        mw = [k + 1 for k, x in enumerate(sc) if (x.get("opt_match") or {}).get(x.get("img"), 1) < ST.MATCH_WEAK]
+        lines.append("🎯 คะแนนภาพตรงบท: " + (f"อาจไม่ตรง ฉาก {', '.join(map(str, mw[:20]))}" if mw else "ผ่านทุกฉาก")
+                     + f" (มีคะแนน {sum(1 for x in sc if x.get('opt_match'))}/{len(sc)} ฉาก)")
     if j.get("status") == "error" and j.get("detail"):
         lines.append("รายละเอียดข้อผิดพลาด:\n" + str(j["detail"])[-1500:])
     for name in SUBTASKS:

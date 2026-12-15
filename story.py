@@ -1532,6 +1532,55 @@ def redo_weak_painted(plan: dict, scene_dir: Path, layout: str, style: str, prog
     return redone
 
 
+MATCH_OK, MATCH_WEAK = 0.26, 0.24  # 🎯 คะแนนการ์ดจอ (CLIP) ภาพ vs คำบรรยายฉาก: ภาพที่ตรง ≈ 0.26-0.34 · ไม่เกี่ยว ≤ 0.248
+
+
+def match_scores(plan: dict, scene_dir: Path, cap: float = 25.0, current_only: bool = False) -> list[int]:
+    """🎯 ให้คะแนนว่าภาพของแต่ละฉาก (และตัวเลือกอื่นในฉาก) ตรงคำบรรยายภาพแค่ไหน → s["opt_match"] = {ชื่อภาพ: คะแนน}
+    ใช้สมองการ์ดจอ (ไม่ใช้โควตา Gemini) · ข้ามรูปของบอส · เพดานเวลา cap วิ (เกินแล้วฉากที่เหลือไม่มีคะแนน)
+    คืนเลขฉาก (นับจาก 0) ที่ภาพอาจไม่ตรงบท"""
+    import time
+    try:
+        import smart as SM
+        if not SM.ready():
+            return []
+    except Exception:
+        return []
+    t0, weak = time.time(), []
+    scenes = plan.get("scenes") or []
+    todo = []
+    for k, x in enumerate(scenes):
+        txt = (x.get("image") or x.get("search") or "").strip()[:200]
+        if not x.get("img") or not txt or re.search(r"[ก-๙]", txt) or (x.get("ref_direct") and not x.get("footage")) or x.get("ref"):
+            continue
+        if current_only and x["img"] in (x.get("opt_match") or {}):
+            continue
+        todo.append((k, txt))
+    if not todo:
+        return [k for k, x in enumerate(scenes) if (x.get("opt_match") or {}).get(x.get("img"), 1) < MATCH_WEAK]
+    try:
+        Q = SM.text_emb([t for _, t in todo])
+        for qi, (k, _) in enumerate(todo):
+            if time.time() - t0 > cap:
+                print(f"🎯 ให้คะแนนภาพครบเวลา {cap:.0f} วิ — ฉากที่เหลือไม่มีคะแนน")
+                break
+            x = scenes[k]
+            names = [x["img"]] if current_only else list(dict.fromkeys([x["img"]] + (x.get("options") or [])))[:8]
+            files = [(n, scene_dir / poster(n)) for n in names]
+            files = [(n, f) for n, f in files if f.is_file()]
+            if not files:
+                continue
+            sc = SM.image_emb([f for _, f in files]) @ Q[qi]
+            m = dict(x.get("opt_match") or {})
+            m.update({n: round(float(v), 3) for (n, _), v in zip(files, sc)})
+            x["opt_match"] = m
+    except Exception as e:
+        print("ให้คะแนนภาพไม่ได้:", str(e)[-150:])
+    weak = [k for k, x in enumerate(scenes) if (x.get("opt_match") or {}).get(x.get("img"), 1) < MATCH_WEAK]
+    print(f"⏱ 🎯 ให้คะแนนภาพ {len(todo)} ฉากใน {time.time() - t0:.1f} วิ · อาจไม่ตรง {len(weak)} ฉาก")
+    return weak
+
+
 def _ahash(f: Path) -> int | None:
     """ลายนิ้วมือภาพ (8x8) — ไฟล์คนละชื่อแต่ภาพเดียวกันก็จับได้"""
     if f.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp") or not f.exists():
