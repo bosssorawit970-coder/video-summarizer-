@@ -1717,8 +1717,214 @@ TRANSITIONS = ["fade"]  # บอสชอบ Dissolve (ภาพจางซ้�
 SECOND_SHOT = 4.5  # ฉากยาวกว่านี้ (วินาที) → ครึ่งหลังตัดเป็นมุมใกล้ (เปลี่ยนภาพทุก 2-4 วิ ตามจังหวะ Shorts)
 
 
+# ═════════ 🎬 อัปเกรดตัดต่อ (ธ.ค. 2026) ═════════
+_FOCUS: dict = {}
+_STATS: dict = {}
+
+
+def _sig(p: Path):
+    try:
+        return (str(p), p.stat().st_mtime, p.stat().st_size)
+    except Exception:
+        return (str(p), 0, 0)
+
+
+def _box3(a, k: int = 3):
+    import numpy as np
+    pad = k // 2
+    b = np.pad(a, pad, mode="edge")
+    c = np.cumsum(np.cumsum(b, 0), 1)
+    c = np.pad(c, ((1, 0), (1, 0)))
+    return (c[k:, k:] - c[:-k, k:] - c[k:, :-k] + c[:-k, :-k]) / (k * k)
+
+
+def focus_of(img: Path) -> tuple[float, float]:
+    """🎯 จุดที่ควรอยู่กลางเฟรมเวลาครอปภาพ (0..1): หน้าคน (ถ้ามี OpenCV) → จุดเด่นของภาพ (saliency) → กลางภาพ
+    ใช้กับภาพแนวนอนที่ต้องครอปเป็นแนวตั้ง/จัตุรัส ไม่ให้หัวคน/ตัวสัตว์หลุดขอบ · ภาพละ ~0.05-0.15 วิ"""
+    key = _sig(img)
+    if key in _FOCUS:
+        return _FOCUS[key]
+    res = (0.5, 0.5)
+    try:
+        import numpy as np
+        from PIL import Image
+        with Image.open(img) as im:
+            g = im.convert("L")
+            w0, h0 = g.size
+            g.thumbnail((480, 480))
+            a = np.asarray(g, np.float32)
+        h, w = a.shape
+        done = False
+        try:  # หน้าคน (OpenCV มีมากับหลายแพ็กเกจ — ไม่มีก็ข้าม)
+            import cv2
+            xml = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
+            if not xml.is_file():
+                raise FileNotFoundError(xml)
+            cc = _FOCUS.get("_cc") or cv2.CascadeClassifier(str(xml))
+            _FOCUS["_cc"] = cc
+            fs = cc.detectMultiScale(a.astype(np.uint8), scaleFactor=1.1, minNeighbors=6, minSize=(max(20, w // 25),) * 2)
+            fs = [f for f in fs if f[2] * f[3] >= 0.004 * w * h]
+            if len(fs):
+                wt = np.array([f[2] * f[3] for f in fs], np.float32)
+                cx = float((np.array([f[0] + f[2] / 2 for f in fs]) * wt).sum() / wt.sum()) / w
+                cy = float((np.array([f[1] + f[3] / 2 for f in fs]) * wt).sum() / wt.sum()) / h
+                res = (cx, min(1.0, cy + 0.08))  # เว้นที่เหนือหัวนิดหน่อย ไม่ให้หน้าชิดขอบบน
+                done = True
+        except Exception:
+            pass
+        if not done:  # จุดเด่นของภาพแบบ spectral residual (Hou & Zhang 2007) บนภาพเล็ก 64px
+            s_ = np.asarray(Image.fromarray(a.astype(np.uint8)).resize((64, max(8, int(64 * h / w)))), np.float32)
+            F = np.fft.fft2(s_)
+            la = np.log(np.abs(F) + 1e-6)
+            sal = np.abs(np.fft.ifft2(np.exp((la - _box3(la, 3)) + 1j * np.angle(F)))) ** 2
+            sal = _box3(_box3(sal, 5), 5)
+            m = sal >= np.quantile(sal, 0.92)
+            ys, xs = np.nonzero(m)
+            if len(xs) > 3:
+                wv = sal[ys, xs]
+                cx = float((xs * wv).sum() / wv.sum()) / sal.shape[1]
+                cy = float((ys * wv).sum() / wv.sum()) / sal.shape[0]
+                res = (0.5 + 0.75 * (cx - 0.5), 0.5 + 0.6 * (cy - 0.5))  # ดึงเข้าหากลางภาพบ้าง กันพลาด
+    except Exception as e:
+        print("หาจุดเด่นของภาพไม่ได้:", str(e)[-120:])
+    res = (round(min(1.0, max(0.0, res[0])), 3), round(min(1.0, max(0.0, res[1])), 3))
+    _FOCUS[key] = res
+    return res
+
+
+def img_stats(img: Path) -> tuple[float, float] | None:
+    """ความสว่าง (0..1) และความสด (0..1) ของภาพ — ใช้ปรับสีให้ทุกฉากเข้าชุดกัน"""
+    key = _sig(img)
+    if key in _STATS:
+        return _STATS[key]
+    try:
+        import numpy as np
+        from PIL import Image
+        with Image.open(img) as im:
+            hsv = np.asarray(im.convert("RGB").resize((64, 64)).convert("HSV"), np.float32) / 255
+        r = (float(hsv[..., 2].mean()), float(hsv[..., 1].mean()))
+    except Exception:
+        r = None
+    _STATS[key] = r
+    return r
+
+
+def grade_for(img: Path, ref: tuple[float, float] | None) -> str:
+    """🎨 ปรับความสว่าง/ความสดของภาพนี้เข้าหาค่ากลางของทั้งคลิป (เบาๆ มีเพดาน) → ภาพจริง/ภาพ AI/ฟุตเทจดูเป็นชุดเดียวกัน"""
+    if not ref:
+        return ""
+    st = img_stats(img)
+    if not st:
+        return ""
+    v, sa = st
+    db = max(-0.07, min(0.07, 0.5 * (ref[0] - v)))
+    k = max(0.85, min(1.2, 1 + 0.6 * (ref[1] / sa - 1))) if sa > 0.04 else 1.0
+    if abs(db) < 0.015 and abs(k - 1) < 0.04:
+        return ""
+    return f"eq=brightness={db:.3f}:saturation={k:.3f}"
+
+
+TWIST = re.compile(r"^\s*(แต่|ทว่า|ที่จริง|ความจริง|แท้จริง|ปรากฏว่า|กลับกลายเป็น|ใครจะไปคิด|เฉลย|คำตอบคือ|และแล้ว|สุดท้ายแล้ว)")
+
+
+def tighten_voice(narr: Path, out: Path, keep: float = 0.3) -> Path:
+    """✂️ ตัดช่วงเงียบในเสียงพากย์: หัว-ท้ายเหลือนิดเดียว · ช่องเงียบกลางประโยคยาวเกิน 0.4 วิ → เหลือ {keep} วิ
+    ตัดแล้วสั้นลงน้อยกว่า 0.15 วิ หรือหายไปเกิน 40% (ผิดปกติ) → ใช้เสียงเดิม"""
+    try:
+        d0 = P.probe(narr)["duration"]
+        P.run(["ffmpeg", "-y", "-v", "error", "-i", str(narr), "-af",
+               "silenceremove=start_periods=1:start_duration=0:start_threshold=-45dB:start_silence=0.05:"
+               f"stop_periods=-1:stop_duration=0.4:stop_threshold=-45dB:stop_silence={keep}",
+               "-ar", "44100", "-ac", "2", str(out)])
+        d1 = P.probe(out)["duration"]
+        if d1 < d0 * 0.6 or d0 - d1 < 0.15:
+            return narr
+        return out
+    except Exception as e:
+        print("ตัดช่วงเงียบเสียงพากย์ไม่ได้:", str(e)[-150:])
+        return narr
+
+
+def pick_shots(scenes: list[dict], scene_dir: Path, est: list[float], hook: bool = True) -> int:
+    """🎞 ภาพเพิ่มในฉาก (จากตัวเลือกที่การ์ดจอให้คะแนนว่าตรงบทแล้ว ไม่ซ้ำฉากอื่น):
+    · ฉากแรก: 3 วิแรกเปลี่ยนภาพทุก ~1 วิ ดึงคนดูไม่ให้ปัดทิ้ง
+    · ฉากยาวกว่า SECOND_SHOT: ครึ่งหลังเปลี่ยนเป็นอีกภาพ (แทนการซูมภาพเดิม)
+    ใส่ s["_shots"] = [[ชื่อภาพ, วินาที], ...] · คืนจำนวนฉากที่ได้ภาพเพิ่ม"""
+    mains = {s.get("img") for s in scenes if s.get("img")}
+    hashes = [h for h in (_ahash(scene_dir / poster(m)) for m in mains if m) if h is not None]
+    used, n = set(), 0
+    for k, s in enumerate(scenes):
+        s.pop("_shots", None)
+        img = s.get("img") or ""
+        if not img or is_video(img) or img.startswith("anim_") or s.get("_D") or s.get("need_own") \
+                or (s.get("ref_direct") and not s.get("footage")) or s.get("img_locked"):
+            continue
+        om = s.get("opt_match") or {}
+        base = om.get(img)
+        if base is None:
+            continue
+        D = est[k]
+        want = 2 if (k == 0 and hook and D >= 2.6) else 1 if D > SECOND_SHOT else 0
+        if not want:
+            continue
+        alts = []
+        for nm, v in sorted(om.items(), key=lambda x: -x[1]):
+            if len(alts) >= want:
+                break
+            if nm == img or nm in mains or nm in used or is_video(nm) or v < max(MATCH_OK, base - 0.03):
+                continue
+            f = scene_dir / nm
+            h = _ahash(f)
+            if not f.is_file() or (h is not None and any(_same(h, x) for x in hashes)):
+                continue
+            alts.append(nm)
+            if h is not None:
+                hashes.append(h)
+        if not alts:
+            continue
+        used.update(alts)
+        if k == 0 and hook:
+            sh = [[img, 1.1], [alts[0], 1.0]]
+            rest = D - 2.1
+            if rest >= 0.6:
+                sh.append([alts[1] if len(alts) > 1 else img, rest])
+            else:
+                sh[-1][1] = D - 1.1
+        else:
+            sh = [[img, round(D * 0.5, 3)], [alts[0], round(D - D * 0.5, 3)]]
+        s["_shots"] = sh
+        n += 1
+    return n
+
+
+def beat_adjust(est: list[float], beats: list[float], t0: float = 0.0, lo: float = -0.1, hi: float = 0.2) -> list[float]:
+    """🥁 เลื่อนจุดตัดฉากให้ลงบีตเพลงที่ใกล้ที่สุด (ยืดหาง/หดหางฉากได้ {lo}..{hi} วิ — เสียงพากย์ไม่ขาด) · คืนค่าที่ปรับของแต่ละฉาก"""
+    import bisect
+    adj = [0.0] * len(est)
+    if not beats:
+        return adj
+    halves = [(a + b) / 2 for a, b in zip(beats, beats[1:])]  # ไม่มีบีตใกล้ๆ → ลงครึ่งจังหวะแทน
+    t = t0
+    for k in range(len(est) - 1):
+        cut = t + est[k] - XF / 2  # จุดกึ่งกลางทรานซิชันไปฉากถัดไป
+        best = None
+        for grid in (beats, halves):
+            j = bisect.bisect_left(grid, cut + lo)
+            while j < len(grid) and grid[j] <= cut + hi:
+                if best is None or abs(grid[j] - cut) < abs(best - cut):
+                    best = grid[j]
+                j += 1
+            if best is not None:
+                break
+        if best is not None:
+            adj[k] = round(best - cut, 3)
+        t += est[k] + adj[k] - XF
+    return adj
+
+
 def _motion(kind: str, W: int, H: int, D: float, color: str = "", full: bool = False,
-            card: tuple[int, int] | None = None, fit: float = 0.0, second: bool = True) -> str:
+            card: tuple[int, int] | None = None, fit: float = 0.0, second: bool = True,
+            focus: tuple[float, float] = (0.5, 0.5)) -> str:
     """ภาพนิ่ง → กล้องเคลื่อนตามอารมณ์ฉาก → filter [0:v] → [mv]
     full=True: ภาพเต็มจอ · False: ภาพจัตุรัสกลางจอบนพื้นหลังเบลอของภาพเดียวกัน
     kind: zoom_in · zoom_out · pan_right/left/up/down · punch (กระชากซูมเข้า) · punch_shake (กระชาก+สั่น) · pan_shake (เลื่อน+สั่นเบาๆ)
@@ -1759,7 +1965,10 @@ def _motion(kind: str, W: int, H: int, D: float, color: str = "", full: bool = F
     y0 = f"(H-H/({zz}))*({ccy})"
     x1 = f"{x0}+W/({zz})"
     y1 = f"{y0}+H/({zz})"
-    fg = (f"scale={OW}:{OH}:force_original_aspect_ratio=increase,crop={OW}:{OH},setsar=1,"
+    fx, fy = focus  # 🎯 ครอปให้จุดเด่น (หน้าคน/ตัวเอก) อยู่ในเฟรม แทนการตัดกลางภาพเสมอ
+    cxy = "" if (fx, fy) == (0.5, 0.5) else (f":x='min(max(iw*{fx:.3f}-ow/2,0),iw-ow)'"
+                                             f":y='min(max(ih*{fy:.3f}-oh/2,0),ih-oh)'")
+    fg = (f"scale={OW}:{OH}:force_original_aspect_ratio=increase,crop={OW}:{OH}{cxy},setsar=1,"
           f"perspective=x0='{x0}':y0='{y0}':x1='{x1}':y1='{y0}':x2='{x0}':y2='{y1}':x3='{x1}':y3='{y1}'"
           f":interpolation=cubic:sense=source:eval=frame")
     if color:
@@ -1938,6 +2147,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     vertical = H > W
     nd = P.probe(narr)["duration"] if narr else 0.0
     D = max(2.5, nd + LEAD + TAIL + float(scene.get("pause") or 0))  # คลิปยาว: เว้นจังหวะหายใจ/จบบท
+    D = max(2.0, D + float(scene.get("_dadj") or 0))  # 🥁 ยืด/หดหางฉากให้จุดตัดลงบีตเพลง + เว้นจังหวะก่อนเฉลย
     # 🎬 ตัดต่อตามเสียงพากย์ของบอส: ความยาวฉากตายตัวตามเสียงจริง · ไม่ใส่เสียงพากย์ในฉาก (ปูเสียงเต็มทีหลัง ไม่เลื่อน)
     lead = float(scene["_lead"]) if "_lead" in scene else LEAD
     novoice = bool(scene.get("_novoice"))
@@ -1975,6 +2185,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     video = is_video(img.name)
     sty = scene_style(scene, i)
     anim = img.name.startswith("anim_")  # ฉากแอนิเมชันกราฟิก (ไม่มีภาพจริง): พื้นหลังเต็มจอลอยช้าๆ
+    shots = None
     if anim:
         motion = (f"[0:v]crop={W}:{H}:x='(iw-{W})/2+(iw-{W})/2*sin(t*0.5)':"
                   f"y='(ih-{H})/2+(ih-{H})/2*cos(t*0.4)',setsar=1[mv]")
@@ -1991,9 +2202,44 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
                     ar = im_.size[0] / max(1, im_.size[1])
             except Exception:
                 ar = 0.0
-        motion = _video_layout(img, W, H) if video else _motion(sty["cam"], W, H, D, sty.get("color", ""), full,
-                                                                fit=ar, second=not scene.get("_nosecond"))
+        ref = scene.get("_ref_ls")
+        shots = scene.get("_shots") if (not video and not ed and not toon and frame == "full") else None
+        if shots:  # 🎞 หลายภาพในฉากเดียว (ตัดฉับ) — ภาพ 2,3 เป็นอินพุตเพิ่มต่อจากภาพหลัก
+            segs, tot = [], 0.0
+            for k_, (nm_, dk) in enumerate(shots):
+                dk = float(dk) if k_ < len(shots) - 1 else max(0.4, D - tot)
+                tot += dk
+                pk = img if k_ == 0 else img.parent / nm_
+                ark = 0.0
+                try:
+                    from PIL import Image
+                    with Image.open(pk) as im_:
+                        ark = im_.size[0] / max(1, im_.size[1])
+                except Exception:
+                    pass
+                fk = frame == "full" and full_frame_ok(pk, W, H)
+                camk = sty["cam"] if k_ == 0 else CAMS[(i + 2 * k_) % len(CAMS)]
+                colk = ",".join(c_ for c_ in (sty.get("color", ""), grade_for(pk, ref)) if c_)
+                sec = dk > SECOND_SHOT and not scene.get("_nosecond")  # ช่วงที่ยังยาว → ตัดเป็นมุมใกล้กลางช่วง (ไม่ค้างภาพเดียวนาน)
+                m_ = _motion(camk, W, H, dk, colk, fk, fit=ar if k_ == 0 else ark, second=sec, focus=focus_of(pk))
+                m_ = m_.replace("[0:v]", f"[{k_}:v]")
+                for lab in ("b0", "f0", "bg", "fg"):
+                    m_ = m_.replace(f"[{lab}]", f"[{lab}_{k_}]")
+                m_ = m_.replace("[mv]", f",trim=duration={dk:.3f},setpts=PTS-STARTPTS,format=yuv420p,setsar=1[ms{k_}]")
+                segs.append(m_)
+            motion = ";".join(segs) + ";" + "".join(f"[ms{k_}]" for k_ in range(len(shots))) + \
+                f"concat=n={len(shots)}:v=1:a=0,trim=duration={D:.3f},setpts=PTS-STARTPTS[mv]"
+        elif video:
+            motion = _video_layout(img, W, H)
+        else:
+            colr = ",".join(c_ for c_ in (sty.get("color", ""), grade_for(img, ref)) if c_)
+            motion = _motion(sty["cam"], W, H, D, colr, full, fit=ar, second=not scene.get("_nosecond"),
+                             focus=focus_of(img))
     vf = ["fps=30"]
+    if video and scene.get("_ref_ls") and frame != "card":  # 🎨 ฟุตเทจ: ปรับสีเข้าชุดกับภาพอื่น (ใช้ภาพตัวอย่างของคลิปวัดค่า)
+        gv = grade_for(img.with_suffix(".png"), scene["_ref_ls"])
+        if gv:
+            vf.append(gv)
     # เปิดฉากด้วยแฟลชขาว (ฉากเปิด/ช็อก) — ฉากแรกที่ไม่มีภาพปกนำ (_open=plain) ไม่แฟลช: เฟรมแรกต้องเห็นภาพเลย
     if sty.get("flash") and extras and scene.get("_open") != "plain":
         vf.append("fade=t=in:st=0:d=0.22:color=white")
@@ -2093,7 +2339,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     if ambience and (fx in G.FX_NAMES or fx.startswith("lib:")):  # เสียงประกอบที่ AI/บอสเลือกตามเนื้อหา
         if fx == "boom":
             cues = [c for c in cues if c[1] != "hit"]  # ไม่ซ้อนกับเสียงตึงของอารมณ์ช็อก
-        cues.append((0.12 if fx != "riser" else max(0.1, D - 1.7), fx))
+        cues.append((0.12 if fx != "riser" else max(0.1, D - 1.7 - (0.35 if scene.get("_twist") else 0)), fx))  # ก่อนเฉลย: ไต่ขึ้นจบแล้วเงียบนิดนึง
     elif frame == "card" and extras and not anim:  # การ์ดเลื่อนขึ้นมา = เสียงฟิ้วเบาๆ
         cues = [(0.02, "whoosh")] + cues
     if extras and not anim and scene.get("quote") and D > 1.5:
@@ -2140,6 +2386,10 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     inputs = (["-stream_loop", "-1", "-t", f"{D:.3f}", "-i", str(img)] if video  # วิดีโอสั้นกว่าฉาก → วนซ้ำ
               else ["-loop", "1", "-framerate", "30", "-t", f"{D:.3f}", "-i", str(img)])
     parts, n_in = [], 1
+    for k_, (nm_, dk) in enumerate(shots or []):
+        if k_:
+            inputs += ["-loop", "1", "-framerate", "30", "-t", f"{D:.3f}", "-i", str(img.parent / nm_)]
+            n_in += 1
     if narr and not novoice:
         inputs += ["-i", str(narr)]; ia = n_in; n_in += 1
     else:
@@ -2520,13 +2770,91 @@ def _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe=None):
     return outs
 
 
+def _edit_pass(scenes: list[dict], texts: list[str], narrs: list, workdir: Path, scene_dir: Path, *,
+               music: Path | None, sfx: bool, cover: bool, hook: bool) -> dict:
+    """🎬 เตรียมตัดต่อก่อนทำแต่ละฉาก (เพดานรวม ~30 วิ):
+    ✂️ ตัดช่วงเงียบเสียงพากย์ · ⏸ เว้นจังหวะ+เสียงไต่ขึ้นก่อนประโยคหักมุม · 🥁 จุดตัดลงบีตเพลง
+    🎞 ฉากแรกเปลี่ยนภาพถี่ + ฉากยาวใช้ 2 ภาพ · 🎨 ค่ากลางสี/ความสว่างของทั้งคลิป
+    คืน {"narrs": เสียงที่ตัดแล้ว, "over": ค่าที่ใส่ทับในแต่ละฉาก}"""
+    import time
+    n = len(scenes)
+    over: list[dict] = [{} for _ in range(n)]
+    t_ = time.time()
+    narrs = list(narrs)
+    cut0 = 0.0
+    for k, nr in enumerate(narrs):  # ✂️ เพดาน 20 วิ
+        if nr and Path(nr).exists() and not scenes[k].get("_D") and time.time() - t_ < 20:
+            try:
+                d0 = P.probe(nr)["duration"]
+                narrs[k] = tighten_voice(Path(nr), workdir / f"narr_{k:03}_t.wav")
+                cut0 += d0 - (P.probe(narrs[k])["duration"] if narrs[k] != nr else d0)
+            except Exception:
+                pass
+    est = []
+    for k, s in enumerate(scenes):
+        try:
+            nd = P.probe(narrs[k])["duration"] if narrs[k] else 0.0
+        except Exception:
+            nd = 0.0
+        est.append(max(2.5, nd + LEAD + TAIL + float(s.get("pause") or 0)))
+    dadj = [0.0] * n
+    last, nt = -9, 0
+    for k in range(1, n):  # ⏸ ก่อนประโยคหักมุม ("แต่…", "ที่จริงแล้ว…"): เงียบ 0.3 วิ + เสียงไต่ขึ้นเบาๆ (ห่างกัน ≥ 3 ฉาก)
+        p = scenes[k - 1]
+        if TWIST.match(texts[k] or "") and k - last >= 3 and not p.get("_D") and not s_fixed(p):
+            dadj[k - 1] += 0.3
+            over[k - 1]["_twist"] = True
+            last, nt = k, nt + 1
+            if sfx and not p.get("fx") and not p.get("fx_user"):
+                over[k - 1]["fx"] = "riser"
+    beats = []
+    if music and Path(music).is_file():  # 🥁
+        try:
+            import beats as BT
+            beats = BT.for_video(Path(music), sum(est) + 2)
+        except Exception as e:
+            print("หาจังหวะเพลงไม่ได้:", str(e)[-120:])
+    ba = beat_adjust([e + a for e, a in zip(est, dadj)], beats, 0.4 if cover else 0.0) if beats else [0.0] * n
+    nb = 0
+    for k in range(n):
+        if scenes[k].get("_D"):
+            continue
+        if ba[k]:
+            nb += 1
+        dadj[k] += ba[k]
+        if dadj[k]:
+            over[k]["_dadj"] = round(dadj[k], 3)
+    ns = pick_shots(scenes, scene_dir, [e + a for e, a in zip(est, dadj)], hook=hook)  # 🎞
+    for k, s in enumerate(scenes):
+        if s.get("_shots"):
+            over[k]["_shots"] = s.pop("_shots")
+    st = [img_stats(scene_dir / poster(s["img"])) for s in scenes
+          if s.get("img") and not str(s["img"]).startswith("anim_")]
+    st = [x for x in st if x]
+    if len(st) >= 3:  # 🎨
+        import statistics as _st
+        ref = (round(_st.median(x[0] for x in st), 3), round(_st.median(x[1] for x in st), 3))
+        for k in range(n):
+            over[k]["_ref_ls"] = list(ref)
+    print(f"⏱ 🎬 เตรียมตัดต่อ {time.time() - t_:.1f} วิ · ตัดช่วงเงียบเสียงพากย์ {cut0:.1f} วิ · "
+          f"เว้นจังหวะก่อนเฉลย {nt} จุด · จุดตัดลงบีต {nb}/{max(0, n - 1)} · ฉากหลายภาพ {ns}")
+    return {"narrs": narrs, "over": over}
+
+
+def s_fixed(s: dict) -> bool:
+    """ฉากที่ความยาวต้องตามเสียงของบอสเป๊ะ (คลิปยาวตัดเอง) — ห้ามยืด/หด"""
+    return bool(s.get("_D") or s.get("_novoice"))
+
+
 def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice: str, rate: int,
                  layout: str, subtitles: bool, progress, brand: dict | None = None,
                  cover: Path | None = None, clean: bool = False, style: str = "cinematic",
                  tone: str = "story", sfx: bool = True, ai_motion: bool = False,
                  frame: str = "full", less_text: bool = True, ambience: bool = True,
-                 sound_dir: Path | None = None, keep: list[int] | None = None) -> list[Path]:
-    """keep = ทำเฉพาะบางฉาก (เช่น เวอร์ชัน Facebook) — ใช้ลำดับฉากเดิม แคชเดิมจึงใช้ซ้ำได้"""
+                 sound_dir: Path | None = None, keep: list[int] | None = None,
+                 music: Path | None = None) -> list[Path]:
+    """keep = ทำเฉพาะบางฉาก (เช่น เวอร์ชัน Facebook) — ใช้ลำดับฉากเดิม แคชเดิมจึงใช้ซ้ำได้
+    music = เพลงที่จะใส่ทีหลัง (ใช้หาบีตให้จุดตัดฉากลงจังหวะ)"""
     scene_dir, workdir, out = scene_dir.resolve(), workdir.resolve(), out.resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     ids = [i for i in (keep or []) if 0 <= i < len(plan["scenes"])] or list(range(len(plan["scenes"])))
@@ -2561,6 +2889,9 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
         for i, s in enumerate(scenes):
             s["_ed"] = prev = ED.pick_layout(s, i, prev)
             s["_title"] = plan.get("title") or ""
+    edit = _edit_pass(scenes, texts, narrs, workdir, scene_dir, music=music, sfx=sfx and not clean,
+                      cover=bool(cover and not clean and Path(cover).exists()), hook=not keep or ids[0] == 0)
+    narrs = edit["narrs"]
     heavy = heavy_plan(scenes) if (brand or {}).get("sfx_calm", True) else [True] * len(scenes)
     if (brand or {}).get("sfx_calm", True):
         calm_visual(scenes)
@@ -2569,7 +2900,7 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
         text, narr = texts[k], narrs[k]
         progress(30 + (k + 0.5) / n * 65, f"ทำแอนิเมชันฉากที่ {k + 1}/{n} ({MOODS.get(s.get('mood'), '')})")
         f = workdir / f"scene_{k:03}.mp4"
-        sc = {**s, "narration": text}
+        sc = {**s, "narration": text, **edit["over"][k]}
         if not heavy[k]:
             sc["_noheavy"] = True
         if k == len(scenes) - 1:
@@ -2577,7 +2908,7 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
         if k == 0:  # ฉากแรก: มีภาพปกขึ้นก่อน → แฟลชขาวจากปกเข้าฉาก (แบบเดิม) · ไม่มีปก → เห็นภาพตั้งแต่เฟรมแรก
             sc["_open"] = "cover" if (cover and not clean and Path(cover).exists()) else "plain"
         src = moving.get(k) or scene_dir / s["img"]
-        key = _scene_key(sc, i, src, narr, layout, subtitles, clean, brand, sfx, frame, less_text, ambience)
+        key = _scene_key(sc, i, src, narr, layout, subtitles, clean, brand, sfx, frame, less_text, ambience, "edit2")
         hit = cache / f"scene_{key}.mp4"
         if hit.exists() and (cache / f"scene_{key}.dur").exists():  # ฉากนี้ไม่เปลี่ยน → ใช้ของเดิม
             shutil.copy(hit, f)

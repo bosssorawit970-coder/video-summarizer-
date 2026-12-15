@@ -1052,6 +1052,7 @@ def do_render_story(jid: str) -> None:
                         frame=r.get("frame", "full"), less_text=r.get("less_text", True),
                         subtitles=_subs(r), brand=brand, style=j["opts"].get("style", "cinematic"),
                         cover=thumb if r.get("cover") and thumb.exists() else None,
+                        music=asset_path("music", r.get("music") or "") or None,
                         progress=lambda pct, msg: save(jid, progress=pct * 0.97, message=msg))
         # เครดิตภาพสัญญาอนุญาตเสรี (Wikimedia Commons) ที่ใช้จริง → ใส่ในคำอธิบายคลิป
         plan["credits"] = list(dict.fromkeys(

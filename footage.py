@@ -563,6 +563,7 @@ def _smart_frames(videos: list[Path], work: Path, progress=lambda p, m: None) ->
         if _LOGO[str(v)] > 1.0:
             print(f"🧹 คลิป {v.name}: เจอโลโก้มุมจอ → ซูม {_LOGO[str(v)]:.2f} เท่าตัดออก")
         texty = _TEXTY[str(v)] = []
+        prev = None
         for k, f in enumerate(files):
             t = k / FPS_SMART
             if t > dur - 0.3:
@@ -572,13 +573,16 @@ def _smart_frames(videos: list[Path], work: Path, progress=lambda p, m: None) ->
                     g = im.convert("L").resize((112, 63))
                     tx = text_score(im) >= TEXT_T or (k < len(pers) and pers[k] >= PERSIST_T)
                 lo, hi = g.getextrema()
+                ga = np.asarray(g, np.float32)
                 sharp = float(np.asarray(g.filter(ImageFilter.FIND_EDGES), np.float32).var())
             except Exception:
                 continue
+            mot = float(np.abs(ga - prev).mean()) if prev is not None else 0.0  # 🏃 ความเคลื่อนไหวจากเฟรมก่อน (ครึ่งวิ)
+            prev = ga
             if tx:
                 texty.append(t)
             out.append({"video": v, "vi": vi, "t": t, "img": f, "range": hi - lo, "sharp": sharp,
-                        "texty": tx, "edge": not t0 <= t <= t1})
+                        "texty": tx, "edge": not t0 <= t <= t1, "mot": mot})
         mine = [x for x in out if x["vi"] == vi]
         # ช่องว่างสั้นๆ ระหว่างเฟรมที่มีซับ (ตอนซับเปลี่ยนประโยค คะแนนตก) = ยังมีซับอยู่
         for a, b, c in zip(mine, mine[1:], mine[2:]):
@@ -635,6 +639,18 @@ def smart_match(queries: list[str], lens: list[float], videos: list[Path], work:
         if frames[k]["vi"] != frames[k - 1]["vi"] or float(E[k] @ E[k - 1]) < 0.80:
             cut[k] = True
     cut[0] = True
+    # 🏃 ช่วงที่มีแอ็กชันได้คะแนนเพิ่มนิดหน่อย (ช่วงนิ่งๆ/กล้องค้างโดนหักนิดหน่อย) — ความตรงบทยังสำคัญที่สุด
+    mot = np.array([f.get("mot", 0.0) for f in frames], np.float32)
+    vids_ = np.array([f["vi"] for f in frames])
+    motn = np.zeros(len(frames), np.float32)
+    for vi_ in set(vids_.tolist()):
+        mk = (vids_ == vi_) & ~cut  # รอยต่อซีน = ภาพเปลี่ยนทั้งจอ ไม่ใช่แอ็กชัน
+        if mk.sum() >= 4:
+            med = float(np.median(mot[mk]))
+            iqr = float(np.subtract(*np.percentile(mot[mk], [75, 25]))) or 1.0
+            motn[vids_ == vi_] = np.clip((mot[vids_ == vi_] - med) / iqr, -1.0, 1.5)
+    motn[cut] = 0.0
+    cm = np.concatenate([[0.0], np.cumsum(motn)])
     progress(80, "เลือกช่วงที่ตรงบทที่สุดของแต่ละช็อต")
     vids_of = np.array([f["vi"] for f in frames])
     cj = np.concatenate([[0], np.cumsum(junk.astype(int))])
@@ -653,7 +669,8 @@ def smart_match(queries: list[str], lens: list[float], videos: list[Path], work:
                 continue
             mean = (cs[en] - cs[st]) / (en - st)
             ncut = cc[en] - cc[st + 1]                                  # รอยต่อซีนกลางช่วง
-            best.append((mean - 0.015 * ncut - (0.01 if en - st < n else 0), st, en - st))
+            act = (cm[en] - cm[st]) / (en - st)
+            best.append((mean - 0.015 * ncut - (0.01 if en - st < n else 0) + 0.012 * act, st, en - st))
         if not best:
             continue
         sc = np.array([b[0] for b in best])
