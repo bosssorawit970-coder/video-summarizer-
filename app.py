@@ -25,7 +25,7 @@ from pathlib import Path
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 BASE = Path(__file__).resolve().parent
@@ -2963,6 +2963,18 @@ async def index(_: Request):
     return FileResponse(BASE / "static" / "index.html")
 
 
+_ICONS = {"icon.svg": "image/svg+xml", "favicon.ico": "image/x-icon", "icon-180.png": "image/png"}
+
+
+async def site_icon(request: Request):
+    """🟧 ไอคอนแท็บเว็บ/หน้าจอมือถือ (เปิดได้ก่อนใส่ PIN — เป็นแค่รูป ไม่มีข้อมูลลับ)"""
+    name = request.url.path.lstrip("/")
+    f = BASE / "static" / name
+    if name not in _ICONS or not f.exists():
+        return Response(status_code=404)
+    return FileResponse(f, media_type=_ICONS[name], headers={"Cache-Control": "public, max-age=86400"})
+
+
 async def gfx_preview(request: Request):
     """ภาพตัวอย่างสไตล์กราฟิก (static/gfx/<style>.jpg) สำหรับช่องเลือกสไตล์"""
     name = request.path_params["name"]
@@ -4233,6 +4245,7 @@ async def delete_job(req: Request):
 
 LOGIN_HTML = """<!doctype html><html lang="th"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>สรุปคลิป</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="apple-touch-icon" href="/icon-180.png"><meta name="theme-color" content="#d9480f">
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f1ea;color:#1d1b17;
 font:16px/1.6 system-ui,sans-serif}@media(prefers-color-scheme:dark){body{background:#161512;color:#efe9dd}}
 form{width:min(340px,90vw);text-align:center}h1{font-size:28px;margin:0 0 4px}h1 span{color:#d9480f}
@@ -4541,7 +4554,8 @@ class PinGate:
             return await self.app(scope, receive, send)  # ให้ตัวเฝ้าใน Colab ถามได้ (ไม่มีข้อมูลลับ)
         if scope["type"] == "http":
             LAST_ACTIVITY[0] = time.time()
-        if scope["type"] != "http" or not APP_PIN or scope["path"] == "/login" or _is_local(scope):
+        if scope["type"] != "http" or not APP_PIN or scope["path"] in ("/login", "/icon.svg", "/favicon.ico", "/icon-180.png") \
+                or _is_local(scope):
             return await self.app(scope, receive, send)
         cookie = ""
         for k, v in scope.get("headers", []):
@@ -4862,6 +4876,9 @@ app = Starlette(routes=[
     Route("/api/alive", alive),
     Route("/api/jobs/{jid}/cancel", cancel_job, methods=["POST"]),
     Route("/", index),
+    Route("/icon.svg", site_icon),
+    Route("/favicon.ico", site_icon),
+    Route("/icon-180.png", site_icon),
     Route("/gfx/{name}.jpg", gfx_preview),
     Route("/api/config", config),
     Route("/api/jobs", list_jobs, methods=["GET"]),
