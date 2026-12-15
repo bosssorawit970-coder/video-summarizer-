@@ -9,6 +9,7 @@ import json
 import re
 import shutil
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -746,6 +747,21 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         x["_subdur"] = max(0.3, min(float(s.get("_said") or s["end"]), s["b"]) - float(s["start"]))  # ซับยาวเท่าที่พูดจริง (ไม่รวมช่วงเงียบท้ายประโยค)
         if layout == "original":
             x["_subscale"] = 1.5  # คลิปแนวนอน: ซับใหญ่ขึ้น (แนวตั้งใช้ขนาดเดิมของ Shorts)
+    try:  # 🎞 ช็อตยาว → ครึ่งหลังเปลี่ยนเป็นอีกภาพที่ตรงบท · 🎨 ปรับสีทุกฉากให้เข้าชุด (รูปของบอสไม่ปรับ) · เพดานรวม ~35 วิ
+        t_ = time.time()
+        ST.match_scores({"scenes": scenes}, sd, cap=30)
+        ns = ST.pick_shots(scenes, sd, [float(x["_D"]) for x in scenes], hook=False)
+        st = [ST.img_stats(sd / ST.poster(x["img"])) for x in scenes if x.get("img")]
+        st = [v for v in st if v]
+        if len(st) >= 3:
+            import statistics as _st
+            ref = [round(_st.median(v[0] for v in st), 3), round(_st.median(v[1] for v in st), 3)]
+            for x in scenes:
+                if not (x.get("ref_direct") and not x.get("footage")):
+                    x["_ref_ls"] = ref
+        print(f"⏱ 🎬 เตรียมตัดต่อคลิปยาว {time.time() - t_:.1f} วิ · ช็อตยาวใช้ 2 ภาพ {ns} ฉาก")
+    except Exception as e:
+        print("เตรียมภาพหลายช็อต/ปรับสีไม่ได้:", str(e)[-200:])
     narrs: list[Path | None] = []
     for k, s in enumerate(sc):
         f = workdir / f"narr_{k:03}.wav"

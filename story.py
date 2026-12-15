@@ -1856,7 +1856,7 @@ def pick_shots(scenes: list[dict], scene_dir: Path, est: list[float], hook: bool
     for k, s in enumerate(scenes):
         s.pop("_shots", None)
         img = s.get("img") or ""
-        if not img or is_video(img) or img.startswith("anim_") or s.get("_D") or s.get("need_own") \
+        if not img or is_video(img) or img.startswith("anim_") or s.get("need_own") \
                 or (s.get("ref_direct") and not s.get("footage")) or s.get("img_locked"):
             continue
         om = s.get("opt_match") or {}
