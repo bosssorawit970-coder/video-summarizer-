@@ -1129,7 +1129,8 @@ def _save_own(part: Path, folder: Path, stem: str) -> Path | None:
 
 
 def _shots_public(sh: list[dict]) -> list[dict]:
-    return [{k: x.get(k, "") for k in ("start", "end", "text", "chapter", "head", "type", "show", "search", "onscreen", "own")}
+    return [{k: x.get(k, "") for k in ("start", "end", "text", "chapter", "head", "type", "show", "search", "onscreen", "own",
+                                       "auto", "auto_alts", "focus", "cam")}
             for x in sh]
 
 
@@ -1282,8 +1283,17 @@ def do_autocut(jid: str, o: dict) -> None:
                      brand={"sfx_lib": True, "amb_bed": False, "gfx_style": o.get("gfx_style") or "neon"},
                      music=asset_path("music", o.get("music") or ""),
                      music_volume=o.get("music_volume", 0.2), progress=prog, endscreen=bool(o.get("endscreen")),
-                     keep_dir=d / "cut_cc", topic=str(j.get("name") or ""))
+                     keep_dir=d / "cut_cc", topic=str(j.get("name") or ""),
+                     cache_dir=d / "cut_cache", fresh=bool(o.get("fresh")))
+        _save_auto(jid, r.pop("auto", None) or {}, bool(o.get("fresh")))
         tmp.replace(d / "final.mp4")
+        (d / "final_base.mp4").unlink(missing_ok=True)  # ✨ ของที่บอสใส่เพิ่ม (ตัวหนังสือ/สติกเกอร์/เสียง) ใส่ใหม่ลงคลิปที่ตัดใหม่
+        if j.get("overlays"):
+            prog(98, "✨ ใส่ตัวหนังสือ/สติกเกอร์/เสียงที่บอสเพิ่มไว้")
+            try:
+                _apply_overlays(jid)
+            except Exception as e:
+                print("ใส่ของที่เพิ่มไว้ไม่ได้:", str(e)[-200:])
         nm = tmp.with_name(tmp.stem + "_nomusic.mp4")
         if nm.exists():
             nm.replace(d / "final_nomusic.mp4")
@@ -2190,7 +2200,7 @@ def do_game_shorts(jid: str, n: int = 3) -> None:
 
 
 # ───────── 💾 จัดการพื้นที่: ไฟล์ต้นฉบับ (คลิปเกม 3GB) กินที่ → ลบเองหรือลบอัตโนมัติ เก็บคลิปที่ทำเสร็จไว้ ─────────
-KEEP_FILES = re.compile(r"^(output\.mp4|final\.mp4|nomusic\.mp4|final_nomusic\.mp4|facebook\.mp4|guide\.mp4|short_\d+\.mp4|thumb\.jpg|cover_\d+\.jpg|"
+KEEP_FILES = re.compile(r"^(output\.mp4|final\.mp4|final_base\.mp4|nomusic\.mp4|final_nomusic\.mp4|facebook\.mp4|guide\.mp4|short_\d+\.mp4|thumb\.jpg|cover_\d+\.jpg|"
                         r"frame_\d+\.jpg|.*\.(json|srt|csv|txt))$")
 STORAGE_CFG = JOBS_DIR / "_assets" / "storage.json"
 
@@ -2275,6 +2285,9 @@ def remix_music(jid: str, music: str, vol: float, target: str = "output") -> Non
         shutil.copy(base, tmp)
     tmp.replace(out)
     if target == "final":
+        (d / "final_base.mp4").unlink(missing_ok=True)
+        if j.get("overlays"):
+            _apply_overlays(jid)
         cut = dict(j.get("cut") or {})
         cut.update(music=music, music_volume=vol)
         save(jid, cut=cut)
@@ -2689,11 +2702,146 @@ async def autocut_export(req: Request):
     o = {"fill": body.get("fill") if body.get("fill") in ("photos", "mixed") else "reuse",
          "subtitles": _bool(body.get("subtitles"), True), "sfx": _bool(body.get("sfx"), True),
          "music": str(body.get("music") or ""), "music_volume": max(0.0, min(1.0, _num(body.get("music_volume"), 0.2))),
-         "endscreen": _bool(body.get("endscreen"), False),
+         "endscreen": _bool(body.get("endscreen"), False), "fresh": _bool(body.get("fresh"), False),
          "gfx_style": str(body.get("gfx_style") or "neon") if str(body.get("gfx_style") or "neon") in G2.STYLES else "neon"}
     save(jid, cut={"status": "working", "progress": 0, "message": "รอคิว"}, cut_opts=o)
     executor.submit(do_autocut, jid, o)
     return JSONResponse({"ok": True})
+
+
+def _save_auto(jid: str, auto: dict, fresh: bool) -> None:
+    """🤖 จดว่าแต่ละช็อตได้ภาพอะไรจากโปรแกรม (กระดานช็อตโชว์ภาพจริง → บอสเปลี่ยน/จัดตำแหน่งได้) + ลบภาพ auto ที่ไม่ได้ใช้แล้ว"""
+    import autocut as AC
+    d = job_dir(jid)
+    sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+    for i, x in enumerate(sh):
+        if fresh or i in auto:
+            x.pop("auto", None)
+            x.pop("auto_alts", None)
+    for i, info in auto.items():
+        if 0 <= int(i) < len(sh) and not sh[int(i)].get("own"):
+            sh[int(i)]["auto"], sh[int(i)]["auto_alts"] = info["img"], info.get("alts") or []
+    (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
+    used = {n for x in sh for n in [x.get("auto"), x.get("own"), *(x.get("auto_alts") or [])] if n}
+    for f in (d / "own").glob(AC.AUTO + "*"):
+        if f.name not in used and f.with_suffix(".mp4").name not in used:
+            f.unlink(missing_ok=True)
+    save(jid, shots=_shots_public(sh))
+
+
+CAM_CHOICES = ("zoom_in", "zoom_out", "pan_left", "pan_right", "pan_up", "pan_down", "still", "punch")
+
+
+def _set_look(jid: str, idxs: list[int], focus, cam) -> list[dict]:
+    """✋ จัดตำแหน่งภาพ (จุดที่อยู่กลางเฟรม) + แบบกล้อง ของช็อต · None = ให้โปรแกรมเลือกเอง"""
+    d = job_dir(jid)
+    sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+    for idx in idxs:
+        if not (0 <= idx < len(sh)) or sh[idx].get("head"):
+            continue
+        if focus is not None:
+            if focus == "auto":
+                sh[idx].pop("focus", None)
+            else:
+                sh[idx]["focus"] = [round(min(1.0, max(0.0, float(v))), 3) for v in focus][:2]
+        if cam is not None:
+            if cam in CAM_CHOICES:
+                sh[idx]["cam"] = cam
+            else:
+                sh[idx].pop("cam", None)
+    (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
+    pub = _shots_public(sh)
+    save(jid, shots=pub)
+    return pub
+
+
+async def shot_look(req: Request):
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    try:
+        body = await req.json()
+        idxs = [int(req.path_params["idx"])] + [int(k) for k in (body.get("also") or [])][:200]
+        focus = body.get("focus")
+        if focus is not None and focus != "auto" and (not isinstance(focus, list) or len(focus) != 2):
+            return JSONResponse({"error": "ตำแหน่งไม่ถูกต้อง"}, status_code=400)
+        return JSONResponse({"shots": await asyncio.to_thread(_set_look, jid, idxs, focus, body.get("cam"))})
+    except (TypeError, ValueError) as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+def _apply_overlays(jid: str) -> None:
+    """✨ ใส่ตัวหนังสือ/สติกเกอร์/เสียงที่บอสเลือกลงคลิปยาว (ทำจาก final_base.mp4 ทุกครั้ง แก้/ลบได้)"""
+    import overlays as OV
+    d, j = job_dir(jid), jobs[jid]
+    out, base = d / "final.mp4", d / "final_base.mp4"
+    if not out.exists() and not base.exists():
+        raise RuntimeError("ยังไม่มีคลิปที่ตัดเสร็จ")
+    if not base.exists():
+        shutil.copy(out, base)
+    tmp = d / "final.ovl.mp4"
+    OV.apply(base, j.get("overlays") or [], tmp, _work(d, "work_ovl"))
+    tmp.replace(out)
+    shutil.rmtree(_work(d, "work_ovl"), ignore_errors=True)
+
+
+def do_overlays(jid: str) -> None:
+    import time as _t
+    t0 = _t.time()
+    try:
+        save(jid, ovl={"status": "working", "message": "กำลังใส่ลงคลิป"})
+        _apply_overlays(jid)
+        save(jid, ovl={"status": "done", "message": f"ใส่แล้ว ({_t.time() - t0:.0f} วิ)", "v": int(_t.time())})
+    except Exception as e:
+        traceback.print_exc()
+        save(jid, ovl={"status": "error", "message": P.error_text(e)})
+
+
+async def overlays_api(req: Request):
+    """GET = รายการของที่ใส่เพิ่ม · POST {items, apply} = บันทึก (+ ใส่ลงคลิป)"""
+    import overlays as OV
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    if req.method == "GET":
+        return JSONResponse({"items": j.get("overlays") or [], "emoji": OV.EMOJI, "fx": G2.FX_NAMES, "credit": OV.CREDIT})
+    if (j.get("cut") or {}).get("status") != "done":
+        return JSONResponse({"error": "ตัดต่อคลิปยาวให้เสร็จก่อน"}, status_code=409)
+    if (j.get("ovl") or {}).get("status") == "working":
+        return JSONResponse({"error": "กำลังใส่ลงคลิปอยู่ รอสักครู่"}, status_code=409)
+    body = await req.json()
+    items = OV.clean(body.get("items") or [])
+    save(jid, overlays=items)
+    if body.get("apply"):
+        save(jid, ovl={"status": "working", "message": "รอคิว"})
+        executor.submit(do_overlays, jid)
+    return JSONResponse({"items": items})
+
+
+_SFX_PREVIEW = JOBS_DIR / "_assets" / "sfx_preview"
+
+
+async def emoji_png(req: Request):
+    import overlays as OV
+    name = req.path_params["name"]
+    f = OV.EMOJI_DIR / f"{name}.png"
+    if name not in OV.EMOJI or not f.is_file():
+        return JSONResponse({"error": "ไม่พบ"}, status_code=404)
+    return FileResponse(f, headers={"Cache-Control": "max-age=86400"})
+
+
+async def sfx_preview(req: Request):
+    """▶ ฟังเสียงเอฟเฟกต์ก่อนเลือก"""
+    import overlays as OV
+    name = req.path_params["name"]
+    if name not in G2.FX_NAMES:
+        return JSONResponse({"error": "ไม่พบเสียงนี้"}, status_code=404)
+    f = await asyncio.to_thread(OV.sfx_file, name, _SFX_PREVIEW)
+    if not f:
+        return JSONResponse({"error": "ไม่พบเสียงนี้"}, status_code=404)
+    return FileResponse(f)
 
 
 def _set_own(jid: str, idx: int, name: str) -> list[dict]:
@@ -2702,7 +2850,11 @@ def _set_own(jid: str, idx: int, name: str) -> list[dict]:
     if not (0 <= idx < len(sh)) or sh[idx].get("head"):
         raise ValueError("ไม่พบช็อตนี้")
     # ไฟล์เก่าเก็บไว้ในคลังรูปของงานนี้ (กระดานช็อตเลือกกลับมาใช้ช็อตอื่นได้) — ลบทิ้งเมื่อลบงาน
-    if name:
+    if name.startswith("auto_"):  # 🤖 ภาพที่โปรแกรมหาให้ (ของช็อตอื่น/ตัวเลือกอื่น) → ยังนับเป็นภาพของโปรแกรม (ปรับสี/ตัดหลายภาพได้)
+        sh[idx].pop("own", None)
+        alts = [a for a in [sh[idx].get("auto")] + list(sh[idx].get("auto_alts") or []) if a and a != name]
+        sh[idx]["auto"], sh[idx]["auto_alts"] = name, alts[:4]
+    elif name:
         sh[idx]["own"] = name
     else:
         sh[idx].pop("own", None)
@@ -2756,7 +2908,7 @@ def _own_pool(jid: str) -> list[dict]:
     d = job_dir(jid)
     sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
     out = []
-    for f in AC._pool(d / "own"):
+    for f in AC._pool(d / "own", auto=True):
         vid = f.suffix.lower() in VID_EXT
         if vid and not f.with_suffix(".png").exists():
             try:
@@ -2770,7 +2922,8 @@ def _own_pool(jid: str) -> list[dict]:
                 dur = round(P.probe(f)["duration"], 1)
             except Exception:
                 pass
-        out.append({"name": f.name, "video": vid, "dur": dur, "used": [k for k, x in enumerate(sh) if x.get("own") == f.name]})
+        out.append({"name": f.name, "video": vid, "dur": dur, "auto": f.name.startswith(AC.AUTO),
+                    "used": [k for k, x in enumerate(sh) if f.name in (x.get("own"), x.get("auto"))]})
     return out
 
 
@@ -3112,7 +3265,8 @@ def do_capcut(jid: str) -> None:
 def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
-            "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver", "music_credit", "timeline", "qc")
+            "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver", "music_credit", "timeline", "qc",
+            "overlays", "ovl")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
     try:
@@ -5145,6 +5299,10 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/gshorts", game_shorts_export, methods=["POST"]),
     Route("/api/storage", storage_api, methods=["GET", "POST"]),
     Route("/api/jobs/{jid}/music", music_api, methods=["POST"]),
+    Route("/api/jobs/{jid}/shots/{idx}/look", shot_look, methods=["POST"]),
+    Route("/api/jobs/{jid}/overlays", overlays_api, methods=["GET", "POST"]),
+    Route("/api/sfx/{name}", sfx_preview, methods=["GET"]),
+    Route("/emoji/{name}.png", emoji_png, methods=["GET"]),
     Route("/api/jobs/{jid}/musicfind", musicfind_api, methods=["POST"]),
     Route("/api/jobs/{jid}/report", report_api),
     Route("/api/selftest", selftest_api, methods=["POST"]),

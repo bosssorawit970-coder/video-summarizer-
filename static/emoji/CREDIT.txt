@@ -1,0 +1,7 @@
+สติกเกอร์อีโมจิในโฟลเดอร์นี้มาจาก Twemoji
+Copyright 2019 Twitter, Inc and other contributors · Copyright 2024 jdecked and other contributors
+ภาพกราฟิกใช้สัญญาอนุญาต CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+ที่มา: https://github.com/jdecked/twemoji
+
+ถ้าใช้สติกเกอร์ในคลิป ให้ใส่เครดิตในคำอธิบายคลิป เช่น
+สติกเกอร์อีโมจิ: Twemoji (CC BY 4.0) https://github.com/jdecked/twemoji

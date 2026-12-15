@@ -1938,7 +1938,9 @@ def _motion(kind: str, W: int, H: int, D: float, color: str = "", full: bool = F
     D3 = f"{D:.3f}"
     u = f"(t/{D3})"
     # z = ซูม (≥1) · cx, cy = ตำแหน่งกล้อง 0..1 ของพื้นที่ที่เหลือ · sx, sy = สั่น (พิกเซล)
-    if kind == "zoom_out":
+    if kind == "still":  # ✋ บอสเลือก "นิ่ง" เอง: ภาพไม่ขยับ
+        z, cx, cy = "1.0", "0.5", "0.5"
+    elif kind == "zoom_out":
         z, cx, cy = f"(1.12-0.12*{u})", "0.5", "0.5"
     elif kind in ("pan_right", "pan_left"):
         z, cy = "1.14", "0.5"
@@ -2060,7 +2062,7 @@ def scene_style(scene: dict, i: int) -> dict:
     if scene.get("_calm_vis"):  # 🎬 ลดความจัดจ้าน: ไม่แฟลชขาว/ไม่กระชากซูม/ไม่จางขาว (ฉากอื่นใกล้ๆ ทำไปแล้ว)
         st = {**st, "flash": False, "tr": "fade" if st.get("tr") in ("fadewhite",) else st.get("tr", "fade"),
               "cam": ["zoom_in", "pan_right", "pan_left"] if st["cam"] == ["punch"] else st["cam"]}
-    cam = scene.get("cam") if scene.get("cam") in CAMS else st["cam"][i % len(st["cam"])]  # รูปซ้ำ → บังคับมุมกล้องไม่ซ้ำ
+    cam = scene.get("cam") if scene.get("cam") in CAMS + ("still", "punch") else st["cam"][i % len(st["cam"])]  # รูปซ้ำ → บังคับมุมกล้องไม่ซ้ำ
     return {**st, "mood": mood, "cam": cam}
 
 
@@ -2222,7 +2224,8 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
                 camk = sty["cam"] if k_ == 0 else CAMS[(i + 2 * k_) % len(CAMS)]
                 colk = ",".join(c_ for c_ in (sty.get("color", ""), grade_for(pk, ref)) if c_)
                 sec = dk > SECOND_SHOT and not scene.get("_nosecond")  # ช่วงที่ยังยาว → ตัดเป็นมุมใกล้กลางช่วง (ไม่ค้างภาพเดียวนาน)
-                m_ = _motion(camk, W, H, dk, colk, fk, fit=ar if k_ == 0 else ark, second=sec, focus=focus_of(pk))
+                m_ = _motion(camk, W, H, dk, colk, fk, fit=ar if k_ == 0 else ark, second=sec,
+                             focus=tuple(scene["_focus"]) if k_ == 0 and scene.get("_focus") else focus_of(pk))
                 m_ = m_.replace("[0:v]", f"[{k_}:v]")
                 for lab in ("b0", "f0", "bg", "fg"):
                     m_ = m_.replace(f"[{lab}]", f"[{lab}_{k_}]")
@@ -2235,7 +2238,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         else:
             colr = ",".join(c_ for c_ in (sty.get("color", ""), grade_for(img, ref)) if c_)
             motion = _motion(sty["cam"], W, H, D, colr, full, fit=ar, second=not scene.get("_nosecond"),
-                             focus=focus_of(img))
+                             focus=tuple(scene["_focus"]) if scene.get("_focus") else focus_of(img))  # ✋ บอสจัดตำแหน่งภาพเอง
     vf = ["fps=30"]
     if video and scene.get("_ref_ls") and frame != "card":  # 🎨 ฟุตเทจ: ปรับสีเข้าชุดกับภาพอื่น (ใช้ภาพตัวอย่างของคลิปวัดค่า)
         gv = grade_for(img.with_suffix(".png"), scene["_ref_ls"])

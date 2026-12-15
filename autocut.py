@@ -229,7 +229,7 @@ def snap_to_voice(shots: list[dict], voice: Path) -> int:
 
 def _scenes(shots: list[dict], total: float) -> list[dict]:
     """ช็อตลิสต์ → ฉาก (start = เริ่มพูด · a/b = ช่วงเวลาของฉากบนไทม์ไลน์ ไม่มีช่องว่าง)"""
-    body = [dict(s) for s in shots if not s.get("head") and (s.get("text") or "").strip()]
+    body = [dict(s, _is=[i]) for i, s in enumerate(shots) if not s.get("head") and (s.get("text") or "").strip()]
     out: list[dict] = []
     for s in body:
         if out and (float(s["end"]) - float(s["start"]) < MIN_SHOT
@@ -241,6 +241,7 @@ def _scenes(shots: list[dict], total: float) -> list[dict]:
                 prev["_said"] = s["_said"]
             prev["own"] = prev.get("own") or s.get("own")
             prev["search"] = prev.get("search") or s.get("search")
+            prev["_is"] = prev["_is"] + s["_is"]
             continue
         out.append(s)
     for k, s in enumerate(out):
@@ -348,12 +349,18 @@ def _cut(voice: Path, t0: float, t1: float, out: Path) -> None:
 MAX_RUN = 2  # รูปเดียวกันติดกันได้ไม่เกิน 2 ช็อต (เดิมช็อตว่างหลายช็อตติดกัน → ภาพค้าง 12 วิ)
 
 
-def _pool(own_dir: Path) -> list[Path]:
-    """รูป/คลิปทั้งหมดที่บอสอัปโหลด (รวมที่ AI ไม่ได้จับคู่กับช็อตไหน) เรียงตามชื่อ = ลำดับเรื่อง"""
+AUTO = "auto_"  # 🤖 ภาพที่โปรแกรมหา/วาดให้ในรอบตัดต่อก่อน (เก็บไว้ในคลังของงาน → บอสเห็น/เปลี่ยนได้ทีละช็อต)
+
+
+def _pool(own_dir: Path, auto: bool = False) -> list[Path]:
+    """รูป/คลิปทั้งหมดที่บอสอัปโหลด (รวมที่ AI ไม่ได้จับคู่กับช็อตไหน) เรียงตามชื่อ = ลำดับเรื่อง
+    auto=True → รวมภาพที่โปรแกรมหาให้ (auto_…) ด้วย (ไว้ให้บอสเลือกในกระดานช็อต)"""
     if not own_dir.is_dir():
         return []
     out = []
     for f in sorted(own_dir.iterdir()):
+        if f.name.startswith(AUTO) and not auto:
+            continue
         ext = f.suffix.lower()
         if ext == ".png" and f.with_suffix(".mp4").exists():
             continue  # ภาพตัวอย่างของคลิป
@@ -391,6 +398,69 @@ def _fill_gaps(scenes: list[dict], sc: list[dict], own_dir: Path, sd: Path) -> i
                          own_video=ST.is_video(dst.name))
                 filled += 1
     return filled
+
+
+def _keep_auto(scenes: list[dict], sc: list[dict], sd: Path, own_dir: Path) -> dict:
+    """🤖 เก็บภาพที่โปรแกรมหา/วาดให้ (และตัวเลือกอื่นอีก ≤3) ไว้ในคลังของงาน → {ลำดับช็อต: {"img", "alts"}}
+    บอสเห็นในกระดานช็อตว่าแต่ละช็อตได้ภาพอะไร · เปลี่ยน/จัดตำแหน่งแล้วตัดใหม่ได้ (ไม่ต้องหาใหม่ทั้งคลิป)"""
+    import hashlib
+    out: dict = {}
+    own_dir.mkdir(parents=True, exist_ok=True)
+    names: dict = {}
+
+    def keep(nm: str) -> str | None:
+        if nm in names:
+            return names[nm]
+        f = sd / nm
+        if not f.is_file():
+            return None
+        if nm.startswith(AUTO) and (own_dir / nm).is_file():
+            names[nm] = nm
+            return nm
+        h = hashlib.sha1(f.read_bytes()[:2_000_000] + str(f.stat().st_size).encode()).hexdigest()[:10]
+        dst = own_dir / f"{AUTO}{h}{f.suffix.lower()}"
+        if not dst.exists():
+            shutil.copy(f, dst)
+            pv = f.with_suffix(".png")
+            if ST.is_video(nm) and pv.is_file():
+                shutil.copy(pv, dst.with_suffix(".png"))
+        names[nm] = dst.name
+        return dst.name
+
+    for x, s in zip(scenes, sc):
+        if s.get("own") or x.get("ref_direct") or x.get("ref_reuse") or not x.get("img"):
+            continue  # รูปของบอส / ใช้ภาพก่อนหน้าต่อ → ไม่ต้องเก็บ
+        try:
+            main = keep(x["img"])
+            if not main:
+                continue
+            alts = [a for a in (keep(o) for o in (x.get("options") or [])[:5] if o != x["img"]) if a and a != main][:3]
+            for i in s.get("_is") or []:
+                out[i] = {"img": main, "alts": alts}
+        except Exception as e:
+            print("เก็บภาพไว้ในคลังไม่ได้:", str(e)[-120:])
+    return out
+
+
+def _cache_key(x: dict, k: int, s: dict, sd: Path, voice: Path, *opts) -> str:
+    """กุญแจแคชฉาก: เนื้อหาฉาก + ไฟล์ภาพ + ช่วงเสียง (ไม่ใช้ไฟล์เสียงชั่วคราวที่ตัดใหม่ทุกครั้ง)"""
+    import hashlib
+    keep = {kk: v for kk, v in x.items() if kk not in ("options", "fit", "_gfx_file", "opt_match", "_auto")}
+    imgs = [x.get("img") or ""] + [nm for nm, _ in (x.get("_shots") or [])]
+    sig = []
+    for nm in imgs:
+        try:
+            st = (sd / nm).stat()
+            sig.append([nm, st.st_size])
+        except Exception:
+            sig.append([nm, 0])
+    try:
+        vs = [voice.stat().st_size, int(voice.stat().st_mtime)]
+    except Exception:
+        vs = []
+    raw = json.dumps([keep, k, sig, vs, round(float(s["start"]), 3), round(float(s["a"]), 3), round(float(s["b"]), 3),
+                      [str(o) for o in opts], ST.RENDER_VERSION, "ac1"], ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha1(raw.encode()).hexdigest()[:20]
 
 
 MAX_HOLD = 6.0  # ภาพเดียวกันต่อเนื่องเป็นฉากเดียวได้ยาวสุดเท่านี้ (วิ) แล้วตัดเปลี่ยนมุม (ไม่ใช้ทรานซิชัน)
@@ -658,7 +728,10 @@ def IG_available() -> bool:
 def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: Path, out: Path, *,
           fill: str = "reuse", subtitles: bool = True, sfx: bool = True, brand: dict | None = None,
           music: Path | None = None, music_volume: float = 0.2, progress=lambda p, m: None,
-          layout: str = "original", endscreen: bool = False, keep_dir: Path | None = None, topic: str = "") -> dict:
+          layout: str = "original", endscreen: bool = False, keep_dir: Path | None = None, topic: str = "",
+          cache_dir: Path | None = None, fresh: bool = False) -> dict:
+    """cache_dir = แคชฉากที่ตัดแล้ว (ตัดใหม่หลังแก้บางช็อต → ทำใหม่เฉพาะฉากที่เปลี่ยน)
+    fresh = ไม่ใช้ภาพที่โปรแกรมหาให้รอบก่อน (หา/วาดใหม่ทั้งหมด)"""
     import imagegen as IG
     workdir = workdir.resolve()
     _WIDE[0] = layout == "original"
@@ -687,7 +760,22 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
             if ST.is_video(dst.name):
                 x["own_video"] = True
             mine += 1
+        elif not fresh and s.get("auto") and (own_dir / s["auto"]).is_file():
+            # 🤖 ภาพที่โปรแกรมหาให้รอบก่อน (บอสเห็นในกระดานช็อตแล้ว) → ใช้ต่อ ไม่หาใหม่ · ภาพตัวเลือกอื่นของช็อตมาด้วย
+            names = [s["auto"]] + [a for a in (s.get("auto_alts") or []) if (own_dir / a).is_file()]
+            for nm in names:
+                if not (sd / nm).exists():
+                    shutil.copy(own_dir / nm, sd / nm)
+                    pv = (own_dir / nm).with_suffix(".png")
+                    if ST.is_video(nm) and pv.is_file():
+                        shutil.copy(pv, sd / pv.name)
+            x.update(img=names[0], options=names, _auto=True)
+        if s.get("focus"):  # ✋ บอสจัดตำแหน่งภาพเอง (จุดที่อยู่กลางเฟรม)
+            x["_focus"] = [float(v) for v in s["focus"]][:2]
+        if s.get("cam"):
+            x["cam"] = s["cam"]
         scenes.append(x)
+    reuse_auto = any(x.get("_auto") for x in scenes)
     if fill == "photos":  # หาภาพฟรีให้ช็อตที่ยังว่าง (ใช้คำค้นที่ AI แนะนำไว้ในช็อตลิสต์)
         want = [i for i, x in enumerate(scenes) if not x.get("img") and sc[i].get("search")]
         done = [0]
@@ -718,11 +806,12 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     reused = _fill_gaps(scenes, sc, own_dir, sd)
     reused += ST.fill_with_refs({"scenes": scenes}, sd)
     try:
-        nb = _break_long_holds(scenes, sc, sd, own_dir, fill, topic, progress, own_copy)
+        nb = 0 if reuse_auto else _break_long_holds(scenes, sc, sd, own_dir, fill, topic, progress, own_copy)
         if nb:
             print(f"ภาพค้างนาน: เปลี่ยนภาพใหม่ {nb} ช่วง")
     except Exception as e:
         print("แก้ภาพค้างนานไม่ได้:", str(e)[-200:])
+    auto_map = _keep_auto(scenes, sc, sd, own_dir)
     scenes, sc = _merge(scenes, sc)
     n = len(scenes)
     for k in range(1, n):  # ภาพเดียวกันต่อจากฉากก่อน → มุมกล้องต่างกัน (ตัดฉับ)
@@ -775,6 +864,8 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     durs: list[float] = [0.0] * n
     local = threading.local()
     count = [0]
+    reuse_n = [0]
+    used_keys: set = set()
 
     def scene(k: int) -> None:
         if not hasattr(local, "wd"):  # ไฟล์ชั่วคราวของแต่ละเธรดแยกกัน
@@ -782,6 +873,24 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
             local.wd.mkdir(exist_ok=True)
         x = scenes[k]
         f = local.wd / f"scene_{k:03}.mp4"  # render_scene เขียนไฟล์ในโฟลเดอร์ทำงานของมัน
+        key = _cache_key(x, k, sc[k], sd, voice, layout, subtitles, sfx, brand) if cache_dir else ""
+        if key and (cache_dir / f"{key}.mp4").is_file() and (cache_dir / f"{key}.json").is_file():
+            try:  # ⚡ ฉากนี้ไม่ได้แก้ → ใช้ของเดิม
+                meta = json.loads((cache_dir / f"{key}.json").read_text(encoding="utf-8"))
+                dst = workdir / f.name
+                shutil.copy(cache_dir / f"{key}.mp4", dst)
+                if meta.get("gfx") and (cache_dir / meta["gfx"]).is_file():
+                    g = workdir / f"gfx_{k:03}.mov"
+                    shutil.copy(cache_dir / meta["gfx"], g)
+                    x["_gfx_file"] = str(g)
+                files[k], durs[k] = dst, float(meta["d"])
+                used_keys.add(key)
+                count[0] += 1
+                reuse_n[0] += 1
+                progress(14 + 76 * count[0] / n, f"ตัดต่อฉาก {count[0]}/{n} (ใช้ของเดิม {reuse_n[0]})")
+                return
+            except Exception as e:
+                print("ใช้ฉากเดิมไม่ได้ ทำใหม่:", str(e)[-120:])
         try:
             d = ST.render_scene(sd / x["img"], x, k, narrs[k], f, local.wd, layout, subtitles,
                                 True, brand, sfx=sfx, ambience=sfx)
@@ -791,10 +900,28 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         dst = workdir / f.name  # ต่อฉากอ่านไฟล์จากโฟลเดอร์เดียวกัน
         shutil.move(str(f), dst)
         files[k], durs[k] = dst, d
+        if key:
+            try:
+                cache_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy(dst, cache_dir / f"{key}.mp4")
+                meta = {"d": d}
+                gf = x.get("_gfx_file")
+                if gf and Path(gf).is_file():
+                    shutil.copy(gf, cache_dir / f"{key}.mov")
+                    meta["gfx"] = f"{key}.mov"
+                (cache_dir / f"{key}.json").write_text(json.dumps(meta), encoding="utf-8")
+                used_keys.add(key)
+            except Exception as e:
+                print("เก็บฉากไว้ใช้ซ้ำไม่ได้:", str(e)[-120:])
         count[0] += 1
         progress(14 + 76 * count[0] / n, f"ตัดต่อฉาก {count[0]}/{n}")
     with ThreadPoolExecutor(3) as ex:
         list(ex.map(scene, range(n)))
+    print(f"⏱ ⚡ ตัดต่อ {n} ฉาก · ใช้ฉากเดิมที่ไม่ได้แก้ {reuse_n[0]} ฉาก")
+    if cache_dir and cache_dir.is_dir():  # ลบฉากเก่าที่ไม่ได้ใช้แล้ว (ไม่ให้แคชบวมทุกครั้งที่ตัดใหม่)
+        for f_ in cache_dir.iterdir():
+            if f_.stem not in used_keys:
+                f_.unlink(missing_ok=True)
 
     progress(91, "ต่อฉากพร้อมทรานซิชัน")
     joined = workdir / "joined.mp4"
@@ -879,7 +1006,8 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         shutil.move(str(mixed), out)
     vd = P.probe(out)["duration"]
     extra = P.END_SECONDS if endscreen and layout == "original" else 0.0
-    return {"scenes": n, "mine": mine, "found": found, "reused": reused, "duration": vd, "drift": round(vd - total - extra, 2)}
+    return {"scenes": n, "mine": mine, "found": found, "reused": reused, "duration": vd, "drift": round(vd - total - extra, 2),
+            "auto": auto_map}
 
 
 # ---------------- ✂️ ตัด Shorts จากคลิปยาว ----------------
