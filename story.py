@@ -1425,8 +1425,8 @@ def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
                 if names:
                     s["options"], s["img"] = names, names[0]
                     photo_scenes.append(s)
-                    if s.pop("generic", False):
-                        s["auto_photo"] = True
+                    s["auto_photo"] = True  # 📋 นับในรายงานว่าเป็นภาพถ่ายจริง (เดิมนับเฉพาะฉาก generic)
+                    s.pop("generic", None)
                     s.pop("need_own", None)
                     ok += 1
                     continue
@@ -1478,7 +1478,7 @@ def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
         print("หาภาพแทนภาพซ้ำไม่ได้:", str(e)[-200:])
     auto = sum(1 for s in plan["scenes"] if s.get("auto_photo"))
     if auto:
-        plan["note"] = ((plan.get("note") or "") + f" · AI คิดภาพไม่ได้ {auto} ฉาก จึงใช้ภาพถ่ายฟรีที่ค้นจากคำสำคัญในบทแทน — "
+        plan["note"] = ((plan.get("note") or "") + f" · 📷 ใช้ภาพถ่ายจริงจากคลังภาพฟรี {auto} ฉาก — "
                         "ภาพไหนไม่ตรง กด 📷 ภาพถ่ายจริง เพื่อดูภาพอื่น หรือพิมพ์คำค้นเอง").strip(" ·")
     own = [str(k + 1) for k, s in enumerate(plan["scenes"]) if s.get("need_own")]
     if own:
