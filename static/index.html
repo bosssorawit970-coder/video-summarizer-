@@ -535,6 +535,10 @@ label.hint:has(> input[type=radio]) + br,label.hint:has(> input[type=checkbox]) 
     background:var(--card);box-shadow:0 20px 50px -12px rgba(16,24,40,.35);margin:0!important}
   .app>.wrap{max-width:1500px;margin:0 auto;padding:22px 28px 150px}
 }
+@media (min-width:1024px) and (max-width:1279px){
+  .review{grid-template-columns:minmax(0,1fr)}
+  .sticky{position:static}
+}
 @media (min-width:1280px){
   #s-upload .upGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(380px,440px);gap:24px;align-items:start}
   #s-upload.motion .upGrid,#s-upload.shots .upGrid{display:block}
