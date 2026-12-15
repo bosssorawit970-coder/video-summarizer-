@@ -995,6 +995,7 @@ label.hint:has(> input[type=radio]) + br,label.hint:has(> input[type=checkbox]) 
         <label class="f">เสียงพากย์</label>
         <select id="voice0"></select>
       </div>
+      <div id="ownVoiceNote" class="hint hidden" style="background:#eef7ff;border-radius:12px;padding:10px 12px;margin-top:14px">🎙 ใช้เสียงพูดของบอสในคลิป (เสียงเกม + ไมค์เต็ม) — ไม่มีเสียงพากย์ ไม่ต้องเลือกเสียง/ความเร็วพูด</div>
     </div>
     <details class="adv" id="advBox" open>
       <summary>⚙️ ตั้งค่าเพิ่มเติม <span class="hint">· ความเร็วพูด, เสียงประกอบ, สัดส่วน, การถอดเสียง</span></summary>
@@ -1801,6 +1802,7 @@ function modeChanged() {
   const mt = document.querySelector("input[name=mode]:checked")?.closest("label")?.querySelector(".mt");
   if (mt) $(".modeQ").textContent = mt.firstChild.textContent.trim();
   $("#tabBar").dataset.cur = ""; refreshTabs();
+  if (typeof voiceVis === "function") voiceVis();
 }
 // 🧭 แท็บตั้งค่า (ภาพ/เสียง/ตกแต่ง/ปก) — แท็บที่โหมดนี้ไม่มีอะไรให้ตั้งจะซ่อนเอง
 const TAB_NAME = {pic: "🖼 ภาพ", voice: "🎙 เสียง / AI", deco: "🎨 ตกแต่ง", cover: "🖼 ปก / ฉากจบ"};
@@ -1817,6 +1819,17 @@ function refreshTabs() {
 }
 $("#tabBar").addEventListener("click", e => { const b = e.target.closest("button[data-tab]"); if (!b) return; $("#tabBar").dataset.cur = b.dataset.tab; refreshTabs(); });
 $("#modeSeg").onchange = modeChanged;
+// 🎙 โหมดเกม "เสียงพูดของฉัน" / "ไม่พากย์" → ไม่มีเสียงพากย์ → ซ่อนตัวเลือกเสียงพากย์/ความเร็วพูด (เดิมยังโชว์ให้เลือก ทั้งที่ไม่ได้ใช้)
+function voiceVis() {
+  const g = mode() === "game", sv = document.querySelector("input[name=series]:checked")?.value,
+    nar = document.querySelector("input[name=narrate]:checked")?.value;
+  const talk = g && sv === "2", mute = talk || (g && nar === "0");
+  $("#voice0").closest("div").classList.toggle("hidden", mute);
+  $("#rate0").closest("div").classList.toggle("hidden", mute);
+  $("#sfx0").closest("div").classList.toggle("hidden", talk);
+  $("#ownVoiceNote").classList.toggle("hidden", !talk);
+}
+document.querySelectorAll("input[name=series], input[name=narrate]").forEach(r => r.addEventListener("change", () => setTimeout(voiceVis)));
 // กดโหมดในเมนูตอนอยู่หน้าอื่น (ดูงาน/ผลลัพธ์) → กลับหน้าสร้างงาน
 $("#modeSeg").addEventListener("click", e => {
   if (!e.target.closest("label")) return;
