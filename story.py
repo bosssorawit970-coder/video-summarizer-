@@ -891,6 +891,36 @@ def scene_query(s: dict) -> tuple[str, str]:
     return (en, "en") if en else (th, "th")
 
 
+PHOTO_OK = 0.25  # การ์ดจอให้คะแนนภาพถ่าย vs เนื้อหา (CLIP) — วัดจากภาพจริง: ภาพที่ตรง 0.26-0.34 · ภาพไม่เกี่ยว ≤ 0.248
+
+
+def photo_first(s: dict, i: int, scene_dir: Path, n: int = 4, query: str = "") -> list[str]:
+    """📷 ภาพถ่ายจริงที่ "ตรงเนื้อหาจริง" เรียงจากตรงสุด · ไม่มีภาพไหนตรงพอ → [] (ให้ไปใช้ฟุตเทจ/รูปบอส/AI วาดแทน)
+    การ์ดจอไม่พร้อม → คืนภาพตามที่เว็บเรียงมา"""
+    names = photo_options(s, i, scene_dir, n, query=query)
+    if not names:
+        return []
+    try:
+        import numpy as np
+        import smart as SM
+        if not SM.ready():
+            return names
+        files = [scene_dir / poster(o) for o in names]
+        keep = [k for k, f in enumerate(files) if f.exists()]
+        if not keep:
+            return names
+        E = SM.image_emb([files[k] for k in keep])
+        q = SM.text_emb([query or search_terms(s)])[0]
+        sc = E @ q
+        good = [names[keep[k]] for k in np.argsort(-sc) if sc[k] >= PHOTO_OK]
+        if not good:
+            print(f"ฉาก {i + 1}: ภาพถ่ายที่หาได้ไม่ตรงเนื้อหา (คะแนนสูงสุด {float(sc.max()):.2f}) — ไม่ใช้")
+        return good
+    except Exception as e:
+        print("ตรวจภาพถ่ายกับเนื้อหาไม่ได้:", str(e)[-150:])
+        return names
+
+
 def photo_options(s: dict, i: int, scene_dir: Path, n: int = 4, query: str = "") -> list[str]:
     if query:
         lang = "th" if re.search(r"[ก-๙]", query) else "en"
@@ -1384,12 +1414,14 @@ def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
             continue
         # AI คิดภาพไม่ได้ (ภาพทั่วไปไม่เกี่ยวกับเรื่อง) → ใช้ภาพถ่ายฟรีจากคำสำคัญในบทแทนการวาด
         # ฉากเหตุการณ์/บุคคล/สถานที่จริง → ภาพจริง (Wikimedia Commons ก่อน) ดีกว่าให้ AI วาดหน้าคนจริง
-        want_photo = (source == "photo" or s.get("real")
-                      or (s.get("generic") and not (source == "mixed" and (imagegen.available() or _gem_img_ok()))))
+        # 📷 โหมดผสม: ลองภาพถ่ายจริงที่ตรงเนื้อหาก่อนทุกฉาก (บอส: ภาพ AI ไม่สมจริง ใช้ให้น้อยที่สุด) — ไม่ตรงพอค่อยให้ AI วาด
+        want_photo = (source in ("photo", "mixed") or s.get("real") or s.get("generic"))
         if want_photo and not photo_err:
             progress(i / n * 100, f"หาภาพ{'จริง' if s.get('real') else 'ถ่าย'}ฉากที่ {i + 1}/{n}")
             try:
-                names = photo_options(s, i, scene_dir, 3 if quick else 6 if vision_ready() else 4)
+                k_ = 3 if quick else 6 if vision_ready() else 4
+                names = (photo_first(s, i, scene_dir, k_) if source == "mixed" and not s.get("real")
+                         else photo_options(s, i, scene_dir, k_))
                 if names:
                     s["options"], s["img"] = names, names[0]
                     photo_scenes.append(s)

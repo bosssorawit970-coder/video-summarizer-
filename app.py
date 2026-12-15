@@ -1206,6 +1206,13 @@ def do_autocut(jid: str, o: dict) -> None:
 
     def prog(pct, msg):
         save(jid, cut={"status": "working", "progress": round(pct), "message": msg})
+    if o.get("fill") == "mixed" and not j.get("foot") and os.environ.get("GEMINI_API_KEY"):
+        # 🎬 ฉากจริงก่อนภาพ AI: งานนี้ยังไม่เคยหาคลิป → หาคลิปจาก YouTube ให้เองก่อน (ข้ามคลิปติดซับ/โลโก้ · ใช้เวลา ~2-4 นาที)
+        prog(1, "🎬 หาคลิปจริงจาก YouTube ให้ช็อตก่อน (ครั้งแรกของงานนี้)")
+        try:
+            do_footage(jid, {"urls": [], "auto": True, "replace": False})
+        except Exception as e:
+            print("หาคลิปจาก YouTube ก่อนตัดต่อไม่ได้:", str(e)[-200:])
     try:
         shots = json.loads((d / "shots.json").read_text(encoding="utf-8"))
         total = float(j.get("output_duration") or 0) or P.probe(d / j["source"])["duration"]

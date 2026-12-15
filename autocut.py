@@ -597,6 +597,8 @@ def _fill_mixed(scenes: list[dict], sc: list[dict], sd: Path, topic: str, progre
             kinds[i] = (bool(_re.search(r"\b(19|20)\d\d\b", q)) and sc[i].get("type") in ("clip", "photo"), q)
     used: set[str] = set()  # 🔁 ไม่ใช้ภาพเดียวกันซ้ำหลายช็อต (เคยได้ภาพสัตวแพทย์ใส่หน้ากากซ้ำ 3 ช็อต)
     can_paint = IG_available() or ST._gem_img_ok()
+    # 🎨 AI วาดไม่เกิน 1 ใน 4 ของช็อตที่ว่าง (บอส: ภาพ AI ไม่สมจริง) — เกินแล้วช็อตที่เหลือใช้รูปบอส/ฟุตเทจวนแทน
+    ai_cap = max(2, len(want) // 4)
     import time as _t
     t_start, cap = _t.time(), max(180, 10 * len(want))  # ⏱ เพดาน: 3 นาที หรือ 10 วิ/ช็อต — เกินแล้วช็อตที่เหลือใช้รูปเดิมวนแทน
     for n_, i in enumerate(want):
@@ -612,18 +614,15 @@ def _fill_mixed(scenes: list[dict], sc: list[dict], sd: Path, topic: str, progre
         names: list[str] = []
         painted = False
         try:
-            if real or not can_paint:
-                names = ST.photo_options(d, i, sd, 4 if ST._smart_ok() else 3, query=d["search"] or d["image"])
-            names = [n for n in names if _img_hash(sd / n) not in used]
-            if not names and can_paint:
+            # 📷 ภาพถ่ายจริงที่การ์ดจอเช็กแล้วว่าตรงเนื้อหาก่อนเสมอ → ไม่มีค่อยให้ AI วาด (ไม่เกินโควตา) → ไม่งั้นเว้นไว้ใช้รูปบอสวน
+            names = [n for n in ST.photo_first(d, i, sd, 4 if ST._smart_ok() else 3, query=d["search"] or d["image"])
+                     if _img_hash(sd / n) not in used]
+            if not names and can_paint and st["painted"] < ai_cap:
                 names, ok = ST.ai_variants(d, i, sd, "cinematic", 1, tall=False, safe=True, gemini_first=ST._gem_img_ok(),
                                            wide=_WIDE[0])
                 painted = bool(ok)
                 if not ok:
                     names = []
-            if not names:
-                names = [n for n in ST.photo_options(d, i, sd, 3, query=d["search"] or d["image"])
-                         if _img_hash(sd / n) not in used]
         except Exception as e:
             print(f"ช็อต {i + 1} หาภาพไม่ได้:", str(e)[:120])
         if names:
