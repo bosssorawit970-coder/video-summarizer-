@@ -924,7 +924,8 @@ def _covers(jid: str, frames: list[Path], vertical: bool, title: str, summary: s
         if cached.get("title") == title and cached.get("text"):
             text, accent = cached["text"], cached.get("accent", "")
         else:
-            text, accent = CV.cover_text(title, summary, j["opts"].get("provider", "gemini"))
+            with P.gemini_deadline(45):  # ⏱ ข้อความบนปก: Gemini ยุ่ง → Ollama ในเครื่องเขียนแทน (เคยรอหลายนาทีก่อนเริ่มตัดต่อ)
+                text, accent = CV.cover_text(title, summary, j["opts"].get("provider", "gemini"))
             j["cover_auto"] = {"title": title, "text": text, "accent": accent}
     if not text or not frames:
         return False
