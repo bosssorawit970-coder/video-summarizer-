@@ -514,14 +514,56 @@ def _channels(f: Path) -> int:
 
 
 MIX_PROMPT = """You choose pictures for shots of a Thai documentary video (topic: {topic}).
-For each numbered shot you get the Thai narration line and an English search hint.
-Decide per shot: "real": true ONLY if it needs a real identifiable thing a generic picture cannot show (a specific match, trophy,
-ceremony, the named person's face, a famous place). Atmosphere, childhood, feelings, generic sport, streets, objects, crowds -> false.
-For every shot also write "image": an English painting prompt (15-30 words) of exactly what THAT narration line shows,
-with NO real people's names; people only as silhouettes/from behind/distant; no text, no logos.
-Reply JSON only: {{"shots": [{{"id": 1, "real": false, "image": "..."}}]}}
+MAIN SUBJECT of the whole story (use EXACTLY this whenever a shot shows it): {subject}
+For each numbered shot you get the Thai narration line and an English search hint (the hint may be WRONG about the species/object —
+trust the main subject above, not the hint).
+Decide per shot: "real": true if it needs a real identifiable thing a generic picture cannot show (a specific match, trophy,
+ceremony, the named person's face, a famous place) OR if it shows the main subject and the main subject is a real animal
+species (real photos of that species look right; paintings look fake). Atmosphere, feelings, generic streets/objects -> false.
+"search": a short English stock-photo query (2-5 words) for this shot, using the correct main subject when it appears.
+"image": an English painting prompt (15-30 words) of exactly what THAT narration line shows, with the main subject described
+exactly as above when it appears. A toy, plush or doll of an animal is ALWAYS an object held or hugged — never a live animal of
+that species. NO real people's names; people only as silhouettes/from behind/distant; no text, no logos.
+Reply JSON only: {{"shots": [{{"id": 1, "real": false, "search": "...", "image": "..."}}]}}
 
 {items}"""
+
+SUBJECT_PROMPT = """Topic of a Thai documentary video: {topic}
+First narration lines:
+{lines}
+
+Who/what is the MAIN real subject? Reply JSON only:
+{{"subject": "exact visual description in English, 6-15 words (exact species/breed, age, look; if a toy/doll matters, say it is a toy)",
+ "photo": "2-4 word English stock-photo query for the subject itself"}}
+Example: {{"subject": "a baby Japanese macaque monkey with pink face hugging an orange orangutan plush toy", "photo": "baby Japanese macaque"}}"""
+
+_SUBJECT: dict[str, dict] = {}
+_WIDE = [False]  # คลิปแนวนอน 16:9 → ให้ AI วาดภาพแนวนอน (ตั้งใน build)
+
+
+def _main_subject(topic: str, lines: list[str]) -> dict:
+    """ตัวเอกของเรื่อง (ชนิดสัตว์/คนที่ถูกต้อง) — กัน AI วาดผิดตัว เช่น "ลูกลิงกอดตุ๊กตาอุรังอุตัง" แต่วาดเป็นอุรังอุตัง"""
+    if topic in _SUBJECT:
+        return _SUBJECT[topic]
+    out = {"subject": "", "photo": ""}
+    try:
+        with P.gemini_deadline(30):
+            d = P._parse_json(P._ask_gemini(SUBJECT_PROMPT.format(topic=topic, lines="\n".join(lines[:40])[:3000]),
+                                            lite_first=True))
+        out = {"subject": str(d.get("subject") or "")[:200], "photo": str(d.get("photo") or "")[:60]}
+        print("ตัวเอกของเรื่อง:", out["subject"])
+    except Exception as e:
+        print("หาตัวเอกของเรื่องไม่ได้:", str(e)[-150:])
+    _SUBJECT[topic] = out
+    return out
+
+
+def _img_hash(f: Path) -> str:
+    import hashlib
+    try:
+        return hashlib.md5(f.read_bytes()).hexdigest()
+    except Exception:
+        return f.name
 
 
 def _fill_mixed(scenes: list[dict], sc: list[dict], sd: Path, topic: str, progress) -> dict:
@@ -531,22 +573,29 @@ def _fill_mixed(scenes: list[dict], sc: list[dict], sd: Path, topic: str, progre
     st = {"real": 0, "painted": 0, "redo": 0, "diverse": 0, "want": len(want)}
     if not want:
         return st
+    subj = _main_subject(topic, [x.get("text") or "" for x in sc if not x.get("head")])
     kinds: dict[int, tuple[bool, str]] = {}
+    queries: dict[int, str] = {}
     for g in range(0, len(want), 30):
         grp = want[g:g + 30]
         items = "\n".join(f'{k + 1}. {sc[i]["text"][:200]} | hint: {sc[i].get("search", "")[:80]}' for k, i in enumerate(grp))
         try:
-            data = P._parse_json(P._ask_gemini(MIX_PROMPT.format(topic=topic, items=items), lite_first=True))
+            data = P._parse_json(P._ask_gemini(MIX_PROMPT.format(topic=topic, items=items,
+                                                                 subject=subj["subject"] or "(work it out from the topic)"),
+                                               lite_first=True))
             for it in data.get("shots") or []:
                 k = int(it.get("id", 0)) - 1
                 if 0 <= k < len(grp):
                     kinds[grp[k]] = (bool(it.get("real")), str(it.get("image") or "")[:300])
+                    if it.get("search"):
+                        queries[grp[k]] = str(it["search"])[:80]
         except Exception as e:
             print("AI แยกภาพจริง/วาดไม่ได้ ใช้กติกาง่ายๆ แทน:", str(e)[-160:])
     for i in want:
         if i not in kinds:  # ไม่มี AI → ช็อตที่มีชื่อ/ปีในคำค้น = ภาพจริง ที่เหลือวาดจากคำค้น
             q = sc[i].get("search") or ""
             kinds[i] = (bool(_re.search(r"\b(19|20)\d\d\b", q)) and sc[i].get("type") in ("clip", "photo"), q)
+    used: set[str] = set()  # 🔁 ไม่ใช้ภาพเดียวกันซ้ำหลายช็อต (เคยได้ภาพสัตวแพทย์ใส่หน้ากากซ้ำ 3 ช็อต)
     can_paint = IG_available() or ST._gem_img_ok()
     import time as _t
     t_start, cap = _t.time(), max(180, 10 * len(want))  # ⏱ เพดาน: 3 นาที หรือ 10 วิ/ช็อต — เกินแล้วช็อตที่เหลือใช้รูปเดิมวนแทน
@@ -557,24 +606,28 @@ def _fill_mixed(scenes: list[dict], sc: list[dict], sd: Path, topic: str, progre
             break
         real, img_prompt = kinds[i]
         x = scenes[i]
-        d = {"narration": sc[i]["text"], "search": sc[i].get("search") or "", "image": img_prompt or sc[i].get("search") or "",
-             "real": real}
+        q_ = queries.get(i) or sc[i].get("search") or subj["photo"] or ""
+        d = {"narration": sc[i]["text"], "search": q_, "image": img_prompt or q_, "real": real}
         progress(2 + 10 * n_ / max(1, len(want)), f"หา/วาดภาพให้ช็อตที่ว่าง {n_ + 1}/{len(want)}")
         names: list[str] = []
         painted = False
         try:
             if real or not can_paint:
                 names = ST.photo_options(d, i, sd, 4 if ST._smart_ok() else 3, query=d["search"] or d["image"])
+            names = [n for n in names if _img_hash(sd / n) not in used]
             if not names and can_paint:
-                names, ok = ST.ai_variants(d, i, sd, "cinematic", 1, tall=False, safe=True, gemini_first=ST._gem_img_ok())
+                names, ok = ST.ai_variants(d, i, sd, "cinematic", 1, tall=False, safe=True, gemini_first=ST._gem_img_ok(),
+                                           wide=_WIDE[0])
                 painted = bool(ok)
                 if not ok:
                     names = []
             if not names:
-                names = ST.photo_options(d, i, sd, 3, query=d["search"] or d["image"])
+                names = [n for n in ST.photo_options(d, i, sd, 3, query=d["search"] or d["image"])
+                         if _img_hash(sd / n) not in used]
         except Exception as e:
             print(f"ช็อต {i + 1} หาภาพไม่ได้:", str(e)[:120])
         if names:
+            used.add(_img_hash(sd / names[0]))
             x.update(img=names[0], options=names, search=d["search"], image=d["image"])
             if painted:
                 x["ai_painted"] = True
@@ -608,6 +661,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
           layout: str = "original", endscreen: bool = False, keep_dir: Path | None = None, topic: str = "") -> dict:
     import imagegen as IG
     workdir = workdir.resolve()
+    _WIDE[0] = layout == "original"
     shutil.rmtree(workdir, ignore_errors=True)
     sd = workdir / "scenes"
     sd.mkdir(parents=True)

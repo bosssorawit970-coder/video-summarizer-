@@ -203,12 +203,13 @@ def generate(prompt: str, out: Path, width: int = 1024, height: int = 1024, styl
                 import torch
                 g = torch.Generator(device="cpu").manual_seed(seed)  # แบบโหลดทีละส่วน pipe.device = cpu อยู่แล้ว
                 tall = height > width * 1.2  # ขอภาพแนวตั้ง (คลิปแนวตั้งเต็มจอ)
+                wide = width > height * 1.2  # ขอภาพแนวนอน (คลิป 16:9 เต็มจอ ไม่มีแถบเบลอข้าง)
                 if _model == "lightning":
-                    (pw, ph), steps = ((768, 1344) if tall else (1024, 1024)), 4
+                    (pw, ph), steps = ((768, 1344) if tall else (1344, 768) if wide else (1024, 1024)), 4
                 elif "sdxl" in _model:
-                    (pw, ph), steps = ((512, 896) if tall else (512, 512)), 4
+                    (pw, ph), steps = ((512, 896) if tall else (896, 512) if wide else (512, 512)), 4
                 else:
-                    (pw, ph), steps = ((512, 768) if tall else (512, 512)), 3
+                    (pw, ph), steps = ((512, 768) if tall else (768, 512) if wide else (512, 512)), 3
                 import time as _t
                 t0 = _t.time()
                 img = pipe(prompt=full, num_inference_steps=steps, guidance_scale=0.0,

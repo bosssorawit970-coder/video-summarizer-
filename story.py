@@ -831,7 +831,8 @@ def safe_suffix(prompt: str) -> str:
 
 
 def ai_variants(s: dict, i: int, scene_dir: Path, style: str, n: int, progress=None,
-                tall: bool = False, safe: bool = False, gemini_first: bool = False) -> tuple[list[str], bool]:
+                tall: bool = False, safe: bool = False, gemini_first: bool = False,
+                wide: bool = False) -> tuple[list[str], bool]:
     """AI วาด n ภาพ (คนละแบบ) คืน (ชื่อไฟล์, วาดด้วย AI ได้ไหม)
     safe=True: สั่งมุมที่ AI ไม่เพี้ยนง่าย (ภาพกว้าง เงาคน ไม่มีใบหน้า/มือใกล้ๆ) · gemini_first: ลอง Gemini ก่อน แล้วค่อยการ์ดจอ"""
     import random
@@ -844,7 +845,7 @@ def ai_variants(s: dict, i: int, scene_dir: Path, style: str, n: int, progress=N
         if gemini_first and imagegen.gemini_image(prompt, p, tall=tall):
             names.append(p.name)
             continue
-        ai = imagegen.generate(prompt, p, 1024, 1792 if tall else 1024, style,
+        ai = imagegen.generate(prompt, p, 1792 if wide and not tall else 1024, 1792 if tall else 1024, style,
                                seed=random.randint(1, 2**31 - 1), progress=progress) and ai
         names.append(p.name)
     return names, ai
@@ -1649,7 +1650,6 @@ def _motion(kind: str, W: int, H: int, D: float, color: str = "", full: bool = F
     D3 = f"{D:.3f}"
     u = f"(t/{D3})"
     # z = ซูม (≥1) · cx, cy = ตำแหน่งกล้อง 0..1 ของพื้นที่ที่เหลือ · sx, sy = สั่น (พิกเซล)
-    sx = sy = "0"
     if kind == "zoom_out":
         z, cx, cy = f"(1.12-0.12*{u})", "0.5", "0.5"
     elif kind in ("pan_right", "pan_left"):
@@ -1669,9 +1669,18 @@ def _motion(kind: str, W: int, H: int, D: float, color: str = "", full: bool = F
         z = f"if(lt(t,{M}),{z},1.35+0.05*(t-{M})/{D - D * 0.5:.3f})"
         cx = f"if(lt(t,{M}),{cx},0.5)"
         cy = f"if(lt(t,{M}),{cy},0.40)"  # ค่อนขึ้นบน (หน้าคน/ตัวเด่นมักอยู่ช่วงบน)
+    # 🎥 กล้องลื่น: ใช้ perspective (ตำแหน่งทศนิยม ขยับได้ละเอียดกว่า 1 พิกเซล) แทน scale+crop
+    # (เดิมขยับได้ทีละ 1 พิกเซลเต็ม → ภาพแพนช้าๆ กระตุก "ขยับ-หยุด-ขยับ" ทุก 2-3 เฟรม · บอสเห็นว่ารูปสั่น)
+    def _T(e: str) -> str:  # perspective ไม่มีตัวแปร t → ใช้เลขเฟรม/30
+        return re.sub(r"\bt\b", "(in/30)", e)
+    zz, ccx, ccy = _T(z), _T(cx), _T(cy)
+    x0 = f"(W-W/({zz}))*({ccx})"
+    y0 = f"(H-H/({zz}))*({ccy})"
+    x1 = f"{x0}+W/({zz})"
+    y1 = f"{y0}+H/({zz})"
     fg = (f"scale={OW}:{OH}:force_original_aspect_ratio=increase,crop={OW}:{OH},setsar=1,"
-          f"scale=w='{OW}*{z}':h=-2:eval=frame,"
-          f"crop={OW}:{OH}:x='clip((iw-{OW})*{cx}+{sx},0,iw-{OW})':y='clip((ih-{OH})*{cy}+{sy},0,ih-{OH})'")
+          f"perspective=x0='{x0}':y0='{y0}':x1='{x1}':y1='{y0}':x2='{x0}':y2='{y1}':x3='{x1}':y3='{y1}'"
+          f":interpolation=cubic:sense=source:eval=frame")
     if color:
         fg += "," + color
     if card:
