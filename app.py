@@ -4414,9 +4414,13 @@ async def autostart(req: Request):
 POWER = {"pending": ""}  # "" | "after_jobs" | "now"
 
 
+_SUBTASKS = ("capcut", "fb", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "gshorts", "foot")
+
+
 def _busy() -> bool:
+    # รวมงานย่อย (ตัดต่อจากกระดานช็อต/Shorts/ฟุตเทจ ฯลฯ) — เดิมเช็กแค่ 2 อย่าง กด 🔄 ระหว่างตัดต่อ = งานหายเงียบ
     return any(j.get("status") in ("queued", "analyzing", "rendering")
-               or "working" in ((j.get("capcut") or {}).get("status"), (j.get("fb") or {}).get("status"))
+               or any((j.get(k) or {}).get("status") == "working" for k in _SUBTASKS)
                for j in list(jobs.values()))
 
 
