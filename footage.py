@@ -58,6 +58,119 @@ def text_score(img) -> float:
     return float((np.convolve(tr, np.ones(bh), "valid") / bh).max())
 
 
+PERSIST_T = 6.0     # ตัวหนังสือที่ใส่ทับ "อยู่พิกเซลเดิมเป๊ะ" ข้ามเฟรม (คำบรรยายสถานที่/ป้ายชื่อคน/เครดิต/หน้า subscribe)
+#                     วัดจากคลิปวาฬจริง 4 คลิป (NatGeo/BBC/newsflare): ซับ/ป้ายชื่อ 7.2-9.6 · ภาพปกติ ≤ 2.2 · ภาพนิ่งตั้งกล้อง ≤ 5.4
+
+
+def _stroke_mask(img, W: int = 320) -> tuple[np.ndarray, np.ndarray]:
+    from PIL import Image, ImageFilter
+    im = img if hasattr(img, "convert") else Image.open(img)
+    g = im.convert("L")
+    g = g.resize((W, max(40, int(g.height * W / max(1, g.width)))))
+    a = np.asarray(g, np.int16)
+    mn = np.asarray(g.filter(ImageFilter.MinFilter(5)), np.int16)
+    return (a > 170) & (a - mn > 60), a
+
+
+def _band(m: np.ndarray) -> float:
+    tr = (m[:, 1:] & ~m[:, :-1]).sum(1).astype(np.float32)
+    bh = max(3, int(m.shape[0] * 0.07))
+    return float((np.convolve(tr, np.ones(bh), "valid") / bh).max()) if len(tr) >= bh else 0.0
+
+
+def _corner_logo(files: list, shp: tuple) -> tuple[np.ndarray, float]:
+    """โลโก้ช่องที่มุมจอ: ขอบภาพ "อยู่ที่เดิม" บ่อยกว่าบริเวณรอบๆ ชัดเจน (โลโก้โปร่งแสง/บาง เช่น NatGeo, BBC ก็จับได้)
+    คืน (หน้ากากตำแหน่งโลโก้, ซูมที่ต้องใช้ตัดออก · 0 = ตัดไม่ได้)"""
+    from PIL import Image
+    H, W = shp
+    fs = files[:: max(1, len(files) // 120)]
+    if len(fs) < 8:
+        return np.zeros(shp, bool), 1.0
+    acc = np.zeros(shp, np.float32)
+    n = 0
+    for f in fs:
+        try:
+            with Image.open(f) as im:
+                g = im.convert("L")
+                g = g.resize((W, H)) if g.size != (W, H) else g
+                a = np.asarray(g, np.float32)
+        except Exception:
+            continue
+        gx = np.zeros_like(a)
+        gy = np.zeros_like(a)
+        gx[:, 1:-1] = a[:, 2:] - a[:, :-2]
+        gy[1:-1] = a[2:] - a[:-2]
+        acc += np.hypot(gx, gy) > 20
+        n += 1
+    if n < 8:
+        return np.zeros(shp, bool), 1.0
+    freq = acc / n
+    logo = np.zeros(shp, bool)
+    zoom = 1.0
+    ch, cw = int(H * 0.25), int(W * 0.25)
+    for top in (True, False):
+        for left in (True, False):
+            ys = slice(0, ch) if top else slice(H - ch, H)
+            xs = slice(0, cw) if left else slice(W - cw, W)
+            sub = freq[ys, xs]
+            hit = sub >= max(0.25, 2.5 * float(np.median(sub)) + 0.05)
+            if hit.sum() < 15:
+                continue
+            yy, xx = np.nonzero(hit)
+            y0, y1, x0, x1 = yy.min(), yy.max(), xx.min(), xx.max()
+            if y1 - y0 < 2 or x1 - x0 < 2:
+                continue
+            if (x1 - x0) > cw * 0.9 or (y1 - y0) > ch * 0.9:  # ลากยาวทั้งมุม = ขอบฟ้า/แถบดำ ไม่ใช่โลโก้
+                continue
+            logo[ys.start + max(0, y0 - 2):ys.start + y1 + 3, xs.start + max(0, x0 - 2):xs.start + x1 + 3] = True
+            dx = ((x1 + 1) / W if left else (W - (xs.start + x0)) / W) + 0.02
+            dy = ((y1 + 1) / H if top else (H - (ys.start + y0)) / H) + 0.02
+            z = min(1 / max(0.1, 1 - 2 * dx), 1 / max(0.1, 1 - 2 * dy))
+            if z > 1.35:
+                zoom = 0.0  # ตัดไม่ได้ (เกินซูมสูงสุด) — ค้างเป็น 0 แม้มุมอื่นตัดได้
+            elif zoom:
+                zoom = max(zoom, z)
+    return logo, round(zoom, 3)
+
+
+def persist_scan(files: list, mid: list[bool]) -> tuple[list[float], float]:
+    """🧹 ตัวหนังสือ/โลโก้ที่ "นิ่ง" ขณะภาพเปลี่ยน (เทียบเฟรมก่อน-หลัง) → (คะแนนรายเฟรม, ซูมตัดโลโก้มุมจอ)
+    · โลโก้ช่อง (BBC/NatGeo/newsflare) ติดมุมเกือบทั้งคลิป → ซูมตัดออก (≤1.35) · ตัดไม่ได้ → ซูม 0 = ห้ามใช้คลิปนี้
+    · คำบรรยาย/ป้ายชื่อ/เครดิต/หน้า subscribe (นอกตำแหน่งโลโก้) → คะแนนเฟรมสูง = ห้ามใช้ช่วงนั้น"""
+    ms, gs = [], []
+    for f in files:
+        try:
+            m, a = _stroke_mask(f)
+        except Exception:
+            m, a = None, None
+        ms.append(m)
+        gs.append(a)
+    shp = next((m.shape for m in ms if m is not None), None)
+    if shp is None or len(ms) < 3:
+        return [0.0] * len(ms), 1.0
+    ok = [m is not None and m.shape == shp for m in ms]
+    ms = [m if k else np.zeros(shp, bool) for m, k in zip(ms, ok)]
+    gs = [a if k else np.zeros(shp, np.int16) for a, k in zip(gs, ok)]
+    per = []
+    for i, m in enumerate(ms):
+        # ตัวหนังสือที่ใส่ทับ = อยู่พิกเซลเดิมเป๊ะ ความสว่างเท่าเดิม · ฟอง/ซี่กรองวาฬขยับนิดเดียวก็ไม่ผ่าน
+        p_ = m.copy()
+        for j in (i - 1, i + 1):
+            if 0 <= j < len(ms):
+                p_ &= ms[j] & (np.abs(gs[j] - gs[i]) < 12)
+        per.append(p_)
+    H, W = shp
+    logo, zoom = _corner_logo([f for f, ok in zip(files, mid) if ok] or files, shp)
+    if zoom > 1.0:  # ส่วนที่ถูกซูมตัดทิ้งไม่ต้องนับ
+        mh, mw = int(H * (1 - 1 / zoom) / 2), int(W * (1 - 1 / zoom) / 2)
+        keep = np.zeros(shp, bool)
+        keep[mh:H - mh, mw:W - mw] = True
+    else:
+        keep = np.ones(shp, bool)
+    keep &= ~logo
+    return [_band(p_ & keep) for p_ in per], zoom
+
+
 def usable_span(dur: float) -> tuple[float, float]:
     """ช่วงที่ใช้ได้ของคลิปต้นทาง: ข้ามอินโทร 1.5 วิแรก และหน้าจบช่อง (YouTube ให้ใส่ได้ถึง 20 วิท้าย)"""
     if dur <= 20:
@@ -172,7 +285,11 @@ def _frames(videos: list[Path], work: Path) -> list[dict]:
         t0, t1 = usable_span(dur)
         files = sorted(d.glob("f_*.jpg"))
         mid = [f for k, f in enumerate(files) if t0 <= (k + 0.5) * step <= t1]  # โลโก้: ดูเฉพาะเนื้อคลิป (ไม่รวมหน้าจบ)
-        _LOGO[str(v)] = logo_zoom(mid[:: max(1, len(mid) // 30)])
+        _, pz = persist_scan(files, [t0 <= (k + 0.5) * step <= t1 for k in range(len(files))])
+        if pz == 0.0:
+            print(f"🧹 คลิป {v.name}: มีโลโก้ช่องอื่นที่ตัดออกไม่ได้ — ข้ามคลิปนี้")
+            continue
+        _LOGO[str(v)] = max(pz, logo_zoom(mid[:: max(1, len(mid) // 30)]))
         texty = _TEXTY[str(v)] = []
         for k, f in enumerate(files):
             t = min(dur - 0.5, (k + 0.5) * step)
@@ -355,12 +472,17 @@ def _smart_frames(videos: list[Path], work: Path, progress=lambda p, m: None) ->
         shutil.rmtree(d, ignore_errors=True)
         d.mkdir(parents=True)
         progress(100 * vi / max(1, len(videos)), f"ดึงเฟรมคลิป {vi + 1}/{len(videos)} (ทุกครึ่งวินาที)")
-        P.run(["ffmpeg", "-y", "-v", "error", "-i", str(v), "-vf", f"fps={FPS_SMART},scale=224:-2", "-q:v", "6",
+        P.run(["ffmpeg", "-y", "-v", "error", "-i", str(v), "-vf", f"fps={FPS_SMART},scale=320:-2", "-q:v", "6",
                str(d / "f_%05d.jpg")])
         t0, t1 = usable_span(dur)
         files = sorted(d.glob("f_*.jpg"))
         mid = [f for k, f in enumerate(files) if t0 <= k / FPS_SMART <= t1]
-        _LOGO[str(v)] = logo_zoom(mid[:: max(1, len(mid) // 30)])
+        pers, pz = persist_scan(files, [t0 <= k / FPS_SMART <= t1 for k in range(len(files))])
+        if pz == 0.0:  # โลโก้ช่องอื่นใหญ่/ลึกเกินซูมตัด → ไม่ใช้คลิปนี้เลย
+            print(f"🧹 คลิป {v.name}: มีโลโก้ช่องอื่นที่ตัดออกไม่ได้ — ข้ามคลิปนี้")
+            _TEXTY[str(v)] = [0.0]
+            continue
+        _LOGO[str(v)] = max(pz, logo_zoom(mid[:: max(1, len(mid) // 30)]))
         texty = _TEXTY[str(v)] = []
         for k, f in enumerate(files):
             t = k / FPS_SMART
@@ -369,7 +491,7 @@ def _smart_frames(videos: list[Path], work: Path, progress=lambda p, m: None) ->
             try:
                 with Image.open(f) as im:
                     g = im.convert("L").resize((112, 63))
-                    tx = text_score(im) >= TEXT_T
+                    tx = text_score(im) >= TEXT_T or (k < len(pers) and pers[k] >= PERSIST_T)
                 lo, hi = g.getextrema()
                 sharp = float(np.asarray(g.filter(ImageFilter.FIND_EDGES), np.float32).var())
             except Exception:

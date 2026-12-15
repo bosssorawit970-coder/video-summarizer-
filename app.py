@@ -2266,7 +2266,7 @@ def job_report(j: dict) -> str:
     sc = (j.get("plan") or {}).get("scenes") or []
     if sc:
         c = lambda k: sum(1 for x in sc if x.get(k))
-        lines.append(f"ฉาก: {len(sc)} · วิดีโอจากลิงก์ {c('footage')} · AI วาด {c('ai_painted')} · รูปของบอส {c('ref_direct')} "
+        lines.append(f"ฉาก: {len(sc)} · วิดีโอจากลิงก์ {c('footage')} · AI วาด {c('ai_painted')} · รูปของบอส {sum(1 for x in sc if x.get('ref_direct') and not x.get('footage'))} "
                      f"· ภาพถ่ายอัตโนมัติ {c('auto_photo')} · ไม่มีภาพ {sum(1 for x in sc if not x.get('img'))}")
     note = (j.get("plan") or {}).get("note") or j.get("warn")
     if note:
