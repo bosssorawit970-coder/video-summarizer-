@@ -202,7 +202,8 @@ def _done_watch(jid: str, changes: dict) -> None:
         what = label or ("วิเคราะห์ — รอบอสตรวจบท" if new == "review" else "ทำคลิป")
         msg = (changes.get("message") if k == "status" else (changes[k] or {}).get("message")) or ""
         name = changes.get("name") or j.get("name") or "งาน"
-        threading.Thread(target=_push_done, args=(jid, name, what, new != "error", msg), daemon=True).start()
+        q_ = (changes.get("qc") or j.get("qc")) if k == "status" else (changes[k] or {}).get("qc")
+        threading.Thread(target=_push_done, args=(jid, name, what, new != "error", msg, q_), daemon=True).start()
     # 👀 คลิปยาวทำเสร็จ → ตรวจคลิปให้เองทันที (บอสไม่ต้องนั่งกด) แล้วแจ้งคะแนนเข้ามือถือ
     if changes.get("status") == "done" and j.get("status") in ("rendering", "analyzing", "queued") \
             and (j.get("opts") or {}).get("longform") and _prefs().get("auto_review", True) is not False \
@@ -217,7 +218,21 @@ def _done_watch(jid: str, changes: dict) -> None:
         threading.Timer(4.0, lambda: executor.submit(_go)).start()
 
 
-def _push_done(jid: str, name: str, what: str, ok: bool, msg: str) -> None:
+def _run_qc(jid: str, out: Path, scenes: list[dict] | None = None) -> dict | None:
+    """🩺 ตรวจคลิปที่ทำเสร็จ (จอดำ/ภาพค้าง/เสียงหาย/ดังเกิน/ภาพซ้ำ) — พังก็ไม่กระทบงาน"""
+    try:
+        import qc as QC
+        if jid in jobs:
+            save(jid, message="🩺 ตรวจคลิปก่อนส่ง (จอดำ/ภาพค้าง/เสียงหาย)")
+        q = QC.check(out, scenes)
+        print(QC.summary(q, 10))
+        return q
+    except Exception as e:
+        print("ตรวจคลิปไม่ได้:", str(e)[-150:])
+        return None
+
+
+def _push_done(jid: str, name: str, what: str, ok: bool, msg: str, q_: dict | None = None) -> None:
     if _prefs().get("notify", True) is False:
         return
     import urllib.request
@@ -225,6 +240,12 @@ def _push_done(jid: str, name: str, what: str, ok: bool, msg: str) -> None:
         url = (PHONE.get("url") or "").rstrip("/")
         title = f"{'✅' if ok else '❌'} {what}{'' if 'รอ' in what else (' เสร็จแล้ว' if ok else ' ไม่สำเร็จ')}"
         body = f"{name}" + (f"\n{msg[:200]}" if (not ok or what.startswith("ตรวจ")) and msg else "")
+        try:
+            import qc as QC
+            if ok and q_:
+                body += "\n" + QC.summary(q_, 3)[:300]
+        except Exception:
+            pass
         h = {"Title": "Sarup Clip", "Tags": "white_check_mark" if ok else "x", "Priority": "default" if ok else "high"}
         if url:
             h["Click"] = f"{url}/#{jid}"
@@ -511,6 +532,8 @@ def _analyze_story(jid: str) -> dict:
     def _fnote(t: str) -> None:
         plan["note"] = ((plan.get("note") or "") + " · " + t).strip(" ·")
     if o.get("foot_auto") or o.get("foot_urls"):  # 🎬 วิดีโอจริงจากลิงก์/YouTube ลงฉากที่ตรง (ก่อนหาภาพฉากที่เหลือ)
+        import footage as FT
+        FT.LOOSE[0] = bool(o.get("foot_loose"))  # บอสติ๊ก "ไม่ซีเรียสโลโก้/ซับ" (เฉพาะงานนี้)
         try:
             _n, msg = story_footage(plan, d, o.get("foot_urls") or [], bool(o.get("foot_auto")),
                                     lambda p, m: save(jid, step="images", progress=20 + p * 0.06, message=_tm(m)),
@@ -519,6 +542,8 @@ def _analyze_story(jid: str) -> dict:
         except Exception as e:
             print("ใช้คลิปจากลิงก์ไม่ได้:", e)
             _fnote(f"🎬 ใช้คลิปจากลิงก์ไม่ได้: {P.error_text(e)[:150]}")
+        finally:
+            FT.LOOSE[0] = False
     if nr and o.get("ref_only"):  # ใช้แต่รูปของบอส → ฉากที่เหลือ (ที่ไม่มีคลิปจากลิงก์) ใช้รูปเดิมซ้ำ สลับมุมกล้อง ไม่วาดเลย
         nre = ST.fill_with_refs(plan, d / "scenes")
         if nre:
@@ -837,6 +862,7 @@ def do_render(jid: str) -> None:
                 print("ทำแพ็กลงคลิปไม่ได้:", e)
         shutil.rmtree(work, ignore_errors=True)
         _make_post(jid)
+        save(jid, qc=_run_qc(jid, out))
         save(jid, status="done", step="done", progress=100, message="เสร็จแล้ว!",
              output_duration=P.probe(out)["duration"], warn=" • ".join(P.TTS_NOTES))
     except Exception as e:
@@ -1036,6 +1062,7 @@ def do_render_story(jid: str) -> None:
             P.TTS_NOTES.append(f"📌 ใส่ภาพเองใน CapCut {len(own)} ฉาก: " + " · ".join(own))
         fnotes = [x.strip() for x in (plan.get("note") or "").split("·") if x.strip().startswith(("🎬", "🤖"))]
         P.TTS_NOTES.extend(fnotes)  # ผลการใช้คลิปจากลิงก์ ให้เห็นในหน้าเสร็จด้วย (โหมดทำให้เสร็จอัตโนมัติไม่ผ่านหน้าตรวจบท)
+        save(jid, qc=_run_qc(jid, out, plan.get("scenes")))
         save(jid, status="done", step="done", progress=100, message="เสร็จแล้ว!",
              output_duration=P.probe(out)["duration"], warn=" • ".join(P.TTS_NOTES))
     except Exception as e:
@@ -1228,7 +1255,9 @@ def do_autocut(jid: str, o: dict) -> None:
         if nm.exists():
             nm.replace(d / "final_nomusic.mp4")
         shutil.rmtree(_work(d, "work_cut"), ignore_errors=True)
-        save(jid, cut={"status": "done", "progress": 100, "message": "เสร็จแล้ว", **r,
+        prog(99, "🩺 ตรวจคลิปก่อนส่ง (จอดำ/ภาพค้าง/เสียงหาย)")
+        q = _run_qc("", d / "final.mp4")
+        save(jid, cut={"status": "done", "progress": 100, "message": "เสร็จแล้ว", **r, "qc": q,
                        "music": o.get("music") or "", "music_volume": o.get("music_volume", 0.2)})
     except Exception as e:
         traceback.print_exc()
@@ -1510,12 +1539,36 @@ def story_footage(plan: dict, d: Path, urls: list[str], auto: bool, prog, skip=l
     work = _work(d, "work_foot")
     m0, how = None, "gemini"
     if smart:
+        qs_ = [ST.search_terms(plan["scenes"][i]) for i in free]
         try:
-            m0 = FT.smart_match([ST.search_terms(plan["scenes"][i]) for i in free], lens, vids, work,
-                                progress=lambda p, msg: prog(40 + p * 0.5, msg))
+            try:
+                m0 = FT.smart_match(qs_, lens, vids, work, progress=lambda p, msg: prog(40 + p * 0.5, msg))
+            except FT.NoCleanFootage:
+                m0 = {}
+            if auto and len(m0) < max(1, len(free) // 10):  # 🔁 รอบแรกติดซับ/โลโก้หมด → ค้นใหม่อีก 1 รอบ
+                try:
+                    extra = FT.auto_urls([x.get("narration", "") for x in plan["scenes"]], plan.get("title", ""), "gemini",
+                                         progress=lambda p, m: prog(40 + p * 0.05, m), exclude=set(urls), retry=True)
+                    more = FT.fetch(extra[:4], d / "footage2", lambda p, m: prog(45 + p * 0.1, m))
+                except Exception as e:
+                    print("ค้น YouTube รอบสองไม่ได้:", str(e)[-150:])
+                    more = []
+                if more:
+                    vids = list(vids) + list(more)
+                    try:
+                        m0 = FT.smart_match(qs_, lens, vids, work, progress=lambda p, msg: prog(55 + p * 0.3, msg))
+                    except FT.NoCleanFootage:
+                        m0 = {}
             how = "smart"
+            if m0:
+                prog(88, "🤖 Gemini เช็กว่าวิดีโอที่เลือกตรงฉากจริง")
+                m0 = FT.verify_matches(m0, [plan["scenes"][i].get("narration", "") for i in free], work / "verify",
+                                       topic=plan.get("title", ""))
+            if not m0:
+                return 0, "🎬 คลิปที่หาได้ติดซับ/โลโก้หรือไม่ตรงฉาก (ค้นแล้ว 2 รอบ) — ใช้ภาพแทน"
         except Exception as e:
             print("การ์ดจอจับคู่วิดีโอไม่ได้ ใช้ Gemini:", str(e)[-200:])
+            m0 = None
     if m0 is None:
         if not ST.vision_ready():
             return 0, "🎬 การ์ดจอจับคู่วิดีโอไม่สำเร็จ และไม่มีคีย์ Gemini สำรอง"
@@ -1944,12 +1997,44 @@ def do_footage(jid: str, o: dict) -> None:
             raise RuntimeError("ทุกช็อตมีรูป/คลิปของบอสแล้ว (ไม่มีรูปที่ใช้ซ้ำ) — ติ๊ก \"แทนที่ของเดิม\" ถ้าอยากให้ใช้คลิปจากลิงก์แทน")
         import smart as SM
         m, how = None, "gemini"
+        qs_ = [sh[k].get("search") or sh[k].get("show") or sh[k]["text"] for k in want]
+        lens_ = [float(sh[k].get("end", 0)) - float(sh[k].get("start", 0)) + 0.8 for k in want]
+
+        def _round2() -> list:
+            """🔁 รอบแรกเจอแต่คลิปติดซับ/โลโก้ (หรือแทบไม่ตรง) → ค้นใหม่ด้วยคำค้นอื่น/ภาษาต้นเรื่อง 1 รอบ (~2-3 นาที)"""
+            if not o.get("auto"):
+                return []
+            try:
+                extra = FT.auto_urls([x.get("text", "") for x in sh if not x.get("head")], j["opts"].get("title") or "",
+                                     "gemini", progress=lambda p, msg: prog(30 + p * 0.05, msg), exclude=set(urls),
+                                     retry=True)
+            except Exception as e:
+                print("ค้น YouTube รอบสองไม่ได้:", str(e)[-150:])
+                return []
+            save(jid, foot_found=list(urls) + extra)
+            return FT.fetch(extra, d / "footage2", lambda p, msg: prog(35 + p * 0.1, msg))
         if SM.ready():  # 🧠 การ์ดจอดูทุกครึ่งวินาที ให้คะแนนทั้งช่วงช็อต · ตัดตรงรอยต่อซีน · ไม่ใช้ช่วงซ้ำ
             try:
-                m = FT.smart_match([sh[k].get("search") or sh[k].get("show") or sh[k]["text"] for k in want],
-                                   [float(sh[k].get("end", 0)) - float(sh[k].get("start", 0)) + 0.8 for k in want],
-                                   vids, _work(d, "work_foot"), progress=lambda p, msg: prog(30 + p * 0.55, msg))
+                try:
+                    m = FT.smart_match(qs_, lens_, vids, _work(d, "work_foot"),
+                                       progress=lambda p, msg: prog(30 + p * 0.55, msg))
+                except FT.NoCleanFootage:
+                    m = {}
+                if len(m) < max(2, len(want) // 10):
+                    more = _round2()
+                    if more:
+                        vids = list(vids) + list(more)
+                        try:
+                            m = FT.smart_match(qs_, lens_, vids, _work(d, "work_foot"),
+                                               progress=lambda p, msg: prog(45 + p * 0.4, msg))
+                        except FT.NoCleanFootage:
+                            m = {}
+                if not m:
+                    raise FT.NoCleanFootage("คลิปที่หาได้มีโลโก้ช่องอื่น/ซับฝังทั้งหมด (ค้นแล้ว 2 รอบ) — ไม่ใส่ฟุตเทจ (ใช้ภาพแทน)")
                 how = "smart"
+                prog(85, "🤖 Gemini เช็กว่าคลิปที่เลือกตรงฉากจริง")
+                m = FT.verify_matches(m, [sh[k]["text"] for k in want], _work(d, "work_foot") / "verify",
+                                      topic=j["opts"].get("title") or "")
             except FT.NoCleanFootage:
                 (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
                 save(jid, shots=_shots_public(sh))
@@ -2316,6 +2401,13 @@ def job_report(j: dict) -> str:
         v = j.get(name)
         if isinstance(v, dict) and v.get("status") == "error":
             lines.append(f"งานย่อย {STEP_TH.get(name, name)} ผิดพลาด: {str(v.get('message'))[:300]}")
+    try:
+        import qc as QC
+        for q_ in (j.get("qc"), (j.get("cut") or {}).get("qc")):
+            if q_:
+                lines.append(QC.summary(q_, 12))
+    except Exception:
+        pass
     lines += _log_lines(j)
     lines += _env_lines()
     txt = "\n".join(lines)
@@ -2983,7 +3075,7 @@ def do_capcut(jid: str) -> None:
 def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
-            "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver", "music_credit", "timeline")
+            "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver", "music_credit", "timeline", "qc")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
     try:
@@ -3118,6 +3210,8 @@ def job_opts(form) -> dict:
             opts["foot_urls"] = foot[:5]
         if _bool(form.get("foot_auto"), False):
             opts["foot_auto"] = True
+        if _bool(form.get("foot_loose"), False):
+            opts["foot_loose"] = True
         src_url = SRC.find_url(opts["text"])
         if src_url:  # วางลิงก์โพสต์/ข่าว → อ่าน แปล เรียบเรียงเป็นคลิปไทย (ข้อความอื่นที่พิมพ์มา = คำสั่งเพิ่ม)
             opts["source_url"] = src_url
@@ -4911,6 +5005,35 @@ async def ideas(req: Request):
     return JSONResponse({"ideas": out})
 
 
+def _quiet_resets() -> None:
+    """มือถือตัดการเชื่อมต่อกลางคัน (ปิดแอป/สลับเน็ต) → Windows พ่น ConnectionResetError ยาวเหยียดใน log ทุกครั้ง
+    ไม่กระทบงาน → ไม่ต้องพิมพ์ (เดิมปนรายงาน 📋 จนหา error จริงยาก)"""
+    import asyncio
+    loop = asyncio.get_running_loop()
+    default = loop.get_exception_handler()
+
+    def handler(lp, ctx):
+        if isinstance(ctx.get("exception"), (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+            return
+        if default:
+            default(lp, ctx)
+        else:
+            lp.default_exception_handler(ctx)
+    loop.set_exception_handler(handler)
+
+
+from contextlib import asynccontextmanager
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    try:
+        _quiet_resets()
+    except Exception:
+        pass
+    yield
+
+
 app = Starlette(routes=[
     Route("/login", login, methods=["GET", "POST"]),
     Route("/api/idle", idle_status),
@@ -5015,7 +5138,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/facebook.mp4", facebook_file),
     Route("/api/jobs/{jid}/capcut.zip", capcut_zip),
     Route("/api/jobs/{jid}/capcut/{name}", capcut_file),
-])
+], lifespan=_lifespan)
 app = PinGate(app)
 
 def _fetch_fonts() -> None:

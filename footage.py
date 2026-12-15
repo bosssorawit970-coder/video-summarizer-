@@ -171,6 +171,9 @@ def persist_scan(files: list, mid: list[bool]) -> tuple[list[float], float]:
     return [_band(p_ & keep) for p_ in per], zoom
 
 
+TALK_PROMPTS = ("a person talking to the camera in an interview", "a man being interviewed, face close-up",
+                "a news presenter speaking to camera", "a selfie video of a person talking")
+TALK_T = -0.01
 LOOSE = [False]  # บอสสั่ง "ใส่มาเลย ไม่ซีเรียส" → ยอมให้มีโลโก้/ซับติดมา (ยังเลือกช่วงที่สะอาดกว่าก่อน) · ปกติ False
 
 
@@ -349,6 +352,56 @@ def _sheets(frames: list[dict]) -> list[dict]:
     return parts
 
 
+VERIFY_PROMPT = """Each numbered tile is one frame from a footage clip chosen for one line of a Thai documentary narration.
+Topic: {topic}
+{lines}
+For each number, does the frame really SHOW what its line describes (right subject/animal/person/action/place)?
+Generic but on-topic shots (e.g. the right animal doing something else) are OK. Wrong subject, unrelated scene,
+a person talking to the camera, a title card or an end screen are NOT OK.
+Reply JSON only: {{"bad": [numbers that are NOT OK]}}"""
+
+
+def verify_matches(m: dict[int, dict], texts: list[str], work: Path, topic: str = "") -> dict[int, dict]:
+    """🤖 ช่วงฟุตเทจที่การ์ดจอเลือก → ให้ Gemini ดูภาพกลางช่วงเทียบกับประโยค ไม่ตรงก็ไม่ใช้ (ไปใช้ภาพอื่นแทน)
+    ⏱ ส่งรวมเป็นแผ่นละ 12 ภาพ · ไม่รอคิว Gemini (เพดาน 60 วิ) · Gemini ใช้ไม่ได้ → คืนผลเดิม"""
+    if not m:
+        return m
+    work.mkdir(parents=True, exist_ok=True)
+    frames, keys = [], []
+    for li, r in sorted(m.items()):
+        f = work / f"v_{li:03}.jpg"
+        try:
+            t = float(r.get("start", r.get("t", 0))) + float(r.get("len", 2)) / 2
+            P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(r["video"]), "-frames:v", "1",
+                   "-vf", f"scale={TILE_W}:-2", str(f)])
+            if f.exists():
+                frames.append({"img": f, "code": str(len(keys) + 1)})
+                keys.append(li)
+        except Exception:
+            continue
+    if not frames:
+        return m
+    bad: set[int] = set()
+    per = COLS * ROWS
+    try:
+        with P.gemini_quick(), P.gemini_deadline(60):
+            for g in range(0, len(frames), per):
+                grp = keys[g:g + per]
+                lines = "\n".join(f"{g + k + 1}. {texts[li][:150]}" for k, li in enumerate(grp))
+                d = P._parse_json(P._ask_gemini(VERIFY_PROMPT.format(topic=topic[:200] or "-", lines=lines),
+                                                _sheets(frames[g:g + per])))
+                for x in d.get("bad") or []:
+                    k = int(x) - 1
+                    if 0 <= k < len(keys):
+                        bad.add(keys[k])
+    except Exception as e:
+        print("Gemini ตรวจฟุตเทจไม่ได้ (ใช้ผลเดิม):", str(e)[-150:])
+        return m
+    if bad:
+        print(f"🤖 Gemini ตัดฟุตเทจที่ไม่ตรงฉาก {len(bad)}/{len(m)} ช็อต")
+    return {k: v for k, v in m.items() if k not in bad}
+
+
 def match(lines: list[str], videos: list[Path], work: Path, topic: str = "", progress=lambda p, m: None,
           per_call: int = 30) -> dict[int, dict]:
     """ประโยค (index) → {"video", "t", "score", "code"} เฉพาะที่ AI มั่นใจ"""
@@ -408,15 +461,16 @@ def cut(video: Path, t: float, length: float, out: Path) -> Path:
 
 # ---------------- 🤖 ให้ AI หาคลิปจาก YouTube เอง ----------------
 QUERY_PROMPT = """A Thai creator needs real source footage (movie/trailer/game/documentary clips) for a video.
-Write {n} different YouTube search queries (mostly English, the words people use in video titles) that would find videos
-SHOWING the things in this script: the exact characters, scenes, events or places (e.g. "Hulk vs Doomsday animated fight",
-"Bruce Banner gamma transformation scene"). Prefer queries for clip compilations, trailers, official scenes or gameplay.
-Reply JSON only: {{"queries": ["...", "..."]}}
+Write {n} different YouTube search queries that would find videos SHOWING the things in this script: the exact
+characters, scenes, events or places (e.g. "Hulk vs Doomsday animated fight", "Bruce Banner gamma transformation scene").
+Mostly English (the words people use in video titles). If the story happens in a non-English-speaking country, make ONE
+query in that country's language (e.g. Japanese "市川市動植物園 パンチ" for a Japanese zoo) — original local uploads rarely
+have foreign subtitles. Prefer original/raw footage, official scenes, trailers or gameplay over reaction/compilation channels.
+{extra}Reply JSON only: {{"queries": ["...", "..."]}}
 
 Title: {title}
 Script:
 {script}"""
-
 
 def _search(query: str, n: int = 6) -> list[dict]:
     import yt_dlp
@@ -432,15 +486,25 @@ def _search(query: str, n: int = 6) -> list[dict]:
     return out
 
 
+_LAST_Q: list[str] = []
+
+
 def auto_urls(lines: list[str], title: str = "", provider: str = "gemini", n_videos: int = 4,
-              progress=lambda p, m: None) -> list[str]:
-    """ให้ AI คิดคำค้น → ค้น YouTube → เลือกคลิปยาว 1-15 นาที ไม่ซ้ำกัน (ไม่เอา Shorts/ไลฟ์/คลิปยาวเป็นชั่วโมง)"""
+              progress=lambda p, m: None, exclude: set[str] | None = None, retry: bool = False) -> list[str]:
+    """ให้ AI คิดคำค้น → ค้น YouTube → เลือกคลิปยาว 1-15 นาที ไม่ซ้ำกัน (ไม่เอา Shorts/ไลฟ์/คลิปยาวเป็นชั่วโมง)
+    retry=True: รอบสอง (รอบแรกเจอแต่คลิปติดซับ/โลโก้) → คำค้นใหม่ไม่ซ้ำเดิม + ข้ามลิงก์ที่ลองแล้ว"""
     script = "\n".join(x[:160] for x in lines if x)[:3500]
     queries: list[str] = []
+    exclude = set(exclude or ())
+    extra = ""
+    if retry and _LAST_Q:
+        extra = ("The previous queries " + "; ".join(_LAST_Q) + " only found re-uploads with burned-in subtitles or big "
+                 "channel logos. Write DIFFERENT queries (other wording, the local language, 'raw footage', 'original').\n")
     try:
-        progress(2, "AI คิดคำค้นหาคลิป")
-        data = P._parse_json(P.ask_ai(provider, QUERY_PROMPT.format(n=3, title=title or "-", script=script)))
-        queries = [str(q).strip()[:100] for q in data.get("queries") or [] if str(q).strip()][:3]
+        progress(2, "AI คิดคำค้นหาคลิป" + (" (รอบสอง)" if retry else ""))
+        data = P._parse_json(P.ask_ai(provider, QUERY_PROMPT.format(n=4, title=title or "-", script=script, extra=extra)))
+        queries = [str(q).strip()[:100] for q in data.get("queries") or [] if str(q).strip()][:4]
+        _LAST_Q[:] = queries
     except Exception as e:
         print("AI คิดคำค้นไม่ได้ ใช้ชื่อเรื่องแทน:", str(e)[:200])
     if not queries and title:
@@ -456,7 +520,7 @@ def auto_urls(lines: list[str], title: str = "", provider: str = "gemini", n_vid
         except Exception as e:
             print("ค้น YouTube ไม่ได้:", str(e)[:200])
             continue
-        good = [r for r in res if 45 <= r["duration"] <= 900 and r["url"] not in picked
+        good = [r for r in res if 45 <= r["duration"] <= 900 and r["url"] not in picked and r["url"] not in exclude
                 and "/shorts/" not in r["url"]]
         picked += [r["url"] for r in good[:per]]
     if not picked:
@@ -556,6 +620,14 @@ def smart_match(queries: list[str], lens: list[float], videos: list[Path], work:
     S = S - 0.6 * np.clip(textish, 0, None)[None, :]
     S[:, bad] -= 0.08
     junk = np.array([f.get("texty") or f.get("edge") for f in frames], bool)
+    # 🗣 คนนั่งพูดหน้ากล้อง/สัมภาษณ์/หน้าจบช่อง: ภาพ "เหมือนคนพูด" มากกว่า "เหมือนเนื้อหาช็อตไหนเลย" → ห้ามใช้
+    #    (เทียบกับคำค้นของคลิปเอง ไม่ใช่คำตายตัว → คลิปฟุตบอล/ข่าวที่บทพูดถึงคนก็ไม่โดนตัดผิด)
+    #    วัดจากคลิปจริง: หน้าคนพูด -0.006..+0.052 · ภาพปกติ 90% ต่ำกว่า -0.044
+    talk = (E @ te(list(TALK_PROMPTS)).T).max(1) - (Q @ E.T).max(0)
+    talky = talk > TALK_T
+    if talky.any() and not LOOSE[0]:
+        print(f"🗣 ข้ามเฟรมคนพูดหน้ากล้อง/หน้าจบช่อง {int(talky.sum())} เฟรม")
+        junk |= talky
     S[:, junk] -= 0.05 if LOOSE[0] else 1.0                             # 🧹 ซับฝัง/อินโทร/หน้าจบช่อง = ห้ามใช้ (โหมดไม่ซีเรียส: แค่เลือกทีหลัง)
     # รอยต่อซีน: เฟรมติดกันต่างกันมาก (ในคลิปเดียวกัน)
     cut = np.zeros(len(frames), bool)

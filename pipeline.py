@@ -1435,6 +1435,10 @@ def tts_all(texts: list[str], workdir: Path, voice: str, rate: int, tone: str,
         u = tts(text, outs[i], cur, rate, tone, note=lambda m, i=i: progress(i / n * total, m), switch=False)
         if u is None:
             failed.append(i)
+            if len(failed) >= 2 and _edge_voice(cur):
+                g = _edge_to_gemini(texts, outs, cur, rate, tone, workdir, lambda m: progress(i / n * total, m))
+                if g:
+                    return g
         else:
             used[i] = u
             if u != cur:  # เสียง Gemini/โคลนใช้ไม่ได้ ถอยไปเสียงสำรองแล้ว → ใช้เสียงสำรองนั้นต่อทั้งคลิป
@@ -1483,6 +1487,34 @@ def tts_all(texts: list[str], workdir: Path, voice: str, rate: int, tone: str,
         _note(f"ทั้งคลิปใช้เสียง{VOICE_NAMES.get(want, want)}แทน{VOICE_NAMES.get(voice, '')} "
               "เพราะเสียงที่เลือกสร้างไม่ได้ช่วงนี้ — เสียงไม่สลับกลางคลิป")
     LAST_TTS_USED[:] = [u if outs[k] and Path(outs[k]).exists() else "" for k, u in enumerate(used)]
+    return outs
+
+
+def _edge_voice(v: str) -> bool:
+    return v.startswith("th-TH-") or v.endswith("Neural")
+
+
+def _edge_to_gemini(texts: list[str], outs: list, voice: str, rate: int, tone: str, workdir: Path,
+                    note) -> list | None:
+    """🗣 Edge (Microsoft) ล่ม/ตัดการเชื่อมต่อ 2 ท่อนแล้ว → ทำเสียงทั้งคลิปด้วย Gemini แทน (เพศเดียวกัน · ทั้งคลิปเสียงเดียว)
+    (เคยรอ Edge ลองซ้ำจนพากย์ 12 ท่อนใช้ 9 นาที) · ไม่มีคีย์/โควตาหมด → None ทำแบบเดิมต่อ · ไม่แตะ Paxa (เสียเครดิต)"""
+    if not os.environ.get("GEMINI_API_KEY"):
+        return None
+    import voice as V
+    gv = "Charon" if "Niwat" in voice else "Kore"
+    idx = [i for i, t in enumerate(texts) if t]
+    files = [workdir / f"narr_{i:03}.mp3" for i in idx]
+    note("เสียง Microsoft ล่มช่วงนี้ — เปลี่ยนเป็นเสียง Gemini ทั้งคลิป")
+    try:
+        V.gemini_tts_batch([texts[i] for i in idx], files, gv, tone, rate, note)
+    except Exception as e:
+        print("เสียงสำรอง Gemini ใช้ไม่ได้ (ลอง Edge ต่อแบบเดิม):", str(e)[-200:])
+        return None
+    for i, f in zip(idx, files):
+        _tidy_voice(f)
+        outs[i] = f
+    LAST_TTS_USED[:] = [f"gemini:{gv}" if t else "" for t in texts]
+    _note(f"ทั้งคลิปใช้เสียง Gemini {gv} แทน{VOICE_NAMES.get(voice, voice)} เพราะเสียง Microsoft ล่มช่วงนี้ — เสียงไม่สลับกลางคลิป")
     return outs
 
 
