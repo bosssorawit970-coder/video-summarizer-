@@ -483,6 +483,8 @@ def _smart_frames(videos: list[Path], work: Path, progress=lambda p, m: None) ->
             _TEXTY[str(v)] = [0.0]
             continue
         _LOGO[str(v)] = max(pz, logo_zoom(mid[:: max(1, len(mid) // 30)]))
+        if _LOGO[str(v)] > 1.0:
+            print(f"🧹 คลิป {v.name}: เจอโลโก้มุมจอ → ซูม {_LOGO[str(v)]:.2f} เท่าตัดออก")
         texty = _TEXTY[str(v)] = []
         for k, f in enumerate(files):
             t = k / FPS_SMART

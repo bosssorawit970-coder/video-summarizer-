@@ -2206,7 +2206,7 @@ def _env_lines() -> list[str]:
     return out
 
 
-_LOG_HOT = re.compile(r"ไม่ได้|ผิดพลาด|ล้มเหลว|Error|Exception|Traceback|⏱|🦙|ยุ่ง|โควตา|ไม่ตอบ|FAILED", re.I)
+_LOG_HOT = re.compile(r"ไม่ได้|ผิดพลาด|ล้มเหลว|Error|Exception|Traceback|🦙|🧹|ยุ่ง|โควตา|ไม่ตอบ|FAILED", re.I)
 
 
 def _log_lines(j: dict, limit: int = 18) -> list[str]:
@@ -2227,7 +2227,9 @@ def _log_lines(j: dict, limit: int = 18) -> list[str]:
     out = []
     for ln in raw:
         m = re.match(r"(\d\d):(\d\d):(\d\d) (.*)", ln)
-        if not m or not _LOG_HOT.search(m.group(4)):
+        msg = m.group(4) if m else ""
+        # บรรทัดจับเวลา (ขึ้นต้น ⏱) + บรรทัด error · ไม่เอาข้อความความคืบหน้าของงาน ("… · ⏱ 1:02")
+        if not m or not (msg.startswith("⏱") or _LOG_HOT.search(re.sub(r" · ⏱ .*$", "", msg))):
             continue
         try:
             t = time.mktime(time.strptime(f"{day} {m.group(1)}:{m.group(2)}:{m.group(3)}", "%Y-%m-%d %H:%M:%S"))
