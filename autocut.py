@@ -548,7 +548,13 @@ def _fill_mixed(scenes: list[dict], sc: list[dict], sd: Path, topic: str, progre
             q = sc[i].get("search") or ""
             kinds[i] = (bool(_re.search(r"\b(19|20)\d\d\b", q)) and sc[i].get("type") in ("clip", "photo"), q)
     can_paint = IG_available() or ST._gem_img_ok()
+    import time as _t
+    t_start, cap = _t.time(), max(180, 10 * len(want))  # ⏱ เพดาน: 3 นาที หรือ 10 วิ/ช็อต — เกินแล้วช็อตที่เหลือใช้รูปเดิมวนแทน
     for n_, i in enumerate(want):
+        if _t.time() - t_start > cap:
+            print(f"⏱ หา/วาดภาพช็อตที่ว่างเกินเพดาน {cap // 60} นาที — ช็อตที่เหลือ {len(want) - n_} ช็อตใช้รูปเดิมวนแทน")
+            st["capped"] = len(want) - n_
+            break
         real, img_prompt = kinds[i]
         x = scenes[i]
         d = {"narration": sc[i]["text"], "search": sc[i].get("search") or "", "image": img_prompt or sc[i].get("search") or "",

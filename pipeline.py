@@ -329,6 +329,20 @@ def has_gpu() -> bool:
         return False
 
 
+def free_whisper_gpu() -> bool:
+    """คืนการ์ดจอจากโมเดลฟังเสียง (large-v3-turbo กิน ~2-3 GB และค้างไว้ตลอด)
+    ก่อนวาดภาพต้องคืน ไม่งั้นการ์ด 8 GB ล้นไป RAM → วาดภาพละ 85 วิ แทน 4.5 วิ (วัดจริงบนเครื่องบอส)
+    ถ้าต้องฟังเสียงอีก จะโหลดใหม่เอง (~5-10 วิ)"""
+    gone = [k for k in _whisper_cache if not k[1]]
+    for k in gone:
+        _whisper_cache.pop(k, None)
+    if gone:
+        import gc
+        gc.collect()
+        print("คืนการ์ดจอจากโมเดลฟังเสียงก่อนวาดภาพ")
+    return bool(gone)
+
+
 def _load_whisper(name: str, force_cpu: bool = False):
     key = (name, force_cpu)
     if key in _whisper_cache:

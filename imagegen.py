@@ -191,6 +191,11 @@ def generate(prompt: str, out: Path, width: int = 1024, height: int = 1024, styl
     if seed is None:
         seed = int(hashlib.md5(full.encode()).hexdigest()[:8], 16)
     with _lock:  # การ์ดจอใช้ทีละงาน
+        try:
+            import pipeline as _P
+            _P.free_whisper_gpu()
+        except Exception:
+            pass
         pipe = _load(progress)
         if pipe is not None:
             full = fit_prompt(prefix, prompt, getattr(pipe, "tokenizer", None))
@@ -209,7 +214,15 @@ def generate(prompt: str, out: Path, width: int = 1024, height: int = 1024, styl
                 img = pipe(prompt=full, num_inference_steps=steps, guidance_scale=0.0,
                            width=pw, height=ph, generator=g).images[0]
                 img.save(out)
-                print(f"⏱ การ์ดจอวาด {_model} {pw}x{ph} ใน {_t.time() - t0:.1f} วิ")
+                dt = _t.time() - t0
+                msg = f"⏱ การ์ดจอวาด {_model} {pw}x{ph} ใน {dt:.1f} วิ"
+                if dt > 20:
+                    try:
+                        free, tot = torch.cuda.mem_get_info()
+                        msg += f" ⚠️ ช้าผิดปกติ · การ์ดจอว่าง {free / 2**30:.1f}/{tot / 2**30:.1f} GB"
+                    except Exception:
+                        pass
+                print(msg)
                 return True
             except Exception as e:
                 print("วาดภาพไม่สำเร็จ ใช้ภาพไล่สีแทน:", e)
