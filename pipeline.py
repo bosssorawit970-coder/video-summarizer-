@@ -2036,7 +2036,8 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
     FPS = int(clip.get("_fps") or 30)
     slow = None
     # สโลว์/ภาพค้างเฉพาะช็อตเก็บหลายคิลจริงๆ — ช่วงไฟต์/ฟาร์มทั่วไปห้ามสโลว์ (เดิมสโลว์มั่ว ไม่ตรงจังหวะ)
-    if fx and mark_rel is not None and (clip.get("label") or "") in SLOW_LABELS and not clip.get("hook"):
+    if fx and mark_rel is not None and (clip.get("label") or "") in SLOW_LABELS and not clip.get("hook") \
+            and not clip.get("plain"):
         sa = max(0.25, mark_rel - SLOW_BEFORE)
         sb = min(src_len - 0.15, mark_rel + SLOW_AFTER)
         if sb - sa >= 0.5:
@@ -2118,10 +2119,13 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
     if slow:
         a0, b0 = slow[0], slow[0] + (slow[1] - slow[0]) / SLOW + freeze
         parts.append(f"{cur}split[b1][b2]")
+        if mark_out is not None:  # สั่นจอตอนเก็บคิล
+            shake = (f"x='(iw-ow)/2+if(between(t,{mark_out:.2f},{mark_out + 0.45:.2f}),14*sin(t*97),0)':"
+                     f"y='(ih-oh)/2+if(between(t,{mark_out:.2f},{mark_out + 0.45:.2f}),14*cos(t*83),0)'")
+        else:  # ช็อตที่ไม่มีเหตุการณ์ (ไม่มีป้าย) → ซูมเฉยๆ ไม่สั่น (เดิมพังทั้งงาน: mark_out = None)
+            shake = "x='(iw-ow)/2':y='(ih-oh)/2'"
         parts.append("[b2]scale=iw*1.12:-2,"
-                     "crop=iw/1.12:ih/1.12:"
-                     f"x='(iw-ow)/2+if(between(t,{mark_out:.2f},{mark_out + 0.45:.2f}),14*sin(t*97),0)':"
-                     f"y='(ih-oh)/2+if(between(t,{mark_out:.2f},{mark_out + 0.45:.2f}),14*cos(t*83),0)'[bz]")
+                     f"crop=iw/1.12:ih/1.12:{shake}[bz]")
         parts.append(f"[b1][bz]overlay=(W-w)/2:(H-h)/2:enable='between(t,{a0:.2f},{b0:.2f})'[base2]")
         cur = "[base2]"
 

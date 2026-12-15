@@ -655,9 +655,11 @@ def _analyze_game_core(jid: str, src: Path, info: dict) -> dict:
             # เสียงประกาศจับได้น้อย (เช่น เกมตั้งเสียงภาษาไทย) → ให้ AI ดูภาพมากขึ้น อ่านป้ายคิลบนจอแทน
             per10 = len([e for e in events if e["label"] not in ("VICTORY", "DEFEAT")]) / max(1.0, info["duration"] / 600)
             many = per10 < 1.5 and info["duration"] > 300
-            seen = G.vision_moments(src, loud, hop, info["duration"], events, d / "vision",
+            # ⏱ เพดาน 4 นาที: Gemini ตอบช้า/ยุ่ง (เคยวัดได้ 16 นาทีในขั้นนี้ — ตอบช้าครั้งละ 3-5 นาที) → ช่วงที่เหลือข้าม ใช้เสียงประกาศ/ความดังแทน
+            with P.gemini_deadline(240):
+                seen = G.vision_moments(src, loud, hop, info["duration"], events, d / "vision",
                                     lambda m: save(jid, step="plan", progress=81, message=m),
-                                    max_n=min(36, max(12, int(info["duration"] / 50))) if many else 12, game=game)
+                                        max_n=min(36, max(12, int(info["duration"] / 50))) if many else 12, game=game)
         except Exception as e:
             print("AI ดูภาพเกมไม่ได้:", e)
         shutil.rmtree(d / "vision", ignore_errors=True)
