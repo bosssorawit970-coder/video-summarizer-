@@ -4245,7 +4245,7 @@ async def delete_job(req: Request):
 
 LOGIN_HTML = """<!doctype html><html lang="th"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>สรุปคลิป</title>
-<link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="apple-touch-icon" href="/icon-180.png"><meta name="theme-color" content="#ff5a36">
+<link rel="icon" href="/icon.svg?v=2" type="image/svg+xml"><link rel="icon" href="/favicon.ico?v=2" sizes="32x32"><link rel="apple-touch-icon" href="/icon-180.png?v=2"><meta name="theme-color" content="#ff5a36">
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f1ea;color:#1d1b17;
 font:16px/1.6 system-ui,sans-serif}@media(prefers-color-scheme:dark){body{background:#161512;color:#efe9dd}}
 form{width:min(340px,90vw);text-align:center}h1{font-size:28px;margin:0 0 4px}h1 span{color:#d9480f}
