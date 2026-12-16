@@ -28,7 +28,8 @@ NEWS = {
 _cache: dict = {}
 PLATFORMS = {
     "facebook": "Facebook เพจแนวเล่าข่าว (แบบเพจแวดวง) — ยาว 180-350 คำ: บรรทัดแรกหยุดนิ้ว (เห็นแค่ 2 บรรทัดก่อน 'ดูเพิ่มเติม') "
-                "→ ปูที่มาที่ไป/ย้อนเหตุการณ์ (\"ย้อนกลับไปเมื่อ...\") → เนื้อหาหลักพร้อมตัวเลข ชื่อ วันที่ จากข้อมูล → ทำไมเรื่องนี้สำคัญ/ความเห็นแอดมิน "
+                "→ ปูที่มาที่ไป/ย้อนเหตุการณ์ (\"ย้อนกลับไปเมื่อ...\") → เนื้อหาหลัก: ยกของจริงทีละอย่าง (ขึ้นบรรทัดใหม่ทีละเรื่อง มีชื่อ ตัวเลข วันที่ ตัวอย่าง จากข้อมูล) "
+                "→ ทำไมเรื่องนี้สำคัญ/ความเห็นแอดมิน "
                 "→ ปิดด้วยคำถามชวนคอมเมนต์ · ย่อหน้าสั้น 1-3 บรรทัด เว้นบรรทัดให้อ่านง่าย · แฮชแท็ก 2-4 อัน · บรรทัดสุดท้าย 'ที่มา: ชื่อแหล่ง' (เฉพาะแหล่งที่ให้ไว้)",
     "tiktok": "แคปชัน TikTok — สั้น 1-2 บรรทัด มีฮุก + แฮชแท็ก 3-5 อัน (#fyp ได้)",
     "instagram": "แคปชัน Instagram — บรรทัดแรกเด็ด เว้นบรรทัดให้อ่านง่าย 40-100 คำ แฮชแท็ก 5-8 อันท้ายโพสต์",
@@ -42,11 +43,22 @@ HUMAN_RULES = """กฎภาษา (สำคัญที่สุด — ต�
   "ถือเป็น", "อย่างไรก็ตาม", "สรุปได้ว่า", "พร้อมแล้วหรือยัง", "🚀✨🔥 เต็มโพสต์", ขึ้นต้นด้วย "รู้หรือไม่"
 - ไม่ใช้หัวข้อตัวหนา/บูลเล็ตแบบบทความ · อีโมจิไม่เกิน 3 ตัวทั้งโพสต์ วางให้เป็นธรรมชาติ
 - ข้อเท็จจริง (ชื่อ ตัวเลข วันที่ เหตุการณ์) ใช้ได้เฉพาะที่อยู่ในข้อมูลข่าวที่ให้ ถ้าไม่แน่ใจให้พูดกว้างๆ หรือตั้งเป็นคำถาม ห้ามแต่งเพิ่ม
-- ไม่ฟันธงเรื่องที่ยังไม่ยืนยัน ใช้ "ลือกันว่า", "มีข่าวว่า" · ไม่พาดหัวหลอกเกินจริง ไม่ดูถูกใคร"""
+- ไม่ฟันธงเรื่องที่ยังไม่ยืนยัน ใช้ "ลือกันว่า", "มีข่าวว่า" · ไม่พาดหัวหลอกเกินจริง ไม่ดูถูกใคร
+
+กฎเนื้อหา (คนอ่านต้องได้ของ — สำคัญเท่ากฎภาษา):
+- เกริ่นอะไรต้องเฉลยในโพสต์เดียวกันเสมอ: เขียนว่า "มีความลับเยอะ/มีฟีเจอร์แปลก/มีข้อความลับ" แล้วต้องบอกเลยว่าคืออะไร ทีละอย่าง
+  (ชื่อ/ตัวอย่างจริง/ตัวเลข/ปี) ห้ามทิ้งไว้ลอยๆ ให้คนอ่านเดาเอง
+- โพสต์ต้องตอบ 3 อย่างที่คนอ่านอยากรู้: เกิดอะไร/คืออะไร (เจาะจง) → ทำไมถึงเป็นแบบนั้น/มาจากไหน → แล้วไง (น่าสนใจตรงไหน)
+- ยกของจริงจากข้อมูลอย่างน้อย 3 อย่าง ถ้าข้อมูลมีน้อยกว่านั้น ให้เขียนสั้นลง (80-150 คำ) เล่าเท่าที่มีให้ชัด
+  ห้ามยืดด้วยความรู้สึก/คำพูดลอยๆ และห้ามพูดว่า "เยอะ/มากมาย" ถ้าไม่ได้ยกตัวอย่าง
+- ก่อนตอบ ถามตัวเองว่า "อ่านจบแล้วคนอ่านเล่าต่อให้เพื่อนได้ไหมว่าได้รู้อะไรใหม่" ถ้าไม่ได้ ให้เขียนใหม่"""
+
+
+WIKI_UA = {"User-Agent": "WaitWhatClipTool/1.0 (personal content tool; Python urllib)"}  # Wikimedia บล็อก UA แบบเบราว์เซอร์ปลอม
 
 
 def _get(url: str, timeout: int = 15) -> bytes:
-    req = urllib.request.Request(url, headers=UA)
+    req = urllib.request.Request(url, headers=WIKI_UA if ".wikipedia.org/" in url else UA)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 
@@ -216,6 +228,38 @@ def _gemini_search(topic: str, hint: str = "") -> tuple[str, list[dict]]:
     return "", []
 
 
+def _wiki_search(topic: str, budget: float = 15.0) -> tuple[str, list[dict]]:
+    """🔎 สำรองตอน Gemini ค้นไม่ได้ (โควตาหมด/ไม่มีคีย์): Wikipedia ไทย + อังกฤษ (ฟรี ไม่ใช้คีย์) — เพดานรวม 15 วิ"""
+    import time as _t
+    import urllib.parse
+    t0, texts, src = _t.time(), [], []
+    latin = " ".join(re.findall(r"[A-Za-z0-9][A-Za-z0-9'.:-]*", topic))
+    for lang, q in (("th", topic), ("en", latin)):
+        if not q.strip() or _t.time() - t0 > budget:
+            continue
+        try:
+            base = f"https://{lang}.wikipedia.org/w/api.php?format=json&"
+            js = json.loads(_get(base + urllib.parse.urlencode({"action": "query", "list": "search", "srsearch": q[:200],
+                                                                "srlimit": 2}), 8))
+            for hit in (js.get("query") or {}).get("search") or []:
+                if _t.time() - t0 > budget:
+                    break
+                title = hit["title"]
+                ex = json.loads(_get(base + urllib.parse.urlencode({"action": "query", "prop": "extracts", "explaintext": 1,
+                                                                    "titles": title}), 8))
+                page = next(iter(((ex.get("query") or {}).get("pages") or {}).values()), {})
+                txt = re.sub(r"\n{2,}", "\n", page.get("extract") or "").strip()[:3500]
+                if len(txt) > 200:
+                    texts.append(f"[{lang}.wikipedia: {title}]\n{txt}")
+                    src.append({"title": f"Wikipedia: {title}",
+                                "url": f"https://{lang}.wikipedia.org/wiki/" + urllib.parse.quote(title.replace(" ", "_"))})
+        except Exception as e:
+            print(f"ค้น Wikipedia ({lang}) ไม่ได้:", str(e)[-120:])
+    if texts:
+        print(f"⏱ 🔎 ค้นข้อมูลสำรองจาก Wikipedia {len(texts)} หน้า ใน {_t.time() - t0:.1f} วิ")
+    return "\n\n".join(texts)[:5000], src
+
+
 def research(topic: str, facts: list[str], links: list[str] | None = None) -> dict:
     """ข้อมูลประกอบโพสต์: เนื้อข่าวต้นทาง (อ่านจากลิงก์) + Gemini ค้น Google → ข้อเท็จจริง + ที่มา"""
     arts = []
@@ -224,13 +268,17 @@ def research(topic: str, facts: list[str], links: list[str] | None = None) -> di
         if t:
             arts.append({"url": u, "text": t})
     found, src = _gemini_search(topic, "\n".join(facts))
+    wiki = False
+    if not found:  # Gemini ค้นไม่ได้ → Wikipedia (ไม่งั้นโพสต์จะกว้างๆ ไม่มีเนื้อ)
+        found, src = _wiki_search(topic)
+        wiki = bool(found)
     sources = [{"title": re.sub(r"^https?://(www\.)?", "", a["url"]).split("/")[0], "url": a["url"]} for a in arts] + src
     seen, uniq = set(), []
     for x in sources:
         if x["title"] not in seen:
             seen.add(x["title"])
             uniq.append(x)
-    return {"articles": arts, "found": found, "sources": uniq[:6]}
+    return {"articles": arts, "found": found, "sources": uniq[:6], "wiki": wiki}
 
 
 # ---------------- 💡 เรื่องน่าสนใจ (ไม่ต้องตามกระแส) แนวช่อง Wait What! ----------------
@@ -333,8 +381,11 @@ def write(topic: str, facts: list[str], platforms: list[str], tone: str = "frien
         research_data = {}
     res = research_data or {}
     rtxt = ""
-    if res.get("found"):
-        rtxt += "\nข้อมูลที่ค้นจากเว็บล่าสุด:\n" + res["found"][:3500]
+    if res.get("found") and res.get("wiki"):
+        rtxt += ("\nข้อมูลอ้างอิงทั่วไปจาก Wikipedia (อาจกว้างกว่าหัวข้อ — ใช้เฉพาะส่วนที่ตรงหัวข้อ "
+                 "ห้ามเปลี่ยนไปเล่าเรื่องอื่น/ประวัติส่วนตัวที่ไม่เกี่ยว):\n") + res["found"][:5000]
+    elif res.get("found"):
+        rtxt += "\nข้อมูลที่ค้นจากเว็บล่าสุด:\n" + res["found"][:5000]
     for a in res.get("articles") or []:
         rtxt += f"\nเนื้อข่าวจาก {a['url']}:\n" + a["text"][:2000]
     if res.get("sources"):
