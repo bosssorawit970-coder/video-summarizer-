@@ -1528,6 +1528,7 @@ label.hint:has(> input[type=radio]) + br,label.hint:has(> input[type=checkbox]) 
         <button type="button" data-add="text">+ ตัวหนังสือ</button><button type="button" data-add="sticker">+ สติกเกอร์</button><button type="button" data-add="sfx">+ เสียง</button>
       </div>
       <div class="edSheet hidden" id="edSheet"></div>
+      <input type="file" id="edUp" accept="image/*,video/*" class="hidden">
     </div>
     <div class="row" style="margin-top:12px"><span class="spacer"></span><button class="ghost" onclick="location.hash='';show('s-upload')">ทำเรื่องใหม่</button></div>
     <div class="stepBar" id="stepBar">
@@ -1562,6 +1563,7 @@ label.hint:has(> input[type=radio]) + br,label.hint:has(> input[type=checkbox]) 
       <a id="dl"><button class="primary">ดาวน์โหลดวิดีโอ</button></a>
       <button id="toCapcut" type="button" class="ccBig">✂️ ส่งออกไป CapCut</button>
       <button id="shareBtn" class="hidden">บันทึกลงคลังภาพ / แชร์</button>
+      <button type="button" class="edOpenStory hidden" onclick="edOpen()">✂️ หน้าตัดต่อ</button>
       <button id="editAgain">แก้บทแล้วสร้างใหม่</button>
       <button type="button" class="thOpen">🎨 ปกภาพวาด AI</button>
       <span class="spacer"></span><button id="newClip">เริ่มคลิปใหม่</button>
@@ -3595,7 +3597,8 @@ function sameRun(i) {  // ช็อตถัดไปที่ใช้ภาพ
 function lookDraw() {
   const im = $("#lookImg"); if (!im.naturalWidth) return;
   const w = im.clientWidth, h = im.clientHeight, ar = im.naturalWidth / im.naturalHeight;
-  const vr = (job.cut_opts?.layout || "original").startsWith("vertical") ? 9 / 16 : 16 / 9;
+  const lay = (typeof edLookK !== "undefined" && edLookK >= 0) ? (job.render_opts?.layout || "vertical_crop") : (job.cut_opts?.layout || "original");
+  const vr = lay.startsWith("vertical") ? 9 / 16 : 16 / 9;
   // ส่วนที่เห็น: ภาพกว้างกว่าจอ → ตัดซ้ายขวา · แคบกว่า → ตัดบนล่าง (ตรงกับ story._motion)
   let bw = w, bh = h;
   if (ar > vr) bw = h * vr; else bh = w / vr;
@@ -3605,6 +3608,7 @@ function lookDraw() {
   Object.assign($("#lookDot").style, {left: f[0] * w + "px", top: f[1] * h + "px", display: lookFocus ? "" : "none"});
 }
 function openLook(i) {
+  if (typeof edLookK !== "undefined") edLookK = -1;
   lookIdx = i; const x = job.shots[i];
   lookFocus = Array.isArray(x.focus) ? x.focus.slice() : null; lookCam = x.cam || "";
   const img = shotImg(i);
@@ -3624,6 +3628,7 @@ $("#lookCam").onclick = e => { const b = e.target.closest("button[data-c]"); if 
 $("#lookClose").onclick = () => $("#lookM").classList.add("hidden");
 $("#lookM").onclick = e => { if (e.target.id === "lookM") $("#lookM").classList.add("hidden"); };
 async function lookSend(focus, cam) {
+  if (typeof edLookK !== "undefined" && edLookK >= 0) { const k = edLookK; edLookK = -1; $("#lookM").classList.add("hidden"); edLookSend(k, {focus, cam}); return; }
   const also = $("#lookAlso").checked ? sameRun(lookIdx) : [];
   $("#lookM").classList.add("hidden");
   try { _shotsSet(await api(`/api/jobs/${job.id}/shots/${lookIdx}/look`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({focus, cam, also})})); }
@@ -3817,35 +3822,53 @@ const edSvg = d => `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden=
 const edT = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
 const edLookA = (own, auto, focus, cam, tr, trd) => JSON.stringify([own || "", auto || "", Array.isArray(focus) ? focus.map(Number) : null, cam || "", tr || "", trd ? +trd : ""]);
 const edLook = x => edLookA(x.own, x.auto, x.focus, x.cam, x.tr, x.trd);
+let edStory = false, edPlan = [];  // 📱 Shorts: ฉากจากบท (แก้ในหน้านี้ก่อน แล้วส่งทำวิดีโอใหม่ทีเดียว)
+const edFromScene = s => ({own: s.img || "", focus: s._focus || null, cam: s.cam || "", tr: s.tr || "", trd: s.trd || "", text: s.narration || "", options: s.options || []});
+function edSh() { return edStory ? edPlan : (job.shots || []); }
+function edImg(i) { return edStory ? (edPlan[i]?.own || "") : shotImg(i); }
 function edBaseFrom() {  // ภาพ/ตำแหน่ง/รอยต่อของแต่ละช็อต ตอนตัดครั้งล่าสุด (จากเครื่องบอส) · ไม่มี = ตอนเปิดหน้านี้
+  if (edStory) return {id: job.id, look: (job.plan?.scenes || []).map(x => edLook(edFromScene(x)))};
   const sig = job.cut?.sig;
   return {id: job.id, look: Array.isArray(sig) && sig.length === (job.shots || []).length ? sig.map(a => edLookA(...a)) : (job.shots || []).map(edLook)};
 }
-const edSrc = n => `/api/jobs/${job.id}/own/${encodeURIComponent((n || "").replace(/\.(mp4|mov|m4v|webm|mkv)$/i, ".png"))}`;
-function edDur() { const v = $("#edVid"); return v.duration || job.cut?.duration || +((job.shots || []).slice(-1)[0]?.end) || 1; }
+const edSrc = n => `/api/jobs/${job.id}/${edStory ? "scenes" : "own"}/${encodeURIComponent((n || "").replace(/\.(mp4|mov|m4v|webm|mkv)$/i, ".png"))}`;
+function edDur() { const v = $("#edVid"); return v.duration || (edStory ? job.output_duration : job.cut?.duration) || +((job.shots || []).slice(-1)[0]?.end) || 1; }
 function edScenes() {  // ฉากจริงจากคลิปที่ตัดล่าสุด (รวมช็อตแล้ว) · ไม่มี = ช็อตละฉาก
+  if (edStory) {  // Shorts: เวลาเริ่มฉากจากตอนทำคลิป (t) + ภาพปกต้นคลิป (t0)
+    const sc = job.plan?.scenes || [], t0 = +job.plan?.t0 || 0, D = edDur();
+    const a = sc.map((x, k) => k ? t0 + (+x.t || 0) : 0);
+    return sc.map((x, k) => ({a: a[k], b: k + 1 < sc.length ? a[k + 1] : D, is: [k], tr: k ? (edPlan[k]?.tr || "fade") : ""}));
+  }
   const tl = job.cut?.tl, sh = job.shots || [];
   if (tl?.scenes?.length) return tl.scenes;
   const body = sh.map((x, i) => i).filter(i => !sh[i].head && (sh[i].text || "").trim());
   return body.map((i, k) => ({a: k ? +sh[i].start : 0, b: k + 1 < body.length ? +sh[body[k + 1]].start : edDur(), is: [i], tr: k ? (sh[i].tr || "fade") : ""}));
 }
 function edSubs() {
+  if (edStory) return edScenes().map(s => [s.is[0], s.a, s.b]);
   const tl = job.cut?.tl, sh = job.shots || [];
   if (tl?.subs?.length) return tl.subs;
   return sh.map((x, i) => [i, +x.start, +x.end]).filter(([i]) => !sh[i].head && (sh[i].text || "").trim());
 }
 function edOpen() {
-  if (job.cut?.status !== "done") return alert("ตัดต่อคลิปยาวให้เสร็จก่อน 1 รอบ แล้วค่อยเปิดหน้าตัดต่อ");
+  edStory = job.opts?.mode === "story";
+  if (edStory ? job.status !== "done" : job.cut?.status !== "done") return alert(edStory ? "ทำคลิปให้เสร็จก่อน แล้วค่อยเปิดหน้าตัดต่อ" : "ตัดต่อคลิปยาวให้เสร็จก่อน 1 รอบ แล้วค่อยเปิดหน้าตัดต่อ");
   edOn = true; edSel = null;
-  if (!edBase || edBase.id !== job.id) { edBase = edBaseFrom(); edDirty = new Set(); edDirtyImg = new Set(); edMarkShots(job.shots || []); }
+  ["#ed", "#lookM"].forEach(q => { if ($(q).parentElement !== document.body) document.body.appendChild($(q)); });  // ไม่ให้ติดหน้าที่ซ่อนอยู่ (Shorts อยู่คนละหน้ากับคลิปยาว)
+  if (!edBase || edBase.id !== job.id) {
+    if (edStory) edPlan = (job.plan?.scenes || []).map(edFromScene);
+    edBase = edBaseFrom(); edDirty = new Set(); edDirtyImg = new Set(); edMarkShots(edSh());
+  }
   $("#ed").classList.remove("hidden"); document.body.style.overflow = "hidden";
-  $("#edName").textContent = job.name || "คลิปยาว";
-  const v = $("#edVid"), want = `/api/jobs/${job.id}/files/final.mp4?v=${job.ovl?.v || job.cut?.duration || 1}`;
+  $("#edName").textContent = job.plan?.title || job.name || "คลิป";
+  const v = $("#edVid"), want = edStory ? `/api/jobs/${job.id}/output?t=${job.ovl?.v || job.music_ver || 1}` : `/api/jobs/${job.id}/files/final.mp4?v=${job.ovl?.v || job.cut?.duration || 1}`;
   if (!v.src.includes(`/api/jobs/${job.id}/`)) v.src = want;
   ovlInit().then(edRender); edRender();
   history.pushState({ed: 1}, "");
 }
 function edClose() {
+  if (edStory && edDirty.size && !confirm("ภาพ/รอยต่อที่แก้ยังไม่ได้ทำวิดีโอ — ปิดแล้วจะหายไป ปิดเลยไหม?")) return;
+  if (edStory && edDirty.size) edBase = null;
   edOn = false; $("#ed").classList.add("hidden"); document.body.style.overflow = ""; $("#edVid").pause(); $("#edSheet").classList.add("hidden");
   if (history.state?.ed) history.back();
 }
@@ -3862,7 +3885,7 @@ function edMarkShots(newShots) {  // ช็อตไหนเปลี่ยน�
 }
 function edRender() {
   if (!edOn) return;
-  const Z = ED_ZOOM[edZ], tlw = $("#edTl").clientWidth, pad = tlw / 2, D = edDur(), sh = job.shots || [];
+  const Z = ED_ZOOM[edZ], tlw = $("#edTl").clientWidth, pad = tlw / 2, D = edDur(), sh = edSh();
   const X = t => pad + t * Z;
   let h = `<div class="edRow edRuler" style="top:0;height:18px">`;
   const step = Z >= 80 ? 1 : Z >= 32 ? 2 : Z >= 20 ? 5 : 10;
@@ -3870,7 +3893,7 @@ function edRender() {
   h += `</div><div class="edRow" style="top:22px;height:58px">`;
   const sc = edScenes();
   sc.forEach((s, k) => {
-    const i0 = s.is[0], img = shotImg(i0), x0 = sh[i0] || {}, w = Math.max(6, (s.b - s.a) * Z - 2);
+    const i0 = s.is[0], img = edImg(i0), x0 = sh[i0] || {}, w = Math.max(6, (s.b - s.a) * Z - 2);
     const isNew = s.is.some(i => edDirty.has(i)), on = edSel?.k === "scene" && edSel.i === k;
     h += `<button type="button" class="edSc${on ? " on" : ""}" data-sc="${k}" style="left:${X(s.a) + 1}px;width:${w}px" aria-label="ฉาก ${k + 1}">
       ${img ? `<img loading="lazy" src="${edSrc(img)}" alt="" style="object-position:${x0.focus ? `${x0.focus[0] * 100}% ${x0.focus[1] * 100}%` : "50% 50%"}">` : ""}
@@ -3918,7 +3941,7 @@ function edPreview() {  // ตัวอย่างของที่ยัง�
   const sc = edScenes()[edSceneAt(t)], img = $("#edNew");
   const changed = sc && sc.is.some(i => edDirtyImg.has(i));
   if (changed) {
-    const x0 = job.shots[sc.is[0]] || {}, src = edSrc(shotImg(sc.is[0]));
+    const x0 = edSh()[sc.is[0]] || {}, src = edSrc(edImg(sc.is[0]));
     if (!img.src.endsWith(src)) img.src = src;
     Object.assign(img.style, r, {display: "block", objectPosition: x0.focus ? `${x0.focus[0] * 100}% ${x0.focus[1] * 100}%` : "50% 50%"});
   } else img.style.display = "none";
@@ -3932,12 +3955,12 @@ function edPreview() {  // ตัวอย่างของที่ยัง�
     : `<img class="pe" style="${P_[x.pos] || P_.tr}" src="/emoji/${x.emoji}.png" alt="">`).join("");
 }
 function edTools() {
-  const s = edSel, sh = job.shots || [], sc = edScenes();
+  const s = edSel, sh = edSh(), sc = edScenes();
   let lb = "แตะภาพ ตัวหนังสือ เสียง หรือจุดรอยต่อบนไทม์ไลน์เพื่อแก้", tools = [];
   if (s?.k === "scene" && sc[s.i]) {
     const i0 = sc[s.i].is[0], x = sh[i0] || {};
     lb = `ฉาก ${s.i + 1} · ${edT(sc[s.i].a)}–${edT(sc[s.i].b)} · “${x.text || ""}”`;
-    tools = [["pick", "เปลี่ยนภาพ", ED_I.swap], ...((x.auto_alts || []).length && !x.own ? [["next", "ภาพถัดไป", ED_I.next]] : []),
+    tools = [["pick", "เปลี่ยนภาพ", ED_I.swap], ...((edStory ? (x.options || []).length > 1 : (x.auto_alts || []).length && !x.own) ? [["next", "ภาพถัดไป", ED_I.next]] : []),
       ["look", "จัดภาพ/กล้อง", ED_I.move], ...(s.i ? [["trOpen", "รอยต่อ", ED_I.tr]] : []), ["playSc", "เล่นฉากนี้", ED_I.play]];
   } else if (s?.k === "tr" && sc[s.i]) {
     const x = sh[sc[s.i].is[0]] || {};
@@ -3955,25 +3978,27 @@ function edTools() {
   $("#edTools").innerHTML = tools.map(([a, t, ic]) => `<button type="button" data-a="${a}">${edSvg(ic)}<span>${t}</span></button>`).join("");
 }
 function edStatus() {
-  const c = job.cut || {}, dirtyOv = JSON.stringify(ovl) !== ovlApplied, b = $("#edGo"), st = $("#edStat");
-  const nSc = new Set(edScenes().filter(s => s.is.some(i => edDirty.has(i))).map(s => s.a)).size;
+  const c = edStory ? {status: job.status === "rendering" ? "working" : job.status === "error" ? "error" : "done", progress: Math.round(job.progress || 0), message: job.message} : (job.cut || {});
+  const dirtyOv = JSON.stringify(ovl) !== ovlApplied, b = $("#edGo"), st = $("#edStat");
+  const nSc = new Set(edScenes().filter(s => s.is.some(i => edDirtyImg.has(i))).map(s => s.a)).size;
+  const trOnly = [...edDirty].some(i => !edDirtyImg.has(i));
   if (c.status === "working") { b.disabled = true; b.textContent = `${c.progress || 0}%`; st.textContent = `กำลังทำวิดีโอ · ${c.message || ""}`; return; }
   if (job.ovl?.status === "working") { b.disabled = true; b.textContent = "…"; st.textContent = "กำลังใส่ตัวหนังสือ/สติกเกอร์/เสียงลงคลิป"; return; }
   b.disabled = !(edDirty.size || dirtyOv);
   b.textContent = "ทำวิดีโอ";
-  st.textContent = edDirty.size ? `แก้ภาพ/รอยต่อแล้ว (ทำใหม่ราว ${Math.max(1, nSc)} ฉาก)${dirtyOv ? " + ตัวหนังสือ/เสียง" : ""}`
+  st.textContent = edDirty.size ? `${nSc ? `แก้ภาพ ${nSc} ฉาก (ทำใหม่เฉพาะฉากนี้)` : ""}${nSc && trOnly ? " + " : ""}${trOnly ? "เปลี่ยนรอยต่อ" : ""}${dirtyOv ? " + ตัวหนังสือ/เสียง" : ""}`
     : dirtyOv ? "เพิ่มตัวหนังสือ/สติกเกอร์/เสียงแล้ว ยังไม่ได้ใส่ลงคลิป" : c.status === "error" ? `ทำไม่สำเร็จ: ${c.message || ""}` : "ยังไม่ได้แก้อะไร";
 }
 function edSheet(html) { const s = $("#edSheet"); s.innerHTML = `<div class="grab"></div>${html}`; s.classList.remove("hidden"); }
 function edSheetClose() { $("#edSheet").classList.add("hidden"); }
 function edTrSheet(k) {
   const sc = edScenes()[k]; if (!sc) return;
-  const x = job.shots[sc.is[0]] || {}, cur = x.tr || "fade", spd = +x.trd || 0.35;
+  const x = edSh()[sc.is[0]] || {}, cur = x.tr || "fade", spd = +x.trd || 0.35;
   edSheet(`<div class="row" style="gap:8px"><h4>รอยต่อเข้าฉาก ${k + 1}</h4><button type="button" data-s="close" class="ic" aria-label="ปิด"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="#f2f2f5" stroke-width="2.4" stroke-linecap="round"/></svg></button></div>
     <div class="lab">แตะเพื่อเลือก (ตัวอย่างเล่นวนให้ดู)</div>
     <div class="trGrid">${ED_TR.map(([id, nm]) => `<button type="button" data-trv="${id}" class="${id === cur ? "on" : ""}"><div class="trPv t-${id}"><div class="a"></div><div class="b"></div><div class="ov"></div></div><span class="nm">${nm}${id === "fade" ? '<span class="df">เดิม</span>' : ""}</span></button>`).join("")}</div>
-    <div class="lab">ความเร็ว</div><div class="edChips" id="edSpd">${ED_SPD.map(([v, t]) => `<button type="button" data-spd="${v}" class="${Math.abs(v - spd) < .01 ? "on" : ""}">${t}</button>`).join("")}</div>
-    <div class="hint" style="color:#b9b9c4;margin-top:8px">แบบช้า 0.7 วิ ทำฉากก่อนหน้าใหม่ 1 ฉาก · แบบอื่นแค่ต่อฉากใหม่ (ไม่กี่วินาที)</div>
+    <div class="lab">ความเร็ว</div><div class="edChips" id="edSpd">${ED_SPD.filter(([v]) => !edStory || v < 0.5).map(([v, t]) => `<button type="button" data-spd="${v}" class="${Math.abs(v - spd) < .01 ? "on" : ""}">${t}</button>`).join("")}</div>
+    <div class="hint" style="color:#b9b9c4;margin-top:8px">${edStory ? "เปลี่ยนรอยต่อไม่ต้องทำฉากใหม่ แค่ต่อฉากใหม่" : "แบบช้า 0.7 วิ ทำฉากก่อนหน้าใหม่ 1 ฉาก · แบบอื่นแค่ต่อฉากใหม่ (ไม่กี่วินาที)"}</div>
     <div class="edRowBtns"><button type="button" data-s="trAll">ใช้ทุกรอยต่อ</button><button type="button" class="pri" data-s="trOne">ใช้กับรอยต่อนี้</button></div>`);
   $("#edSheet").dataset.k = k;
 }
@@ -3997,12 +4022,27 @@ function edOvSheet(i) {
 function edOvChanged() { ovlChanged(); edRender(); }
 async function edLookSend(k, body) {
   const sc = edScenes()[k]; if (!sc) return;
+  if (edStory) {  // Shorts: จำไว้ในหน้านี้ ส่งไปพร้อมกดทำวิดีโอ
+    const tgt = body.all ? edPlan.map((x, i) => i).slice(1) : [sc.is[0]];
+    tgt.forEach(i => { const x = edPlan[i];
+      if (body.tr !== undefined) x.tr = body.tr === "fade" ? "" : body.tr;
+      if (body.trd !== undefined) x.trd = +body.trd < 0.3 ? 0.25 : "";
+      if (body.focus !== undefined) x.focus = body.focus === "auto" ? null : body.focus;
+      if (body.cam !== undefined) x.cam = body.cam || ""; });
+    edMarkShots(edPlan); edRender(); return;
+  }
   try { _shotsSet(await api(`/api/jobs/${job.id}/shots/${sc.is[0]}/look`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})); }
   catch (er) { alert(er.message); }
 }
 async function edAct(a) {
-  const v = $("#edVid"), s = edSel, sc = edScenes(), sh = job.shots;
-  if (a === "pick") openPick(sc[s.i].is[0]);
+  const v = $("#edVid"), s = edSel, sc = edScenes(), sh = edSh();
+  if (edStory && a === "pick") edStoryPick(sc[s.i].is[0]);
+  else if (edStory && a === "look") edStoryLook(sc[s.i].is[0]);
+  else if (edStory && a === "next") {
+    const x = edPlan[sc[s.i].is[0]], o = x.options || [], n = o[(o.indexOf(x.own) + 1) % o.length];
+    if (n) { x.own = n; x.focus = null; edMarkShots(edPlan); edRender(); }
+  }
+  else if (a === "pick") openPick(sc[s.i].is[0]);
   else if (a === "look") openLook(sc[s.i].is[0]);
   else if (a === "next") {
     const i0 = sc[s.i].is[0], nm = (sh[i0].auto_alts || [])[0];
@@ -4060,6 +4100,9 @@ $("#edSheet").addEventListener("click", async e => {
   const sh = $("#edSheet"), s = e.target.closest("[data-s]")?.dataset.s;
   const trv = e.target.closest("[data-trv]"), spd = e.target.closest("[data-spd]"), f = e.target.closest("[data-f]");
   if (trv) { sh.querySelectorAll("[data-trv]").forEach(x => x.classList.toggle("on", x === trv)); return; }
+  const pk = e.target.closest("[data-pk]");
+  if (pk) { const x = edPlan[+sh.dataset.k]; if (x) { x.own = pk.dataset.pk; x.focus = null; edMarkShots(edPlan); } edSheetClose(); edRender(); return; }
+  if (s === "upl") { $("#edUp").value = ""; $("#edUp").click(); return; }
   if (spd) { sh.querySelectorAll("[data-spd]").forEach(x => x.classList.toggle("on", x === spd)); return; }
   if (f && sh.dataset.i != null && !sh.querySelector(".trGrid")) {
     const x = ovl[+sh.dataset.i]; if (!x) return;
@@ -4078,18 +4121,58 @@ $("#edSheet").addEventListener("click", async e => {
   }
   if ((s === "here" || s === "ovDel") && sh.dataset.i != null) { edSel = {k: "ovl", i: +sh.dataset.i}; await edAct(s); if (s === "here") edOvSheet(edSel.i); }
 });
+$("#edUp").onchange = async () => {  // Shorts: อัปโหลดภาพ/คลิปของบอสใส่ฉากที่เลือก
+  const f = $("#edUp").files[0], k = +$("#edSheet").dataset.k; if (!f || !edPlan[k]) return;
+  edSheetClose(); $("#edStat").textContent = "⏳ กำลังอัปโหลด…";
+  try {
+    const fd = new FormData(); fd.append("file", f);
+    const r = await api(`/api/jobs/${job.id}/scenes/${k}/upload`, {method: "POST", body: fd});
+    if (r.img) { const x = edPlan[k]; x.own = r.img; x.focus = null; x.options = [...(x.options || []), r.img]; edMarkShots(edPlan); }
+  } catch (er) { alert(er.message); }
+  edRender();
+};
 $("#edSheet").addEventListener("input", e => {
   if (e.target.id !== "edTxt") return;
   const x = ovl[+$("#edSheet").dataset.i]; if (!x) return;
   x.text = e.target.value; edPreview();
   clearTimeout(ovlSaveT); ovlSaveT = setTimeout(() => { ovlChanged(); edRender(); }, 600);
 });
+function edStoryPick(k) {  // Shorts: เลือกภาพจากภาพทุกฉากในงานนี้ / อัปโหลดใหม่
+  const pool = [...new Set((job.plan?.scenes || []).flatMap((s0, i) => [s0.img, ...(s0.options || []), edPlan[i]?.own]).filter(Boolean))];
+  const cur = edPlan[k]?.own;
+  edSheet(`<div class="row" style="gap:8px"><h4>เลือกภาพฉาก ${k + 1}</h4><button type="button" data-s="close" class="ic" aria-label="ปิด"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="#f2f2f5" stroke-width="2.4" stroke-linecap="round"/></svg></button></div>
+    <div class="hint" style="color:#b9b9c4;margin:4px 0 8px">“${esc(edPlan[k]?.text || "")}”</div>
+    <div class="trGrid">${pool.map(n => `<button type="button" data-pk="${esc(n)}" class="${n === cur ? "on" : ""}"><img loading="lazy" src="${edSrc(n)}" alt="" style="width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:6px">${/\.mp4$/i.test(n) ? '<span class="nm">คลิป</span>' : ""}</button>`).join("")}</div>
+    <div class="edRowBtns"><button type="button" data-s="upl">อัปโหลดรูป/คลิปใหม่</button></div>`);
+  $("#edSheet").dataset.k = k; delete $("#edSheet").dataset.i;
+}
+let edLookK = -1;
+function edStoryLook(k) {  // Shorts: ใช้หน้าต่าง ✋ จัดภาพเดิม แต่จำค่าไว้ในหน้าตัดต่อ
+  edLookK = k; const x = edPlan[k];
+  lookIdx = -1; lookFocus = Array.isArray(x.focus) ? x.focus.slice() : null; lookCam = x.cam || "";
+  $("#lookText").textContent = `“${x.text}”`;
+  $("#lookImg").onload = lookDraw; $("#lookImg").src = edSrc(x.own);
+  $("#lookCam").innerHTML = CAM_TH.map(([c, t]) => `<button type="button" data-c="${c}" class="${c === lookCam ? "on" : ""}">${t}</button>`).join("");
+  $("#lookAlso").parentElement.classList.add("hidden");
+  $("#lookM").classList.remove("hidden"); setTimeout(lookDraw, 50);
+}
 $("#edGo").onclick = async () => {
   const b = $("#edGo"); b.disabled = true;
   try {
     clearTimeout(ovlSaveT);
     ovl = ovl.filter(x => x.kind !== "text" || (x.text || "").trim());
-    if (edDirty.size) {  // ภาพ/รอยต่อเปลี่ยน → ตัดต่อใหม่ (ทำใหม่เฉพาะฉากที่แก้) แล้วใส่ตัวหนังสือ/เสียงให้ในรอบเดียว
+    if (edStory && edDirty.size) {  // Shorts: ส่งบทเดิม + ภาพ/ตำแหน่ง/กล้อง/รอยต่อที่แก้ → ทำใหม่เฉพาะฉากที่เปลี่ยน (ปก/แคปชันใช้ของเดิม)
+      await api(`/api/jobs/${job.id}/overlays`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({items: ovl})});
+      const scenes = (job.plan?.scenes || []).map((s0, i) => { const x = edPlan[i] || {};
+        const o = {...s0, img: x.own || s0.img, cam: x.cam || "", tr: x.tr || "", trd: x.trd || ""};
+        if (x.focus) o._focus = x.focus; else delete o._focus;
+        if (x.own && x.own !== s0.img && !(o.options || []).includes(x.own)) o.options = [...(o.options || []), x.own];
+        if (x.own !== s0.img) o.img_locked = true;
+        return o; });
+      await api(`/api/jobs/${job.id}/render`, {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({scenes, title: job.plan?.title || "", summary: job.plan?.summary || "", quick: true})});
+      job.status = "rendering"; job.progress = 0; job.message = "เริ่มตัดต่อ"; edStatus(); edWatch();
+    } else if (edDirty.size) {  // ภาพ/รอยต่อเปลี่ยน → ตัดต่อใหม่ (ทำใหม่เฉพาะฉากที่แก้) แล้วใส่ตัวหนังสือ/เสียงให้ในรอบเดียว
       await api(`/api/jobs/${job.id}/overlays`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({items: ovl})});
       const o = job.cut_opts || {};
       await api(`/api/jobs/${job.id}/autocut`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
@@ -4106,17 +4189,21 @@ async function edWatch() {
   clearTimeout(edPoll);
   let j; try { j = await api(`/api/jobs/${job.id}`); } catch (e) { edPoll = setTimeout(edWatch, 3000); return; }
   if (j.id !== job?.id) return;
-  const wasCut = job.cut?.status === "working";
+  const wasCut = edStory ? job.status === "rendering" : job.cut?.status === "working";
   job.cut = j.cut; job.ovl = j.ovl; if (j.shots) job.shots = j.shots;
-  if (j.cut?.status === "working" || j.ovl?.status === "working") { edStatus(); edPoll = setTimeout(edWatch, 2500); return; }
-  if (wasCut && j.cut?.status === "done") {  // ทำวิดีโอเสร็จ → ภาพใหม่อยู่ในคลิปแล้ว
-    edBase = edBaseFrom(); edDirty = new Set(); edDirtyImg = new Set(); edMarkShots(job.shots || []);
+  if (edStory) Object.assign(job, {status: j.status, progress: j.progress, message: j.message, plan: j.plan, output_duration: j.output_duration, qc: j.qc, warn: j.warn});
+  if ((edStory ? j.status === "rendering" : j.cut?.status === "working") || j.ovl?.status === "working") { edStatus(); edPoll = setTimeout(edWatch, 2500); return; }
+  if (wasCut && (edStory ? j.status === "done" : j.cut?.status === "done")) {  // ทำวิดีโอเสร็จ → ภาพใหม่อยู่ในคลิปแล้ว
+    if (edStory) edPlan = (job.plan?.scenes || []).map(edFromScene);
+    edBase = edBaseFrom(); edDirty = new Set(); edDirtyImg = new Set(); edMarkShots(edSh());
     ovl = JSON.parse(JSON.stringify(j.overlays || ovl)); ovlApplied = JSON.stringify(ovl);
   }
   if (j.ovl?.status === "done") ovlApplied = JSON.stringify(ovl);
   const v = $("#edVid"), t = v.currentTime;
-  v.src = `/api/jobs/${job.id}/files/final.mp4?v=${Date.now()}`; v.addEventListener("loadedmetadata", () => { v.currentTime = t; }, {once: true});
-  cutView(job.cut); edRender();
+  v.src = edStory ? `/api/jobs/${job.id}/output?t=${Date.now()}` : `/api/jobs/${job.id}/files/final.mp4?v=${Date.now()}`;
+  v.addEventListener("loadedmetadata", () => { v.currentTime = t; }, {once: true});
+  if (edStory) { $("#outVid").src = `/api/jobs/${job.id}/output?t=${Date.now()}`; if (j.status === "error") edStatus(); } else cutView(job.cut);
+  edRender();
 }
 window.addEventListener("resize", () => edOn && edRender());
 let ccdPoll = null;
@@ -4145,6 +4232,7 @@ function enterDone() {
   $("#doneTitle").textContent = p.title || job.name || "วิดีโอสรุปพร้อมแล้ว";
   $("#doneTiming").textContent = timingText(job);
   $("#outVid").src = `/api/jobs/${job.id}/output?t=${Date.now()}`;
+  document.querySelector(".edOpenStory")?.classList.toggle("hidden", job.opts?.mode !== "story");
   $("#mixMusic").value = (assets.music || []).includes(job.render_opts?.music) ? job.render_opts.music : "";
   $("#mixVol").value = Math.round((job.render_opts?.music_volume ?? 0.25) * 100); $("#mixVolV").textContent = $("#mixVol").value + "%"; $("#mixMsg").textContent = "";
   $("#dl").href = `/api/jobs/${job.id}/output?download=1`;

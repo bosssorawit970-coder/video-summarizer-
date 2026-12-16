@@ -1019,9 +1019,14 @@ def do_render_story(jid: str) -> None:
         brand = _brand(r)
         layout = "original" if r.get("layout") == "original" else "vertical_crop"
         thumb = d / "thumb.jpg"
-        thumb.unlink(missing_ok=True)
+        quick = bool(j.get("quick")) and thumb.exists()  # ✂️ ทำใหม่จากหน้าตัดต่อ: ใช้ปก/แคปชันเดิม (ไม่รอ Gemini ทำปก/แคปชันใหม่)
+        (d / "output_base.mp4").unlink(missing_ok=True)
+        if not quick:
+            thumb.unlink(missing_ok=True)
         first = (d / "scenes" / plan["scenes"][0]["img"]) if plan["scenes"] and plan["scenes"][0].get("img") else None
         try:  # ปก 3 แบบจากภาพฉากเด่น (ฉากเปิด + ฉากช็อก/ตื่นเต้น + อื่นๆ)
+            if quick:
+                raise StopIteration
             save(jid, message="ทำภาพปก (3 แบบ)")
             imgs, seen = [], set()
             order = sorted(range(len(plan["scenes"])), key=lambda i: (
@@ -1037,6 +1042,8 @@ def do_render_story(jid: str) -> None:
             if not _covers(jid, imgs, layout != "original", plan.get("title") or j["name"],
                            plan.get("summary", ""), CV.tag_from_top(brand.get("top", "")), work, brand):
                 raise RuntimeError("ทำปกแบบใหม่ไม่ได้")
+        except StopIteration:
+            pass
         except Exception as e:
             print("ทำปกแบบใหม่ไม่ได้ ใช้แบบเรียบ:", e)
             if first and first.exists():
@@ -1086,8 +1093,15 @@ def do_render_story(jid: str) -> None:
             tmp = d / "output_music.mp4"
             P.add_music(out, music, r.get("music_volume", 0.25), tmp)
             tmp.replace(out)
+        if j.get("overlays"):  # ✨ ตัวหนังสือ/สติกเกอร์/เสียงที่บอสใส่จากหน้าตัดต่อ
+            save(jid, progress=99, message="ใส่ตัวหนังสือ/สติกเกอร์/เสียงที่เพิ่มไว้")
+            try:
+                _apply_overlays(jid)
+            except Exception as e:
+                print("ใส่ของที่เพิ่มไว้ไม่ได้:", str(e)[-200:])
         shutil.rmtree(work, ignore_errors=True)
-        _make_post(jid)
+        if not quick:
+            _make_post(jid)
         own = [f"ฉาก {k + 1} ({int(s_.get('t') or 0) // 60}:{int(s_.get('t') or 0) % 60:02d})"
                + (f" {s_['search']}" if s_.get("search") else "")
                for k, s_ in enumerate(plan["scenes"]) if s_.get("need_own")]
@@ -1096,9 +1110,10 @@ def do_render_story(jid: str) -> None:
         fnotes = [x.strip() for x in (plan.get("note") or "").split("·") if x.strip().startswith(("🎬", "🤖"))]
         P.TTS_NOTES.extend(fnotes)  # ผลการใช้คลิปจากลิงก์ ให้เห็นในหน้าเสร็จด้วย (โหมดทำให้เสร็จอัตโนมัติไม่ผ่านหน้าตรวจบท)
         save(jid, qc=_run_qc(jid, out, plan.get("scenes")))
-        save(jid, status="done", step="done", progress=100, message="เสร็จแล้ว!",
+        save(jid, status="done", step="done", progress=100, message="เสร็จแล้ว!", quick=False,
              output_duration=P.probe(out)["duration"], warn=" • ".join(P.TTS_NOTES))
     except Exception as e:
+        save(jid, quick=False)
         fail_job(jid, e)
 
 
@@ -2297,6 +2312,9 @@ def remix_music(jid: str, music: str, vol: float, target: str = "output") -> Non
         cut.update(music=music, music_volume=vol)
         save(jid, cut=cut)
     else:
+        (d / "output_base.mp4").unlink(missing_ok=True)
+        if j.get("overlays") and (j.get("opts") or {}).get("mode") == "story":
+            _apply_overlays(jid)
         r = dict(j.get("render_opts") or {})
         r.update(music=music, music_volume=vol)
         save(jid, render_opts=r, music_ver=int(time.time()))
@@ -2798,7 +2816,8 @@ def _apply_overlays(jid: str) -> None:
     """✨ ใส่ตัวหนังสือ/สติกเกอร์/เสียงที่บอสเลือกลงคลิปยาว (ทำจาก final_base.mp4 ทุกครั้ง แก้/ลบได้)"""
     import overlays as OV
     d, j = job_dir(jid), jobs[jid]
-    out, base = d / "final.mp4", d / "final_base.mp4"
+    story = (j.get("opts") or {}).get("mode") == "story"
+    out, base = (d / "output.mp4", d / "output_base.mp4") if story else (d / "final.mp4", d / "final_base.mp4")
     if not out.exists() and not base.exists():
         raise RuntimeError("ยังไม่มีคลิปที่ตัดเสร็จ")
     if not base.exists():
@@ -2830,8 +2849,9 @@ async def overlays_api(req: Request):
         return err
     if req.method == "GET":
         return JSONResponse({"items": j.get("overlays") or [], "emoji": OV.EMOJI, "fx": G2.FX_NAMES, "credit": OV.CREDIT})
-    if (j.get("cut") or {}).get("status") != "done":
-        return JSONResponse({"error": "ตัดต่อคลิปยาวให้เสร็จก่อน"}, status_code=409)
+    story = (j.get("opts") or {}).get("mode") == "story"
+    if (j.get("status") != "done") if story else ((j.get("cut") or {}).get("status") != "done"):
+        return JSONResponse({"error": "ทำคลิปให้เสร็จก่อน" if story else "ตัดต่อคลิปยาวให้เสร็จก่อน"}, status_code=409)
     if (j.get("ovl") or {}).get("status") == "working":
         return JSONResponse({"error": "กำลังใส่ลงคลิปอยู่ รอสักครู่"}, status_code=409)
     body = await req.json()
@@ -3949,7 +3969,11 @@ async def render_job(req: Request):
                                   if s.get("chapter") else {}),
                                **({k_: True for k_ in ("img_locked", "own_video", "ref_direct", "ref_reuse", "footage")
                                    if s.get(k_)}),
-                               **({"cam": s["cam"]} if s.get("cam") in ST.CAMS else {}),
+                               **({"cam": s["cam"]} if s.get("cam") in ST.CAMS + ("still", "punch") else {}),
+                               **({"_focus": [round(min(1.0, max(0.0, float(v))), 3) for v in s["_focus"]][:2]}
+                                  if isinstance(s.get("_focus"), list) and len(s["_focus"]) == 2 else {}),
+                               **({"tr": s["tr"]} if s.get("tr") in ST.XF_TYPES and s.get("tr") != "fade" else {}),
+                               **({"trd": 0.25} if _num(s.get("trd"), 0.35) < 0.3 else {}),
                                "graphic": G2.clean(s.get("graphic"), "", strict=False) if isinstance(s.get("graphic"), dict)
                                and not s["graphic"].get("off") else None})
         if not scenes:
@@ -3965,7 +3989,7 @@ async def render_job(req: Request):
         j.pop("capcut", None)
         j.pop("fb", None)
         save(jid, plan=plan, render_opts=r, status="rendering", step="render", progress=0, message="เริ่มตัดต่อ",
-             cancel=False)
+             cancel=False, quick=bool(body.get("quick")) and (job_dir(jid) / "thumb.jpg").exists())
         executor.submit(do_render, jid)
         return JSONResponse({"ok": True})
     clips = []

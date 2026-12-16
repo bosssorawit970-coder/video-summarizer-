@@ -2745,7 +2745,7 @@ def _file_sig(f) -> str:
 
 
 def _scene_key(sc, i, src, narr, *opts) -> str:
-    keep = {k: v for k, v in sc.items() if k not in ("t", "options", "fit", "img_locked")}
+    keep = {k: v for k, v in sc.items() if k not in ("t", "options", "fit", "img_locked", "tr", "trd")}  # รอยต่อเปลี่ยน ≠ ทำฉากใหม่
     return _sha(keep, i, _file_sig(src), _file_sig(narr) if narr else "", opts, RENDER_VERSION)
 
 
@@ -3004,7 +3004,9 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
         s["t"] = round(t, 1)
         t += durs[k] - (XF if k < len(scenes) - 1 else 0)
     joined = workdir / "joined.mp4"
-    join_xfade(files, durs, joined, workdir, [scene_style(s, ids[k])["tr"] for k, s in enumerate(scenes)])
+    # 🎞 ทรานซิชัน: บอสเลือกเองในหน้าตัดต่อ (tr/trd) ไม่งั้นตามอารมณ์ฉาก · Shorts ช่วงซ้อนคงที่ XF (ความยาวฉากไม่เปลี่ยน)
+    join_xfade(files, durs, joined, workdir, [(s["tr"], min(XF, float(s.get("trd") or XF)), XF) if s.get("tr") in XF_TYPES
+                                              else scene_style(s, ids[k])["tr"] for k, s in enumerate(scenes)])
     seq = [joined]
     plan["t0"] = 0.0  # 👀 ตรวจคลิป: เวลาเริ่มฉากในคลิปจริง = t0 + s["t"]
     if cover and not clean and Path(cover).exists():
