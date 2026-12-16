@@ -1130,7 +1130,7 @@ def _save_own(part: Path, folder: Path, stem: str) -> Path | None:
 
 def _shots_public(sh: list[dict]) -> list[dict]:
     return [{k: x.get(k, "") for k in ("start", "end", "text", "chapter", "head", "type", "show", "search", "onscreen", "own",
-                                       "auto", "auto_alts", "focus", "cam")}
+                                       "auto", "auto_alts", "focus", "cam", "tr", "trd")}
             for x in sh]
 
 
@@ -1286,6 +1286,11 @@ def do_autocut(jid: str, o: dict) -> None:
                      keep_dir=d / "cut_cc", topic=str(j.get("name") or ""),
                      cache_dir=d / "cut_cache", fresh=bool(o.get("fresh")))
         _save_auto(jid, r.pop("auto", None) or {}, bool(o.get("fresh")))
+        try:  # ✂️ หน้าตัดต่อเทียบกับตอนนี้ → รู้ว่าช็อตไหนแก้หลังตัดครั้งล่าสุด
+            r["sig"] = [[x.get(k) or "" for k in ("own", "auto", "focus", "cam", "tr", "trd")]
+                        for x in json.loads((d / "shots.json").read_text(encoding="utf-8"))]
+        except Exception:
+            pass
         tmp.replace(d / "final.mp4")
         (d / "final_base.mp4").unlink(missing_ok=True)  # ✨ ของที่บอสใส่เพิ่ม (ตัวหนังสือ/สติกเกอร์/เสียง) ใส่ใหม่ลงคลิปที่ตัดใหม่
         if j.get("overlays"):
@@ -2732,13 +2737,31 @@ def _save_auto(jid: str, auto: dict, fresh: bool) -> None:
 CAM_CHOICES = ("zoom_in", "zoom_out", "pan_left", "pan_right", "pan_up", "pan_down", "still", "punch")
 
 
-def _set_look(jid: str, idxs: list[int], focus, cam) -> list[dict]:
-    """✋ จัดตำแหน่งภาพ (จุดที่อยู่กลางเฟรม) + แบบกล้อง ของช็อต · None = ให้โปรแกรมเลือกเอง"""
+def _set_look(jid: str, idxs: list[int], focus, cam, tr=None, trd=None) -> list[dict]:
+    """✋ จัดตำแหน่งภาพ (จุดที่อยู่กลางเฟรม) + แบบกล้อง ของช็อต · None = ให้โปรแกรมเลือกเอง
+    🎞 tr/trd = ทรานซิชันเข้าช็อตนี้ (แบบ/ความยาว) · "" = กลับเป็นค่าเดิม (Dissolve)"""
+    import story as ST
     d = job_dir(jid)
     sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+    if idxs == [-1]:  # ใช้ทุกรอยต่อ
+        idxs = [i for i, x in enumerate(sh) if not x.get("head")]
     for idx in idxs:
         if not (0 <= idx < len(sh)) or sh[idx].get("head"):
             continue
+        if tr is not None:
+            if tr in ST.XF_TYPES and tr != "fade":
+                sh[idx]["tr"] = tr
+            else:
+                sh[idx].pop("tr", None)
+        if trd is not None:
+            try:
+                v = min(ST.XF_SPEEDS, key=lambda s_: abs(s_ - float(trd)))
+            except (TypeError, ValueError):
+                v = ST.XF
+            if abs(v - ST.XF) > 0.01:
+                sh[idx]["trd"] = v
+            else:
+                sh[idx].pop("trd", None)
         if focus is not None:
             if focus == "auto":
                 sh[idx].pop("focus", None)
@@ -2762,11 +2785,11 @@ async def shot_look(req: Request):
         return err
     try:
         body = await req.json()
-        idxs = [int(req.path_params["idx"])] + [int(k) for k in (body.get("also") or [])][:200]
+        idxs = [-1] if body.get("all") else [int(req.path_params["idx"])] + [int(k) for k in (body.get("also") or [])][:200]
         focus = body.get("focus")
         if focus is not None and focus != "auto" and (not isinstance(focus, list) or len(focus) != 2):
             return JSONResponse({"error": "ตำแหน่งไม่ถูกต้อง"}, status_code=400)
-        return JSONResponse({"shots": await asyncio.to_thread(_set_look, jid, idxs, focus, body.get("cam"))})
+        return JSONResponse({"shots": await asyncio.to_thread(_set_look, jid, idxs, focus, body.get("cam"), body.get("tr"), body.get("trd"))})
     except (TypeError, ValueError) as e:
         return JSONResponse({"error": str(e)}, status_code=400)
 
@@ -3266,7 +3289,7 @@ def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
             "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver", "music_credit", "timeline", "qc",
-            "overlays", "ovl")
+            "cut_opts", "overlays", "ovl")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
     try:

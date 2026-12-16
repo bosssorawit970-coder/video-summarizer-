@@ -466,6 +466,24 @@ def _cache_key(x: dict, k: int, s: dict, sd: Path, voice: Path, *opts) -> str:
 MAX_HOLD = 6.0  # ภาพเดียวกันต่อเนื่องเป็นฉากเดียวได้ยาวสุดเท่านี้ (วิ) แล้วตัดเปลี่ยนมุม (ไม่ใช้ทรานซิชัน)
 
 
+def _transitions(scenes: list[dict], sc: list[dict]) -> list[tuple[str, float, float]]:
+    """🎞 ทรานซิชันเข้าแต่ละฉาก (ชื่อ, ความยาว, ช่วงซ้อน) — ค่าเดิม Dissolve 0.35 วิ · ภาพเดิมแบ่งช่วง = ตัดฉับ
+    บอสเลือกเองต่อรอยต่อได้ (ช็อตแรกของฉาก: tr / trd) · ช้า 0.7 วิ = ฉากก่อนหน้ายาวเกินช่องเพิ่ม (ทำฉากนั้นใหม่)"""
+    out = []
+    for k, (x, s) in enumerate(zip(scenes, sc)):
+        if k == 0 or x.get("_cutin"):
+            out.append(("cut" if k else "fade", 0.04, ST.XF))
+            continue
+        tr = s.get("tr") if s.get("tr") in ST.XF_TYPES else "fade"
+        try:
+            d = float(s.get("trd") or ST.XF)
+        except (TypeError, ValueError):
+            d = ST.XF
+        d = min(ST.XF_SPEEDS, key=lambda v: abs(v - d))
+        out.append((tr, 0.04 if tr == "cut" else d, max(ST.XF, d)))
+    return out
+
+
 def _merge(scenes: list[dict], sc: list[dict]) -> tuple[list[dict], list[dict]]:
     """ช็อตติดกันที่ใช้ภาพเดียวกัน → ฉากเดียว (กล้องเคลื่อนต่อเนื่อง ไม่มีทรานซิชันภาพเดิมซ้อนภาพเดิม)
     ยาวเกิน MAX_HOLD → แบ่งเป็นฉากใหม่ภาพเดิม แต่ "ตัดฉับ" เปลี่ยนมุมกล้อง (แบบตัดต่อมืออาชีพ punch-in)
@@ -825,9 +843,10 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
 
     # ความยาวฉาก: ช่วงเวลาบนไทม์ไลน์เสียง + เผื่อทรานซิชันที่ซ้อนกับฉากถัดไป (ยกเว้นฉากสุดท้ายของแต่ละชุด 20 ฉาก)
     grouped = n > 24
+    trans = _transitions(scenes, sc)
     for k, (x, s) in enumerate(zip(scenes, sc)):
         last_in_group = k == n - 1 or (grouped and k % GROUP == GROUP - 1)
-        x["_D"] = (s["b"] - s["a"]) + (0 if last_in_group else ST.XF)
+        x["_D"] = (s["b"] - s["a"]) + (0 if last_in_group else trans[k + 1][2])
         x["_lead"] = max(0.0, float(s["start"]) - s["a"])
         x["_novoice"] = True
         x["_open"] = "plain"  # คลิปยาว: ไม่แฟลชขาวกลางคลิป
@@ -926,7 +945,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     progress(91, "ต่อฉากพร้อมทรานซิชัน")
     joined = workdir / "joined.mp4"
     ST.join_xfade([f for f in files if f], durs, joined, workdir,
-                  ["cut" if x.get("_cutin") else "fade" for x in scenes])  # คลิปยาว: Dissolve ล้วน (ไม่จางผ่านขาว/ดำ)
+                  [t for f, t in zip(files, trans) if f])  # คลิปยาว: Dissolve (ค่าเดิม) หรือแบบที่บอสเลือกในหน้าตัดต่อ
 
     gfx, pos = [], 0.0  # 🎨 กราฟิกโปร่งใสของแต่ละฉาก (เวลาบนไทม์ไลน์ = ตำแหน่งฉาก)
     for k, (f, s) in enumerate(zip(files, sc)):
@@ -1006,8 +1025,14 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         shutil.move(str(mixed), out)
     vd = P.probe(out)["duration"]
     extra = P.END_SECONDS if endscreen and layout == "original" else 0.0
+    # 🎬 ไทม์ไลน์จริงของคลิปที่ตัด (หน้าตัดต่อในเว็บใช้วางฉาก/ซับตรงเวลา) — ฉาก = ช็อตที่รวมกันแล้ว · tr = ทรานซิชันเข้าฉาก
+    tl = {"scenes": [{"a": round(s["a"], 2), "b": round(s["b"], 2), "is": [i for p in s["_parts"] for i in p["_is"]],
+                      "tr": (sc[k].get("tr") if sc[k].get("tr") in ST.XF_TYPES else "fade") if k and not scenes[k].get("_cutin") else ("cut" if k else ""),
+                      "cutin": bool(scenes[k].get("_cutin"))} for k, s in enumerate(sc)],
+          "subs": [[i, round(float(x["start"]), 2), round(float(x.get("_said") or x["end"]), 2)] for i, x in enumerate(shots)
+                   if not x.get("head") and (x.get("text") or "").strip()]}
     return {"scenes": n, "mine": mine, "found": found, "reused": reused, "duration": vd, "drift": round(vd - total - extra, 2),
-            "auto": auto_map}
+            "auto": auto_map, "tl": tl}
 
 
 # ---------------- ✂️ ตัด Shorts จากคลิปยาว ----------------

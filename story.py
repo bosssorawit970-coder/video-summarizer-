@@ -2598,10 +2598,45 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     return D
 
 
+XF_TYPES = {  # 🎞 ทรานซิชันที่บอสเลือกเองได้ในหน้าตัดต่อ (ชื่อในโปรแกรม → ชื่อใน ffmpeg xfade)
+    "cut": "cut", "fade": "fade", "fadeblack": "fadeblack", "fadewhite": "fadewhite", "blur": "hblur",
+    "zoom": "zoom", "whip": "smoothleft", "slide": "slideleft", "up": "slideup", "circle": "circleopen",
+    "wipe": "diagtl", "squeeze": "squeezeh"}
+XF_SPEEDS = (0.25, 0.35, 0.7)
+_XF_HAVE: list = []
+
+
+def _xf_name(tr: str) -> str:
+    """ชื่อทรานซิชันที่ ffmpeg เครื่องนี้มีจริง (ไม่มี → Dissolve) — ทรานซิชันเดียวพัง ไม่ให้ทั้งคลิปกลายเป็นตัดฉับ"""
+    if not _XF_HAVE:
+        import subprocess
+        try:
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-h", "filter=xfade"], capture_output=True, text=True, timeout=20)
+            _XF_HAVE.append(set(re.findall(r"^\s+(\w+)\s", r.stdout, re.M)))
+        except Exception:
+            _XF_HAVE.append(set())
+    have = _XF_HAVE[0]
+    name = XF_TYPES.get(tr, tr)
+    return name if name in ("cut", "zoom") or not have or name in have else "fade"
+
+
+def _tr_parts(t) -> tuple[str, float, float]:
+    """ทรานซิชันหนึ่งรอยต่อ: ชื่อ | (ชื่อ, ความยาว, ช่วงซ้อน) → (ชื่อ ffmpeg, ความยาวที่ผสมภาพ, ช่วงที่ฉากซ้อนกัน)"""
+    if isinstance(t, (list, tuple)):
+        name, dur, pad = (list(t) + [None, None])[:3]
+    else:
+        name, dur, pad = t, None, None
+    pad = float(pad or XF)
+    name = _xf_name(name or TRANSITIONS[0])
+    dur = 0.04 if name == "cut" else min(pad, float(dur or XF))
+    return name, dur, pad
+
+
 def join_xfade(files: list[Path], durs: list[float], out: Path, workdir: Path,
-               trans: list[str] | None = None) -> None:
+               trans: list | None = None) -> None:
     """ต่อฉากด้วยทรานซิชัน (ถ้าไม่ได้ ใช้ต่อธรรมดา) — คลิปยาวหลายสิบฉาก: ต่อทีละชุด 20 ฉาก แล้วต่อชุดเข้าด้วยกัน
-    (เปิดทุกฉากพร้อมกันใน ffmpeg ตัวเดียว หน่วยความจำไม่พอ)"""
+    (เปิดทุกฉากพร้อมกันใน ffmpeg ตัวเดียว หน่วยความจำไม่พอ)
+    trans[k] = ทรานซิชันเข้าฉาก k: ชื่อ หรือ (ชื่อ, ความยาว, ช่วงซ้อน) — ฉาก k-1 ต้องยาวเกินช่องไว้เท่าช่วงซ้อน"""
     if len(files) > 24:
         groups = []
         for g, a in enumerate(range(0, len(files), 20)):
@@ -2614,22 +2649,36 @@ def join_xfade(files: list[Path], durs: list[float], out: Path, workdir: Path,
 
 
 def _join_xfade(files: list[Path], durs: list[float], out: Path, workdir: Path,
-                trans: list[str] | None = None) -> None:
+                trans: list | None = None) -> None:
     if len(files) == 1:
         P.concat(files, out, workdir)
         return
     inputs, parts = [], []
     for f in files:
         inputs += ["-i", f.name]
-    vlast, alast, off = "[0:v]", "[0:a]", 0.0
+    tps = [_tr_parts(trans[k] if trans and k < len(trans) and trans[k] else TRANSITIONS[(k - 1) % len(TRANSITIONS)])
+           for k in range(len(files))]
+    vin = [f"[{k}:v]" for k in range(len(files))]
     for k in range(1, len(files)):
-        off += durs[k - 1] - XF
-        tr = (trans[k] if trans and k < len(trans) and trans[k] else TRANSITIONS[(k - 1) % len(TRANSITIONS)])
+        if tps[k][0] == "zoom":  # 🔍 ซูมเข้า: ฉากก่อนหน้าพุ่งซูมเข้าช่วงท้าย แล้วจางซ้อนเข้าฉากใหม่ (xfade zoomin ของ ffmpeg ซูมจนเป็นสีเทา)
+            try:
+                pr = P.probe(workdir / files[k - 1].name)
+                w, h, d0 = int(pr["width"]), int(pr["height"]), float(durs[k - 1])
+                t0, pad = d0 - tps[k][2], tps[k][2]
+                parts.append(f"{vin[k - 1]}scale=w='trunc(iw*(1+0.7*pow(max(0,(t-{t0:.3f})/{pad:.3f}),2))/2)*2':h=-2:eval=frame,"
+                             f"crop={w}:{h},setsar=1[z{k - 1}]")
+                vin[k - 1] = f"[z{k - 1}]"
+            except Exception as e:
+                print("เตรียมซูมเข้าไม่ได้ ใช้จางซ้อนแทน:", str(e)[-120:])
+    vlast, alast, off = vin[0], "[0:a]", 0.0
+    for k in range(1, len(files)):
+        tr, dur, pad = tps[k]
+        off += durs[k - 1] - pad
         if tr == "cut":  # ตัดฉับ (ภาพเดิมเปลี่ยนมุม) — เวลาฉากเท่าเดิม แค่ไม่ผสมภาพ
-            parts.append(f"{vlast}[{k}:v]xfade=transition=fade:duration=0.04:offset={off:.3f}[v{k}]")
+            parts.append(f"{vlast}{vin[k]}xfade=transition=fade:duration=0.04:offset={off:.3f}[v{k}]")
         else:
-            parts.append(f"{vlast}[{k}:v]xfade=transition={tr}:duration={XF}:offset={off:.3f}[v{k}]")
-        parts.append(f"{alast}[{k}:a]acrossfade=d={XF}[a{k}]")
+            parts.append(f"{vlast}{vin[k]}xfade=transition={'fade' if tr == 'zoom' else tr}:duration={dur:.3f}:offset={off:.3f}[v{k}]")
+        parts.append(f"{alast}[{k}:a]acrossfade=d={pad:.3f}[a{k}]")
         vlast, alast = f"[v{k}]", f"[a{k}]"
     try:
         P.run(["ffmpeg", "-y", "-hide_banner", *inputs, "-filter_complex", ";".join(parts),
