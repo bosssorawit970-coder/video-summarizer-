@@ -2559,7 +2559,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
             if f:
                 sounds[nm] = (f, LIB_VOL.get(nm, 0.4))
         cues = [c for c in cues if c[1] in sounds]
-    if sounds or bed:
+    if (sounds and cues) or bed:  # มีชุดเสียงแต่ไม่มีจุดเล่นสักจุด (เสียงถูกกรองออกหมด) = ไม่ต้องผสม (amix inputs=0 พัง → ฉากหลุดตัวหนังสือ)
         # เสียงเอฟเฟกต์เบาๆ ตามจังหวะกราฟิก — ทุกเส้น apad ยาวไม่จำกัด ให้ amix หารเท่ากันตลอด แล้วคูณกลับ
         idx = {}
         labels = []
