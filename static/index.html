@@ -2262,7 +2262,13 @@ document.addEventListener("click", e => {
   let hint = box.querySelector(".mfNext");
   if (!hint) { hint = document.createElement("div"); hint.className = "hint mfNext"; box.appendChild(hint); }
   const next = box.dataset.for === "mixMusic" ? "กด <b>ใช้เพลงนี้</b> เพื่อใส่ในคลิป" : box.dataset.for === "cutMusic" ? "กด <b>🎵 เปลี่ยนเพลง</b> เพื่อใส่ในคลิป" : "เพลงนี้จะใส่ตอนสร้างวิดีโอ";
-  hint.innerHTML = "✅ " + next + (b.dataset.nc ? "<br>⚠️ เพลงนี้ห้ามใช้เชิงพาณิชย์ — ถ้าช่องเปิดรายได้ภายหลัง ควรเปลี่ยนเพลงในคลิปนี้" : "") + (b.dataset.credit ? `<br>📋 ใส่เครดิตนี้ในคำอธิบายคลิป: <code style="user-select:all">${b.dataset.credit}</code>` : "");
+  const go = box.dataset.for === "mixMusic" ? "#mixGo" : box.dataset.for === "cutMusic" ? "#cutMixGo" : "";
+  hint.innerHTML = (go ? `<button type="button" class="primary mfApply" data-go="${go}" style="margin:6px 0">🎵 ใส่เพลงนี้ลงคลิปเลย</button><br>` : "✅ " + next) + (b.dataset.nc ? "<br>⚠️ เพลงนี้ห้ามใช้เชิงพาณิชย์ — ถ้าช่องเปิดรายได้ภายหลัง ควรเปลี่ยนเพลงในคลิปนี้" : "") + (b.dataset.credit ? `<br>📋 ใส่เครดิตนี้ในคำอธิบายคลิป: <code style="user-select:all">${b.dataset.credit}</code>` : "");
+});
+document.addEventListener("click", e => {  // ปุ่มใส่เพลงตรงรายการเพลง = กดปุ่มเปลี่ยนเพลงเดิมให้ (ไม่ต้องเลื่อนหา)
+  const a = e.target.closest(".mfApply"); if (!a) return;
+  e.preventDefault(); const g = $(a.dataset.go); if (g) { g.click(); g.scrollIntoView({block: "center", behavior: "smooth"}); }
+  a.disabled = true; a.textContent = "⏳ กำลังใส่เพลง… (ดูสถานะที่ปุ่มเปลี่ยนเพลง)";
 });
 $("#mixGo").onclick = () => { if (!$("#mixMusic").value) return alert("เลือกเพลงก่อน (หรือกด ไม่ใส่เพลง)"); remix("output", $("#mixMusic").value, $("#mixVol").value / 100, $("#mixGo"), $("#mixMsg")); };
 $("#mixOff").onclick = () => { $("#mixMusic").value = ""; remix("output", "", $("#mixVol").value / 100, $("#mixOff"), $("#mixMsg")); };
