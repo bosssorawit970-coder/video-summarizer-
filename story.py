@@ -287,6 +287,19 @@ def _graphic_rules() -> str:
     return G.GRAPHIC_RULES if GRAPHICS_ON else '- "graphic": always null'
 
 
+def fix_ai_moods(scenes: list[dict]) -> int:
+    """🛡 กฎกันพลาดหลัง AI เขียนบท (AI ในเครื่องชอบใส่อารมณ์ผิดที่): ฉากแรก = เปิดเรื่อง (hook) เสมอ
+    · "hook" ที่ฉากอื่น → เดาอารมณ์จากคำในบทแทน (ไม่ให้ฉากจบได้กล้องกระชาก+เสียงฟิ้วแบบฉากเปิด) — คืนจำนวนที่แก้"""
+    n, fixed = len(scenes), 0
+    for i, sc in enumerate(scenes):
+        v = str(sc.get("mood") or "").strip().lower()
+        want = "hook" if i == 0 else (v if v != "hook" else (guess_mood(sc.get("narration", ""), i, n).replace("hook", "info")))
+        if want != v and (i == 0 or v == "hook"):
+            sc["mood"] = want
+            fixed += 1
+    return fixed
+
+
 def finish_moods(scenes: list[dict]) -> None:
     for i, sc in enumerate(scenes):
         sc["mood"] = clean_mood(sc.get("mood"), sc.get("narration", ""), i, len(scenes))
@@ -437,6 +450,8 @@ def make_story_plan(text: str, provider: str, target: float, mode: str = "verbat
     for i, s in enumerate(scenes):  # AI คิดภาพให้ไม่ได้จริงๆ → ใช้ภาพทั่วไป แต่ทำเครื่องหมายเตือนไว้
         if not s["image"]:
             s["image"], s["generic"] = GENERIC_IMAGES[i % len(GENERIC_IMAGES)], True
+    if fix_ai_moods(scenes):
+        print("🛡 แก้อารมณ์ฉากที่ AI ใส่ผิดที่ (ฉากแรก = เปิดเรื่อง)")
     finish_graphics(scenes)
     bad = sum(1 for s in scenes if s.get("generic"))
     if bad:
@@ -619,6 +634,8 @@ def _long_scenes(chs: list[dict], provider: str, title: str, summary: str, chapt
             sc["image"], sc["generic"] = GENERIC_IMAGES[i % len(GENERIC_IMAGES)], True
         if sc.get("chapter") and sc["chapter_no"] > 0:  # ชื่อบทขึ้นจอ
             sc["graphic"] = {"type": "keyword", "text": f"{sc['chapter_no']}. {sc['chapter']}"[:30]}
+    if fix_ai_moods(scenes):
+        print("🛡 แก้อารมณ์ฉากที่ AI ใส่ผิดที่ (ฉากแรก = เปิดเรื่อง)")
     finish_graphics(scenes)
     return plan
 
@@ -752,6 +769,8 @@ def _rewrite_once(text: str, provider: str, target: float, extra: str = "") -> d
             for i, s in enumerate(scenes):
                 if not s["image"]:
                     s["image"], s["generic"] = GENERIC_IMAGES[i % len(GENERIC_IMAGES)], True
+            if fix_ai_moods(scenes):
+                print("🛡 แก้อารมณ์ฉากที่ AI ใส่ผิดที่ (ฉากแรก = เปิดเรื่อง)")
             finish_graphics(scenes)
             return plan
         LAST_AI_ERROR = "AI ไม่ได้ส่งฉากกลับมา"

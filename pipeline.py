@@ -438,7 +438,24 @@ def _parse_json(text: str) -> dict:
     a, b = text.find("{"), text.rfind("}")
     if a < 0 or b < 0:
         raise ValueError("AI ไม่ได้ตอบกลับเป็น JSON")
-    return json.loads(text[a:b + 1])
+    try:
+        return json.loads(text[a:b + 1])
+    except ValueError:
+        pass
+    # 🛡 มีข้อความ/JSON อื่นปน (เช่น {"reasoning": …} ก่อนคำตอบ หรือคำอธิบายท้าย) → หยิบ JSON ก้อนที่อ่านได้และใหญ่ที่สุด
+    dec, best = json.JSONDecoder(), None
+    for i, ch in enumerate(text):
+        if ch != "{":
+            continue
+        try:
+            obj, end = dec.raw_decode(text, i)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and (best is None or end - i > best[0]):
+            best = (end - i, obj)
+    if best is None:
+        raise ValueError("AI ตอบ JSON ไม่สมบูรณ์")
+    return best[1]
 
 
 # รุ่นสำรอง (ถ้าถามรายชื่อรุ่นจาก Google ไม่ได้) — รุ่น 2.5 ถูกปิดไปแล้ว (16 ต.ค. 2026)
@@ -963,9 +980,12 @@ def _ask_ollama(prompt: str, timeout: float = 900) -> str:
     model = ollama_model() or DEFAULT_OLLAMA_MODEL
     t0 = _t.time()
 
-    def call(fmt: bool) -> str:
+    wants_json = "json" in prompt.lower()
+
+    def call(fmt: bool, text: str = prompt) -> str:
+        # (ลองเริ่มคำตอบด้วย "{" แล้วบนคอมบอส — Typhoon กลับใส่ {"reasoning": …} ก่อน แย่กว่าเดิม จึงไม่ใช้)
         d = {"model": model, "stream": False, "options": {"num_ctx": ctx, "temperature": 0.3}, "keep_alive": 0,
-             "messages": [{"role": "user", "content": prompt}]}
+             "messages": [{"role": "user", "content": text}]}
         if fmt:
             d["format"] = "json"
         req = urllib.request.Request(f"{OLLAMA_URL}/api/chat", data=json.dumps(d).encode(),
@@ -976,13 +996,32 @@ def _ask_ollama(prompt: str, timeout: float = 900) -> str:
         out = call(model not in _OLL_NOFMT)
     except urllib.error.HTTPError as e:
         msg = e.read().decode("utf-8", "replace")[:200]
-        # Typhoon 2.1 (gemma3) บน Ollama บางเวอร์ชัน: format=json → 400 "Failed to initialize samplers" → ถามแบบไม่บังคับรูปแบบ
+        # Typhoon 2.1 (gemma3) บน Ollama: format=json/schema → 400 "Failed to initialize samplers" (ทดสอบแล้วบน 0.40.22 ทุกแบบ)
         if e.code != 400 or model in _OLL_NOFMT:
             raise RuntimeError(f"Ollama ตอบผิดพลาด ({e.code}): {msg}") from None
-        print(f"🦙 {model} ใช้โหมดบังคับ JSON ไม่ได้ ({msg[:80]}) → ถามแบบปกติแทน")
+        print(f"🦙 {model} ใช้โหมดบังคับ JSON ไม่ได้ ({msg[:80]}) → ถามแบบปกติ แล้วอ่าน/ซ่อม JSON เอง")
         _OLL_NOFMT.add(model)
         out = call(False)
     print(f"⏱ Ollama ตอบใน {_t.time() - t0:.0f} วิ")
+    if wants_json:  # 🛡 JSON เพี้ยน (ขาดวงเล็บ/จุลภาค) → ให้ซ่อมเองอีกรอบ (เฉพาะถ้าเหลือเวลา ≥ 25 วิ)
+        try:
+            _parse_json(_ollama_clean(out))
+        except Exception:
+            left = timeout - (_t.time() - t0)
+            if left >= 25:
+                try:
+                    t1 = _t.time()
+                    fix = call(False, "Fix this into ONE valid JSON object. Keep all content, same keys, same language. "
+                                      "Reply with the JSON only.\n\n" + _ollama_clean(out)[:12000])
+                    _parse_json(_ollama_clean(fix))
+                    out = fix
+                    print(f"🛡 Ollama ตอบ JSON เพี้ยน → ซ่อมแล้ว ({_t.time() - t1:.0f} วิ)")
+                except Exception as e:
+                    print("🛡 ซ่อม JSON จาก Ollama ไม่ได้:", str(e)[:80])
+    return _ollama_clean(out)
+
+
+def _ollama_clean(out: str) -> str:
     # Typhoon บางรุ่น "คิดออกเสียง" เป็นภาษาอังกฤษก่อนตอบ (…</think>) + แท็กเกิน </response> → ตัดทิ้ง
     out = re.sub(r"(?s)^.*?</think>", "", out) if "</think>" in out else out
     out = re.sub(r"</?(response|answer)>", "", out).strip()
