@@ -2961,7 +2961,7 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
         if k == 0:  # ฉากแรก: มีภาพปกขึ้นก่อน → แฟลชขาวจากปกเข้าฉาก (แบบเดิม) · ไม่มีปก → เห็นภาพตั้งแต่เฟรมแรก
             sc["_open"] = "cover" if (cover and not clean and Path(cover).exists()) else "plain"
         src = moving.get(k) or scene_dir / s["img"]
-        key = _scene_key(sc, i, src, narr, layout, subtitles, clean, brand, sfx, frame, less_text, ambience, "edit2")
+        key = _scene_key(sc, i, src, narr, layout, subtitles, clean, brand, sfx, frame, less_text, ambience, "edit3")  # edit3: ทิ้งแคชฉากที่เคยพังแล้วหลุดตัวหนังสือ
         hit = cache / f"scene_{key}.mp4"
         if hit.exists() and (cache / f"scene_{key}.dur").exists():  # ฉากนี้ไม่เปลี่ยน → ใช้ของเดิม
             shutil.copy(hit, f)
@@ -2975,6 +2975,7 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
                              sound_dir=sound_dir)
         except Exception as e:  # ฟอนต์/ซับ/กราฟิกมีปัญหา → ทำแบบไม่มีตัวหนังสือ
             print("ทำฉากแบบเต็มไม่สำเร็จ ลองแบบไม่มีตัวหนังสือ:", str(e)[-300:])
+            hit = None  # ฉากสำรอง (ไม่มีตัวหนังสือ) ไม่เก็บแคช — สร้างใหม่รอบหน้าจะได้ลองแบบเต็มอีก
             try:
                 d = render_scene(src, sc, i, narr, f, workdir, layout, False, False, None, frame=frame)
             except Exception as e2:  # ภาพเสีย → ใช้ภาพพื้นเรียบ ไม่ให้งานยาวทั้งงานพังเพราะฉากเดียว
@@ -2986,6 +2987,8 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
                 d = render_scene(plain, sc, i, narr, f, workdir, layout, False, False, None, frame="full")
                 P.TTS_NOTES.append(f"ฉากที่ {i + 1} ภาพมีปัญหา ใช้พื้นเรียบแทน — เปลี่ยนภาพแล้วสร้างใหม่ได้")
         try:
+            if hit is None:
+                raise RuntimeError("ไม่เก็บแคชฉากสำรอง")
             cache.mkdir(parents=True, exist_ok=True)
             shutil.copy(f, hit)
             (cache / f"scene_{key}.dur").write_text(str(d))
