@@ -1145,7 +1145,7 @@ def _save_own(part: Path, folder: Path, stem: str) -> Path | None:
 
 def _shots_public(sh: list[dict]) -> list[dict]:
     return [{k: x.get(k, "") for k in ("start", "end", "text", "chapter", "head", "type", "show", "search", "onscreen", "own",
-                                       "auto", "auto_alts", "focus", "cam", "tr", "trd")}
+                                       "auto", "auto_alts", "focus", "cam", "tr", "trd", "a_off", "split")}
             for x in sh]
 
 
@@ -1302,22 +1302,35 @@ def do_autocut(jid: str, o: dict) -> None:
                      cache_dir=d / "cut_cache", fresh=bool(o.get("fresh")))
         _save_auto(jid, r.pop("auto", None) or {}, bool(o.get("fresh")))
         try:  # ✂️ หน้าตัดต่อเทียบกับตอนนี้ → รู้ว่าช็อตไหนแก้หลังตัดครั้งล่าสุด
-            r["sig"] = [[x.get(k) or "" for k in ("own", "auto", "focus", "cam", "tr", "trd")]
+            r["sig"] = [[x.get(k) or "" for k in ("own", "auto", "focus", "cam", "tr", "trd", "a_off", "split")]
                         for x in json.loads((d / "shots.json").read_text(encoding="utf-8"))]
         except Exception:
             pass
         tmp.replace(d / "final.mp4")
+        nm = tmp.with_name(tmp.stem + "_nomusic.mp4")
+        if nm.exists():
+            nm.replace(d / "final_nomusic.mp4")
+        sx = tmp.with_name(tmp.stem + "_sfx.m4a")
+        if sx.exists():
+            sx.replace(d / "final_sfx.m4a")
+        (d / "final_edit.mp4").unlink(missing_ok=True)  # คลิปตัดใหม่ → ช่วงที่ลบ/ความดังต้องทำจากไฟล์ใหม่
         (d / "final_base.mp4").unlink(missing_ok=True)  # ✨ ของที่บอสใส่เพิ่ม (ตัวหนังสือ/สติกเกอร์/เสียง) ใส่ใหม่ลงคลิปที่ตัดใหม่
-        if j.get("overlays"):
+        save(jid, cut={**(j.get("cut") or {}), "music": o.get("music") or "", "music_volume": o.get("music_volume", 0.2)})
+        if _edl_on(j):
+            prog(97, "✂️ ตัดช่วงที่ลบ + ปรับเสียง + ใส่เพลงตามหน้าตัดต่อ")
+            try:
+                _finish_final(jid, fresh=True)
+            except Exception as e:
+                print("ทำตามหน้าตัดต่อไม่ได้:", str(e)[-300:])
+        elif j.get("overlays"):
             prog(98, "✨ ใส่ตัวหนังสือ/สติกเกอร์/เสียงที่บอสเพิ่มไว้")
             try:
                 _apply_overlays(jid)
             except Exception as e:
                 print("ใส่ของที่เพิ่มไว้ไม่ได้:", str(e)[-200:])
-        nm = tmp.with_name(tmp.stem + "_nomusic.mp4")
-        if nm.exists():
-            nm.replace(d / "final_nomusic.mp4")
         shutil.rmtree(_work(d, "work_cut"), ignore_errors=True)
+        if _edl_on(jobs[jid]):
+            r["duration"] = round(float(P.probe(d / "final.mp4")["duration"]), 2)
         prog(99, "🩺 ตรวจคลิปก่อนส่ง (จอดำ/ภาพค้าง/เสียงหาย)")
         q = _run_qc("", d / "final.mp4")
         save(jid, cut={"status": "done", "progress": 100, "message": "เสร็จแล้ว", **r, "qc": q,
@@ -2298,6 +2311,14 @@ def remix_music(jid: str, music: str, vol: float, target: str = "output") -> Non
     f = asset_path("music", music) if music else None
     if music and not f:
         raise RuntimeError("ไม่พบเพลงนี้")
+    if target == "final" and _edl_on(j):  # ✂️ มีของจากหน้าตัดต่อ → เพลงทั้งคลิปแทนเพลงหลายช่วง แล้วทำตามหน้าตัดต่อต่อ
+        cut = dict(j.get("cut") or {})
+        cut.update(music=music, music_volume=vol)
+        e = dict(j.get("edl") or {})
+        e["music"] = None
+        save(jid, cut=cut, edl=e)
+        _finish_final(jid)
+        return
     tmp = out.with_name(out.stem + "_remix.mp4")
     if f:
         P.add_music(base, f, vol, tmp)
@@ -2755,7 +2776,7 @@ def _save_auto(jid: str, auto: dict, fresh: bool) -> None:
 CAM_CHOICES = ("zoom_in", "zoom_out", "pan_left", "pan_right", "pan_up", "pan_down", "still", "punch")
 
 
-def _set_look(jid: str, idxs: list[int], focus, cam, tr=None, trd=None) -> list[dict]:
+def _set_look(jid: str, idxs: list[int], focus, cam, tr=None, trd=None, a_off=None, split=None) -> list[dict]:
     """✋ จัดตำแหน่งภาพ (จุดที่อยู่กลางเฟรม) + แบบกล้อง ของช็อต · None = ให้โปรแกรมเลือกเอง
     🎞 tr/trd = ทรานซิชันเข้าช็อตนี้ (แบบ/ความยาว) · "" = กลับเป็นค่าเดิม (Dissolve)"""
     import story as ST
@@ -2790,6 +2811,17 @@ def _set_look(jid: str, idxs: list[int], focus, cam, tr=None, trd=None) -> list[
                 sh[idx]["cam"] = cam
             else:
                 sh[idx].pop("cam", None)
+        if a_off is not None:  # ✂️ ยืด/หดฉาก: เลื่อนจุดเปลี่ยนภาพเข้าฉากนี้ (−2..+2 วิ)
+            v = round(max(-2.0, min(2.0, float(a_off))), 2)
+            if abs(v) >= 0.05:
+                sh[idx]["a_off"] = v
+            else:
+                sh[idx].pop("a_off", None)
+        if split is not None:  # ✂️ แบ่งภาพ: {"at": วินาที, "img": ภาพครึ่งหลัง} · {} = เลิกแบ่ง
+            if isinstance(split, dict) and split.get("img") and (d / "own" / Path(str(split["img"])).name).is_file():
+                sh[idx]["split"] = {"at": round(float(split.get("at") or 0), 2), "img": Path(str(split["img"])).name}
+            else:
+                sh[idx].pop("split", None)
     (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
     pub = _shots_public(sh)
     save(jid, shots=pub)
@@ -2807,9 +2839,195 @@ async def shot_look(req: Request):
         focus = body.get("focus")
         if focus is not None and focus != "auto" and (not isinstance(focus, list) or len(focus) != 2):
             return JSONResponse({"error": "ตำแหน่งไม่ถูกต้อง"}, status_code=400)
-        return JSONResponse({"shots": await asyncio.to_thread(_set_look, jid, idxs, focus, body.get("cam"), body.get("tr"), body.get("trd"))})
+        return JSONResponse({"shots": await asyncio.to_thread(_set_look, jid, idxs, focus, body.get("cam"), body.get("tr"), body.get("trd"),
+                                                              body.get("a_off"), body.get("split"))})
     except (TypeError, ValueError) as e:
         return JSONResponse({"error": str(e)}, status_code=400)
+
+
+# ───────── ✂️ หน้าตัดต่อแบบ CapCut: ลบช่วง / ความดังเสียงพากย์ / เพลงหลายช่วง (ทำบนคลิปที่ตัดเสร็จ ไม่ต้องตัดฉากใหม่) ─────────
+def _edl_clean(e) -> dict:
+    """cuts = [[a,b]] เวลาบนคลิปที่ตัดจากโปรแกรม · vol = [[a,b,เท่า]] / music = [{name,at,dur,off,vol,fin,fout,duck}] เวลาบนคลิปหลังตัด
+    music = None → ใช้เพลงทั้งคลิปแบบเดิม (เลือกในหน้าตัดต่อคลิปยาว)"""
+    e = e if isinstance(e, dict) else {}
+
+    def num(v, d=0.0):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return d
+    cuts = []
+    for c in (e.get("cuts") or [])[:300]:
+        try:
+            a, b = sorted([max(0.0, num(c[0])), max(0.0, num(c[1]))])
+        except (TypeError, IndexError):
+            continue
+        if b - a >= 0.05:
+            cuts.append([round(a, 3), round(b, 3)])
+    cuts.sort()
+    merged: list = []
+    for a, b in cuts:
+        if merged and a <= merged[-1][1] + 0.02:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    vol = []
+    for v in (e.get("vol") or [])[:200]:
+        try:
+            a, b = sorted([max(0.0, num(v[0])), max(0.0, num(v[1]))])
+            g = max(0.0, min(2.0, num(v[2], 1.0)))
+        except (TypeError, IndexError):
+            continue
+        if b - a >= 0.05 and abs(g - 1.0) > 0.01:
+            vol.append([round(a, 3), round(b, 3), round(g, 2)])
+    music = None
+    if isinstance(e.get("music"), list):
+        music = []
+        for m in e["music"][:20]:
+            if not isinstance(m, dict) or not asset_path("music", str(m.get("name") or "")):
+                continue
+            music.append({"name": str(m["name"]), "at": round(max(0.0, num(m.get("at"))), 2),
+                          "dur": round(max(0.5, num(m.get("dur"), 30.0)), 2), "off": round(max(0.0, num(m.get("off"))), 2),
+                          "vol": round(max(0.0, min(1.0, num(m.get("vol"), 0.2))), 2),
+                          "fin": round(max(0.0, min(10.0, num(m.get("fin"), 1.0))), 1),
+                          "fout": round(max(0.0, min(10.0, num(m.get("fout"), 2.0))), 1), "duck": m.get("duck") is not False})
+        music.sort(key=lambda m: m["at"])
+    return {"cuts": merged, "vol": sorted(vol), "music": music}
+
+
+def _edl_on(j: dict) -> bool:
+    e = _edl_clean(j.get("edl"))
+    return bool(e["cuts"] or e["vol"] or e["music"] is not None or _edl_clean(j.get("edl_applied"))["cuts"])
+
+
+def _cut_map(cuts: list, t: float) -> float:
+    """เวลาบนคลิปเดิม → เวลาหลังลบช่วง (อยู่ในช่วงที่ลบ = จุดต่อ)"""
+    out = t
+    for a, b in cuts:
+        if t >= b:
+            out -= b - a
+        elif t > a:
+            out -= t - a
+    return max(0.0, out)
+
+
+def _cut_unmap(cuts: list, t: float) -> float:
+    """เวลาหลังลบช่วง → เวลาบนคลิปเดิม"""
+    for a, b in cuts:
+        if a <= t + 1e-6:
+            t += b - a
+        else:
+            break
+    return t
+
+
+def _edl_remap(items: list, old: list, new: list, tk: str, dk: str | None = None, ek: str | None = None) -> list:
+    """ลบ/คืนช่วงแล้ว ของที่วางตามเวลาบนคลิป (ตัวหนังสือ เพลง ความดัง) เลื่อนตาม · อยู่ในช่วงที่ลบทั้งชิ้น = ลบทิ้ง"""
+    out = []
+    for it in items:
+        it = list(it) if isinstance(it, list) else dict(it)
+        t0 = float(it[tk])
+        t1 = t0 + float(it[dk]) if dk is not None else float(it[ek])
+        n0, n1 = _cut_map(new, _cut_unmap(old, t0)), _cut_map(new, _cut_unmap(old, t1))
+        if n1 - n0 < 0.1 and t1 - t0 >= 0.1:
+            continue
+        it[tk] = round(n0, 2)
+        if dk is not None:
+            it[dk] = round(max(0.5, n1 - n0), 2)
+        else:
+            it[ek] = round(n1, 2)
+        out.append(it)
+    return out
+
+
+def _finish_final(jid: str, fresh: bool = False) -> None:
+    """คลิปยาว: final_nomusic.mp4 (จากการตัดฉาก) → ลบช่วง/ปรับเสียงพากย์ → เพลง (หลายช่วง หรือทั้งคลิป) → ตัวหนังสือ/สติกเกอร์ → final.mp4
+    fresh = เพิ่งตัดฉากใหม่ (ไฟล์คลิปที่ลบช่วงไว้ใช้ไม่ได้แล้ว)"""
+    import overlays as OV
+    d, j = job_dir(jid), jobs[jid]
+    base = d / "final_nomusic.mp4"
+    if not base.exists():
+        if (d / "final.mp4").exists() and not (j.get("cut") or {}).get("music"):
+            shutil.copy(d / "final.mp4", base)
+        else:
+            raise RuntimeError("คลิปนี้ตัดก่อนอัปเดต — กด \"ตัดต่อ\" ใหม่ 1 ครั้ง แล้วแก้ในหน้าตัดต่อได้ตลอด")
+    e, old = _edl_clean(j.get("edl")), _edl_clean(j.get("edl_applied"))
+    bdur = float(P.probe(base)["duration"])
+    e["cuts"] = [[a, min(b, bdur - 0.5)] for a, b in e["cuts"] if a < bdur - 0.6]
+    if e["cuts"] != old["cuts"]:  # ช่วงที่ลบเปลี่ยน → ของที่วางตามเวลาหลังตัดเลื่อนตาม
+        e["vol"] = _edl_remap(e["vol"], old["cuts"], e["cuts"], 0, ek=1)
+        if e["music"]:
+            e["music"] = _edl_remap(e["music"], old["cuts"], e["cuts"], "at", "dur")
+        ov = _edl_remap(j.get("overlays") or [], old["cuts"], e["cuts"], "t", "d")
+        save(jid, overlays=OV.clean(ov))
+    t0 = time.time()
+    if e["cuts"] or e["vol"]:
+        ed = d / "final_edit.mp4"
+        sig = json.dumps([e["cuts"], e["vol"], base.stat().st_size, int(base.stat().st_mtime)])
+        if fresh or j.get("edl_sig") != sig or not ed.exists():
+            import autocut as AC
+            voice = d / j["source"] if j.get("source") else None
+            tmp = d / "final_edit.part.mp4"
+            P.edit_cut(base, e["cuts"], e["vol"], tmp, voice, d / "final_sfx.m4a",
+                       mono=bool(voice and voice.exists() and AC._channels(voice) == 1))
+            tmp.replace(ed)
+            save(jid, edl_sig=sig)
+    else:
+        ed = base
+    t1 = time.time()
+    tmp = d / "final.edl.mp4"
+    cut = j.get("cut") or {}
+    if e["music"] is not None:
+        clips = [dict(m, path=asset_path("music", m["name"])) for m in e["music"]]
+        P.add_music_clips(ed, clips, tmp)
+    elif cut.get("music") and asset_path("music", cut["music"]):
+        P.add_music(ed, asset_path("music", cut["music"]), float(cut.get("music_volume") or 0.2), tmp)
+    else:
+        shutil.copy(ed, tmp)
+    tmp.replace(d / "final.mp4")
+    (d / "final_base.mp4").unlink(missing_ok=True)
+    save(jid, edl=e, edl_applied=e, cut={**(jobs[jid].get("cut") or {}), "duration": round(float(P.probe(d / "final.mp4")["duration"]), 2)})
+    if jobs[jid].get("overlays"):
+        _apply_overlays(jid)
+    print(f"⏱ ✂️ หน้าตัดต่อ: ตัดช่วง/เสียง {t1 - t0:.1f} วิ · เพลง+ของที่เพิ่ม {time.time() - t1:.1f} วิ")
+
+
+def do_edl(jid: str) -> None:
+    t0 = time.time()
+    try:
+        save(jid, edlw={"status": "working", "message": "กำลังทำ (ตัดช่วง/เสียง/เพลง)"})
+        _finish_final(jid)
+        save(jid, edlw={"status": "done", "message": f"เสร็จ ({time.time() - t0:.0f} วิ)", "v": int(time.time())})
+    except Exception as e:
+        traceback.print_exc()
+        save(jid, edlw={"status": "error", "message": P.error_text(e)})
+
+
+async def edl_api(req: Request):
+    """GET = ของจากหน้าตัดต่อ · POST {edl, overlays?, apply} = บันทึก (+ ทำวิดีโอ)"""
+    import overlays as OV
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    if req.method == "GET":
+        return JSONResponse({"edl": _edl_clean(j.get("edl")), "applied": _edl_clean(j.get("edl_applied"))})
+    if (j.get("opts") or {}).get("mode") == "story":
+        return JSONResponse({"error": "ตัดช่วง/เพลงหลายช่วงยังใช้ได้เฉพาะคลิปยาว"}, status_code=400)
+    if (j.get("cut") or {}).get("status") != "done":
+        return JSONResponse({"error": "ตัดต่อคลิปยาวให้เสร็จก่อน"}, status_code=409)
+    if (j.get("edlw") or {}).get("status") == "working" or (j.get("ovl") or {}).get("status") == "working":
+        return JSONResponse({"error": "กำลังทำอยู่ รอสักครู่"}, status_code=409)
+    body = await req.json()
+    e = _edl_clean(body.get("edl"))
+    upd = {"edl": e}
+    if isinstance(body.get("overlays"), list):
+        upd["overlays"] = OV.clean(body["overlays"])
+    save(jid, **upd)
+    if body.get("apply"):
+        save(jid, edlw={"status": "working", "message": "รอคิว"})
+        executor.submit(do_edl, jid)
+    return JSONResponse({"edl": e, "job": public(jobs[jid])})
 
 
 def _apply_overlays(jid: str) -> None:
@@ -3309,7 +3527,7 @@ def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
             "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver", "music_credit", "timeline", "qc",
-            "cut_opts", "overlays", "ovl")
+            "cut_opts", "overlays", "ovl", "edl", "edl_applied", "edlw")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
     try:
@@ -5348,6 +5566,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/music", music_api, methods=["POST"]),
     Route("/api/jobs/{jid}/shots/{idx}/look", shot_look, methods=["POST"]),
     Route("/api/jobs/{jid}/overlays", overlays_api, methods=["GET", "POST"]),
+    Route("/api/jobs/{jid}/edl", edl_api, methods=["GET", "POST"]),
     Route("/api/sfx/{name}", sfx_preview, methods=["GET"]),
     Route("/emoji/{name}.png", emoji_png, methods=["GET"]),
     Route("/api/jobs/{jid}/musicfind", musicfind_api, methods=["POST"]),

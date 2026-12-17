@@ -59,17 +59,21 @@ def _to_nvenc(cmd: list[str]) -> list[str] | None:
 _nvenc_fail = 0
 
 
-def run(cmd: list[str], cwd: str | Path | None = None) -> str:
+def run(cmd: list[str], cwd: str | Path | None = None, timeout: float | None = None) -> str:
+    """timeout = เพดานเวลา (วินาที) เกินแล้วหยุดและแจ้งผิดพลาด (ไม่ค้างเป็นชั่วโมง)"""
     global _nvenc_fail
     nv = _to_nvenc(cmd) if _nvenc_fail < 3 else None
-    if nv:
-        p = subprocess.run(nv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        if p.returncode == 0:
-            return p.stdout
-        _nvenc_fail += 1  # การ์ดจอเข้ารหัสไม่ได้ → ใช้ CPU (พลาด 3 ครั้งเลิกใช้การ์ดจอ)
-        print("เข้ารหัสด้วยการ์ดจอไม่ได้ ใช้ CPU แทน:", p.stderr.strip().splitlines()[-1:] if p.stderr else "")
-    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
-                       encoding="utf-8", errors="replace")
+    try:
+        if nv:
+            p = subprocess.run(nv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+            if p.returncode == 0:
+                return p.stdout
+            _nvenc_fail += 1  # การ์ดจอเข้ารหัสไม่ได้ → ใช้ CPU (พลาด 3 ครั้งเลิกใช้การ์ดจอ)
+            print("เข้ารหัสด้วยการ์ดจอไม่ได้ ใช้ CPU แทน:", p.stderr.strip().splitlines()[-1:] if p.stderr else "")
+        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"ใช้เวลานานเกินเพดาน {int(timeout or 0) // 60} นาที — หยุดไว้ก่อน (ลองใหม่อีกครั้ง หรือส่งรายงานให้ Claude)")
     if p.returncode != 0:
         tail = "\n".join(p.stderr.strip().splitlines()[-15:])
         raise RuntimeError(f"คำสั่ง {cmd[0]} ล้มเหลว:\n{tail}")
@@ -2409,6 +2413,112 @@ def add_music(video: Path, music: Path, volume: float, out: Path) -> None:
              "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-t", f"{dur:.3f}", str(out)])
     finally:
         bed.unlink(missing_ok=True)
+
+
+EDIT_CAP = 600  # ✂️ เพดานตัดช่วง/ปรับเสียง 10 นาที (คลิป 15 นาทีบนการ์ดจอใช้ ~1-2 นาที)
+MUSIC_CAP = 300  # 🎵 เพดานใส่เพลงหลายช่วง 5 นาที (ปกติ ~20-40 วิ)
+
+
+def _cut_expr(cuts: list) -> str:
+    return "not(" + "+".join(f"between(t,{float(a):.3f},{float(b):.3f})" for a, b in cuts) + ")"
+
+
+def _gain_expr(vol: list) -> str:
+    return "*".join(f"if(between(t,{float(a):.3f},{float(b):.3f}),{max(0.0, min(2.0, float(g))):.3f},1)" for a, b, g in vol)
+
+
+def edit_cut(base: Path, cuts: list, vol: list, out: Path, voice: Path | None = None, sfx: Path | None = None,
+             mono: bool = False) -> None:
+    """✂️ หน้าตัดต่อ: ตัดช่วงที่บอสลบออก (ภาพ+เสียงพร้อมกัน ฉากหลังจากนั้นเลื่อนขึ้นมา) + ปรับความดังเสียงพากย์บางช่วง
+    cuts = [[เริ่ม, จบ]] เวลาบนคลิปที่ตัดจากโปรแกรม · vol = [[เริ่ม, จบ, เท่า]] เวลาหลังตัดแล้ว (0 = ปิดเสียง)
+    มีเสียงพากย์/เอฟเฟกต์แยก → ปรับเฉพาะเสียงพากย์ · ไม่มี (คลิปตัดก่อนอัปเดต) → ปรับทั้งเสียงช่วงนั้น
+    ไม่ได้ตัดช่วงไหน = ภาพไม่ต้องแปลงใหม่ (เร็ว)"""
+    norm = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
+    bdur = float(probe(base)["duration"])
+    sel_a = f"aselect='{_cut_expr(cuts)}',asetpts=N/SR/TB" if cuts else "anull"
+    gain = f",volume='{_gain_expr(vol)}':eval=frame" if vol else ""
+    stems = bool(vol and voice and sfx and Path(voice).is_file() and Path(sfx).is_file())
+    inp = ["-i", str(base)]
+    if stems:
+        inp += ["-i", str(voice), "-i", str(sfx)]
+        vin = "pan=stereo|c0=c0|c1=c0," if mono else ""
+        fa = (f"[1:a]{vin}{norm},apad,atrim=0:{bdur:.3f},{sel_a}{gain}[v];"
+              f"[2:a]{norm},apad,atrim=0:{bdur:.3f},{sel_a}[e];"
+              f"[v][e]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+              f"loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100[a]")
+    else:
+        fa = f"[0:a]{norm},{sel_a}{gain}[a]"
+    if cuts:
+        fc = f"[0:v]select='{_cut_expr(cuts)}',setpts=N/FRAME_RATE/TB,format=yuv420p,setsar=1[vo];{fa}"
+        vmap = ["-map", "[vo]", "-r", "30"]
+        venc = None
+    else:
+        fc, vmap, venc = fa, ["-map", "0:v"], ["-c:v", "copy"]
+    cmd = ["ffmpeg", "-y", "-hide_banner", *inp, "-filter_complex", fc, *vmap, "-map", "[a]"]
+    tail = [*FINAL_AUDIO, "-movflags", "+faststart", str(out)]
+    if venc:
+        run(cmd + venc + tail, timeout=EDIT_CAP)
+        return
+    if _has_nvenc():
+        try:
+            run(cmd + _final_video_args(True) + tail, timeout=EDIT_CAP)
+            return
+        except RuntimeError as e:
+            if "เพดาน" in str(e):
+                raise
+            print("เข้ารหัสด้วยการ์ดจอไม่ได้ ใช้ CPU แทน:", str(e)[-200:])
+    run(cmd + _final_video_args(False) + tail, timeout=EDIT_CAP)
+
+
+def add_music_clips(video: Path, clips: list[dict], out: Path) -> None:
+    """🎵 เพลงหลายช่วง (หน้าตัดต่อ): แต่ละเพลงมี at/dur (วินาทีบนคลิป) off (เริ่มที่วินาทีไหนของเพลง)
+    vol (เท่าแบบเดียวกับเพลงทั้งคลิป) fin/fout (เฟดเข้า/ออก) duck (เบาลงตอนพูด) · path = ไฟล์เพลง
+    เพลงสั้นกว่าช่วง → วนเพลง · ภาพไม่ต้องแปลงใหม่"""
+    dur = float(probe(video)["duration"])
+    norm = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
+    inp, fc, duck, flat = ["-i", str(video)], "", [], []
+    for c in clips:
+        at = max(0.0, float(c.get("at") or 0))
+        if at >= dur - 0.2:
+            continue
+        cd = min(dur - at, max(0.5, float(c.get("dur") or dur)))
+        off = max(0.0, float(c.get("off") or 0))
+        try:
+            ln = float(probe(Path(c["path"])).get("duration") or 0)
+        except Exception:
+            ln = 0.0
+        if ln and off >= ln - 0.5:
+            off = 0.0
+        k = len(duck) + len(flat) + 1
+        inp += (["-stream_loop", "-1"] if ln and ln - off < cd - 0.1 else []) + ["-i", str(c["path"])]
+        fi = max(0.0, min(float(c.get("fin") if c.get("fin") is not None else 1.0), cd / 2))
+        fo = max(0.0, min(float(c.get("fout") if c.get("fout") is not None else 2.0), cd / 2))
+        ms = int(round(at * 1000))
+        fc += (f"[{k}:a]{norm},loudnorm=I=-20:TP=-2,{norm},equalizer=f=2200:t=q:w=0.8:g=-3,"
+               f"volume={max(0.0, min(1.5, float(c.get('vol') if c.get('vol') is not None else 0.2))) * 1.6:.3f},"
+               f"atrim={off:.3f}:{off + cd:.3f},asetpts=PTS-STARTPTS"
+               + (f",afade=t=in:st=0:d={fi:.2f}" if fi > 0 else "")
+               + (f",afade=t=out:st={max(0.0, cd - fo):.3f}:d={fo:.2f}" if fo > 0 else "")
+               + f",adelay={ms}|{ms}[c{k}];")
+        (duck if c.get("duck", True) else flat).append(f"[c{k}]")
+    if not duck and not flat:
+        import shutil
+        shutil.copy(video, out)
+        return
+    fc += f"[0:a]{norm},asplit=2[g][key];"
+    mix = ["[g]"]
+    if duck:
+        fc += (f"{''.join(duck)}amix=inputs={len(duck)}:duration=longest:dropout_transition=0:normalize=0[db];"
+               f"[db][key]sidechaincompress=threshold=0.02:ratio=5:attack=60:release=900:makeup=1[dd];")
+        mix.append("[dd]")
+    else:
+        fc += "[key]anullsink;"
+    if flat:
+        fc += f"{''.join(flat)}amix=inputs={len(flat)}:duration=longest:dropout_transition=0:normalize=0[fb];"
+        mix.append("[fb]")
+    fc += f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[a]"
+    run(["ffmpeg", "-y", "-hide_banner", *inp, "-filter_complex", fc, "-map", "0:v", "-map", "[a]", "-c:v", "copy",
+         "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-t", f"{dur:.3f}", str(out)], timeout=MUSIC_CAP)
 
 
 # สเปกไฟล์สุดท้าย: H.264 High 4.1 / yuv420p / 30fps คงที่ / AAC 44.1kHz — มือถือทุกรุ่นเล่นได้

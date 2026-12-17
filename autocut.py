@@ -246,7 +246,16 @@ def _scenes(shots: list[dict], total: float) -> list[dict]:
         out.append(s)
     for k, s in enumerate(out):
         s["a"] = 0.0 if k == 0 else float(s["start"])
-        s["b"] = float(out[k + 1]["start"]) if k + 1 < len(out) else float(total)
+        if k:  # ✂️ บอสยืด/หดฉากในหน้าตัดต่อ: เลื่อนจุดเปลี่ยนภาพ (เสียงพากย์ไม่เลื่อน) · ฉากข้างๆ เหลืออย่างน้อย 0.4 วิ
+            try:
+                off = max(-2.0, min(2.0, float(s.get("a_off") or 0)))
+            except (TypeError, ValueError):
+                off = 0.0
+            if off:
+                nxt = float(out[k + 1]["start"]) if k + 1 < len(out) else float(total)
+                s["a"] = max(out[k - 1]["a"] + 0.4, min(nxt - 0.4, s["a"] + off))
+    for k, s in enumerate(out):
+        s["b"] = out[k + 1]["a"] if k + 1 < len(out) else float(total)
     return [s for s in out if s["b"] - s["a"] > 0.05]
 
 
@@ -482,6 +491,30 @@ def _transitions(scenes: list[dict], sc: list[dict]) -> list[tuple[str, float, f
         d = min(ST.XF_SPEEDS, key=lambda v: abs(v - d))
         out.append((tr, 0.04 if tr == "cut" else d, max(ST.XF, d)))
     return out
+
+
+def _user_splits(scenes: list[dict], sc: list[dict], sd: Path, own_dir: Path) -> int:
+    """✂️ บอสแบ่งภาพในหน้าตัดต่อ: ช็อตมี split = {"at": วินาทีบนไทม์ไลน์, "img": ภาพครึ่งหลัง}
+    → ฉากนั้นตัดฉับเป็น 2 ภาพ ตรงเวลาที่บอสเลือก (ภาพนิ่งเท่านั้น · ฉากที่เป็นคลิปวิดีโอไม่แบ่ง)"""
+    n = 0
+    for x, s in zip(scenes, sc):
+        sp = next((p.get("split") for p in s.get("_parts") or [s] if isinstance(p.get("split"), dict)), None)
+        if not sp or not x.get("img") or ST.is_video(x["img"]):
+            continue
+        nm, D = str(sp.get("img") or ""), float(x.get("_D") or (s["b"] - s["a"]))
+        try:
+            rel = float(sp.get("at")) - s["a"]
+        except (TypeError, ValueError):
+            continue
+        src = own_dir / Path(nm).name
+        if not nm or ST.is_video(nm) or not src.is_file() or not (0.4 <= rel <= (s["b"] - s["a"]) - 0.4):
+            continue
+        dst = sd / f"split_{Path(nm).name}"
+        if not dst.exists():
+            shutil.copy(src, dst)
+        x["_shots"] = [[x["img"], round(rel, 3)], [dst.name, round(D - rel, 3)]]
+        n += 1
+    return n
 
 
 def _merge(scenes: list[dict], sc: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -852,7 +885,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         x["_open"] = "plain"  # คลิปยาว: ไม่แฟลชขาวกลางคลิป
         x["_gfx_sep"] = bool(keep_dir)  # 🎨 กราฟิกแยกไฟล์โปร่งใส (ใส่กลับในคลิปตอนรวม + แทร็กบนสุดใน CapCut)
         x["_nosecond"] = True  # ไม่ซูมเข้า 1.35 เท่าครึ่งหลังฉาก (ภาพแตก/เหลือแค่ส่วนเดียวของภาพ) — ฉากยาวใช้ตัดฉับเปลี่ยนมุมแทน
-        x["_subdur"] = max(0.3, min(float(s.get("_said") or s["end"]), s["b"]) - float(s["start"]))  # ซับยาวเท่าที่พูดจริง (ไม่รวมช่วงเงียบท้ายประโยค)
+        x["_subdur"] = max(0.3, min(float(s.get("_said") or s["end"]), s["b"]) - max(float(s["start"]), s["a"]))  # ซับยาวเท่าที่พูดจริง (ไม่รวมช่วงเงียบท้ายประโยค)
         if layout == "original":
             x["_subscale"] = 1.5  # คลิปแนวนอน: ซับใหญ่ขึ้น (แนวตั้งใช้ขนาดเดิมของ Shorts)
     try:  # 🎞 ช็อตยาว → ครึ่งหลังเปลี่ยนเป็นอีกภาพที่ตรงบท · 🎨 ปรับสีทุกฉากให้เข้าชุด (รูปของบอสไม่ปรับ) · เพดานรวม ~35 วิ
@@ -870,11 +903,14 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         print(f"⏱ 🎬 เตรียมตัดต่อคลิปยาว {time.time() - t_:.1f} วิ · ช็อตยาวใช้ 2 ภาพ {ns} ฉาก")
     except Exception as e:
         print("เตรียมภาพหลายช็อต/ปรับสีไม่ได้:", str(e)[-200:])
+    nsp = _user_splits(scenes, sc, sd, own_dir)
+    if nsp:
+        print(f"✂️ แบ่งภาพตามที่บอสตั้งไว้ {nsp} ฉาก")
     narrs: list[Path | None] = []
     for k, s in enumerate(sc):
         f = workdir / f"narr_{k:03}.wav"
         try:
-            _cut(voice, float(s["start"]), s["b"], f)
+            _cut(voice, max(float(s["start"]), s["a"]), s["b"], f)  # ฉากที่บอสหดหัว: เสียงเริ่มก่อนฉาก → ซับเริ่มตอนฉากขึ้น
             narrs.append(f if P.probe(f)["duration"] > 0.2 else None)
         except Exception:
             narrs.append(None)
@@ -947,6 +983,11 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     ST.join_xfade([f for f in files if f], durs, joined, workdir,
                   [t for f, t in zip(files, trans) if f])  # คลิปยาว: Dissolve (ค่าเดิม) หรือแบบที่บอสเลือกในหน้าตัดต่อ
 
+    try:  # 🔊 เก็บเสียงเอฟเฟกต์แยกไว้ (หน้าตัดต่อ: ปรับ/ปิดเสียงพากย์บางช่วงโดยไม่กระทบเสียงเอฟเฟกต์)
+        P.run(["ffmpeg", "-y", "-v", "error", "-i", str(joined), "-vn", "-c:a", "aac", "-b:a", "160k",
+               str(out.with_name(out.stem + "_sfx.m4a"))])
+    except Exception as e:
+        print("แยกเสียงเอฟเฟกต์ไม่ได้:", str(e)[-120:])
     gfx, pos = [], 0.0  # 🎨 กราฟิกโปร่งใสของแต่ละฉาก (เวลาบนไทม์ไลน์ = ตำแหน่งฉาก)
     for k, (f, s) in enumerate(zip(files, sc)):
         if not f:
