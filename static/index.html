@@ -3599,7 +3599,7 @@ const CAM_TH = [["", "อัตโนมัติ"], ["zoom_in", "ซูมเ�
 let lookIdx = -1, lookFocus = null, lookCam = "";
 function shotImg(i) {  // ภาพที่ช็อตนี้ใช้จริง: ของบอส → โปรแกรมเลือก → ภาพก่อนหน้า
   const sh = job.shots || [];
-  for (let j = i; j >= 0; j--) { if (sh[j].head) continue; if (sh[j].own) return sh[j].own; if (sh[j].auto) return sh[j].auto; }
+  for (let j = i; j >= 0; j--) { if (sh[j].head) continue; if (sh[j].hold) return sh[j].hold; if (sh[j].own) return sh[j].own; if (sh[j].auto) return sh[j].auto; }  // hold = ภาพที่โปรแกรมเปลี่ยนให้ตอนภาพค้างนาน
   return "";
 }
 function sameRun(i) {  // ช็อตถัดไปที่ใช้ภาพเดียวกัน (ไม่ได้ใส่ภาพเอง)
@@ -3840,8 +3840,8 @@ const ED_I = {  // ไอคอนเส้น (ไม่ใช้อีโม�
 let edOn = false, edZ = 2, edSel = null, edDirty = new Set(), edBase = null, edAutoScroll = false, edRaf = 0, edPoll = null;
 const edSvg = d => `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}" fill="none" stroke="#ff7a9c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const edT = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
-const edLookA = (own, auto, focus, cam, tr, trd, aOff, split) => JSON.stringify([own || "", auto || "", Array.isArray(focus) ? focus.map(Number) : null, cam || "", tr || "", trd ? +trd : "", aOff ? +aOff : "", split && split.img ? [+split.at, split.img] : ""]);
-const edLook = x => edLookA(x.own, x.auto, x.focus, x.cam, x.tr, x.trd, x.a_off, x.split);
+const edLookA = (own, auto, focus, cam, tr, trd, aOff, split, hold) => JSON.stringify([own || "", auto || "", Array.isArray(focus) ? focus.map(Number) : null, cam || "", tr || "", trd ? +trd : "", aOff ? +aOff : "", split && split.img ? [+split.at, split.img] : "", hold || ""]);
+const edLook = x => edLookA(x.own, x.auto, x.focus, x.cam, x.tr, x.trd, x.a_off, x.split, x.hold);
 // ✂️ ลบช่วง/ความดังเสียงพากย์/เพลงหลายช่วง (คลิปยาว) — edl = ที่แก้ในหน้านี้ · edlApplied = ที่อยู่ในคลิปตอนนี้
 let edl = {cuts: [], vol: [], music: null}, edlApplied = '{"cuts":[],"vol":[],"music":null}', edlJob = null, edMarkA = null;
 const edlS = e => JSON.stringify({cuts: e?.cuts || [], vol: e?.vol || [], music: e?.music ?? null});
@@ -4417,8 +4417,9 @@ $("#edGo").onclick = async () => {
       await api(`/api/jobs/${job.id}/edl`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({edl})});  // ลบช่วง/เพลงทำต่อท้ายในรอบเดียวกัน
       const o = job.cut_opts || {};
       await api(`/api/jobs/${job.id}/autocut`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
-        fill: o.fill || "reuse", subtitles: o.subtitles ?? true, sfx: o.sfx ?? true, endscreen: !!o.endscreen, gfx_style: o.gfx_style || "neon",
-        music: o.music || "", music_volume: o.music_volume ?? 0.2, fresh: false})});
+        // fill = reuse: ใช้ภาพเดิมตามที่เห็นในหน้าตัดต่อ ไม่หา/วาดภาพใหม่ให้ช็อตที่ใช้ภาพก่อนหน้า (แบบ "ผสม" หาใหม่ทุกรอบ → ช้าและภาพเปลี่ยนเอง)
+        fill: "reuse", subtitles: o.subtitles ?? true, sfx: o.sfx ?? true, endscreen: !!o.endscreen, gfx_style: o.gfx_style || "neon",
+        music: job.cut?.music ?? o.music ?? "", music_volume: job.cut?.music_volume ?? o.music_volume ?? 0.2, fresh: false, from_editor: true})});
       job.cut = {status: "working", progress: 0, message: "รอคิว"}; edStatus(); edWatch();
     } else if (edlDirty()) {  // ✂️ ลบช่วง/ความดังพากย์/เพลง → ทำบนคลิปที่ตัดแล้ว (ไม่ต้องตัดฉากใหม่) + ตัวหนังสือเลื่อนตามให้
       clearTimeout(edlSaveT);

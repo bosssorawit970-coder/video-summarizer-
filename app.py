@@ -1145,7 +1145,7 @@ def _save_own(part: Path, folder: Path, stem: str) -> Path | None:
 
 def _shots_public(sh: list[dict]) -> list[dict]:
     return [{k: x.get(k, "") for k in ("start", "end", "text", "chapter", "head", "type", "show", "search", "onscreen", "own",
-                                       "auto", "auto_alts", "focus", "cam", "tr", "trd", "a_off", "split")}
+                                       "auto", "auto_alts", "focus", "cam", "tr", "trd", "a_off", "split", "hold")}
             for x in sh]
 
 
@@ -1302,7 +1302,7 @@ def do_autocut(jid: str, o: dict) -> None:
                      cache_dir=d / "cut_cache", fresh=bool(o.get("fresh")))
         _save_auto(jid, r.pop("auto", None) or {}, bool(o.get("fresh")))
         try:  # ✂️ หน้าตัดต่อเทียบกับตอนนี้ → รู้ว่าช็อตไหนแก้หลังตัดครั้งล่าสุด
-            r["sig"] = [[x.get(k) or "" for k in ("own", "auto", "focus", "cam", "tr", "trd", "a_off", "split")]
+            r["sig"] = [[x.get(k) or "" for k in ("own", "auto", "focus", "cam", "tr", "trd", "a_off", "split", "hold")]
                         for x in json.loads((d / "shots.json").read_text(encoding="utf-8"))]
         except Exception:
             pass
@@ -2748,7 +2748,10 @@ async def autocut_export(req: Request):
          "music": str(body.get("music") or ""), "music_volume": max(0.0, min(1.0, _num(body.get("music_volume"), 0.2))),
          "endscreen": _bool(body.get("endscreen"), False), "fresh": _bool(body.get("fresh"), False),
          "gfx_style": str(body.get("gfx_style") or "neon") if str(body.get("gfx_style") or "neon") in G2.STYLES else "neon"}
-    save(jid, cut={"status": "working", "progress": 0, "message": "รอคิว"}, cut_opts=o)
+    if body.get("from_editor"):  # ✂️ หน้าตัดต่อ: ใช้ภาพเดิม (ไม่หาใหม่) แต่ไม่เปลี่ยนค่าตั้งตัดต่อที่บอสเลือกไว้
+        save(jid, cut={"status": "working", "progress": 0, "message": "รอคิว"})
+    else:
+        save(jid, cut={"status": "working", "progress": 0, "message": "รอคิว"}, cut_opts=o)
     executor.submit(do_autocut, jid, o)
     return JSONResponse({"ok": True})
 
@@ -2762,11 +2765,16 @@ def _save_auto(jid: str, auto: dict, fresh: bool) -> None:
         if fresh or i in auto:
             x.pop("auto", None)
             x.pop("auto_alts", None)
+            x.pop("hold", None)
     for i, info in auto.items():
-        if 0 <= int(i) < len(sh) and not sh[int(i)].get("own"):
+        if not 0 <= int(i) < len(sh):
+            continue
+        if info.get("hold"):  # 🖼 ภาพแทนตอนภาพค้างนาน (ช็อตที่มีรูปของบอสก็จำ)
+            sh[int(i)]["hold"] = info["hold"]
+        elif not sh[int(i)].get("own"):
             sh[int(i)]["auto"], sh[int(i)]["auto_alts"] = info["img"], info.get("alts") or []
     (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
-    used = {n for x in sh for n in [x.get("auto"), x.get("own"), *(x.get("auto_alts") or [])] if n}
+    used = {n for x in sh for n in [x.get("auto"), x.get("own"), x.get("hold"), *(x.get("auto_alts") or [])] if n}
     for f in (d / "own").glob(AC.AUTO + "*"):
         if f.name not in used and f.with_suffix(".mp4").name not in used:
             f.unlink(missing_ok=True)
@@ -3111,6 +3119,7 @@ def _set_own(jid: str, idx: int, name: str) -> list[dict]:
     if not (0 <= idx < len(sh)) or sh[idx].get("head"):
         raise ValueError("ไม่พบช็อตนี้")
     # ไฟล์เก่าเก็บไว้ในคลังรูปของงานนี้ (กระดานช็อตเลือกกลับมาใช้ช็อตอื่นได้) — ลบทิ้งเมื่อลบงาน
+    sh[idx].pop("hold", None)  # บอสเลือกภาพเอง → ไม่ใช้ภาพแทนที่โปรแกรมเปลี่ยนให้ตอนภาพค้างนาน
     if name.startswith("auto_"):  # 🤖 ภาพที่โปรแกรมหาให้ (ของช็อตอื่น/ตัวเลือกอื่น) → ยังนับเป็นภาพของโปรแกรม (ปรับสี/ตัดหลายภาพได้)
         sh[idx].pop("own", None)
         alts = [a for a in [sh[idx].get("auto")] + list(sh[idx].get("auto_alts") or []) if a and a != name]

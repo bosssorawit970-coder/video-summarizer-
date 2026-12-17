@@ -437,6 +437,15 @@ def _keep_auto(scenes: list[dict], sc: list[dict], sd: Path, own_dir: Path) -> d
         return dst.name
 
     for x, s in zip(scenes, sc):
+        if x.get("_hold") and x.get("img"):  # 🖼 ภาพที่เปลี่ยนให้ตอนภาพค้างนาน → จำไว้ที่ช็อต (ตัดรอบหน้าใช้ภาพเดิม)
+            try:
+                main = keep(x["img"])
+                if main:
+                    for i in s.get("_is") or []:
+                        out[i] = {"hold": main}
+            except Exception as e:
+                print("เก็บภาพไว้ในคลังไม่ได้:", str(e)[-120:])
+            continue
         if s.get("own") or x.get("ref_direct") or x.get("ref_reuse") or not x.get("img"):
             continue  # รูปของบอส / ใช้ภาพก่อนหน้าต่อ → ไม่ต้องเก็บ
         try:
@@ -615,8 +624,9 @@ def _break_long_holds(scenes: list[dict], sc: list[dict], sd: Path, own_dir: Pat
         h = seg[0]
         if scenes[h].get("img") and scenes[h]["img"] != keep[h][h].get("img"):
             changed += 1
+            scenes[h]["_hold"] = True
             for k in seg[1:]:  # ทั้งท่อนใช้ภาพใหม่ (ไม่สลับภาพทุกประโยค)
-                for key in ("img", "options", "img_locked", "ref_direct", "own_video", "ai_painted", "search", "image"):
+                for key in ("img", "options", "img_locked", "ref_direct", "own_video", "ai_painted", "search", "image", "_hold"):
                     if key in scenes[h]:
                         scenes[k][key] = scenes[h][key]
         else:
@@ -821,12 +831,24 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
                     if ST.is_video(nm) and pv.is_file():
                         shutil.copy(pv, sd / pv.name)
             x.update(img=names[0], options=names, _auto=True)
+        hold = s.get("hold")
+        if not fresh and hold and (own_dir / hold).is_file():
+            # 🖼 ภาพที่โปรแกรมเปลี่ยนให้ตอนภาพเดิมค้างนาน (รอบก่อน) → ใช้ภาพเดิมนี้ ไม่หาใหม่ทุกครั้งที่ตัด (เดิมหาใหม่ทุกรอบ ช้า ~9 นาที + ภาพเปลี่ยนเอง)
+            if not (sd / hold).exists():
+                shutil.copy(own_dir / hold, sd / hold)
+                pv = (own_dir / hold).with_suffix(".png")
+                if ST.is_video(hold) and pv.is_file():
+                    shutil.copy(pv, sd / pv.name)
+            x.update(img=hold, options=[hold], img_locked=True, ref_direct=True, _hold=True)
+            x.pop("own_video", None)
+            if ST.is_video(hold):
+                x["own_video"] = True
         if s.get("focus"):  # ✋ บอสจัดตำแหน่งภาพเอง (จุดที่อยู่กลางเฟรม)
             x["_focus"] = [float(v) for v in s["focus"]][:2]
         if s.get("cam"):
             x["cam"] = s["cam"]
         scenes.append(x)
-    reuse_auto = any(x.get("_auto") for x in scenes)
+    reuse_auto = any(x.get("_auto") or x.get("_hold") for x in scenes)
     if fill == "photos":  # หาภาพฟรีให้ช็อตที่ยังว่าง (ใช้คำค้นที่ AI แนะนำไว้ในช็อตลิสต์)
         want = [i for i, x in enumerate(scenes) if not x.get("img") and sc[i].get("search")]
         done = [0]
