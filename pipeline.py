@@ -2533,6 +2533,36 @@ def _final_video_args(nvenc: bool) -> list[str]:
             "-level:v", "4.1", "-pix_fmt", "yuv420p"]
 
 
+def concat_copy(clips: list[Path], out: Path, workdir: Path) -> bool:
+    """⚡ ต่อชุดฉากของคลิปยาว: ภาพต่อตรงๆ ไม่แปลงใหม่ (ทุกชุดเข้ารหัสแบบเดียวกัน) · เสียงต่อ + ปรับความดังแบบเดียวกับ concat()
+    คืน False ถ้าต่อแบบนี้ไม่ได้ (ความยาวไม่ตรง) → ให้ใช้ concat() แบบแปลงใหม่ทั้งไฟล์"""
+    clips = [Path(c).resolve() for c in clips]
+    try:
+        info = [probe(c) for c in clips]
+        if len({(i.get("width"), i.get("height"), i.get("vcodec") or i.get("codec")) for i in info}) > 1:
+            return False
+        want = sum(float(i["duration"]) for i in info)
+        lst = workdir / "groups.txt"
+        lst.write_text("".join(f"file '{c.as_posix()}'\n" for c in clips), encoding="utf-8")
+        ins = []
+        for c in clips:
+            ins += ["-i", str(c)]
+        fa = "".join(f"[{k + 1}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS[a{k}];"
+                     for k in range(len(clips)))
+        fa += "".join(f"[a{k}]" for k in range(len(clips))) + f"concat=n={len(clips)}:v=0:a=1[a0];[a0]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100[a]"
+        run(["ffmpeg", "-y", "-hide_banner", "-f", "concat", "-safe", "0", "-i", str(lst.resolve()), *ins,
+             "-filter_complex", fa, "-map", "0:v", "-map", "[a]", "-c:v", "copy", *FINAL_AUDIO,
+             "-movflags", "+faststart", str(out.resolve())], timeout=600)
+        got = float(probe(out)["duration"])
+        if abs(got - want) > 0.5:
+            print(f"ต่อชุดฉากแบบเร็วได้ความยาวไม่ตรง ({got:.2f} / {want:.2f} วิ) ใช้แบบแปลงใหม่แทน")
+            return False
+        return True
+    except Exception as e:
+        print("ต่อชุดฉากแบบเร็วไม่ได้ ใช้แบบแปลงใหม่แทน:", str(e)[-200:])
+        return False
+
+
 def concat(clips: list[Path], out: Path, workdir: Path, fps: int = 30) -> None:
     """ต่อคลิปแล้วเข้ารหัสใหม่ทั้งไฟล์เป็นมาตรฐานเดียว
     ใช้ concat filter (ไม่ใช่ concat demuxer) — ไฟล์ที่ timebase ต่างกัน (เช่น ภาพปก + เนื้อคลิป)

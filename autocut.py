@@ -943,6 +943,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     count = [0]
     reuse_n = [0]
     used_keys: set = set()
+    skeys: list[str] = [""] * n  # กุญแจแคชของแต่ละฉาก (ต่อชุดฉาก: ชุดไหนไม่เปลี่ยนใช้ของเดิม)
 
     def scene(k: int) -> None:
         if not hasattr(local, "wd"):  # ไฟล์ชั่วคราวของแต่ละเธรดแยกกัน
@@ -951,6 +952,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         x = scenes[k]
         f = local.wd / f"scene_{k:03}.mp4"  # render_scene เขียนไฟล์ในโฟลเดอร์ทำงานของมัน
         key = _cache_key(x, k, sc[k], sd, voice, layout, subtitles, sfx, brand) if cache_dir else ""
+        skeys[k] = key
         if key and (cache_dir / f"{key}.mp4").is_file() and (cache_dir / f"{key}.json").is_file():
             try:  # ⚡ ฉากนี้ไม่ได้แก้ → ใช้ของเดิม
                 meta = json.loads((cache_dir / f"{key}.json").read_text(encoding="utf-8"))
@@ -1002,8 +1004,12 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
 
     progress(91, "ต่อฉากพร้อมทรานซิชัน")
     joined = workdir / "joined.mp4"
+    t_j = time.time()
     ST.join_xfade([f for f in files if f], durs, joined, workdir,
-                  [t for f, t in zip(files, trans) if f])  # คลิปยาว: Dissolve (ค่าเดิม) หรือแบบที่บอสเลือกในหน้าตัดต่อ
+                  [t for f, t in zip(files, trans) if f],  # คลิปยาว: Dissolve (ค่าเดิม) หรือแบบที่บอสเลือกในหน้าตัดต่อ
+                  keys=[kk for f, kk in zip(files, skeys) if f] if cache_dir else None,
+                  gcache=cache_dir.parent / (cache_dir.name + "_groups") if cache_dir else None)
+    print(f"⏱ 🎞 ต่อฉาก {time.time() - t_j:.1f} วิ")
 
     try:  # 🔊 เก็บเสียงเอฟเฟกต์แยกไว้ (หน้าตัดต่อ: ปรับ/ปิดเสียงพากย์บางช่วงโดยไม่กระทบเสียงเอฟเฟกต์)
         P.run(["ffmpeg", "-y", "-v", "error", "-i", str(joined), "-vn", "-c:a", "aac", "-b:a", "160k",
@@ -1047,6 +1053,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
             print("เก็บฉากไว้ส่ง CapCut ไม่ได้:", str(e)[-200:])
 
     progress(95, "ปูเสียงพากย์ของบอส + เสียงประกอบ")
+    t_m = time.time()
     norm = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
     mono = _channels(voice) == 1  # เสียงโมโน → ก๊อปไปทั้งสองข้างเต็มระดับ (แปลงอัตโนมัติจะเบาลง 3 dB)
     vin = "pan=stereo|c0=c0|c1=c0," if mono else ""
@@ -1073,6 +1080,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
             print("เข้ารหัสด้วยการ์ดจอไม่ได้ ใช้ CPU แทน:", str(e)[-200:])
     if not done:
         P.run(base + P._final_video_args(False) + tail)
+    print(f"⏱ 🔊 ใส่เสียงพากย์+กราฟิก (ทั้งคลิป) {time.time() - t_m:.1f} วิ")
     if endscreen and layout == "original":  # 🎬 ฉากจบ 20 วิ ไว้วางปุ่มติดตาม/คลิปถัดไปของ YouTube
         progress(97, "ต่อฉากจบ 20 วิ")
         try:

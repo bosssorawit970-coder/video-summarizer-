@@ -2653,17 +2653,42 @@ def _tr_parts(t) -> tuple[str, float, float]:
 
 
 def join_xfade(files: list[Path], durs: list[float], out: Path, workdir: Path,
-               trans: list | None = None) -> None:
+               trans: list | None = None, keys: list[str] | None = None, gcache: Path | None = None) -> None:
     """ต่อฉากด้วยทรานซิชัน (ถ้าไม่ได้ ใช้ต่อธรรมดา) — คลิปยาวหลายสิบฉาก: ต่อทีละชุด 20 ฉาก แล้วต่อชุดเข้าด้วยกัน
     (เปิดทุกฉากพร้อมกันใน ffmpeg ตัวเดียว หน่วยความจำไม่พอ)
-    trans[k] = ทรานซิชันเข้าฉาก k: ชื่อ หรือ (ชื่อ, ความยาว, ช่วงซ้อน) — ฉาก k-1 ต้องยาวเกินช่องไว้เท่าช่วงซ้อน"""
+    trans[k] = ทรานซิชันเข้าฉาก k: ชื่อ หรือ (ชื่อ, ความยาว, ช่วงซ้อน) — ฉาก k-1 ต้องยาวเกินช่องไว้เท่าช่วงซ้อน
+    keys + gcache = ⚡ จำชุดฉากที่ต่อแล้ว: แก้ฉากเดียว → ต่อใหม่แค่ชุดนั้น (20 ฉาก) ชุดอื่นใช้ของเดิม แล้วต่อชุดแบบไม่แปลงภาพใหม่"""
     if len(files) > 24:
-        groups = []
+        import hashlib
+        import shutil as _sh
+        groups, used, reuse = [], set(), 0
         for g, a in enumerate(range(0, len(files), 20)):
             gf = workdir / f"group_{g:02}.mp4"
+            gk = ""
+            if gcache and keys and len(keys) == len(files) and all(keys[a:a + 20]):
+                gk = hashlib.sha1(json.dumps([keys[a:a + 20], [round(float(x), 3) for x in durs[a:a + 20]],
+                                              [str(t) for t in (trans or [])[a:a + 20]], a == 0, "g1"]).encode()).hexdigest()[:20]
+                used.add(gk)
+                if (gcache / f"{gk}.mp4").is_file():
+                    _sh.copy(gcache / f"{gk}.mp4", gf)
+                    groups.append(gf)
+                    reuse += 1
+                    continue
             _join_xfade(files[a:a + 20], durs[a:a + 20], gf, workdir, (trans or [])[a:a + 20] or None)
             groups.append(gf)
-        P.concat(groups, out, workdir)
+            if gk:
+                try:
+                    gcache.mkdir(parents=True, exist_ok=True)
+                    _sh.copy(gf, gcache / f"{gk}.mp4")
+                except Exception as e:
+                    print("เก็บชุดฉากไว้ใช้ซ้ำไม่ได้:", str(e)[-120:])
+        if gcache and gcache.is_dir() and used:
+            for f in gcache.glob("*.mp4"):
+                if f.stem not in used:
+                    f.unlink(missing_ok=True)
+        print(f"⏱ ⚡ ต่อฉากเป็น {len(groups)} ชุด · ใช้ชุดเดิมที่ไม่ได้แก้ {reuse} ชุด")
+        if not (gcache and P.concat_copy(groups, out, workdir)):
+            P.concat(groups, out, workdir)
         return
     _join_xfade(files, durs, out, workdir, trans)
 

@@ -1332,7 +1332,9 @@ def do_autocut(jid: str, o: dict) -> None:
         if _edl_on(jobs[jid]):
             r["duration"] = round(float(P.probe(d / "final.mp4")["duration"]), 2)
         prog(99, "🩺 ตรวจคลิปก่อนส่ง (จอดำ/ภาพค้าง/เสียงหาย)")
+        t_q = time.time()
         q = _run_qc("", d / "final.mp4")
+        print(f"⏱ 🩺 ตรวจคลิป {time.time() - t_q:.1f} วิ")
         save(jid, cut={"status": "done", "progress": 100, "message": "เสร็จแล้ว", **r, "qc": q,
                        "music": o.get("music") or "", "music_volume": o.get("music_volume", 0.2)})
     except Exception as e:
