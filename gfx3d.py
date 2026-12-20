@@ -66,8 +66,14 @@ class _H(http.server.SimpleHTTPRequestHandler):
 
     def translate_path(self, path):
         p = path.split("?", 1)[0]
-        if p.startswith("/fonts/"):
-            return str(P.FONT_DIR / Path(p).name)
+        if p.startswith("/fonts/"):  # ไม่มีน้ำหนักที่ขอ → ใช้ Kanit ตัวหนาที่มีในเครื่อง
+            want = P.FONT_DIR / Path(p).name
+            if want.is_file():
+                return str(want)
+            for alt in ("Kanit-ExtraBold.ttf", "Kanit-Black.ttf", "Kanit-Bold.ttf", "Kanit-SemiBold.ttf", "Kanit-Medium.ttf", "Kanit-Regular.ttf"):
+                if (P.FONT_DIR / alt).is_file():
+                    return str(P.FONT_DIR / alt)
+            return str(want)
         if p.startswith("/node_modules/three/"):
             return str(ROOT / "vendor" / "three.module.min.js")
         return str(ROOT / p.lstrip("/"))
@@ -166,7 +172,7 @@ async def _cdp_render(url: str, dur: float, out: Path | None, still: float | Non
                     await asyncio.sleep(0.1)
                 else:
                     raise RuntimeError("หน้าฉากกราฟิกโหลดไม่เสร็จ")
-                await ev("Promise.all([document.fonts.load('800 60px Kanit'), document.fonts.load('700 60px Kanit')]).then(() => document.fonts.ready).then(() => true)", True)
+                await ev("Promise.all([document.fonts.load('800 60px Kanit'), document.fonts.load('700 60px Kanit')]).catch(() => 0).then(() => document.fonts.ready).then(() => true)", True)
 
                 async def shot(t):
                     await ev(f"window.seekTo({t:.4f}); true")
