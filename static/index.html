@@ -617,7 +617,8 @@ label.hint:has(> input[type=radio]) + br,label.hint:has(> input[type=checkbox]) 
 #ed .edTools button{flex:1 1 0;min-width:0;height:54px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;padding:0 2px}
 .edTools span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .edAdd{display:flex;gap:6px;padding:6px 10px calc(8px + env(safe-area-inset-bottom));flex-shrink:0}
-#ed .edAdd button{flex:1 1 0;min-width:0;height:42px;background:transparent;border:1px solid #3a3a45;white-space:nowrap;font-size:12px;padding:0 4px;overflow:hidden;text-overflow:ellipsis}
+#ed .edAdd button{flex:1 1 0;min-width:0;height:42px;background:transparent;border:1px solid #3a3a45;white-space:nowrap;font-size:12px;padding:0 2px;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:420px){#ed .edAdd{gap:4px}#ed .edAdd button{font-size:11px}}
 .edSheet{position:absolute;left:0;right:0;bottom:0;max-height:78%;overflow:auto;background:#1b1b22;border-radius:16px 16px 0 0;padding:8px 14px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -8px 24px rgba(0,0,0,.5);z-index:6;box-sizing:border-box}
 .edSheet.hidden{display:none}
 .edSheet .grab{width:40px;height:4px;border-radius:2px;background:#3a3a45;margin:2px auto 8px}
@@ -1534,7 +1535,7 @@ label.hint:has(> input[type=radio]) + br,label.hint:has(> input[type=checkbox]) 
       </div>
       <div class="edBar"><div class="lb" id="edLb"></div><div class="edTools" id="edTools"></div></div>
       <div class="edAdd">
-        <button type="button" data-add="text">+ ข้อความ</button><button type="button" data-add="sticker">+ สติกเกอร์</button><button type="button" data-add="sfx">+ เอฟเฟกต์</button><button type="button" data-add="music" class="edLong">+ เพลง</button>
+        <button type="button" data-add="text">+ ข้อความ</button><button type="button" data-add="sticker">+ สติกเกอร์</button><button type="button" data-add="sfx">+ เอฟเฟกต์</button><button type="button" data-add="music" class="edLong">+ เพลง</button><button type="button" data-add="gfx">+ กราฟิก</button>
       </div>
       <div class="edSheet hidden" id="edSheet"></div>
       <input type="file" id="edUp" accept="image/*,video/*" class="hidden">
@@ -4344,6 +4345,12 @@ $("#edTools").addEventListener("click", e => { const b = e.target.closest("[data
 document.querySelectorAll("#ed [data-add]").forEach(b => b.onclick = () => {
   const v = $("#edVid"), t = Math.round((v.currentTime || 0) * 10) / 10, k = b.dataset.add;
   v.pause();
+  if (k === "gfx") {  // 🎬 ฉากกราฟิกของฉากที่เส้นแดงอยู่ (ไม่ต้องเลือกฉากก่อน)
+    const sc = edScenes(), t0 = v.currentTime || 0;
+    let i = sc.findIndex(s => t0 >= s.a && t0 < s.b); if (i < 0) i = Math.max(0, sc.length - 1);
+    if (!sc.length) return;
+    edSel = {k: "scene", i}; edRender(); edGfxSheet(i); return;
+  }
   if (k === "music") {
     const songs = assets.music || [];
     if (!songs.length) return alert("ยังไม่มีเพลงในคลัง — เพิ่มเพลงที่หน้าตั้งค่า (🎵) ก่อน");
