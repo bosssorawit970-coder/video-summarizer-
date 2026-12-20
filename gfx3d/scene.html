@@ -119,7 +119,7 @@ if (kind === "timeline") {
 } else if (kind === "bignum") {
   const num = str(P.number || "0"), m = num.match(/^([^0-9]*)([0-9][0-9,]*(?:\.[0-9]+)?)(.*)$/);
   const c = PAL[(+P.color || 3) % 4];
-  const o = slab(c[0], c[1], "", 0, 3.2, 3.6, true);
+  const o = slab(c[0], c[1], "", 0, PORT ? 2.6 : 3.2, PORT ? 3.0 : 3.6, true);
   const face = o.m.material[4];
   let last = "";
   draw = t => {
