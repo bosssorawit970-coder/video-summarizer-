@@ -2088,6 +2088,14 @@ $("#qsMore").onclick = () => { const on = !document.body.classList.contains("det
   $("#qsMore").textContent = on ? "ตัวเลือกละเอียด ▴ (ซ่อน)" : "ตัวเลือกละเอียด ▾"; if (on) { refreshTabs(); $("#upSide").scrollIntoView({behavior: "smooth", block: "start"}); } };
 $("#s-upload").addEventListener("change", e => { if (!e.target.closest("#quickSet")) setTimeout(setSummary); });
 setTimeout(setSummary, 800); setTimeout(setSummary, 3000);
+{ // รายการเสียง/เพลง/มาสคอตโหลดทีหลัง หรือชุดค่าเปลี่ยนค่าโดยไม่ส่งสัญญาณ → เช็กทุก 2 วิ แล้ววาดใหม่เฉพาะตอนค่าเปลี่ยน
+  let last = "";
+  setInterval(() => {
+    if ($("#s-upload").classList.contains("hidden") || document.activeElement?.closest?.("#quickSet")) return;
+    const sig = QS.map(([, k]) => { const s = qsSrc(k); if (!s) return "-"; return s.t === "r" ? s.rs.map(r => r.value + +r.checked).join() : s.t === "c" ? +s.c.checked : s.e.value + "|" + s.e.options.length; }).join(";") + mode();
+    if (sig !== last) { last = sig; qsBuild(); }
+  }, 2000);
+}
 
 // 🎙 โหมดเกม "เสียงพูดของฉัน" / "ไม่พากย์" → ไม่มีเสียงพากย์ → ซ่อนตัวเลือกเสียงพากย์/ความเร็วพูด (เดิมยังโชว์ให้เลือก ทั้งที่ไม่ได้ใช้)
 function voiceVis() {
