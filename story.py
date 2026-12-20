@@ -287,6 +287,27 @@ def _graphic_rules() -> str:
     return G.GRAPHIC_RULES if GRAPHICS_ON else '- "graphic": always null'
 
 
+def auto_gfx(scenes: list[dict], provider: str) -> int:
+    """🎬 บอสให้บทมา → โปรแกรมเลือกฉากที่มีปี/ตัวเลขเด่น/เปรียบเทียบ/แนะนำตัวละคร แล้วทำเป็นฉากกราฟิก 3D ให้เอง
+    Shorts ≤2 ฉาก · คลิปยาว ~1 ฉากต่อ 25 ประโยค (ไม่เกิน 6) · ลบ/แก้ได้ในหน้าตัดต่อ (ปุ่ม กราฟิก → เลิกใช้)
+    เวลาเพิ่ม: AI เลือก ~5-15 วิ (เพดาน 40 วิ) + วาดฉากละ ~30-60 วิ ตอนทำวิดีโอ (เพดานฉากละ 3 นาที)"""
+    try:
+        import gfx3d as GX
+        if not GX.find_browser() or not scenes:
+            return 0
+        n = len(scenes)
+        mx = 2 if n <= 40 else min(6, n // 25 + 2)
+        picks = GX.auto_pick([s.get("narration") or "" for s in scenes], provider, mx)
+        for i, g in picks.items():
+            scenes[i]["gfx"] = g
+        if picks:
+            print(f"🎬 เลือกฉากกราฟิกให้เอง {len(picks)} ฉาก: {sorted(i + 1 for i in picks)}")
+        return len(picks)
+    except Exception as e:
+        print("เลือกฉากกราฟิกไม่ได้:", str(e)[-150:])
+        return 0
+
+
 def fix_ai_moods(scenes: list[dict]) -> int:
     """🛡 กฎกันพลาดหลัง AI เขียนบท (AI ในเครื่องชอบใส่อารมณ์ผิดที่): ฉากแรก = เปิดเรื่อง (hook) เสมอ
     · "hook" ที่ฉากอื่น → เดาอารมณ์จากคำในบทแทน (ไม่ให้ฉากจบได้กล้องกระชาก+เสียงฟิ้วแบบฉากเปิด) — คืนจำนวนที่แก้"""
@@ -453,6 +474,7 @@ def make_story_plan(text: str, provider: str, target: float, mode: str = "verbat
     if fix_ai_moods(scenes):
         print("🛡 แก้อารมณ์ฉากที่ AI ใส่ผิดที่ (ฉากแรก = เปิดเรื่อง)")
     finish_graphics(scenes)
+    auto_gfx(scenes, provider)
     bad = sum(1 for s in scenes if s.get("generic"))
     if bad:
         why = "ยังไม่ได้เลือก AI" if provider == "none" else (plan.pop("ai_error", "") or "AI ตอบไม่ได้")
@@ -637,6 +659,7 @@ def _long_scenes(chs: list[dict], provider: str, title: str, summary: str, chapt
     if fix_ai_moods(scenes):
         print("🛡 แก้อารมณ์ฉากที่ AI ใส่ผิดที่ (ฉากแรก = เปิดเรื่อง)")
     finish_graphics(scenes)
+    auto_gfx(scenes, provider)
     return plan
 
 
@@ -772,6 +795,7 @@ def _rewrite_once(text: str, provider: str, target: float, extra: str = "") -> d
             if fix_ai_moods(scenes):
                 print("🛡 แก้อารมณ์ฉากที่ AI ใส่ผิดที่ (ฉากแรก = เปิดเรื่อง)")
             finish_graphics(scenes)
+            auto_gfx(scenes, provider)
             return plan
         LAST_AI_ERROR = "AI ไม่ได้ส่งฉากกลับมา"
     except Exception as e:

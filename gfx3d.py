@@ -261,3 +261,66 @@ def preview(g: dict, dur: float = 6.0, portrait: bool = False) -> bytes:
         raise RuntimeError("ข้อมูลฉากกราฟิกไม่ครบ")
     w, h = (1080, 1920) if portrait else (1920, 1080)
     return _run(_cdp_render(_url(g["kind"], g, dur, portrait), dur, None, dur * 0.82, w, h), 60)
+
+
+# ───────── 🤖 เลือกฉากที่ควรเป็นกราฟิกให้เอง (บอสให้บทมา → โปรแกรมทำแอนิเมชันให้ฉากที่มีปี/ตัวเลข/เปรียบเทียบ) ─────────
+import re as _re
+
+_UNITS = r"(ตอน|ปี|ครั้ง|คน|ล้าน|พันล้าน|แสน|หมื่น|พัน|ชิ้น|ประเทศ|เมือง|กิโลเมตร|กิโล|เมตร|ฟุต|ตัว|ลำ|เปอร์เซ็นต์|%|องศา|ชั่วโมง|นาที|วัน|เดือน|บาท|ดอลลาร์|ตัน|เท่า)"
+
+
+def _guess_one(t: str) -> dict | None:
+    years = list(dict.fromkeys(_re.findall(r"(?<!\d)(1[5-9]\d\d|20\d\d)(?!\d)", t)))
+    if len(years) >= 2:
+        return {"kind": "timeline", "items": [{"year": y, "name": "", "sub": ""} for y in years[:4]], "title": ""}
+    m = _re.search(r"(?<![\d.])(\d[\d,]*(?:\.\d+)?)\s*" + _UNITS, t)
+    if m and not _re.fullmatch(r"1[5-9]\d\d|20\d\d", m.group(1)):
+        return {"kind": "bignum", "number": m.group(1), "unit": m.group(2), "label": ""}
+    return None
+
+
+def auto_pick(texts: list[str], provider: str = "", max_n: int = 4, skip_first: bool = True) -> dict[int, dict]:
+    """คืน {ลำดับประโยค: ข้อมูลฉากกราฟิก} ไม่เกิน max_n ฉาก ไม่ติดกัน · มี AI (Gemini/Claude) ให้ AI เลือกและเขียนข้อความสั้นๆ
+    ไม่มี AI / AI ตอบไม่ได้ → เลือกจากประโยคที่มีปี 2 ปีขึ้นไป หรือตัวเลข+หน่วย · ใช้เวลา AI ~5-15 วิ (เพดาน 40 วิ)"""
+    n = len(texts)
+    if not n or max_n <= 0:
+        return {}
+    picks: dict[int, dict] = {}
+    if provider in ("gemini", "claude"):
+        lines = "\n".join(f"{i}: {str(t)[:220]}" for i, t in enumerate(texts))
+        prompt = (f"บทคลิป YouTube ภาษาไทย (ลำดับ: ประโยค)\n{lines}\n\n"
+                  f"เลือกประโยคที่ควรแสดงเป็นอินโฟกราฟิกแทนภาพ ไม่เกิน {max_n} ประโยค (ไม่เลือกประโยค 0 ไม่เลือกติดกัน) "
+                  "เลือกเฉพาะที่เห็นชัดว่ากราฟิกช่วยให้เข้าใจ: มีปีหลายปีเรียงเหตุการณ์ (timeline) · ตัวเลขเด่นน่าทึ่ง (bignum) · "
+                  "เปรียบเทียบ 2 สิ่งชัดๆ (versus) · แนะนำตัวบุคคล/ตัวละครครั้งแรก (card)\n"
+                  "ข้อความในกราฟิกต้องสั้น ภาษาไทย ตรงตามบท ห้ามแต่งข้อมูลเพิ่ม\n"
+                  'ตอบเป็น JSON อย่างเดียว: {"picks":[{"i":3,"kind":"timeline","items":[{"year":"1982","name":"…","sub":"…"}],"title":"…"},'
+                  '{"i":7,"kind":"bignum","number":"44","unit":"ตอน","label":"…"},'
+                  '{"i":9,"kind":"versus","left":{"title":"…","sub":"…"},"right":{"title":"…","sub":"…"}},'
+                  '{"i":12,"kind":"card","kicker":"…","name":"…","sub":"…","tag":"…"}]}')
+        try:
+            import concurrent.futures as cf
+            with cf.ThreadPoolExecutor(1) as ex:
+                txt = ex.submit(P.ask_ai, provider, prompt).result(timeout=40)
+            for p_ in (P._parse_json(txt).get("picks") or []):
+                try:
+                    i = int(p_.get("i"))
+                except (TypeError, ValueError):
+                    continue
+                g = clean(p_)
+                if g and 0 <= i < n and not (skip_first and i == 0):
+                    picks[i] = g
+        except Exception as e:
+            print("AI เลือกฉากกราฟิกไม่ได้ ใช้แบบเดาจากตัวเลขแทน:", str(e)[-150:])
+    if not picks:
+        for i, t in enumerate(texts):
+            if skip_first and i == 0:
+                continue
+            g = _guess_one(str(t))
+            if g:
+                picks[i] = clean(g)
+    out: dict[int, dict] = {}
+    for i in sorted(picks):  # ไม่ติดกัน · ไม่เกิน max_n · กระจายทั้งคลิป (timeline ก่อน)
+        if len(out) >= max_n or any(abs(i - j) < 2 for j in out) or not picks[i]:
+            continue
+        out[i] = picks[i]
+    return out

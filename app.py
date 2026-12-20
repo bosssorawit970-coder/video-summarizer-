@@ -1291,6 +1291,26 @@ def do_autocut(jid: str, o: dict) -> None:
             print("หาคลิปจาก YouTube ก่อนตัดต่อไม่ได้:", str(e)[-200:])
     try:
         shots = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+        if not o.get("_editor") and not j.get("gfx_auto") and float(j.get("created") or 0) > 1797765182 \
+                and not any(x.get("gfx") for x in shots):  # งานเก่าก่อนมีฟีเจอร์นี้ไม่เติมให้เอง
+            # 🎬 ครั้งแรกที่ตัดงานนี้: เลือกประโยคที่มีปี/ตัวเลข/เปรียบเทียบ ทำเป็นฉากกราฟิกให้เอง (ลบได้ในหน้าตัดต่อ)
+            try:
+                prog(2, "🎬 เลือกฉากที่ควรทำเป็นกราฟิก")
+                body_i = [i for i, x in enumerate(shots) if not x.get("head") and (x.get("text") or "").strip()]
+                prov = "gemini" if os.environ.get("GEMINI_API_KEY") else ""
+                mx = min(6, len(body_i) // 25 + 2)
+                import gfx3d as GX
+                if GX.find_browser():
+                    picks = GX.auto_pick([shots[i]["text"] for i in body_i], prov, mx)
+                    for k_, g in picks.items():
+                        shots[body_i[k_]]["gfx"] = g
+                    if picks:
+                        (d / "shots.json").write_text(json.dumps(shots, ensure_ascii=False, indent=1), encoding="utf-8")
+                        save(jid, shots=_shots_public(shots))
+                        print(f"🎬 เลือกฉากกราฟิกให้เอง {len(picks)} ฉาก")
+            except Exception as e:
+                print("เลือกฉากกราฟิกให้เองไม่ได้:", str(e)[-150:])
+            save(jid, gfx_auto=True)
         total = float(j.get("output_duration") or 0) or P.probe(d / j["source"])["duration"]
         tmp = d / "final.part.mp4"
         r = AC.build(shots, d / j["source"], total, d / "own", _work(d, "work_cut"), tmp,
@@ -2755,6 +2775,8 @@ async def autocut_export(req: Request):
          "music": str(body.get("music") or ""), "music_volume": max(0.0, min(1.0, _num(body.get("music_volume"), 0.2))),
          "endscreen": _bool(body.get("endscreen"), False), "fresh": _bool(body.get("fresh"), False),
          "gfx_style": str(body.get("gfx_style") or "neon") if str(body.get("gfx_style") or "neon") in G2.STYLES else "neon"}
+    if body.get("from_editor"):
+        o["_editor"] = True
     if body.get("from_editor"):  # ✂️ หน้าตัดต่อ: ใช้ภาพเดิม (ไม่หาใหม่) แต่ไม่เปลี่ยนค่าตั้งตัดต่อที่บอสเลือกไว้
         save(jid, cut={"status": "working", "progress": 0, "message": "รอคิว"})
     else:
@@ -3561,7 +3583,7 @@ def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
             "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver", "music_credit", "timeline", "qc",
-            "cut_opts", "overlays", "ovl", "edl", "edl_applied", "edlw")
+            "cut_opts", "overlays", "ovl", "edl", "edl_applied", "edlw", "gfx_auto")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
     try:
