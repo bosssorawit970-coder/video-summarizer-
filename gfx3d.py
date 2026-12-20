@@ -88,7 +88,7 @@ class _H(http.server.SimpleHTTPRequestHandler):
 _srv = None
 _srv_lock = threading.Lock()
 _BG: dict[str, str] = {}
-AUTO = False  # 🎬 โปรแกรมเลือกฉากกราฟิกเอง: ปิดไว้ก่อน (บอส: แผ่นเหล็กลอยๆ ไม่สื่อเนื้อหา) — ใส่เองในหน้าตัดต่อได้เหมือนเดิม
+AUTO = True  # 🎬 โปรแกรมเลือกฉากกราฟิกเอง (เฉพาะประโยคที่มีปี/ตัวเลขจริง) · ใช้แบบภาพของฉาก + ตัวเลขทับ (บอสโอเค 20 ธ.ค.)
 
 
 def _bg_url(path) -> str:
