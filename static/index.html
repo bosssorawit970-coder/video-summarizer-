@@ -4468,7 +4468,7 @@ $("#edSheet").addEventListener("click", async e => {
     if (s === "gfxPrev") {
       h.textContent = "กำลังวาดตัวอย่าง… (~5 วิ)";
       try {
-        const r = await fetch("/api/gfx3d/preview", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({gfx: g, dur: Math.max(2, sc.b - sc.a), portrait: edStory})});
+        const r = await fetch("/api/gfx3d/preview", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({gfx: g, dur: Math.max(2, sc.b - sc.a), portrait: edStory, job: job?.id, img: edSh()[sc.is[0]]?.img || ""})});
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "วาดตัวอย่างไม่ได้");
         const im = $("#edGfxPrev"); URL.revokeObjectURL(im.src); im.src = URL.createObjectURL(await r.blob()); im.classList.remove("hidden");
         h.textContent = "ตัวอย่างตอนฉากขึ้นครบ · กด “ใช้ฉากนี้” แล้วกดทำวิดีโอ";

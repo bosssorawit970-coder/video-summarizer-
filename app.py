@@ -1291,7 +1291,8 @@ def do_autocut(jid: str, o: dict) -> None:
             print("หาคลิปจาก YouTube ก่อนตัดต่อไม่ได้:", str(e)[-200:])
     try:
         shots = json.loads((d / "shots.json").read_text(encoding="utf-8"))
-        if not o.get("_editor") and not j.get("gfx_auto") and float(j.get("created") or 0) > 1797765182 \
+        import gfx3d as _GXa
+        if _GXa.AUTO and not o.get("_editor") and not j.get("gfx_auto") and float(j.get("created") or 0) > 1797765182 \
                 and not any(x.get("gfx") for x in shots):  # งานเก่าก่อนมีฟีเจอร์นี้ไม่เติมให้เอง
             # 🎬 ครั้งแรกที่ตัดงานนี้: เลือกประโยคที่มีปี/ตัวเลข/เปรียบเทียบ ทำเป็นฉากกราฟิกให้เอง (ลบได้ในหน้าตัดต่อ)
             try:
@@ -3051,8 +3052,16 @@ async def gfx_preview_api(req: Request):
     """🎬 ภาพตัวอย่างฉากกราฟิก (ก่อนทำวิดีโอ) · ~3-6 วิ"""
     import gfx3d as GX
     body = await req.json()
+    bg = None  # ภาพของฉากนั้นเป็นพื้น (แบบภาพ + ตัวเลขทับ)
+    jid_, im_ = str(body.get("job") or ""), str(body.get("img") or "")
+    if jid_ in jobs and re.fullmatch(SCENE_FILE, im_):
+        d_ = job_dir(jid_)
+        for c_ in (d_ / "scenes" / im_, _work(d_, "work_cut") / "scenes" / im_):
+            if c_.is_file() and c_.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
+                bg = c_
+                break
     try:
-        img = await asyncio.to_thread(GX.preview, body.get("gfx") or {}, float(body.get("dur") or 6), bool(body.get("portrait")))
+        img = await asyncio.to_thread(GX.preview, body.get("gfx") or {}, float(body.get("dur") or 6), bool(body.get("portrait")), bg)
     except Exception as e:
         return JSONResponse({"error": P.error_text(e)}, status_code=400)
     return Response(img, media_type="image/jpeg", headers={"Cache-Control": "no-store"})

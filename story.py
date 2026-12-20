@@ -293,7 +293,7 @@ def auto_gfx(scenes: list[dict], provider: str) -> int:
     เวลาเพิ่ม: AI เลือก ~5-15 วิ (เพดาน 40 วิ) + วาดฉากละ ~30-60 วิ ตอนทำวิดีโอ (เพดานฉากละ 3 นาที)"""
     try:
         import gfx3d as GX
-        if not GX.find_browser() or not scenes:
+        if not GX.AUTO or not GX.find_browser() or not scenes:
             return 0
         n = len(scenes)
         mx = 2 if n <= 40 else min(6, n // 25 + 2)
@@ -3040,7 +3040,10 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
                 Wg, Hg = size_for(layout)
                 gd = round(float(P.probe(narr)["duration"]) + 1.0, 1)
                 gf = scene_dir / f"gfx3d_{k:03}.mp4"
-                GX.render(s["gfx"], gd, gf, scene_dir.parent / "gfx_cache", Wg, Hg)
+                bgi = scene_dir / s["img"] if s.get("img") else None  # ภาพของฉากเป็นพื้น + ตัวเลขทับ (ไม่มีภาพ → แผ่นเหล็ก 3D แบบเดิม)
+                if not (bgi and bgi.is_file() and bgi.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")):
+                    bgi = None
+                GX.render(s["gfx"], gd, gf, scene_dir.parent / "gfx_cache", Wg, Hg, bg=bgi)
                 src = gf
                 sc.update(own_video=True, img_locked=True, cam="still", graphic=None)
                 for k_ in ("_shots", "badge", "quote"):

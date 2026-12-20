@@ -540,7 +540,10 @@ def _user_gfx(scenes: list[dict], sc: list[dict], sd: Path, cache: Path, progres
             progress(88, f"🎬 วาดฉากกราฟิก {j + 1}/{len(todo)}")
         out = sd / f"gfx3d_{k:03}.mp4"
         try:
-            GX.render(g, float(x.get("_D") or (s["b"] - s["a"])), out, cache)
+            bgi = sd / str(x.get("img") or "") if x.get("img") else None  # ภาพของฉาก (ถ้าเป็นภาพนิ่ง) เป็นพื้น + ตัวเลขทับ
+            if not (bgi and bgi.is_file() and bgi.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")):
+                bgi = None
+            GX.render(g, float(x.get("_D") or (s["b"] - s["a"])), out, cache, bg=bgi)
         except Exception as e:
             print(f"วาดฉากกราฟิกฉาก {k + 1} ไม่ได้ ใช้ภาพเดิม:", str(e)[-200:])
             continue

@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="th">
+<head><meta charset="utf-8"><title>ฉากภาพ + ตัวเลข</title>
+<style>
+@font-face{font-family:Kanit;src:url("/fonts/Kanit-ExtraBold.ttf");font-weight:800}
+@font-face{font-family:Kanit;src:url("/fonts/Kanit-Bold.ttf");font-weight:700}
+html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+// 🖼 ฉากกราฟิกแบบ "ภาพของฉากเป็นพื้น + ตัวเลข/ปีทับ" — ภาพยังเป็นเรื่องเดิม กราฟิกแค่ช่วยเน้นข้อมูล
+// ?d=<base64 JSON> = {kind, dur, bg, ...} · ล่าง ~30% เว้นให้ซับของโปรแกรม · ตัวหนังสือสไตล์ช่อง: ขาวขอบดำหนา ตัวเลขเหลือง
+const q = new URLSearchParams(location.search);
+let P = {};
+try { P = JSON.parse(decodeURIComponent(escape(atob((q.get("d") || "").replace(/-/g, "+").replace(/_/g, "/"))))); } catch (e) { P = {}; }
+const PORT = q.get("aspect") === "9:16";
+const W = PORT ? 1080 : 1920, H = PORT ? 1920 : 1080;
+const cv = document.getElementById("c"); cv.width = W; cv.height = H;
+const g = cv.getContext("2d");
+const D = Math.max(1.5, Math.min(30, +P.dur || 6));
+const str = v => (v == null ? "" : String(v)).slice(0, 60);
+const cl = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const ss = (a, b, x) => { const t = cl((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const ease = x => 1 - Math.pow(1 - cl(x), 3);
+const back = x => { x = cl(x); const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+const YEL = "#FFD400", PINK = "#FF3D8B";
+const img = new Image();
+let imgOk = false;
+
+function cover(t) {  // ภาพเต็มจอ ซูมเข้าช้าๆ นิ่งๆ (ไม่สั่น)
+  g.fillStyle = "#111"; g.fillRect(0, 0, W, H);
+  if (!imgOk) return;
+  const s = Math.max(W / img.width, H / img.height) * (1.02 + 0.06 * (t / D));
+  const w = img.width * s, h = img.height * s;
+  g.drawImage(img, (W - w) / 2, (H - h) / 2 - (PORT ? 0 : 10 * t / D), w, h);
+}
+function shade(a) {  // มืดลงด้านที่วางตัวหนังสือ ให้อ่านชัดแต่ยังเห็นภาพ
+  const gr = PORT ? g.createLinearGradient(0, 0, 0, H * 0.7) : g.createLinearGradient(0, 0, W * 0.75, 0);
+  gr.addColorStop(0, `rgba(0,0,0,${0.72 * a})`); gr.addColorStop(0.55, `rgba(0,0,0,${0.45 * a})`); gr.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = gr; g.fillRect(0, 0, W, H);
+}
+function fit(s, size, maxW) { let f = size; g.font = `800 ${f}px Kanit`; while (g.measureText(s).width > maxW && f > 24) { f -= 4; g.font = `800 ${f}px Kanit`; } return f; }
+function T(s, x, y, size, fill, o = {}) {  // ขาวขอบดำหนา มีเงา (แบบปกช่อง)
+  if (!s) return 0;
+  const f = fit(s, size, o.maxW || W * 0.8);
+  g.save(); g.textBaseline = "top"; g.textAlign = o.align || "left"; g.lineJoin = "round";
+  g.shadowColor = "rgba(0,0,0,.55)"; g.shadowBlur = f * 0.12; g.shadowOffsetY = f * 0.06;
+  g.lineWidth = Math.max(6, f * 0.14); g.strokeStyle = "#000"; g.strokeText(s, x, y);
+  g.shadowColor = "transparent"; g.fillStyle = fill; g.fillText(s, x, y);
+  g.restore(); return f;
+}
+function bar(x, y, w, h, color, p) {  // แถบรอยพู่กันใต้ข้อความ เลื่อนออกจากซ้าย
+  if (p <= 0) return;
+  g.save(); g.fillStyle = color; g.beginPath();
+  const ww = w * ease(p), sk = h * 0.25;
+  g.moveTo(x, y + sk); g.lineTo(x + ww, y); g.lineTo(x + ww - sk * 0.6, y + h - sk); g.lineTo(x + sk * 0.4, y + h); g.closePath(); g.fill(); g.restore();
+}
+
+const L = PORT ? 80 : 120, TOP = PORT ? 330 : 150, MAXW = PORT ? W - 160 : W * 0.6;
+let draw;
+if (P.kind === "bignum") {
+  const num = str(P.number || "0"), m = num.match(/^([^0-9]*)([0-9][0-9,]*(?:\.[0-9]+)?)(.*)$/);
+  draw = t => {
+    cover(t); shade(ss(0, 0.5, t));
+    const p = ss(0.4, Math.min(D - 0.6, 2.2), t);
+    let shown = num;
+    if (m) { const v = parseFloat(m[2].replace(/,/g, "")), dec = (m[2].split(".")[1] || "").length;
+      shown = m[1] + (v * p).toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec }) + m[3]; }
+    const pop = back(ss(0.3, 0.8, t)), sz = (PORT ? 300 : 280) * (0.6 + 0.4 * pop);
+    g.save(); g.globalAlpha = ss(0.3, 0.6, t);
+    if (P.label) T(str(P.label), L, TOP - (PORT ? 90 : 80), PORT ? 66 : 60, "#fff", { maxW: MAXW });
+    const f = T(shown, L, TOP, sz, YEL, { maxW: MAXW });
+    if (P.unit) { const uy = TOP + f * 1.02; bar(L - 10, uy + 6, Math.min(MAXW, (fit(str(P.unit), PORT ? 120 : 110, MAXW), g.measureText(str(P.unit)).width) + 40), (PORT ? 120 : 110) * 1.05, PINK, ss(0.9, 1.4, t));
+      T(str(P.unit), L + 10, uy, PORT ? 120 : 110, "#fff", { maxW: MAXW }); }
+    g.restore();
+  };
+} else if (P.kind === "timeline") {
+  const items = (Array.isArray(P.items) ? P.items : []).filter(i => i && (i.year || i.name)).slice(0, 4);
+  if (!items.length) items.push({ year: "????" });
+  const n = items.length, step = Math.max(0.9, (D - 1.2) / n), rowH = PORT ? 220 : 190;
+  draw = t => {
+    cover(t); shade(ss(0, 0.5, t));
+    if (P.title) T(str(P.title), L, TOP - (PORT ? 110 : 100), PORT ? 72 : 64, "#fff", { maxW: MAXW });
+    const x0 = L + 24, y0 = TOP + 30;
+    const lineP = ss(0.2, 0.2 + n * step, t);  // เส้นเวลาลากลงตามปีที่โผล่
+    g.save(); g.strokeStyle = "rgba(255,255,255,.85)"; g.lineWidth = 8; g.lineCap = "round";
+    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x0, y0 + (n - 1) * rowH * lineP); g.stroke(); g.restore();
+    items.forEach((it, i) => {
+      const a = ss(0.2 + i * step, 0.2 + i * step + 0.5, t); if (a <= 0) return;
+      const cur = t < 0.2 + (i + 1) * step || i === n - 1, y = y0 + i * rowH;
+      g.save(); g.globalAlpha = a;
+      g.fillStyle = cur ? YEL : "#fff"; g.strokeStyle = "#000"; g.lineWidth = 6;
+      g.beginPath(); g.arc(x0, y, 22 * back(a), 0, Math.PI * 2); g.fill(); g.stroke();
+      const dx = 60 * (1 - ease(a));
+      T(str(it.year), x0 + 56 - dx, y - (PORT ? 70 : 62), PORT ? 120 : 110, cur ? YEL : "#fff", { maxW: MAXW * 0.45 });
+      if (it.name) T(str(it.name), x0 + 56 - dx + (PORT ? 330 : 300), y - (PORT ? 44 : 40), PORT ? 76 : 70, "#fff", { maxW: MAXW * 0.55 });
+      g.restore();
+    });
+  };
+} else if (P.kind === "versus") {
+  const Lf = P.left || {}, R = P.right || {};
+  draw = t => {
+    cover(t); shade(ss(0, 0.5, t));
+    const a = ss(0.2, 0.7, t), b = ss(Math.min(1.2, D * 0.3), Math.min(1.7, D * 0.3 + 0.5), t);
+    g.save(); g.globalAlpha = a; const f = T(str(Lf.title), L - 60 * (1 - a), TOP, PORT ? 130 : 120, "#fff", { maxW: MAXW });
+    T(str(Lf.sub), L, TOP + f * 1.1, PORT ? 54 : 48, "#eee", { maxW: MAXW }); g.restore();
+    g.save(); g.globalAlpha = ss(0.7, 1.0, t); T("VS", L, TOP + (PORT ? 250 : 220), (PORT ? 120 : 110) * back(ss(0.7, 1.1, t)), YEL); g.restore();
+    g.save(); g.globalAlpha = b; const f2 = T(str(R.title), L - 60 * (1 - b), TOP + (PORT ? 400 : 360), PORT ? 130 : 120, PINK, { maxW: MAXW });
+    T(str(R.sub), L, TOP + (PORT ? 400 : 360) + f2 * 1.1, PORT ? 54 : 48, "#eee", { maxW: MAXW }); g.restore();
+  };
+} else {  // card: ป้ายชื่อแนะนำตัว
+  draw = t => {
+    cover(t); shade(ss(0, 0.5, t) * 0.8);
+    const a = ss(0.3, 0.8, t);
+    g.save(); g.globalAlpha = a;
+    if (P.kicker) { const kf = 52; g.font = `800 ${kf}px Kanit`; const kw = g.measureText(str(P.kicker)).width + 36;
+      g.fillStyle = PINK; g.fillRect(L - 60 * (1 - a), TOP - 6, kw, kf * 1.35); T(str(P.kicker), L + 18 - 60 * (1 - a), TOP, kf, "#fff"); }
+    const f = T(str(P.name || "ชื่อ"), L - 80 * (1 - a), TOP + (P.kicker ? 90 : 0), PORT ? 150 : 140, "#fff", { maxW: MAXW });
+    bar(L - 10, TOP + (P.kicker ? 90 : 0) + f * 1.0, Math.min(MAXW, g.measureText(str(P.name || "ชื่อ")).width + 30), 22, YEL, ss(0.7, 1.2, t));
+    if (P.sub) T(str(P.sub), L, TOP + (P.kicker ? 90 : 0) + f * 1.2 + 20, PORT ? 56 : 50, "#eee", { maxW: MAXW });
+    g.restore();
+  };
+}
+window.seekTo = t => draw(Math.max(0, Math.min(D, t)));
+Promise.all([document.fonts.load("800 60px Kanit"), document.fonts.load("700 60px Kanit"),
+  new Promise(r => { if (!P.bg) return r(); img.onload = () => { imgOk = true; r(); }; img.onerror = () => r(); img.src = P.bg; })])
+  .catch(() => 0).then(() => { draw(0); window.READY = true; });
+</script>
+</body>
+</html>

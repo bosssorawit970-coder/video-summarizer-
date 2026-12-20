@@ -74,6 +74,8 @@ class _H(http.server.SimpleHTTPRequestHandler):
                 if (P.FONT_DIR / alt).is_file():
                     return str(P.FONT_DIR / alt)
             return str(want)
+        if p.startswith("/bg/"):  # ภาพพื้นของฉาก (แบบภาพ + ตัวเลข) — เสิร์ฟเฉพาะไฟล์ที่ลงทะเบียนไว้
+            return _BG.get(p[4:], str(ROOT / "__none__"))
         if p.startswith("/node_modules/three/"):
             return str(ROOT / "vendor" / "three.module.min.js")
         return str(ROOT / p.lstrip("/"))
@@ -85,6 +87,16 @@ class _H(http.server.SimpleHTTPRequestHandler):
 
 _srv = None
 _srv_lock = threading.Lock()
+_BG: dict[str, str] = {}
+AUTO = False  # 🎬 โปรแกรมเลือกฉากกราฟิกเอง: ปิดไว้ก่อน (บอส: แผ่นเหล็กลอยๆ ไม่สื่อเนื้อหา) — ใส่เองในหน้าตัดต่อได้เหมือนเดิม
+
+
+def _bg_url(path) -> str:
+    """ลงทะเบียนภาพพื้น → url ในเซิร์ฟเวอร์ภายใน (ไม่เปิดไฟล์อื่นในเครื่อง)"""
+    p = Path(path)
+    k = hashlib.sha1(f"{p.resolve()}|{p.stat().st_mtime}".encode()).hexdigest()[:16] + p.suffix.lower()
+    _BG[k] = str(p.resolve())
+    return f"/bg/{k}"
 
 
 def _server() -> int:
@@ -105,9 +117,12 @@ def _free_port() -> int:
     return p
 
 
-def _url(kind: str, data: dict, dur: float, portrait: bool = False) -> str:
-    d = base64.urlsafe_b64encode(json.dumps({**data, "kind": kind, "dur": dur}, ensure_ascii=False).encode()).decode().rstrip("=")
-    return f"http://127.0.0.1:{_server()}/scene.html?aspect={'9:16' if portrait else '16:9'}&capture=1&d={d}"
+def _url(kind: str, data: dict, dur: float, portrait: bool = False, bg=None) -> str:
+    """มีภาพพื้น (bg) → photo.html: ภาพของฉากเต็มจอ + ตัวเลข/ปีทับ · ไม่มี → scene.html (แผ่นเหล็ก 3D)"""
+    extra = {"bg": _bg_url(bg)} if bg and Path(bg).is_file() else {}
+    d = base64.urlsafe_b64encode(json.dumps({**data, **extra, "kind": kind, "dur": dur}, ensure_ascii=False).encode()).decode().rstrip("=")
+    page = "photo.html" if extra else "scene.html"
+    return f"http://127.0.0.1:{_server()}/{page}?aspect={'9:16' if portrait else '16:9'}&capture=1&d={d}"
 
 
 async def _cdp_render(url: str, dur: float, out: Path | None, still: float | None, w: int, h: int) -> bytes | None:
@@ -237,14 +252,15 @@ def _clean(g) -> dict | None:
             "tag": s(g.get("tag"), 12), "color": int(g.get("color") or 0) % 4} if s(g.get("name")) else None
 
 
-def render(g: dict, dur: float, out: Path, cache: Path | None = None, w: int = 1920, h: int = 1080) -> Path:
+def render(g: dict, dur: float, out: Path, cache: Path | None = None, w: int = 1920, h: int = 1080, bg=None) -> Path:
     """w < h = Shorts แนวตั้ง"""
     """วาดฉากกราฟิกยาว dur วิ → out (.mp4 ไม่มีเสียง) · เคยวาดแบบเดียวกันแล้วใช้ไฟล์เดิม"""
     g = clean(g)
     if not g:
         raise RuntimeError("ข้อมูลฉากกราฟิกไม่ครบ")
     dur = round(float(dur), 2)
-    key = hashlib.sha1(json.dumps([g, dur, w, h, "v1"], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+    bgk = f"{Path(bg).resolve()}|{Path(bg).stat().st_mtime}" if bg and Path(bg).is_file() else ""
+    key = hashlib.sha1(json.dumps([g, dur, w, h, "v1", bgk], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
     if cache:
         hit = cache / f"gfx_{key}.mp4"
         if hit.is_file():
@@ -252,7 +268,7 @@ def render(g: dict, dur: float, out: Path, cache: Path | None = None, w: int = 1
             return out
     t0 = time.time()
     tmp = out.with_name(out.stem + ".part.mp4")
-    _run(_cdp_render(_url(g["kind"], g, dur, h > w), dur, tmp, None, w, h), RENDER_CAP)
+    _run(_cdp_render(_url(g["kind"], g, dur, h > w, bg), dur, tmp, None, w, h), RENDER_CAP)
     tmp.replace(out)
     print(f"⏱ 🎬 วาดฉากกราฟิก ({KINDS[g['kind']]} {dur:.1f} วิ) {time.time() - t0:.1f} วิ")
     if cache:
@@ -261,13 +277,13 @@ def render(g: dict, dur: float, out: Path, cache: Path | None = None, w: int = 1
     return out
 
 
-def preview(g: dict, dur: float = 6.0, portrait: bool = False) -> bytes:
+def preview(g: dict, dur: float = 6.0, portrait: bool = False, bg=None) -> bytes:
     """ภาพตัวอย่าง 1 ภาพ (ตอนฉากขึ้นครบ) ให้ดูในหน้าตัดต่อก่อนทำวิดีโอ · ~3-6 วิ"""
     g = clean(g)
     if not g:
         raise RuntimeError("ข้อมูลฉากกราฟิกไม่ครบ")
     w, h = (1080, 1920) if portrait else (1920, 1080)
-    return _run(_cdp_render(_url(g["kind"], g, dur, portrait), dur, None, dur * 0.82, w, h), 60)
+    return _run(_cdp_render(_url(g["kind"], g, dur, portrait, bg), dur, None, dur * 0.82, w, h), 60)
 
 
 # ───────── 🤖 เลือกฉากที่ควรเป็นกราฟิกให้เอง (บอสให้บทมา → โปรแกรมทำแอนิเมชันให้ฉากที่มีปี/ตัวเลข/เปรียบเทียบ) ─────────
