@@ -83,7 +83,7 @@ if (P.kind === "bignum") {
   draw = t => {
     cover(t); shade(ss(0, 0.5, t));
     if (P.title) T(str(P.title), L, TOP - (PORT ? 110 : 100), PORT ? 72 : 64, "#fff", { maxW: MAXW });
-    const x0 = L + 24, y0 = TOP + 30;
+    const x0 = L + 24, y0 = TOP + (P.title ? 90 : 30);  // มีหัวข้อ → เว้นไม่ให้ปีทับหัวข้อ
     const lineP = ss(0.2, 0.2 + n * step, t);  // เส้นเวลาลากลงตามปีที่โผล่
     g.save(); g.strokeStyle = "rgba(255,255,255,.85)"; g.lineWidth = 8; g.lineCap = "round";
     g.beginPath(); g.moveTo(x0, y0); g.lineTo(x0, y0 + (n - 1) * rowH * lineP); g.stroke(); g.restore();
