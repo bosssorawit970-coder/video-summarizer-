@@ -705,6 +705,34 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
 .ideaRow .attChk{min-height:40px}
 .ideaRow .attChk .hint{display:none}
 @media(max-width:600px){.attChk{white-space:normal}.ideaRow #ideaCat{flex:1;min-width:140px}}
+
+/* ✂️ หน้าตัดต่อหน้าตาแบบ CapCut (รอบ 5) — ปุ่มเดิมทั้งหมด แค่ย้ายที่/เปลี่ยนหน้าตา */
+#ed{background:#000}
+#ed .edGo{background:#fff;color:#000;border-radius:8px;min-height:34px;padding:0 16px;font-family:"Kanit",sans-serif;font-weight:700}
+.edTop .ttl b{font-size:13px;color:#d7d7de}
+.edCtl{background:#000}
+#ed .edPlay{background:transparent;width:48px}
+.edTlW{background:#121216;border-top:0}
+.edHead{background:#fff}
+.edHead::before{display:none}
+#ed .edSc.on{border:3px solid #fff;border-radius:6px;box-shadow:-11px 0 0 -1px #fff,11px 0 0 -1px #fff;z-index:2}
+#ed .edTr{background:#fff;border-radius:4px;width:16px;height:20px;margin-left:-8px;top:14px;color:#222}
+#ed .edTr svg{width:12px;height:12px}
+#ed .edTr.cus{background:#ffd43b}#ed .edTr.on{background:#29d2c6}
+#ed .edIt.on{box-shadow:inset 0 0 0 2px #fff}
+.edBar{background:#0b0b0e;border-top:1px solid #1e1e24;padding:4px 0 0}
+.edBar .lb{padding:0 12px 2px;color:#8b8b96}
+#ed:not(.sel) .edBar .lb{text-align:center}
+.edTools{gap:0;overflow-x:auto;scrollbar-width:none;padding:0 4px}
+#ed .edTools button,#ed .edAdd button{flex:0 0 64px;min-width:64px;height:58px;background:transparent;border:0;border-radius:8px;color:#e6e6ec;font-size:11.5px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:0 2px}
+#ed .edTools button.red{color:#ff5a6e}
+#ed .edTools button.edBack{flex:0 0 44px;min-width:44px;border-right:1px solid #2a2a31;border-radius:0;margin-right:4px}
+#ed .edTools button:active,#ed .edAdd button:active{background:#1e1e26}
+.edAdd{background:#0b0b0e;gap:0;padding:0 4px calc(6px + env(safe-area-inset-bottom));overflow-x:auto;scrollbar-width:none;justify-content:flex-start}
+#ed.sel .edAdd{display:none}
+#ed:not(.sel) .edTools{display:none}
+#ed.sel .edBar{padding-bottom:calc(6px + env(safe-area-inset-bottom))}
+@media (min-width:700px){#ed .edAdd,#ed .edTools{justify-content:center}}
 </style>
 </head>
 <body>
@@ -1539,7 +1567,7 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
     </div></div>
     <div id="ed" class="hidden" role="dialog" aria-label="หน้าตัดต่อ">
       <div class="edTop">
-        <button type="button" class="ic" id="edClose" aria-label="ปิดหน้าตัดต่อ"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="#f2f2f5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button type="button" class="ic" id="edClose" aria-label="ปิดหน้าตัดต่อ"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="#f2f2f5" stroke-width="2.2" stroke-linecap="round"/></svg></button>
         <div class="ttl"><b id="edName"></b><span id="edStat"></span></div>
         <button type="button" class="edGo" id="edGo">ทำวิดีโอ</button>
       </div>
@@ -1551,7 +1579,7 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
       <div class="edCtl">
         <span class="tm" id="edTm">0:00.0</span>
         <span class="spacer"></span>
-        <button type="button" class="edPlay" id="edPlay" aria-label="เล่น"><svg id="edPlayI" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2l10 6-10 6z" fill="#121216"/></svg></button>
+        <button type="button" class="edPlay" id="edPlay" aria-label="เล่น"><svg id="edPlayI" width="26" height="26" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2l10 6-10 6z" fill="#fff"/></svg></button>
         <span class="spacer"></span>
         <button type="button" class="ic" id="edZo" aria-label="ย่อไทม์ไลน์"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" stroke="#f2f2f5" stroke-width="2.4" stroke-linecap="round"/></svg></button>
         <button type="button" class="ic" id="edZi" aria-label="ขยายไทม์ไลน์"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14" stroke="#f2f2f5" stroke-width="2.4" stroke-linecap="round"/></svg></button>
@@ -1563,7 +1591,7 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
       </div>
       <div class="edBar"><div class="lb" id="edLb"></div><div class="edTools" id="edTools"></div></div>
       <div class="edAdd">
-        <button type="button" data-add="text">+ ข้อความ</button><button type="button" data-add="sticker">+ สติกเกอร์</button><button type="button" data-add="sfx">+ เอฟเฟกต์</button><button type="button" data-add="music" class="edLong">+ เพลง</button><button type="button" data-add="gfx">+ กราฟิก</button>
+        <button type="button" data-add="text" data-ic="text">ข้อความ</button><button type="button" data-add="sticker" data-ic="sticker">สติกเกอร์</button><button type="button" data-add="sfx" data-ic="star">เอฟเฟกต์</button><button type="button" data-add="music" data-ic="music" class="edLong">เพลง</button><button type="button" data-add="gfx" data-ic="gfx">กราฟิก</button>
       </div>
       <div class="edSheet hidden" id="edSheet"></div>
       <input type="file" id="edUp" accept="image/*,video/*" class="hidden">
@@ -3929,9 +3957,11 @@ const ED_I = {  // ไอคอนเส้น (ไม่ใช้อีโม�
   trim: "M4 6v12M20 6v12M8 12h8M8 12l3-3M8 12l3 3M16 12l-3-3M16 12l-3 3", split: "M12 3v18M8 7l-4 5 4 5M16 7l4 5-4 5",
   cut: "M6 6a2 2 0 100 .1M6 18a2 2 0 100 .1M8 7l12 10M8 17L20 7", undo: "M9 7L4 12l5 5M4 12h11a5 5 0 010 10", x: "M6 6l12 12M18 6L6 18",
   gfx: "M4 20V10l4-3v13M10 20V6l4-3v17M16 20v-8l4-2v10M3 20h18",
-  music: "M9 18V6l10-2v12M9 18a3 3 0 11-6 0 3 3 0 016 0zM19 16a3 3 0 11-6 0 3 3 0 016 0z", fade: "M3 19L10 6h4l7 13"};
+  music: "M9 18V6l10-2v12M9 18a3 3 0 11-6 0 3 3 0 016 0zM19 16a3 3 0 11-6 0 3 3 0 016 0z", fade: "M3 19L10 6h4l7 13",
+  text: "M5 6h14M12 6v13M9 19h6", sticker: "M8 4h8a4 4 0 014 4v8a4 4 0 01-4 4H8a4 4 0 01-4-4V8a4 4 0 014-4zM9 14.5c1.5 1.5 4.5 1.5 6 0M9.5 10h.01M14.5 10h.01",
+  star: "M12 3l2.2 5.5L20 9l-4.5 3.8L17 19l-5-3.2L7 19l1.5-6.2L4 9l5.8-.5z", back: "M15 5l-7 7 7 7"};
 let edOn = false, edZ = 2, edSel = null, edDirty = new Set(), edBase = null, edAutoScroll = false, edRaf = 0, edPoll = null;
-const edSvg = d => `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}" fill="none" stroke="#ff7a9c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const edSvg = d => `<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const edT = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
 const edLookA = (own, auto, focus, cam, tr, trd, aOff, split, hold, gfx) => JSON.stringify([own || "", auto || "", Array.isArray(focus) ? focus.map(Number) : null, cam || "", tr || "", trd ? +trd : "", aOff ? +aOff : "", split && split.img ? [+split.at, split.img] : "", hold || "", gfx && gfx.kind ? gfx : ""]);
 const edLook = x => edLookA(x.own, x.auto, x.focus, x.cam, x.tr, x.trd, x.a_off, x.split, x.hold, x.gfx);
@@ -4156,7 +4186,10 @@ function edTools() {
     tools = [["markB", "ลบถึงตรงนี้", ED_I.del], ["markX", "ยกเลิก", ED_I.x]];
   }
   $("#edLb").textContent = lb;
-  $("#edTools").innerHTML = tools.map(([a, t, ic]) => `<button type="button" data-a="${a}">${edSvg(ic)}<span>${t}</span></button>`).join("");
+  // แบบ CapCut: ยังไม่เลือก = แถบเพิ่มของ · แตะของบนไทม์ไลน์ = เครื่องมือของสิ่งนั้น (ปุ่ม ‹ กลับ)
+  $("#ed").classList.toggle("sel", tools.length > 0);
+  $("#edTools").innerHTML = (tools.length && edMarkA == null ? `<button type="button" data-a="desel" class="edBack" aria-label="กลับ">${edSvg(ED_I.back)}</button>` : "")
+    + tools.map(([a, t, ic]) => `<button type="button" data-a="${a}"${a.endsWith("Del") || a === "cutSub" ? ' class="red"' : ""}>${edSvg(ic)}<span>${t}</span></button>`).join("");
 }
 function edStatus() {
   const c = edStory ? {status: job.status === "rendering" ? "working" : job.status === "error" ? "error" : "done", progress: Math.round(job.progress || 0), message: job.message} : (job.cut || {});
@@ -4226,6 +4259,7 @@ async function edLookSend(k, body) {
 }
 async function edAct(a) {
   const v = $("#edVid"), s = edSel, sc = edScenes(), sh = edSh();
+  if (a === "desel") { edSel = null; edSheetClose(); edRender(); return; }
   if (edStory && a === "pick") edStoryPick(sc[s.i].is[0]);
   else if (edStory && a === "look") edStoryLook(sc[s.i].is[0]);
   else if (edStory && a === "next") {
@@ -4402,7 +4436,7 @@ function edGfxRead() {
   if (edGfx.kind === "bars") edGfx.items = (edGfx.items || []).filter(x => x && x.name && x.value);
   return edGfx;
 }
-function edPlayIcon() { $("#edPlayI").innerHTML = $("#edVid").paused ? '<path d="M4 2l10 6-10 6z" fill="#121216"/>' : '<rect x="3" y="2" width="3.5" height="12" fill="#121216"/><rect x="9.5" y="2" width="3.5" height="12" fill="#121216"/>'; }
+function edPlayIcon() { $("#edPlayI").innerHTML = $("#edVid").paused ? '<path d="M4 2l10 6-10 6z" fill="#fff"/>' : '<rect x="3" y="2" width="3.5" height="12" rx="1" fill="#fff"/><rect x="9.5" y="2" width="3.5" height="12" rx="1" fill="#fff"/>'; }
 function edLoop() {
   cancelAnimationFrame(edRaf); const v = $("#edVid"); if (!edOn || v.paused) return;
   if (!edStory) {  // ตัวอย่างก่อนทำวิดีโอ: ข้ามช่วงที่จะลบ · ความดังพากย์ (ทั้งเสียงช่วงนั้น)
@@ -4444,6 +4478,7 @@ $("#edTrack").addEventListener("click", e => {
   edRender();
 });
 $("#edTools").addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (b) edAct(b.dataset.a); });
+document.querySelectorAll("#ed [data-add][data-ic]").forEach(b => b.insertAdjacentHTML("afterbegin", edSvg(ED_I[b.dataset.ic])));
 document.querySelectorAll("#ed [data-add]").forEach(b => b.onclick = () => {
   const v = $("#edVid"), t = Math.round((v.currentTime || 0) * 10) / 10, k = b.dataset.add;
   v.pause();
