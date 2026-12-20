@@ -685,8 +685,9 @@ label.hint:has(> input[type=radio]) + br,label.hint:has(> input[type=checkbox]) 
 #s-upload .upSide{display:none}
 #s-upload #refSeg.hidden,#s-upload #footLooseRow.hidden,#s-upload #refHint.hidden{display:none!important}
 #s-upload.motion .upRight,#s-upload.shots .upRight{display:none!important}
-body.detOpen #s-upload .upSide{display:block;margin-top:12px}
-.quickSet{position:sticky;top:12px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 14px}
+body.detOpen #s-upload .upSide{display:block;grid-column:1/-1;margin-top:4px}
+body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
+.quickSet{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 14px}
 .qsHead{display:flex;align-items:center;min-height:30px}
 .qsHead b{font-family:"Kanit",sans-serif;font-size:16px}
 .qsRow{display:flex;align-items:center;gap:10px;min-height:42px;border-bottom:1px solid var(--line)}
@@ -1110,6 +1111,7 @@ body.detOpen #s-upload .upSide{display:block;margin-top:12px}
     <div class="upRight">
     <div class="quickSet" id="quickSet"><div class="qsHead"><b>ตั้งค่าคลิปนี้</b></div><div id="qsRows"></div>
       <button type="button" class="qsMore" id="qsMore">ตัวเลือกละเอียด ▾</button></div>
+    </div>
     <div class="upSide" id="upSide">
       <div class="tabBar" id="tabBar" role="tablist"></div>
       <div class="tabPane" data-tab="pic">
@@ -1255,7 +1257,6 @@ body.detOpen #s-upload .upSide{display:block;margin-top:12px}
           <div class="seg"><label><input type="checkbox" id="end0"> 🎬 ฉากจบ 20 วิ (คลิปแนวนอน · เว้นที่วางปุ่มติดตาม + คลิปถัดไปของ YouTube)</label></div>
         </div>
       </div></div>
-    </div>
     </div>
     </div>
     <div id="batchBox" class="batchbox hidden">
