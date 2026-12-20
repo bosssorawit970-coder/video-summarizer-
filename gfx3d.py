@@ -1,0 +1,255 @@
+"""🎬 ฉากกราฟิก 3D (หน้าตัดต่อคลิปยาว) — วาดด้วยโค้ด Three.js ในเบราว์เซอร์ที่มีในเครื่อง (Brave / Chrome / Edge)
+ไม่ต้องลง Node.js: Python คุมเบราว์เซอร์แบบซ่อนหน้าต่างผ่าน DevTools (aiohttp มากับ edge-tts อยู่แล้ว)
+เบราว์เซอร์ที่เปิดเป็นโปรไฟล์ชั่วคราวแยกต่างหาก ไม่แตะแท็บ/ประวัติ/รหัสผ่านของบอส
+แบบฉาก: timeline (ไทม์ไลน์ปี) · bignum (ตัวเลขใหญ่) · versus (เทียบ 2 ฝั่ง) · card (การ์ดชื่อ)"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import functools
+import hashlib
+import http.server
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import pipeline as P
+
+ROOT = Path(__file__).resolve().parent / "gfx3d"
+KINDS = {"timeline": "ไทม์ไลน์ปี", "bignum": "ตัวเลขใหญ่", "versus": "เทียบ 2 ฝั่ง", "card": "การ์ดชื่อ"}
+RENDER_CAP = 180  # เพดานต่อฉาก 3 นาที (ปกติ 5-10 วิ ต่อฉาก 5 วิ) เกินแล้วหยุด ใช้ภาพเดิมแทน
+FPS = 30
+
+
+def find_browser() -> str | None:
+    """Brave ก่อน (บอสใช้) → Chrome → Edge (มีในทุก Windows) → Chromium บน Linux"""
+    env = os.environ.get("GFX_BROWSER")
+    if env and Path(env).is_file():
+        return env
+    cands = []
+    if sys.platform.startswith("win"):
+        for base in (os.environ.get("PROGRAMFILES", r"C:\Program Files"), os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
+                     os.environ.get("LOCALAPPDATA", "")):
+            if not base:
+                continue
+            cands += [Path(base) / "BraveSoftware/Brave-Browser/Application/brave.exe",
+                      Path(base) / "Google/Chrome/Application/chrome.exe",
+                      Path(base) / "Microsoft/Edge/Application/msedge.exe"]
+    elif sys.platform == "darwin":
+        cands += [Path("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
+                  Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")]
+    for c in cands:
+        if c.is_file():
+            return str(c)
+    for n in ("brave-browser", "brave", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"):
+        w = shutil.which(n)
+        if w:
+            return w
+    return None
+
+
+def status() -> str:
+    b = find_browser()
+    return f"ได้ ({Path(b).stem})" if b else "ไม่ได้ — ไม่พบ Brave/Chrome/Edge"
+
+
+class _H(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def translate_path(self, path):
+        p = path.split("?", 1)[0]
+        if p.startswith("/fonts/"):
+            return str(P.FONT_DIR / Path(p).name)
+        if p.startswith("/node_modules/three/"):
+            return str(ROOT / "vendor" / "three.module.min.js")
+        return str(ROOT / p.lstrip("/"))
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+
+_srv = None
+_srv_lock = threading.Lock()
+
+
+def _server() -> int:
+    global _srv
+    with _srv_lock:
+        if _srv is None:
+            _H.extensions_map = {**_H.extensions_map, ".js": "text/javascript", ".mjs": "text/javascript", ".ttf": "font/ttf"}
+            _srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _H)
+            threading.Thread(target=_srv.serve_forever, daemon=True).start()
+        return _srv.server_address[1]
+
+
+def _free_port() -> int:
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+def _url(kind: str, data: dict, dur: float) -> str:
+    d = base64.urlsafe_b64encode(json.dumps({**data, "kind": kind, "dur": dur}, ensure_ascii=False).encode()).decode().rstrip("=")
+    return f"http://127.0.0.1:{_server()}/scene.html?aspect=16:9&capture=1&d={d}"
+
+
+async def _cdp_render(url: str, dur: float, out: Path | None, still: float | None, w: int, h: int) -> bytes | None:
+    import aiohttp
+    exe = find_browser()
+    if not exe:
+        raise RuntimeError("ไม่พบเบราว์เซอร์ (Brave/Chrome/Edge) สำหรับวาดฉากกราฟิก")
+    port = _free_port()
+    prof = tempfile.mkdtemp(prefix="gfx3d-")
+    proc = subprocess.Popen([exe, "--headless=new", f"--remote-debugging-port={port}", f"--user-data-dir={prof}",
+                             "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--mute-audio",
+                             "--disable-extensions", "--disable-background-networking", "--disable-sync",
+                             "--disable-component-update", "--ignore-gpu-blocklist", "--enable-webgl",
+                             f"--window-size={w},{h}", "--force-device-scale-factor=1", "about:blank"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ff = None
+    try:
+        async with aiohttp.ClientSession() as http_:
+            ws_url = None
+            for _ in range(100):
+                try:
+                    async with http_.get(f"http://127.0.0.1:{port}/json/list") as r:
+                        pages = [x for x in await r.json() if x.get("type") == "page"]
+                    if pages:
+                        ws_url = pages[0]["webSocketDebuggerUrl"]
+                        break
+                except Exception:
+                    pass
+                await asyncio.sleep(0.1)
+            if not ws_url:
+                raise RuntimeError("เปิดเบราว์เซอร์แบบซ่อนไม่ได้")
+            async with http_.ws_connect(ws_url, max_msg_size=0) as ws:
+                n = [0]
+
+                async def call(method, **params):
+                    n[0] += 1
+                    mid = n[0]
+                    await ws.send_json({"id": mid, "method": method, "params": params})
+                    async for m in ws:
+                        d = json.loads(m.data)
+                        if d.get("id") == mid:
+                            if "error" in d:
+                                raise RuntimeError(f"{method}: {d['error'].get('message')}")
+                            return d.get("result", {})
+                    raise RuntimeError("เบราว์เซอร์ปิดไปก่อน")
+
+                async def ev(expr, await_promise=False):
+                    r = await call("Runtime.evaluate", expression=expr, returnByValue=True, awaitPromise=await_promise)
+                    if r.get("exceptionDetails"):
+                        raise RuntimeError(str(r["exceptionDetails"].get("exception", {}).get("description") or r["exceptionDetails"])[:300])
+                    return (r.get("result") or {}).get("value")
+
+                await call("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=1, mobile=False)
+                await call("Page.enable")
+                await call("Page.navigate", url=url)
+                for _ in range(300):
+                    try:
+                        if await ev("window.READY === true && typeof window.seekTo === 'function'"):
+                            break
+                    except Exception:
+                        pass
+                    await asyncio.sleep(0.1)
+                else:
+                    raise RuntimeError("หน้าฉากกราฟิกโหลดไม่เสร็จ")
+                await ev("Promise.all([document.fonts.load('800 60px Kanit'), document.fonts.load('700 60px Kanit')]).then(() => document.fonts.ready).then(() => true)", True)
+
+                async def shot(t):
+                    await ev(f"window.seekTo({t:.4f}); true")
+                    r = await call("Page.captureScreenshot", format="jpeg", quality=90, captureBeyondViewport=False)
+                    return base64.b64decode(r["data"])
+
+                if still is not None:
+                    return await shot(still)
+                frames = max(1, round(dur * FPS))
+                ff = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", str(FPS),
+                                       "-i", "-", "-vf", f"scale={w}:{h},format=yuv420p", "-c:v", "libx264", "-preset", "veryfast",
+                                       "-crf", "18", "-r", str(FPS), "-movflags", "+faststart", str(out)],
+                                      stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+                for f in range(frames):
+                    ff.stdin.write(await shot(f / FPS))
+                ff.stdin.close()
+                if ff.wait(timeout=120) != 0:
+                    raise RuntimeError("ffmpeg: " + ff.stderr.read().decode(errors="replace")[-300:])
+                return None
+    finally:
+        if ff and ff.poll() is None:
+            ff.kill()
+        proc.kill()
+        try:
+            proc.wait(timeout=10)
+        except Exception:
+            pass
+        shutil.rmtree(prof, ignore_errors=True)
+
+
+def _run(coro, cap: float):
+    return asyncio.run(asyncio.wait_for(coro, timeout=cap))
+
+
+def clean(g) -> dict | None:
+    """ข้อมูลฉากกราฟิกจากหน้าตัดต่อ → รูปแบบที่ปลอดภัย (ตัดข้อความยาวเกิน)"""
+    if not isinstance(g, dict) or g.get("kind") not in KINDS:
+        return None
+    s = lambda v, n=40: str(v or "").strip()[:n]
+    k = g["kind"]
+    if k == "timeline":
+        items = [{"year": s(i.get("year"), 12), "name": s(i.get("name"), 24), "sub": s(i.get("sub"), 40)}
+                 for i in (g.get("items") or [])[:4] if isinstance(i, dict) and (i.get("year") or i.get("name"))]
+        return {"kind": k, "items": items, "title": s(g.get("title"))} if items else None
+    if k == "bignum":
+        return {"kind": k, "number": s(g.get("number"), 14), "unit": s(g.get("unit"), 20), "label": s(g.get("label")),
+                "color": int(g.get("color") or 3) % 4} if s(g.get("number")) else None
+    if k == "versus":
+        L, R = g.get("left") or {}, g.get("right") or {}
+        if not (s(L.get("title")) and s(R.get("title"))):
+            return None
+        return {"kind": k, "left": {"title": s(L.get("title"), 24), "sub": s(L.get("sub"))},
+                "right": {"title": s(R.get("title"), 24), "sub": s(R.get("sub"))}}
+    return {"kind": k, "name": s(g.get("name"), 30), "sub": s(g.get("sub"), 50), "kicker": s(g.get("kicker"), 30),
+            "tag": s(g.get("tag"), 6), "color": int(g.get("color") or 0) % 4} if s(g.get("name")) else None
+
+
+def render(g: dict, dur: float, out: Path, cache: Path | None = None, w: int = 1920, h: int = 1080) -> Path:
+    """วาดฉากกราฟิกยาว dur วิ → out (.mp4 ไม่มีเสียง) · เคยวาดแบบเดียวกันแล้วใช้ไฟล์เดิม"""
+    g = clean(g)
+    if not g:
+        raise RuntimeError("ข้อมูลฉากกราฟิกไม่ครบ")
+    dur = round(float(dur), 2)
+    key = hashlib.sha1(json.dumps([g, dur, w, h, "v1"], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+    if cache:
+        hit = cache / f"gfx_{key}.mp4"
+        if hit.is_file():
+            shutil.copy(hit, out)
+            return out
+    t0 = time.time()
+    tmp = out.with_name(out.stem + ".part.mp4")
+    _run(_cdp_render(_url(g["kind"], g, dur), dur, tmp, None, w, h), RENDER_CAP)
+    tmp.replace(out)
+    print(f"⏱ 🎬 วาดฉากกราฟิก ({KINDS[g['kind']]} {dur:.1f} วิ) {time.time() - t0:.1f} วิ")
+    if cache:
+        cache.mkdir(parents=True, exist_ok=True)
+        shutil.copy(out, cache / f"gfx_{key}.mp4")
+    return out
+
+
+def preview(g: dict, dur: float = 6.0) -> bytes:
+    """ภาพตัวอย่าง 1 ภาพ (ตอนฉากขึ้นครบ) ให้ดูในหน้าตัดต่อก่อนทำวิดีโอ · ~3-6 วิ"""
+    g = clean(g)
+    if not g:
+        raise RuntimeError("ข้อมูลฉากกราฟิกไม่ครบ")
+    return _run(_cdp_render(_url(g["kind"], g, dur), dur, None, dur * 0.82, 1920, 1080), 60)

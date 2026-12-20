@@ -1145,7 +1145,7 @@ def _save_own(part: Path, folder: Path, stem: str) -> Path | None:
 
 def _shots_public(sh: list[dict]) -> list[dict]:
     return [{k: x.get(k, "") for k in ("start", "end", "text", "chapter", "head", "type", "show", "search", "onscreen", "own",
-                                       "auto", "auto_alts", "focus", "cam", "tr", "trd", "a_off", "split", "hold")}
+                                       "auto", "auto_alts", "focus", "cam", "tr", "trd", "a_off", "split", "hold", "gfx")}
             for x in sh]
 
 
@@ -1302,7 +1302,7 @@ def do_autocut(jid: str, o: dict) -> None:
                      cache_dir=d / "cut_cache", fresh=bool(o.get("fresh")))
         _save_auto(jid, r.pop("auto", None) or {}, bool(o.get("fresh")))
         try:  # ✂️ หน้าตัดต่อเทียบกับตอนนี้ → รู้ว่าช็อตไหนแก้หลังตัดครั้งล่าสุด
-            r["sig"] = [[x.get(k) or "" for k in ("own", "auto", "focus", "cam", "tr", "trd", "a_off", "split", "hold")]
+            r["sig"] = [[x.get(k) or "" for k in ("own", "auto", "focus", "cam", "tr", "trd", "a_off", "split", "hold", "gfx")]
                         for x in json.loads((d / "shots.json").read_text(encoding="utf-8"))]
         except Exception:
             pass
@@ -2410,6 +2410,11 @@ def _env_lines() -> list[str]:
         smart = False
     out.append(f"วาดภาพด้วยการ์ดจอ: {'ได้' if imagegen.available() else 'ไม่ได้'} · สมองการ์ดจอ: {'พร้อม' if smart else 'ไม่พร้อม'}"
                f" · เข้ารหัสวิดีโอด้วยการ์ดจอ: {'ได้' if P._has_nvenc() else 'ไม่ได้'}")
+    try:
+        import gfx3d as GX
+        out.append(f"ฉากกราฟิก 3D: {GX.status()}")
+    except Exception as e:
+        out.append(f"ฉากกราฟิก 3D: ไม่ได้ ({str(e)[-80:]})")
     out.append(f"คีย์ Gemini: {'มี' if ST.vision_ready() else 'ไม่มี'} · คลังภาพฟรี: {imagegen.photo_source()}"
                f" · Ollama: {P.ollama_model() or 'ไม่ได้เปิด/ไม่มีรุ่น'}")
     try:
@@ -2786,7 +2791,7 @@ def _save_auto(jid: str, auto: dict, fresh: bool) -> None:
 CAM_CHOICES = ("zoom_in", "zoom_out", "pan_left", "pan_right", "pan_up", "pan_down", "still", "punch")
 
 
-def _set_look(jid: str, idxs: list[int], focus, cam, tr=None, trd=None, a_off=None, split=None) -> list[dict]:
+def _set_look(jid: str, idxs: list[int], focus, cam, tr=None, trd=None, a_off=None, split=None, gfx=None) -> list[dict]:
     """✋ จัดตำแหน่งภาพ (จุดที่อยู่กลางเฟรม) + แบบกล้อง ของช็อต · None = ให้โปรแกรมเลือกเอง
     🎞 tr/trd = ทรานซิชันเข้าช็อตนี้ (แบบ/ความยาว) · "" = กลับเป็นค่าเดิม (Dissolve)"""
     import story as ST
@@ -2827,6 +2832,13 @@ def _set_look(jid: str, idxs: list[int], focus, cam, tr=None, trd=None, a_off=No
                 sh[idx]["a_off"] = v
             else:
                 sh[idx].pop("a_off", None)
+        if gfx is not None:  # 🎬 ฉากกราฟิก 3D · {} = เลิกใช้ กลับเป็นภาพเดิม
+            import gfx3d as GX
+            g = GX.clean(gfx)
+            if g:
+                sh[idx]["gfx"] = g
+            else:
+                sh[idx].pop("gfx", None)
         if split is not None:  # ✂️ แบ่งภาพ: {"at": วินาที, "img": ภาพครึ่งหลัง} · {} = เลิกแบ่ง
             if isinstance(split, dict) and split.get("img") and (d / "own" / Path(str(split["img"])).name).is_file():
                 sh[idx]["split"] = {"at": round(float(split.get("at") or 0), 2), "img": Path(str(split["img"])).name}
@@ -2850,7 +2862,7 @@ async def shot_look(req: Request):
         if focus is not None and focus != "auto" and (not isinstance(focus, list) or len(focus) != 2):
             return JSONResponse({"error": "ตำแหน่งไม่ถูกต้อง"}, status_code=400)
         return JSONResponse({"shots": await asyncio.to_thread(_set_look, jid, idxs, focus, body.get("cam"), body.get("tr"), body.get("trd"),
-                                                              body.get("a_off"), body.get("split"))})
+                                                              body.get("a_off"), body.get("split"), body.get("gfx"))})
     except (TypeError, ValueError) as e:
         return JSONResponse({"error": str(e)}, status_code=400)
 
@@ -3011,6 +3023,17 @@ def do_edl(jid: str) -> None:
     except Exception as e:
         traceback.print_exc()
         save(jid, edlw={"status": "error", "message": P.error_text(e)})
+
+
+async def gfx_preview_api(req: Request):
+    """🎬 ภาพตัวอย่างฉากกราฟิก (ก่อนทำวิดีโอ) · ~3-6 วิ"""
+    import gfx3d as GX
+    body = await req.json()
+    try:
+        img = await asyncio.to_thread(GX.preview, body.get("gfx") or {}, float(body.get("dur") or 6))
+    except Exception as e:
+        return JSONResponse({"error": P.error_text(e)}, status_code=400)
+    return Response(img, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 async def edl_api(req: Request):
@@ -5578,6 +5601,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/shots/{idx}/look", shot_look, methods=["POST"]),
     Route("/api/jobs/{jid}/overlays", overlays_api, methods=["GET", "POST"]),
     Route("/api/jobs/{jid}/edl", edl_api, methods=["GET", "POST"]),
+    Route("/api/gfx3d/preview", gfx_preview_api, methods=["POST"]),
     Route("/api/sfx/{name}", sfx_preview, methods=["GET"]),
     Route("/emoji/{name}.png", emoji_png, methods=["GET"]),
     Route("/api/jobs/{jid}/musicfind", musicfind_api, methods=["POST"]),

@@ -526,6 +526,32 @@ def _user_splits(scenes: list[dict], sc: list[dict], sd: Path, own_dir: Path) ->
     return n
 
 
+def _user_gfx(scenes: list[dict], sc: list[dict], sd: Path, cache: Path, progress=None) -> int:
+    """🎬 บอสเปลี่ยนฉากเป็นฉากกราฟิก 3D ในหน้าตัดต่อ (ช็อตแรกของฉากมี gfx) → วาดเป็นคลิปยาวเท่าฉาก แทนภาพเดิม
+    วาดไม่ได้/เกินเพดาน 3 นาที → ใช้ภาพเดิม · เคยวาดแบบเดียวกันแล้วใช้ไฟล์เดิม (ไม่วาดใหม่ทุกครั้งที่ตัด)"""
+    todo = [(k, x, s) for k, (x, s) in enumerate(zip(scenes, sc)) if isinstance(((s.get("_parts") or [s])[0]).get("gfx"), dict)]
+    if not todo:
+        return 0
+    import gfx3d as GX
+    n = 0
+    for j, (k, x, s) in enumerate(todo):
+        g = (s.get("_parts") or [s])[0]["gfx"]
+        if progress:
+            progress(88, f"🎬 วาดฉากกราฟิก {j + 1}/{len(todo)}")
+        out = sd / f"gfx3d_{k:03}.mp4"
+        try:
+            GX.render(g, float(x.get("_D") or (s["b"] - s["a"])), out, cache)
+        except Exception as e:
+            print(f"วาดฉากกราฟิกฉาก {k + 1} ไม่ได้ ใช้ภาพเดิม:", str(e)[-200:])
+            continue
+        for key in ("_shots", "own_video", "search", "image"):
+            x.pop(key, None)
+        x.update(img=out.name, options=[out.name], img_locked=True, ref_direct=True, own_video=True, cam="still", graphic=None)
+        n += 1
+    print(f"🎬 ฉากกราฟิก {n}/{len(todo)} ฉาก")
+    return n
+
+
 def _merge(scenes: list[dict], sc: list[dict]) -> tuple[list[dict], list[dict]]:
     """ช็อตติดกันที่ใช้ภาพเดียวกัน → ฉากเดียว (กล้องเคลื่อนต่อเนื่อง ไม่มีทรานซิชันภาพเดิมซ้อนภาพเดิม)
     ยาวเกิน MAX_HOLD → แบ่งเป็นฉากใหม่ภาพเดิม แต่ "ตัดฉับ" เปลี่ยนมุมกล้อง (แบบตัดต่อมืออาชีพ punch-in)
@@ -926,6 +952,8 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     except Exception as e:
         print("เตรียมภาพหลายช็อต/ปรับสีไม่ได้:", str(e)[-200:])
     nsp = _user_splits(scenes, sc, sd, own_dir)
+    if layout == "original":
+        _user_gfx(scenes, sc, sd, own_dir.parent / "gfx_cache", progress)
     if nsp:
         print(f"✂️ แบ่งภาพตามที่บอสตั้งไว้ {nsp} ฉาก")
     narrs: list[Path | None] = []

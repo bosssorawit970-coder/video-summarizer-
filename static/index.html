@@ -625,6 +625,8 @@ label.hint:has(> input[type=radio]) + br,label.hint:has(> input[type=checkbox]) 
 .edSheet .lab{font-size:12px;color:#b9b9c4;margin:10px 0 6px}
 .edSheet input[type=text]{background:#121216;border:1px solid #3a3a45;color:#f2f2f5;border-radius:10px;height:44px;padding:0 12px;font-size:16px;width:100%;box-sizing:border-box}
 .edChips{display:flex;flex-wrap:wrap;gap:6px}
+.edGfxRow{display:flex;gap:6px;margin-top:6px}.edGfxRow input{min-width:0}
+#edGfxPrev{width:100%;border-radius:10px;margin-top:8px;display:block;aspect-ratio:16/9;object-fit:cover;background:#121216}
 #ed .edChips button{min-height:36px;border-radius:18px;font-size:12px;padding:0 12px;background:#24242d}
 #ed .edChips button.on{background:#ff3d5e;color:#fff;font-weight:700}
 #ed .edCol{width:40px;height:40px;border-radius:20px;padding:0;border:2px solid #3a3a45}
@@ -3836,12 +3838,13 @@ const ED_I = {  // ไอคอนเส้น (ไม่ใช้อีโม�
   del: "M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13", hear: "M4 10v4h4l5 4V6L8 10zM17 9a4 4 0 010 6", all: "M4 6h16M4 12h16M4 18h16",
   trim: "M4 6v12M20 6v12M8 12h8M8 12l3-3M8 12l3 3M16 12l-3-3M16 12l-3 3", split: "M12 3v18M8 7l-4 5 4 5M16 7l4 5-4 5",
   cut: "M6 6a2 2 0 100 .1M6 18a2 2 0 100 .1M8 7l12 10M8 17L20 7", undo: "M9 7L4 12l5 5M4 12h11a5 5 0 010 10", x: "M6 6l12 12M18 6L6 18",
+  gfx: "M4 20V10l4-3v13M10 20V6l4-3v17M16 20v-8l4-2v10M3 20h18",
   music: "M9 18V6l10-2v12M9 18a3 3 0 11-6 0 3 3 0 016 0zM19 16a3 3 0 11-6 0 3 3 0 016 0z", fade: "M3 19L10 6h4l7 13"};
 let edOn = false, edZ = 2, edSel = null, edDirty = new Set(), edBase = null, edAutoScroll = false, edRaf = 0, edPoll = null;
 const edSvg = d => `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}" fill="none" stroke="#ff7a9c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const edT = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
-const edLookA = (own, auto, focus, cam, tr, trd, aOff, split, hold) => JSON.stringify([own || "", auto || "", Array.isArray(focus) ? focus.map(Number) : null, cam || "", tr || "", trd ? +trd : "", aOff ? +aOff : "", split && split.img ? [+split.at, split.img] : "", hold || ""]);
-const edLook = x => edLookA(x.own, x.auto, x.focus, x.cam, x.tr, x.trd, x.a_off, x.split, x.hold);
+const edLookA = (own, auto, focus, cam, tr, trd, aOff, split, hold, gfx) => JSON.stringify([own || "", auto || "", Array.isArray(focus) ? focus.map(Number) : null, cam || "", tr || "", trd ? +trd : "", aOff ? +aOff : "", split && split.img ? [+split.at, split.img] : "", hold || "", gfx && gfx.kind ? gfx : ""]);
+const edLook = x => edLookA(x.own, x.auto, x.focus, x.cam, x.tr, x.trd, x.a_off, x.split, x.hold, x.gfx);
 // ✂️ ลบช่วง/ความดังเสียงพากย์/เพลงหลายช่วง (คลิปยาว) — edl = ที่แก้ในหน้านี้ · edlApplied = ที่อยู่ในคลิปตอนนี้
 let edl = {cuts: [], vol: [], music: null}, edlApplied = '{"cuts":[],"vol":[],"music":null}', edlJob = null, edMarkA = null;
 const edlS = e => JSON.stringify({cuts: e?.cuts || [], vol: e?.vol || [], music: e?.music ?? null});
@@ -3949,7 +3952,7 @@ function edRender() {
     h += `<button type="button" class="edSc${on ? " on" : ""}" data-sc="${k}" style="left:${X(s.a) + 1}px;width:${w}px" aria-label="ฉาก ${k + 1}">
       ${img ? `<img loading="lazy" src="${edSrc(img)}" alt="" style="object-position:${x0.focus ? `${x0.focus[0] * 100}% ${x0.focus[1] * 100}%` : "50% 50%"}">` : ""}
       ${sp > 2 && sp < w - 2 ? `<i class="sp" style="left:${sp}px"></i>` : ""}
-      ${isNew ? '<span class="tg new">แก้แล้ว</span>' : !x0.own && x0.auto && w > 70 ? '<span class="tg">โปรแกรมเลือก</span>' : ""}
+      ${isNew ? '<span class="tg new">แก้แล้ว</span>' : x0.gfx?.kind && w > 50 ? '<span class="tg">กราฟิก</span>' : !x0.own && x0.auto && w > 70 ? '<span class="tg">โปรแกรมเลือก</span>' : ""}
       ${w > 40 ? `<span class="n">${k + 1}</span>` : ""}</button>`;
     if (k && !s.cutin) {
       const tr = (sh[i0] || {}).tr || "fade", cus = tr !== "fade" || (sh[i0] || {}).trd;
@@ -4033,8 +4036,8 @@ function edTools() {
     const i0 = sc[s.i].is[0], x = sh[i0] || {};
     lb = `ฉาก ${s.i + 1} · ${edT(sc[s.i].a)}–${edT(sc[s.i].b)} · “${x.text || ""}”`;
     tools = [["pick", "เปลี่ยนภาพ", ED_I.swap], ...((edStory ? (x.options || []).length > 1 : (x.auto_alts || []).length && !x.own) ? [["next", "ภาพถัดไป", ED_I.next]] : []),
-      ["look", "จัดภาพ", ED_I.move], ...(edStory ? [] : [["trim", "ยืด/หด", ED_I.trim], x.split?.img ? ["unsplit", "เลิกแบ่ง", ED_I.x] : ["split", "แบ่งภาพ", ED_I.split]]),
-      ...(s.i ? [["trOpen", "รอยต่อ", ED_I.tr]] : []), ...(edStory ? [["playSc", "เล่นฉากนี้", ED_I.play]] : [])];
+      ["look", "จัดภาพ", ED_I.move], ...(edStory ? [] : [["trim", "ยืด/หด", ED_I.trim], x.split?.img ? ["unsplit", "เลิกแบ่ง", ED_I.x] : ["split", "แบ่งภาพ", ED_I.split], ["gfx", x.gfx?.kind ? "แก้กราฟิก" : "กราฟิก", ED_I.gfx]]),
+      ...(s.i && edStory ? [["trOpen", "รอยต่อ", ED_I.tr]] : []), ...(edStory ? [["playSc", "เล่นฉากนี้", ED_I.play]] : [])];  // คลิปยาว: รอยต่อแตะที่เพชรบนไทม์ไลน์
   } else if (s?.k === "tr" && sc[s.i]) {
     const x = sh[sc[s.i].is[0]] || {};
     lb = `รอยต่อเข้าฉาก ${s.i + 1} · ${(ED_TR.find(t => t[0] === (x.tr || "fade")) || ED_TR[1])[1]} · ${x.trd || 0.35} วิ`;
@@ -4191,6 +4194,7 @@ async function edAct(a) {
     }, "เลือกภาพครึ่งหลังของฉาก (เปลี่ยนภาพตรงเส้นแดง)");
   }
   else if (a === "unsplit") edLookSend(s.i, {split: {}});
+  else if (a === "gfx") edGfxSheet(s.i);
   else if (a === "muEdit") edMuSheet(s.i);
   else if (a === "muDel") { edMusicEdit().splice(s.i, 1); edSel = null; edlChanged(); }
   else if (a === "muSplit") {
@@ -4216,7 +4220,7 @@ function edVolSheet(i) {
     <div class="edChips">${[[0, "ปิดเสียง"], [0.5, "50%"], [1, "ปกติ"], [1.5, "150%"], [2, "200%"]].map(([g, t]) => `<button type="button" data-vg="${g}" class="${Math.abs(g - cur) < .01 ? "on" : ""}">${t}</button>`).join("")}</div>
     <div class="hint" style="color:#b9b9c4;margin-top:8px">ปรับเฉพาะเสียงพากย์ เสียงเอฟเฟกต์ไม่เปลี่ยน · ทำวิดีโอแค่ผสมเสียงใหม่ (~30 วิ)</div>
     <div class="edRowBtns"><button type="button" class="pri" data-s="close">เสร็จ</button></div>`);
-  $("#edSheet").dataset.vs = i; delete $("#edSheet").dataset.i; delete $("#edSheet").dataset.mu; delete $("#edSheet").dataset.tk;
+  $("#edSheet").dataset.vs = i; delete $("#edSheet").dataset.i; delete $("#edSheet").dataset.mu; delete $("#edSheet").dataset.tk; delete $("#edSheet").dataset.gfxk;
 }
 function edTrimSheet(k) {
   const sc = edScenes(), s0 = sc[k]; if (!s0) return;
@@ -4227,7 +4231,7 @@ function edTrimSheet(k) {
     ${row("s", aS, k > 0)}${row("e", aE, !!nx)}
     <div class="hint" style="color:#b9b9c4;margin-top:8px">ขยับเฉพาะจุดเปลี่ยนภาพ เสียงพากย์ไม่เลื่อน (ได้ ±2 วิ) · ทำวิดีโอใหม่เฉพาะ 2 ฉากที่ติดกัน</div>
     <div class="edRowBtns"><button type="button" class="pri" data-s="close">เสร็จ</button></div>`);
-  $("#edSheet").dataset.tk = k; delete $("#edSheet").dataset.i; delete $("#edSheet").dataset.mu; delete $("#edSheet").dataset.vs;
+  $("#edSheet").dataset.tk = k; delete $("#edSheet").dataset.i; delete $("#edSheet").dataset.mu; delete $("#edSheet").dataset.vs; delete $("#edSheet").dataset.gfxk;
 }
 function edMuSheet(i, isNew) {
   const m = edMusic()[i]; if (!m) return;
@@ -4243,9 +4247,57 @@ function edMuSheet(i, isNew) {
     <div class="lab">เบาลงตอนมีเสียงพากย์</div><div class="edChips"><button type="button" data-md="1" class="${m.duck ? "on" : ""}">เปิด</button><button type="button" data-md="0" class="${m.duck ? "" : "on"}">ปิด</button></div>
     <div class="hint" style="color:#b9b9c4;margin-top:8px">ใช้เพลงที่ไม่ติดลิขสิทธิ์เท่านั้น · ทำวิดีโอแค่ผสมเสียงใหม่ (~30 วิ)</div>
     <div class="edRowBtns"><button type="button" data-s="muDel">ลบเพลงนี้</button><button type="button" class="pri" data-s="close">เสร็จ</button></div>`);
-  $("#edSheet").dataset.mu = i; delete $("#edSheet").dataset.i; delete $("#edSheet").dataset.vs; delete $("#edSheet").dataset.tk;
+  $("#edSheet").dataset.mu = i; delete $("#edSheet").dataset.i; delete $("#edSheet").dataset.vs; delete $("#edSheet").dataset.tk; delete $("#edSheet").dataset.gfxk;
 }
 let edMuAudio = null;
+// 🎬 ฉากกราฟิก 3D (คลิปยาว): ไทม์ไลน์ปี · ตัวเลขใหญ่ · เทียบ 2 ฝั่ง · การ์ดชื่อ — วาดตอนกดทำวิดีโอ ~30-60 วิ/ฉาก (เพดาน 3 นาที)
+const GFX_K = [["timeline", "ไทม์ไลน์ปี"], ["bignum", "ตัวเลขใหญ่"], ["versus", "เทียบ 2 ฝั่ง"], ["card", "การ์ดชื่อ"]];
+let edGfx = null, edGfxMem = {};
+function edGfxGuess(k) {
+  const sc = edScenes()[k], sh = edSh(), text = sc.is.map(i => sh[i]?.text || "").join(" ");
+  const years = [...new Set(text.match(/\b(1[5-9]\d\d|20\d\d)\b/g) || [])].slice(0, 4);
+  if (years.length >= 2) return {kind: "timeline", items: years.map(y => ({year: y, name: "", sub: ""})), title: ""};
+  const num = text.match(/\d[\d,.]*/);
+  if (num) return {kind: "bignum", number: num[0], unit: "", label: ""};
+  return {kind: "card", name: "", sub: "", kicker: "", tag: ""};
+}
+function edGfxForm() {
+  const g = edGfx, v = x => esc(x || ""), inp = (f, val, ph) => `<input type="text" data-gf="${f}" value="${v(val)}" placeholder="${ph}" maxlength="40">`;
+  if (g.kind === "timeline") {
+    const it = [...(g.items || []), {}, {}, {}, {}].slice(0, 4);
+    return it.map((x, i) => `<div class="edGfxRow">${inp(`items.${i}.year`, x.year, "ปี").replace('type="text"', 'type="text" style="flex:0 0 76px"')}${inp(`items.${i}.name`, x.name, i ? "ชื่อ (ว่างได้)" : "ชื่อ")}${inp(`items.${i}.sub`, x.sub, "คำอธิบาย")}</div>`).join("")
+      + `<div class="lab">หัวข้อสรุปตอนจบ (ว่างได้)</div>${inp("title", g.title, "เช่น ไตรภาคตำรวจอวกาศ")}`;
+  }
+  if (g.kind === "bignum") return `<div class="edGfxRow">${inp("number", g.number, "ตัวเลข เช่น 44")}${inp("unit", g.unit, "หน่วย เช่น ตอน")}</div>${inp("label", g.label, "คำอธิบายสั้นๆ")}`;
+  if (g.kind === "versus") return `<div class="lab">ฝั่งซ้าย</div><div class="edGfxRow">${inp("left.title", g.left?.title, "ชื่อ")}${inp("left.sub", g.left?.sub, "คำอธิบาย")}</div>`
+    + `<div class="lab">ฝั่งขวา</div><div class="edGfxRow">${inp("right.title", g.right?.title, "ชื่อ")}${inp("right.sub", g.right?.sub, "คำอธิบาย")}</div>`;
+  return `${inp("kicker", g.kicker, "หัวเล็ก เช่น ผู้รับบท")}<div class="edGfxRow">${inp("name", g.name, "ชื่อ")}${inp("tag", g.tag, "ป้ายบนแผ่น เช่น 1982").replace('type="text"', 'type="text" style="flex:0 0 120px"')}</div>${inp("sub", g.sub, "คำอธิบาย")}`;
+}
+function edGfxSheet(k) {
+  const sc = edScenes()[k]; if (!sc) return;
+  const cur = edSh()[sc.is[0]]?.gfx;
+  edGfx = cur?.kind ? JSON.parse(JSON.stringify(cur)) : edGfxGuess(k); edGfxMem = {};
+  edGfxDraw(k, !!cur?.kind);
+}
+function edGfxDraw(k, has) {
+  const sc = edScenes()[k];
+  edSheet(`<div class="row" style="gap:8px"><h4>ฉากกราฟิก · ฉาก ${k + 1} (${(sc.b - sc.a).toFixed(1)} วิ)</h4>${edX}</div>
+    <div class="edChips" style="margin-top:6px">${GFX_K.map(([kk, t]) => `<button type="button" data-gk="${kk}" class="${edGfx.kind === kk ? "on" : ""}">${t}</button>`).join("")}</div>
+    <div id="edGfxF" style="margin-top:8px">${edGfxForm()}</div>
+    <img id="edGfxPrev" alt="ตัวอย่างฉากกราฟิก" class="hidden">
+    <div class="hint" id="edGfxH" style="color:#b9b9c4;margin-top:8px">ใช้แทนภาพของฉากนี้ · ซับยังขึ้นตามเดิม · ทำวิดีโอเพิ่ม ~30-60 วิ ต่อฉาก</div>
+    <div class="edRowBtns">${has ? '<button type="button" data-s="gfxOff">เลิกใช้</button>' : ""}<button type="button" data-s="gfxPrev">ดูตัวอย่าง</button><button type="button" class="pri" data-s="gfxSave">ใช้ฉากนี้</button></div>`);
+  const sh = $("#edSheet"); sh.dataset.gfxk = k; ["i", "vs", "tk", "mu"].forEach(x => delete sh.dataset[x]);
+}
+function edGfxRead() {
+  $("#edSheet").querySelectorAll("[data-gf]").forEach(el => {
+    const path = el.dataset.gf.split("."); let o = edGfx;
+    for (let i = 0; i < path.length - 1; i++) { const key = /^\d+$/.test(path[i]) ? +path[i] : path[i]; if (o[key] == null) o[key] = /^\d+$/.test(path[i + 1]) ? [] : {}; o = o[key]; }
+    o[path[path.length - 1]] = el.value.trim();
+  });
+  if (edGfx.kind === "timeline") edGfx.items = (edGfx.items || []).filter(x => x && (x.year || x.name));
+  return edGfx;
+}
 function edPlayIcon() { $("#edPlayI").innerHTML = $("#edVid").paused ? '<path d="M4 2l10 6-10 6z" fill="#121216"/>' : '<rect x="3" y="2" width="3.5" height="12" fill="#121216"/><rect x="9.5" y="2" width="3.5" height="12" fill="#121216"/>'; }
 function edLoop() {
   cancelAnimationFrame(edRaf); const v = $("#edVid"); if (!edOn || v.paused) return;
@@ -4305,6 +4357,34 @@ document.querySelectorAll("#ed [data-add]").forEach(b => b.onclick = () => {
 });
 $("#edSheet").addEventListener("click", async e => {
   const sh = $("#edSheet"), s = e.target.closest("[data-s]")?.dataset.s;
+  const gk = e.target.closest("button[data-gk]");
+  if (sh.dataset.gfxk != null && (gk || ["gfxPrev", "gfxSave", "gfxOff"].includes(s))) {
+    const k = +sh.dataset.gfxk, sc = edScenes()[k]; if (!sc) return;
+    if (gk) {  // เปลี่ยนแบบ: จำที่พิมพ์ไว้ของแต่ละแบบ (สลับกลับมาไม่หาย)
+      edGfxRead(); edGfxMem[edGfx.kind] = edGfx;
+      const nk = gk.dataset.gk, saved = edSh()[sc.is[0]]?.gfx, gu = edGfxGuess(k);
+      edGfx = edGfxMem[nk] || (saved?.kind === nk ? JSON.parse(JSON.stringify(saved)) : gu.kind === nk ? gu : {kind: nk});
+      edGfxDraw(k, !!edSh()[sc.is[0]]?.gfx?.kind); return;
+    }
+    if (s === "gfxOff") { await edLookSend(k, {gfx: {}}); edSheetClose(); delete sh.dataset.gfxk; return; }
+    const g = edGfxRead(), h = $("#edGfxH");
+    if (s === "gfxPrev") {
+      h.textContent = "กำลังวาดตัวอย่าง… (~5 วิ)";
+      try {
+        const r = await fetch("/api/gfx3d/preview", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({gfx: g, dur: Math.max(2, sc.b - sc.a)})});
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "วาดตัวอย่างไม่ได้");
+        const im = $("#edGfxPrev"); URL.revokeObjectURL(im.src); im.src = URL.createObjectURL(await r.blob()); im.classList.remove("hidden");
+        h.textContent = "ตัวอย่างตอนฉากขึ้นครบ · กด “ใช้ฉากนี้” แล้วกดทำวิดีโอ";
+      } catch (er) { h.textContent = "⚠️ " + er.message; }
+      return;
+    }
+    if (s === "gfxSave") {
+      const before = JSON.stringify(edSh()[sc.is[0]]?.gfx || null);
+      await edLookSend(k, {gfx: g});
+      if (JSON.stringify(edSh()[sc.is[0]]?.gfx || null) === before && !edSh()[sc.is[0]]?.gfx) { h.textContent = "⚠️ ข้อมูลยังไม่ครบ (ไทม์ไลน์ใส่ปี/ชื่อ · ตัวเลขใส่ตัวเลข · เทียบใส่ชื่อทั้ง 2 ฝั่ง · การ์ดใส่ชื่อ)"; return; }
+      edSheetClose(); delete sh.dataset.gfxk; return;
+    }
+  }
   const vg = e.target.closest("[data-vg]"), tw = e.target.closest("[data-tw]"), ms = e.target.closest("[data-ms]"), mr = e.target.closest("[data-mr]"),
     mf = e.target.closest("[data-mf]"), md = e.target.closest("[data-md]");
   if (vg && sh.dataset.vs != null) {  // ความดังเสียงพากย์ท่อนนี้ (เวลาในวิดีโอ)
@@ -4350,7 +4430,7 @@ $("#edSheet").addEventListener("click", async e => {
     if (f.dataset.f === "fx") new Audio(`/api/sfx/${x.fx}`).play().catch(() => {});
     edOvChanged(); return;
   }
-  if (s === "close") { edSheetClose(); ["i", "vs", "tk", "mu"].forEach(k => delete sh.dataset[k]); edMuAudio?.pause(); return; }
+  if (s === "close") { edSheetClose(); ["i", "vs", "tk", "mu", "gfxk"].forEach(k => delete sh.dataset[k]); edMuAudio?.pause(); return; }
   if (s === "trOne" || s === "trAll") {
     const tr = sh.querySelector("[data-trv].on")?.dataset.trv || "fade", trd = +(sh.querySelector("[data-spd].on")?.dataset.spd || 0.35);
     if (s === "trAll" && !confirm(`ใช้ “${ED_TR.find(t => t[0] === tr)[1]}” กับทุกรอยต่อในคลิปนี้?`)) return;
