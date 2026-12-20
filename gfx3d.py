@@ -23,7 +23,9 @@ from pathlib import Path
 import pipeline as P
 
 ROOT = Path(__file__).resolve().parent / "gfx3d"
-KINDS = {"timeline": "ไทม์ไลน์ปี", "bignum": "ตัวเลขใหญ่", "versus": "เทียบ 2 ฝั่ง", "card": "การ์ดชื่อ"}
+KINDS = {"timeline": "ไทม์ไลน์ปี", "bignum": "ตัวเลขใหญ่", "versus": "เทียบ 2 ฝั่ง", "card": "การ์ดชื่อ",
+         "bars": "กราฟแท่ง", "ring": "วงแหวน %", "change": "จาก → เป็น"}
+PHOTO_ONLY = {"bars", "ring", "change"}  # แบบที่มีแค่ในหน้า photo.html (ไม่มีภาพพื้น → พื้นมืด)
 RENDER_CAP = 180  # เพดานต่อฉาก 3 นาที (ปกติ 5-10 วิ ต่อฉาก 5 วิ) เกินแล้วหยุด ใช้ภาพเดิมแทน
 FPS = 30
 
@@ -121,7 +123,7 @@ def _url(kind: str, data: dict, dur: float, portrait: bool = False, bg=None) -> 
     """มีภาพพื้น (bg) → photo.html: ภาพของฉากเต็มจอ + ตัวเลข/ปีทับ · ไม่มี → scene.html (แผ่นเหล็ก 3D)"""
     extra = {"bg": _bg_url(bg)} if bg and Path(bg).is_file() else {}
     d = base64.urlsafe_b64encode(json.dumps({**data, **extra, "kind": kind, "dur": dur}, ensure_ascii=False).encode()).decode().rstrip("=")
-    page = "photo.html" if extra else "scene.html"
+    page = "photo.html" if extra or kind in PHOTO_ONLY else "scene.html"
     return f"http://127.0.0.1:{_server()}/{page}?aspect={'9:16' if portrait else '16:9'}&capture=1&d={d}"
 
 
@@ -242,6 +244,18 @@ def _clean(g) -> dict | None:
     if k == "bignum":
         return {"kind": k, "number": s(g.get("number"), 14), "unit": s(g.get("unit"), 20), "label": s(g.get("label")),
                 "color": int(g.get("color") or 3) % 4} if s(g.get("number")) else None
+    if k == "bars":
+        items = [{"name": s(i.get("name"), 24), "value": s(i.get("value"), 14), "unit": s(i.get("unit"), 12)}
+                 for i in (g.get("items") or [])[:4] if isinstance(i, dict) and i.get("name") and _re.search(r"\d", str(i.get("value") or ""))]
+        return {"kind": k, "items": items, "title": s(g.get("title"))} if len(items) >= 2 else None
+    if k == "ring":
+        return {"kind": k, "number": s(g.get("number"), 8), "label": s(g.get("label")), "unit": s(g.get("unit"))} \
+            if _re.search(r"\d", str(g.get("number") or "")) else None
+    if k == "change":
+        if not (_re.search(r"\d", str(g.get("from") or "")) and _re.search(r"\d", str(g.get("to") or ""))):
+            return None
+        return {"kind": k, "from": s(g.get("from"), 20), "to": s(g.get("to"), 20), "fromLabel": s(g.get("fromLabel"), 24),
+                "toLabel": s(g.get("toLabel"), 24), "label": s(g.get("label"))}
     if k == "versus":
         L, R = g.get("left") or {}, g.get("right") or {}
         if not (s(L.get("title")) and s(R.get("title"))):
@@ -296,6 +310,13 @@ def _guess_one(t: str) -> dict | None:
     years = list(dict.fromkeys(_re.findall(r"(?<!\d)(1[5-9]\d\d|20\d\d)(?!\d)", t)))
     if len(years) >= 2:
         return {"kind": "timeline", "items": [{"year": y, "name": "", "sub": ""} for y in years[:4]], "title": ""}
+    m = _re.search(r"(?<![\d.])(\d[\d,]*(?:\.\d+)?)\s*(%|เปอร์เซ็นต์)", t)
+    if m:
+        return {"kind": "ring", "number": m.group(1), "label": "", "unit": ""}
+    m = _re.search(r"จาก\D{0,12}?(\d[\d,]*(?:\.\d+)?)\s*(\S{0,10}?)\s*(?:เป็น|เหลือ|ขึ้นเป็น|เพิ่มเป็น|ลดเหลือ)\D{0,6}?(\d[\d,]*(?:\.\d+)?)\s*(\S{0,10})", t)
+    if m:
+        u = m.group(4) if _re.fullmatch(_UNITS, m.group(4) or "") else ""
+        return {"kind": "change", "from": f"{m.group(1)} {u}".strip(), "to": f"{m.group(3)} {u}".strip(), "fromLabel": "", "toLabel": "", "label": ""}
     m = _re.search(r"(?<![\d.])(\d[\d,]*(?:\.\d+)?)\s*" + _UNITS, t)
     if m and not _re.fullmatch(r"1[5-9]\d\d|20\d\d", m.group(1)):
         return {"kind": "bignum", "number": m.group(1), "unit": m.group(2), "label": ""}
@@ -310,9 +331,15 @@ def _grounded(g: dict, t: str) -> bool:
     if g["kind"] == "timeline":
         ys = [digits(i.get("year")) for i in g.get("items") or []]
         return len([y for y in ys if y and y in tn]) >= 2
-    if g["kind"] == "bignum":
+    if g["kind"] in ("bignum", "ring"):
         d = digits(g.get("number"))
-        return bool(d) and d in (tn or "")
+        return bool(d) and d in (tn or "") and (g["kind"] == "bignum" or "%" in t or "เปอร์เซ็นต์" in t)
+    if g["kind"] == "change":
+        a, b = digits(g.get("from")), digits(g.get("to"))
+        return bool(a and b and a != b) and a in (tn or "") and b in (tn or "")
+    if g["kind"] == "bars":
+        vs = [digits(i.get("value")) for i in g.get("items") or []]
+        return len(vs) >= 2 and all(v and v in (tn or "") for v in vs)
     return False
 
 
@@ -328,10 +355,14 @@ def auto_pick(texts: list[str], provider: str = "", max_n: int = 4, skip_first: 
         prompt = (f"บทคลิป YouTube ภาษาไทย (ลำดับ: ประโยค)\n{lines}\n\n"
                   f"เลือกประโยคที่ควรแสดงเป็นอินโฟกราฟิกแทนภาพ ไม่เกิน {max_n} ประโยค (ไม่เลือกประโยค 0 ไม่เลือกติดกัน) "
                   "เลือกเฉพาะประโยคที่มีตัวเลขเขียนอยู่ในประโยคจริงๆ: ปีตั้งแต่ 2 ปีขึ้นไปเรียงเหตุการณ์ (timeline) · ตัวเลขเด่นน่าทึ่ง เช่น จำนวน ราคา สถิติ (bignum) "
+                  "· เปอร์เซ็นต์ (ring) · ตัวเลขเปลี่ยนจาก X เป็น Y (change) · เทียบตัวเลข 2-4 อย่างในประโยคเดียว (bars) "
                   "ประโยคที่ไม่มีตัวเลขห้ามเลือก · ไม่มีประโยคไหนเข้าเกณฑ์ ตอบ picks ว่าง\n"
                   "ข้อความในกราฟิกต้องสั้น ภาษาไทย ตรงตามบท ห้ามแต่งข้อมูลเพิ่ม\n"
                   'ตอบเป็น JSON อย่างเดียว: {"picks":[{"i":3,"kind":"timeline","items":[{"year":"1982","name":"…","sub":"…"}],"title":"…"},'
-                  '{"i":7,"kind":"bignum","number":"44","unit":"ตอน","label":"…"}]}')
+                  '{"i":7,"kind":"bignum","number":"44","unit":"ตอน","label":"…"},'
+                  '{"i":9,"kind":"ring","number":"70","label":"…","unit":"…"},'
+                  '{"i":11,"kind":"change","from":"1,500 บาท","to":"2,400 บาท","fromLabel":"ปี 2020","toLabel":"ปี 2026","label":"…"},'
+                  '{"i":13,"kind":"bars","title":"…","items":[{"name":"…","value":"120","unit":"ล้าน"},{"name":"…","value":"85","unit":"ล้าน"}]}]}')
         try:
             import concurrent.futures as cf
             with cf.ThreadPoolExecutor(1) as ex:

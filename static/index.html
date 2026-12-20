@@ -4342,12 +4342,16 @@ function edMuSheet(i, isNew) {
 }
 let edMuAudio = null;
 // 🎬 ฉากกราฟิก 3D (คลิปยาว): ไทม์ไลน์ปี · ตัวเลขใหญ่ · เทียบ 2 ฝั่ง · การ์ดชื่อ — วาดตอนกดทำวิดีโอ ~30-60 วิ/ฉาก (เพดาน 3 นาที)
-const GFX_K = [["timeline", "ไทม์ไลน์ปี"], ["bignum", "ตัวเลขใหญ่"], ["versus", "เทียบ 2 ฝั่ง"], ["card", "การ์ดชื่อ"]];
+const GFX_K = [["timeline", "ไทม์ไลน์ปี"], ["bignum", "ตัวเลขใหญ่"], ["ring", "วงแหวน %"], ["change", "จาก → เป็น"], ["bars", "กราฟแท่ง"], ["versus", "เทียบ 2 ฝั่ง"], ["card", "การ์ดชื่อ"]];
 let edGfx = null, edGfxMem = {};
 function edGfxGuess(k) {
   const sc = edScenes()[k], sh = edSh(), text = sc.is.map(i => sh[i]?.text || "").join(" ");
   const years = [...new Set(text.match(/\b(1[5-9]\d\d|20\d\d)\b/g) || [])].slice(0, 4);
   if (years.length >= 2) return {kind: "timeline", items: years.map(y => ({year: y, name: "", sub: ""})), title: ""};
+  const pc = text.match(/(\d[\d,.]*)\s*(%|เปอร์เซ็นต์)/);
+  if (pc) return {kind: "ring", number: pc[1], label: "", unit: ""};
+  const ch = text.match(/จาก\D{0,12}?(\d[\d,.]*)\s*(\S{0,10}?)\s*(?:เป็น|เหลือ|ขึ้นเป็น|เพิ่มเป็น|ลดเหลือ)\D{0,6}?(\d[\d,.]*)/);
+  if (ch) return {kind: "change", from: ch[1], to: ch[3], fromLabel: "", toLabel: "", label: ""};
   const num = text.match(/\d[\d,.]*/);
   if (num) return {kind: "bignum", number: num[0], unit: "", label: ""};
   return {kind: "card", name: "", sub: "", kicker: "", tag: ""};
@@ -4359,6 +4363,14 @@ function edGfxForm() {
     return it.map((x, i) => `<div class="edGfxRow">${inp(`items.${i}.year`, x.year, "ปี").replace('type="text"', 'type="text" style="flex:0 0 76px"')}${inp(`items.${i}.name`, x.name, i ? "ชื่อ (ว่างได้)" : "ชื่อ")}${inp(`items.${i}.sub`, x.sub, "คำอธิบาย")}</div>`).join("")
       + `<div class="lab">หัวข้อสรุปตอนจบ (ว่างได้)</div>${inp("title", g.title, "เช่น ไตรภาคตำรวจอวกาศ")}`;
   }
+  if (g.kind === "bars") {
+    const it = [...(g.items || []), {}, {}, {}, {}].slice(0, 4);
+    return `<div class="lab">หัวข้อ (ว่างได้)</div>${inp("title", g.title, "เช่น ยอดวิวใน 24 ชั่วโมง")}`
+      + it.map((x, i) => `<div class="edGfxRow">${inp(`items.${i}.name`, x.name, i < 2 ? "ชื่อ" : "ชื่อ (ว่างได้)")}${inp(`items.${i}.value`, x.value, "ตัวเลข").replace('type="text"', 'type="text" inputmode="decimal" style="flex:0 0 90px"')}${inp(`items.${i}.unit`, x.unit, "หน่วย").replace('type="text"', 'type="text" style="flex:0 0 80px"')}</div>`).join("");
+  }
+  if (g.kind === "ring") return `<div class="edGfxRow">${inp("number", g.number, "เปอร์เซ็นต์ เช่น 70").replace('type="text"', 'type="text" inputmode="decimal"')}</div>${inp("label", g.label, "หัวข้อ เช่น ผิวโลกเป็นน้ำ")}${inp("unit", g.unit, "คำอธิบายใต้วง (ว่างได้)")}`;
+  if (g.kind === "change") return `${inp("label", g.label, "หัวข้อ เช่น ราคาเกมพุ่ง")}<div class="lab">จาก</div><div class="edGfxRow">${inp("fromLabel", g.fromLabel, "เช่น ปี 2020")}${inp("from", g.from, "เช่น 1,500 บาท")}</div>`
+    + `<div class="lab">เป็น</div><div class="edGfxRow">${inp("toLabel", g.toLabel, "เช่น ปี 2026")}${inp("to", g.to, "เช่น 2,400 บาท")}</div>`;
   if (g.kind === "bignum") return `<div class="edGfxRow">${inp("number", g.number, "ตัวเลข เช่น 44")}${inp("unit", g.unit, "หน่วย เช่น ตอน")}</div>${inp("label", g.label, "คำอธิบายสั้นๆ")}`;
   if (g.kind === "versus") return `<div class="lab">ฝั่งซ้าย</div><div class="edGfxRow">${inp("left.title", g.left?.title, "ชื่อ")}${inp("left.sub", g.left?.sub, "คำอธิบาย")}</div>`
     + `<div class="lab">ฝั่งขวา</div><div class="edGfxRow">${inp("right.title", g.right?.title, "ชื่อ")}${inp("right.sub", g.right?.sub, "คำอธิบาย")}</div>`;
@@ -4376,7 +4388,7 @@ function edGfxDraw(k, has) {
     <div class="edChips" style="margin-top:6px">${GFX_K.map(([kk, t]) => `<button type="button" data-gk="${kk}" class="${edGfx.kind === kk ? "on" : ""}">${t}</button>`).join("")}</div>
     <div id="edGfxF" style="margin-top:8px">${edGfxForm()}</div>
     <img id="edGfxPrev" alt="ตัวอย่างฉากกราฟิก" class="hidden">
-    <div class="hint" id="edGfxH" style="color:#b9b9c4;margin-top:8px">ใช้แทนภาพของฉากนี้ · ซับยังขึ้นตามเดิม · ทำวิดีโอเพิ่ม ~30-60 วิ ต่อฉาก</div>
+    <div class="hint" id="edGfxH" style="color:#b9b9c4;margin-top:8px">ใช้ภาพของฉากนี้เป็นพื้น + ตัวเลขทับ · ซับยังขึ้นตามเดิม · ทำวิดีโอเพิ่ม ~10-15 วิ ต่อฉาก</div>
     <div class="edRowBtns">${has ? '<button type="button" data-s="gfxOff">เลิกใช้</button>' : ""}<button type="button" data-s="gfxPrev">ดูตัวอย่าง</button><button type="button" class="pri" data-s="gfxSave">ใช้ฉากนี้</button></div>`);
   const sh = $("#edSheet"); sh.dataset.gfxk = k; ["i", "vs", "tk", "mu"].forEach(x => delete sh.dataset[x]);
 }
@@ -4387,6 +4399,7 @@ function edGfxRead() {
     o[path[path.length - 1]] = el.value.trim();
   });
   if (edGfx.kind === "timeline") edGfx.items = (edGfx.items || []).filter(x => x && (x.year || x.name));
+  if (edGfx.kind === "bars") edGfx.items = (edGfx.items || []).filter(x => x && x.name && x.value);
   return edGfx;
 }
 function edPlayIcon() { $("#edPlayI").innerHTML = $("#edVid").paused ? '<path d="M4 2l10 6-10 6z" fill="#121216"/>' : '<rect x="3" y="2" width="3.5" height="12" fill="#121216"/><rect x="9.5" y="2" width="3.5" height="12" fill="#121216"/>'; }
