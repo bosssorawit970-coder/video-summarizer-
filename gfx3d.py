@@ -208,7 +208,14 @@ def _run(coro, cap: float):
 
 
 def clean(g) -> dict | None:
-    """ข้อมูลฉากกราฟิกจากหน้าตัดต่อ → รูปแบบที่ปลอดภัย (ตัดข้อความยาวเกิน)"""
+    """ข้อมูลฉากกราฟิกจากหน้าตัดต่อ → รูปแบบที่ปลอดภัย (ตัดข้อความยาวเกิน) · เก็บธง auto (โปรแกรมเลือกเอง)"""
+    r = _clean(g)
+    if r and isinstance(g, dict) and g.get("auto"):
+        r["auto"] = 1
+    return r
+
+
+def _clean(g) -> dict | None:
     if not isinstance(g, dict) or g.get("kind") not in KINDS:
         return None
     s = lambda v, n=40: str(v or "").strip()[:n]
@@ -227,7 +234,7 @@ def clean(g) -> dict | None:
         return {"kind": k, "left": {"title": s(L.get("title"), 24), "sub": s(L.get("sub"))},
                 "right": {"title": s(R.get("title"), 24), "sub": s(R.get("sub"))}}
     return {"kind": k, "name": s(g.get("name"), 30), "sub": s(g.get("sub"), 50), "kicker": s(g.get("kicker"), 30),
-            "tag": s(g.get("tag"), 6), "color": int(g.get("color") or 0) % 4} if s(g.get("name")) else None
+            "tag": s(g.get("tag"), 12), "color": int(g.get("color") or 0) % 4} if s(g.get("name")) else None
 
 
 def render(g: dict, dur: float, out: Path, cache: Path | None = None, w: int = 1920, h: int = 1080) -> Path:
@@ -279,6 +286,20 @@ def _guess_one(t: str) -> dict | None:
     return None
 
 
+def _grounded(g: dict, t: str) -> bool:
+    """🛡 กราฟิกที่โปรแกรมเลือกเองต้องมีตัวเลขจากประโยคจริง (กัน AI เลือกฉากไม่มีข้อมูลแล้วได้แผ่นเปล่า/ชื่อเกมโผล่มาเฉยๆ)
+    เลือกเองได้แค่ timeline (ปี ≥2 ที่อยู่ในประโยค) กับ bignum (ตัวเลขที่อยู่ในประโยค) · versus/card ให้บอสใส่เองในหน้าตัดต่อ"""
+    digits = lambda v: _re.sub(r"[^\d]", "", str(v or ""))
+    tn = digits(t) and _re.sub(r"[,\s]", "", t)
+    if g["kind"] == "timeline":
+        ys = [digits(i.get("year")) for i in g.get("items") or []]
+        return len([y for y in ys if y and y in tn]) >= 2
+    if g["kind"] == "bignum":
+        d = digits(g.get("number"))
+        return bool(d) and d in (tn or "")
+    return False
+
+
 def auto_pick(texts: list[str], provider: str = "", max_n: int = 4, skip_first: bool = True) -> dict[int, dict]:
     """คืน {ลำดับประโยค: ข้อมูลฉากกราฟิก} ไม่เกิน max_n ฉาก ไม่ติดกัน · มี AI (Gemini/Claude) ให้ AI เลือกและเขียนข้อความสั้นๆ
     ไม่มี AI / AI ตอบไม่ได้ → เลือกจากประโยคที่มีปี 2 ปีขึ้นไป หรือตัวเลข+หน่วย · ใช้เวลา AI ~5-15 วิ (เพดาน 40 วิ)"""
@@ -290,13 +311,11 @@ def auto_pick(texts: list[str], provider: str = "", max_n: int = 4, skip_first: 
         lines = "\n".join(f"{i}: {str(t)[:220]}" for i, t in enumerate(texts))
         prompt = (f"บทคลิป YouTube ภาษาไทย (ลำดับ: ประโยค)\n{lines}\n\n"
                   f"เลือกประโยคที่ควรแสดงเป็นอินโฟกราฟิกแทนภาพ ไม่เกิน {max_n} ประโยค (ไม่เลือกประโยค 0 ไม่เลือกติดกัน) "
-                  "เลือกเฉพาะที่เห็นชัดว่ากราฟิกช่วยให้เข้าใจ: มีปีหลายปีเรียงเหตุการณ์ (timeline) · ตัวเลขเด่นน่าทึ่ง (bignum) · "
-                  "เปรียบเทียบ 2 สิ่งชัดๆ (versus) · แนะนำตัวบุคคล/ตัวละครครั้งแรก (card)\n"
+                  "เลือกเฉพาะประโยคที่มีตัวเลขเขียนอยู่ในประโยคจริงๆ: ปีตั้งแต่ 2 ปีขึ้นไปเรียงเหตุการณ์ (timeline) · ตัวเลขเด่นน่าทึ่ง เช่น จำนวน ราคา สถิติ (bignum) "
+                  "ประโยคที่ไม่มีตัวเลขห้ามเลือก · ไม่มีประโยคไหนเข้าเกณฑ์ ตอบ picks ว่าง\n"
                   "ข้อความในกราฟิกต้องสั้น ภาษาไทย ตรงตามบท ห้ามแต่งข้อมูลเพิ่ม\n"
                   'ตอบเป็น JSON อย่างเดียว: {"picks":[{"i":3,"kind":"timeline","items":[{"year":"1982","name":"…","sub":"…"}],"title":"…"},'
-                  '{"i":7,"kind":"bignum","number":"44","unit":"ตอน","label":"…"},'
-                  '{"i":9,"kind":"versus","left":{"title":"…","sub":"…"},"right":{"title":"…","sub":"…"}},'
-                  '{"i":12,"kind":"card","kicker":"…","name":"…","sub":"…","tag":"…"}]}')
+                  '{"i":7,"kind":"bignum","number":"44","unit":"ตอน","label":"…"}]}')
         try:
             import concurrent.futures as cf
             with cf.ThreadPoolExecutor(1) as ex:
@@ -307,7 +326,7 @@ def auto_pick(texts: list[str], provider: str = "", max_n: int = 4, skip_first: 
                 except (TypeError, ValueError):
                     continue
                 g = clean(p_)
-                if g and 0 <= i < n and not (skip_first and i == 0):
+                if g and 0 <= i < n and not (skip_first and i == 0) and _grounded(g, str(texts[i])):
                     picks[i] = g
         except Exception as e:
             print("AI เลือกฉากกราฟิกไม่ได้ ใช้แบบเดาจากตัวเลขแทน:", str(e)[-150:])
@@ -319,6 +338,9 @@ def auto_pick(texts: list[str], provider: str = "", max_n: int = 4, skip_first: 
             if g:
                 picks[i] = clean(g)
     out: dict[int, dict] = {}
+    for g in picks.values():
+        if g:
+            g["auto"] = 1
     for i in sorted(picks):  # ไม่ติดกัน · ไม่เกิน max_n · กระจายทั้งคลิป (timeline ก่อน)
         if len(out) >= max_n or any(abs(i - j) < 2 for j in out) or not picks[i]:
             continue

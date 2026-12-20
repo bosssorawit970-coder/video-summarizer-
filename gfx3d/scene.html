@@ -41,17 +41,27 @@ function faceTex(color, label, big) {
   if (label) {
     let fs = big ? 300 : 150;
     g.font = `800 ${fs}px Kanit`;
-    while (g.measureText(label).width > 430 && fs > 40) { fs -= 8; g.font = `800 ${fs}px Kanit`; }
-    g.textAlign = "center"; g.textBaseline = "middle";
-    const y = big ? 470 : 230;
-    const lum = (h => { const n = parseInt(h.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; })(color);
-    if (lum > 0.62) {  // แผ่นสีอ่อน (เงิน) → ตัวหนังสือเข้ม อ่านชัด
-      g.fillStyle = "rgba(255,255,255,0.7)"; g.fillText(label, 256, y + 4);
-      g.fillStyle = "#1F2430"; g.fillText(label, 256, y);
-    } else {
-      g.fillStyle = "rgba(0,0,0,0.55)"; g.fillText(label, 258, y + 6);
-      g.fillStyle = "#ffffff"; g.fillText(label, 256, y);
+    while (g.measureText(label).width > 430 && fs > 76) { fs -= 8; g.font = `800 ${fs}px Kanit`; }
+    let lines = [label];
+    if (g.measureText(label).width > 430) {  // ยาวเกิน → แบ่ง 2 บรรทัด (ไม่ตัดทิ้ง ไม่ปล่อยแผ่นเปล่า)
+      const sp = label.lastIndexOf(" ", Math.ceil(label.length / 2) + 3);
+      const cut = sp > 0 ? sp : Math.ceil(label.length / 2);
+      lines = [label.slice(0, cut).trim(), label.slice(cut).trim()];
+      while (Math.max(...lines.map(l => g.measureText(l).width)) > 430 && fs > 40) { fs -= 6; g.font = `800 ${fs}px Kanit`; }
     }
+    g.textAlign = "center"; g.textBaseline = "middle";
+    const y0 = big ? 470 : 230;
+    const lum = (h => { const n = parseInt(h.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; })(color);
+    lines.forEach((ln, li) => {
+      const y = y0 + (li - (lines.length - 1) / 2) * fs * 1.05;
+      if (lum > 0.62) {  // แผ่นสีอ่อน (เงิน) → ตัวหนังสือเข้ม อ่านชัด
+        g.fillStyle = "rgba(255,255,255,0.7)"; g.fillText(ln, 256, y + 4);
+        g.fillStyle = "#1F2430"; g.fillText(ln, 256, y);
+      } else {
+        g.fillStyle = "rgba(0,0,0,0.55)"; g.fillText(ln, 258, y + 6);
+        g.fillStyle = "#ffffff"; g.fillText(ln, 256, y);
+      }
+    });
   }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
@@ -146,7 +156,7 @@ if (kind === "timeline") {
   };
 } else if (kind === "versus") {
   const L = P.left || {}, R = P.right || {};
-  const shortL = t => (t.length <= 7 ? t : (t.split(/\s+/)[0].length <= 7 ? t.split(/\s+/)[0] : ""));  // คำยาว → แผ่นเปล่า (ชื่อเต็มอยู่ด้านบน)
+  const shortL = t => t;  // ชื่อยาว → แผ่นย่อ/แบ่ง 2 บรรทัดเอง (เดิมปล่อยแผ่นเปล่า บอสงงว่าคืออะไร)
   const a = slab(PAL[0][0], PAL[0][1], shortL(str(L.title)), PORT ? -1.25 : -1.5, PORT ? 2.0 : 2.2, 3.0);
   const b = slab(PAL[1][0], PAL[1][1], shortL(str(R.title)), PORT ? 1.25 : 1.5, PORT ? 2.0 : 2.2, 3.0);
   draw = t => {
@@ -183,7 +193,7 @@ if (kind === "timeline") {
   };
 } else {
   const c = PAL[(+P.color || 0) % 4];
-  const o = slab(c[0], c[1], str(P.tag).slice(0, 6), 0, 1.9, 3.4);
+  const o = slab(c[0], c[1], str(P.tag).slice(0, 12), 0, 1.9, 3.4);
   draw = t => {
     rise(o, 0.15, t);
     const s = smoothstep(0, D, t);
