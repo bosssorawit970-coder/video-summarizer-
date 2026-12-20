@@ -2525,12 +2525,17 @@ def add_music_clips(video: Path, clips: list[dict], out: Path) -> None:
 FINAL_AUDIO = ["-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2"]
 
 
+# 📱 ให้ CapCut มือถือตัด/ลากได้ลื่น: ภาพเต็มเฟรมทุก 1 วิ (เดิม ~8 วิ → ลากแล้วภาพ/เสียงค้าง) · ติดป้ายสีแบบวิดีโอ (เดิมบางไฟล์เป็นแบบภาพถ่าย)
+EDIT_FRIENDLY = ["-g", "30", "-keyint_min", "30", "-color_range", "tv", "-colorspace", "bt709",
+                 "-color_primaries", "bt709", "-color_trc", "bt709"]
+
+
 def _final_video_args(nvenc: bool) -> list[str]:
     if nvenc:
         return ["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "22", "-b:v", "0",
-                "-profile:v", "high", "-pix_fmt", "yuv420p"]
+                "-profile:v", "high", "-pix_fmt", "yuv420p", *EDIT_FRIENDLY]
     return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-profile:v", "high",
-            "-level:v", "4.1", "-pix_fmt", "yuv420p"]
+            "-level:v", "4.1", "-pix_fmt", "yuv420p", *EDIT_FRIENDLY]
 
 
 def concat_copy(clips: list[Path], out: Path, workdir: Path) -> bool:

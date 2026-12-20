@@ -2711,8 +2711,8 @@ def join_xfade(files: list[Path], durs: list[float], out: Path, workdir: Path,
                 if f.stem not in used:
                     f.unlink(missing_ok=True)
         print(f"⏱ ⚡ ต่อฉากเป็น {len(groups)} ชุด · ใช้ชุดเดิมที่ไม่ได้แก้ {reuse} ชุด")
-        if not (gcache and P.concat_copy(groups, out, workdir)):
-            P.concat(groups, out, workdir)
+        # ต่อชุดฉากแบบแปลงใหม่ทั้งไฟล์ (เดิมต่อตรงๆ ไม่แปลง → CapCut มือถือค้างตรงรอยต่อทุก 20 ฉาก) · ช้าขึ้น ~1 นาทีต่อคลิป 15 นาที
+        P.concat(groups, out, workdir)
         return
     _join_xfade(files, durs, out, workdir, trans)
 
@@ -2752,7 +2752,7 @@ def _join_xfade(files: list[Path], durs: list[float], out: Path, workdir: Path,
     try:
         P.run(["ffmpeg", "-y", "-hide_banner", *inputs, "-filter_complex", ";".join(parts),
                "-map", vlast, "-map", alast, "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
-               "-r", "30", "-video_track_timescale", "90000", "-c:a", "aac", "-b:a", "160k",
+               "-pix_fmt", "yuv420p", *P.EDIT_FRIENDLY, "-r", "30", "-video_track_timescale", "90000", "-c:a", "aac", "-b:a", "160k",
                "-ar", "44100", "-ac", "2", "-movflags", "+faststart", str(out.resolve())], cwd=workdir)
     except RuntimeError as e:
         print("ทรานซิชันไม่สำเร็จ ต่อแบบธรรมดาแทน:", str(e)[-200:])
