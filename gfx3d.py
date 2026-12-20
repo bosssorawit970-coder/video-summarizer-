@@ -105,9 +105,9 @@ def _free_port() -> int:
     return p
 
 
-def _url(kind: str, data: dict, dur: float) -> str:
+def _url(kind: str, data: dict, dur: float, portrait: bool = False) -> str:
     d = base64.urlsafe_b64encode(json.dumps({**data, "kind": kind, "dur": dur}, ensure_ascii=False).encode()).decode().rstrip("=")
-    return f"http://127.0.0.1:{_server()}/scene.html?aspect=16:9&capture=1&d={d}"
+    return f"http://127.0.0.1:{_server()}/scene.html?aspect={'9:16' if portrait else '16:9'}&capture=1&d={d}"
 
 
 async def _cdp_render(url: str, dur: float, out: Path | None, still: float | None, w: int, h: int) -> bytes | None:
@@ -231,6 +231,7 @@ def clean(g) -> dict | None:
 
 
 def render(g: dict, dur: float, out: Path, cache: Path | None = None, w: int = 1920, h: int = 1080) -> Path:
+    """w < h = Shorts แนวตั้ง"""
     """วาดฉากกราฟิกยาว dur วิ → out (.mp4 ไม่มีเสียง) · เคยวาดแบบเดียวกันแล้วใช้ไฟล์เดิม"""
     g = clean(g)
     if not g:
@@ -244,7 +245,7 @@ def render(g: dict, dur: float, out: Path, cache: Path | None = None, w: int = 1
             return out
     t0 = time.time()
     tmp = out.with_name(out.stem + ".part.mp4")
-    _run(_cdp_render(_url(g["kind"], g, dur), dur, tmp, None, w, h), RENDER_CAP)
+    _run(_cdp_render(_url(g["kind"], g, dur, h > w), dur, tmp, None, w, h), RENDER_CAP)
     tmp.replace(out)
     print(f"⏱ 🎬 วาดฉากกราฟิก ({KINDS[g['kind']]} {dur:.1f} วิ) {time.time() - t0:.1f} วิ")
     if cache:
@@ -253,9 +254,10 @@ def render(g: dict, dur: float, out: Path, cache: Path | None = None, w: int = 1
     return out
 
 
-def preview(g: dict, dur: float = 6.0) -> bytes:
+def preview(g: dict, dur: float = 6.0, portrait: bool = False) -> bytes:
     """ภาพตัวอย่าง 1 ภาพ (ตอนฉากขึ้นครบ) ให้ดูในหน้าตัดต่อก่อนทำวิดีโอ · ~3-6 วิ"""
     g = clean(g)
     if not g:
         raise RuntimeError("ข้อมูลฉากกราฟิกไม่ครบ")
-    return _run(_cdp_render(_url(g["kind"], g, dur), dur, None, dur * 0.82, 1920, 1080), 60)
+    w, h = (1080, 1920) if portrait else (1920, 1080)
+    return _run(_cdp_render(_url(g["kind"], g, dur, portrait), dur, None, dur * 0.82, w, h), 60)

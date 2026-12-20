@@ -3869,7 +3869,7 @@ function edMusic() {  // เพลงบนไทม์ไลน์ · ยัง
 }
 function edMusicEdit() { if (!Array.isArray(edl.music)) edl.music = edMusic().map(m => { const c = {...m}; delete c.old; return c; }); return edl.music; }
 let edStory = false, edPlan = [];  // 📱 Shorts: ฉากจากบท (แก้ในหน้านี้ก่อน แล้วส่งทำวิดีโอใหม่ทีเดียว)
-const edFromScene = s => ({own: s.img || "", focus: s._focus || null, cam: s.cam || "", tr: s.tr || "", trd: s.trd || "", text: s.narration || "", options: s.options || []});
+const edFromScene = s => ({own: s.img || "", focus: s._focus || null, cam: s.cam || "", tr: s.tr || "", trd: s.trd || "", gfx: s.gfx || "", text: s.narration || "", options: s.options || []});
 function edSh() { return edStory ? edPlan : (job.shots || []); }
 function edImg(i) { return edStory ? (edPlan[i]?.own || "") : shotImg(i); }
 function edBaseFrom() {  // ภาพ/ตำแหน่ง/รอยต่อของแต่ละช็อต ตอนตัดครั้งล่าสุด (จากเครื่องบอส) · ไม่มี = ตอนเปิดหน้านี้
@@ -4036,7 +4036,7 @@ function edTools() {
     const i0 = sc[s.i].is[0], x = sh[i0] || {};
     lb = `ฉาก ${s.i + 1} · ${edT(sc[s.i].a)}–${edT(sc[s.i].b)} · “${x.text || ""}”`;
     tools = [["pick", "เปลี่ยนภาพ", ED_I.swap], ...((edStory ? (x.options || []).length > 1 : (x.auto_alts || []).length && !x.own) ? [["next", "ภาพถัดไป", ED_I.next]] : []),
-      ["look", "จัดภาพ", ED_I.move], ...(edStory ? [] : [["trim", "ยืด/หด", ED_I.trim], x.split?.img ? ["unsplit", "เลิกแบ่ง", ED_I.x] : ["split", "แบ่งภาพ", ED_I.split], ["gfx", x.gfx?.kind ? "แก้กราฟิก" : "กราฟิก", ED_I.gfx]]),
+      ["look", "จัดภาพ", ED_I.move], ...(edStory ? [["gfx", x.gfx?.kind ? "แก้กราฟิก" : "กราฟิก", ED_I.gfx]] : [["trim", "ยืด/หด", ED_I.trim], x.split?.img ? ["unsplit", "เลิกแบ่ง", ED_I.x] : ["split", "แบ่งภาพ", ED_I.split], ["gfx", x.gfx?.kind ? "แก้กราฟิก" : "กราฟิก", ED_I.gfx]]),
       ...(s.i && edStory ? [["trOpen", "รอยต่อ", ED_I.tr]] : []), ...(edStory ? [["playSc", "เล่นฉากนี้", ED_I.play]] : [])];  // คลิปยาว: รอยต่อแตะที่เพชรบนไทม์ไลน์
   } else if (s?.k === "tr" && sc[s.i]) {
     const x = sh[sc[s.i].is[0]] || {};
@@ -4127,7 +4127,8 @@ async function edLookSend(k, body) {
       if (body.tr !== undefined) x.tr = body.tr === "fade" ? "" : body.tr;
       if (body.trd !== undefined) x.trd = +body.trd < 0.3 ? 0.25 : "";
       if (body.focus !== undefined) x.focus = body.focus === "auto" ? null : body.focus;
-      if (body.cam !== undefined) x.cam = body.cam || ""; });
+      if (body.cam !== undefined) x.cam = body.cam || "";
+      if (body.gfx !== undefined) x.gfx = body.gfx && body.gfx.kind ? body.gfx : ""; });
     edMarkShots(edPlan); edRender(); return;
   }
   try { _shotsSet(await api(`/api/jobs/${job.id}/shots/${sc.is[0]}/look`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})); }
@@ -4371,7 +4372,7 @@ $("#edSheet").addEventListener("click", async e => {
     if (s === "gfxPrev") {
       h.textContent = "กำลังวาดตัวอย่าง… (~5 วิ)";
       try {
-        const r = await fetch("/api/gfx3d/preview", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({gfx: g, dur: Math.max(2, sc.b - sc.a)})});
+        const r = await fetch("/api/gfx3d/preview", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({gfx: g, dur: Math.max(2, sc.b - sc.a), portrait: edStory})});
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "วาดตัวอย่างไม่ได้");
         const im = $("#edGfxPrev"); URL.revokeObjectURL(im.src); im.src = URL.createObjectURL(await r.blob()); im.classList.remove("hidden");
         h.textContent = "ตัวอย่างตอนฉากขึ้นครบ · กด “ใช้ฉากนี้” แล้วกดทำวิดีโอ";
@@ -4483,7 +4484,7 @@ $("#edGo").onclick = async () => {
     if (edStory && edDirty.size) {  // Shorts: ส่งบทเดิม + ภาพ/ตำแหน่ง/กล้อง/รอยต่อที่แก้ → ทำใหม่เฉพาะฉากที่เปลี่ยน (ปก/แคปชันใช้ของเดิม)
       await api(`/api/jobs/${job.id}/overlays`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({items: ovl})});
       const scenes = (job.plan?.scenes || []).map((s0, i) => { const x = edPlan[i] || {};
-        const o = {...s0, img: x.own || s0.img, cam: x.cam || "", tr: x.tr || "", trd: x.trd || ""};
+        const o = {...s0, img: x.own || s0.img, cam: x.cam || "", tr: x.tr || "", trd: x.trd || "", gfx: x.gfx || ""};
         if (x.focus) o._focus = x.focus; else delete o._focus;
         if (x.own && x.own !== s0.img && !(o.options || []).includes(x.own)) o.options = [...(o.options || []), x.own];
         if (x.own !== s0.img) o.img_locked = true;

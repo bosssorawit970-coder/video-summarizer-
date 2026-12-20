@@ -3008,6 +3008,19 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
             if sc["_open"] == "cover":
                 sc["_cov_flash"] = 1  # อยู่ในกุญแจแคช → ทำฉากแรกใหม่ฉากเดียว
         src = moving.get(k) or scene_dir / s["img"]
+        if isinstance(s.get("gfx"), dict) and narr:  # 🎬 ฉากกราฟิก 3D (บอสเลือกในหน้าตัดต่อ) แทนภาพ · วาดไม่ได้ → ใช้ภาพเดิม
+            try:
+                import gfx3d as GX
+                Wg, Hg = size_for(layout)
+                gd = round(float(P.probe(narr)["duration"]) + 1.0, 1)
+                gf = scene_dir / f"gfx3d_{k:03}.mp4"
+                GX.render(s["gfx"], gd, gf, scene_dir.parent / "gfx_cache", Wg, Hg)
+                src = gf
+                sc.update(own_video=True, img_locked=True, cam="still", graphic=None)
+                for k_ in ("_shots", "badge", "quote"):
+                    sc.pop(k_, None)
+            except Exception as e:
+                print(f"วาดฉากกราฟิกฉาก {k + 1} ไม่ได้ ใช้ภาพเดิม:", str(e)[-200:])
         key = _scene_key(sc, i, src, narr, layout, subtitles, clean, brand, sfx, frame, less_text, ambience, "edit3")  # edit3: ทิ้งแคชฉากที่เคยพังแล้วหลุดตัวหนังสือ
         hit = cache / f"scene_{key}.mp4"
         if hit.exists() and (cache / f"scene_{key}.dur").exists():  # ฉากนี้ไม่เปลี่ยน → ใช้ของเดิม

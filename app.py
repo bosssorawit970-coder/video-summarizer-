@@ -3030,7 +3030,7 @@ async def gfx_preview_api(req: Request):
     import gfx3d as GX
     body = await req.json()
     try:
-        img = await asyncio.to_thread(GX.preview, body.get("gfx") or {}, float(body.get("dur") or 6))
+        img = await asyncio.to_thread(GX.preview, body.get("gfx") or {}, float(body.get("dur") or 6), bool(body.get("portrait")))
     except Exception as e:
         return JSONResponse({"error": P.error_text(e)}, status_code=400)
     return Response(img, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
@@ -4184,6 +4184,7 @@ async def list_jobs(_: Request):
 
 
 async def render_job(req: Request):
+    import gfx3d as GX
     jid = req.path_params["jid"]
     j, err = _get(jid)
     if err:
@@ -4226,6 +4227,7 @@ async def render_job(req: Request):
                                   if isinstance(s.get("_focus"), list) and len(s["_focus"]) == 2 else {}),
                                **({"tr": s["tr"]} if s.get("tr") in ST.XF_TYPES and s.get("tr") != "fade" else {}),
                                **({"trd": 0.25} if _num(s.get("trd"), 0.35) < 0.3 else {}),
+                               **({"gfx": GX.clean(s["gfx"])} if isinstance(s.get("gfx"), dict) and GX.clean(s["gfx"]) else {}),
                                "graphic": G2.clean(s.get("graphic"), "", strict=False) if isinstance(s.get("graphic"), dict)
                                and not s["graphic"].get("off") else None})
         if not scenes:

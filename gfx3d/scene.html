@@ -30,6 +30,7 @@ Object.defineProperties(st, { width: { get: () => st.W }, height: { get: () => s
 const world = createPhysicalWorld("noir-maquette", { shadowSpan: 10 });
 const { scene, camera } = world;
 const ease = x => 1 - Math.pow(1 - x, 3);
+const PORT = st.isPortrait;  // Shorts แนวตั้ง: ข้อความบน · แผ่นเหล็กกลางจอ · ล่าง ~35% เว้นให้ซับ
 
 function faceTex(color, label, big) {
   const c = document.createElement("canvas"); c.width = 512; c.height = 1024;
@@ -43,8 +44,14 @@ function faceTex(color, label, big) {
     while (g.measureText(label).width > 430 && fs > 40) { fs -= 8; g.font = `800 ${fs}px Kanit`; }
     g.textAlign = "center"; g.textBaseline = "middle";
     const y = big ? 470 : 230;
-    g.fillStyle = "rgba(0,0,0,0.55)"; g.fillText(label, 258, y + 6);
-    g.fillStyle = "#ffffff"; g.fillText(label, 256, y);
+    const lum = (h => { const n = parseInt(h.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; })(color);
+    if (lum > 0.62) {  // แผ่นสีอ่อน (เงิน) → ตัวหนังสือเข้ม อ่านชัด
+      g.fillStyle = "rgba(255,255,255,0.7)"; g.fillText(label, 256, y + 4);
+      g.fillStyle = "#1F2430"; g.fillText(label, 256, y);
+    } else {
+      g.fillStyle = "rgba(0,0,0,0.55)"; g.fillText(label, 258, y + 6);
+      g.fillStyle = "#ffffff"; g.fillText(label, 256, y);
+    }
   }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
@@ -69,16 +76,22 @@ function txt(s, x, y, size, color, o = {}) {
   st.drawText(s, x, y, { size, weight: 800, family: "Kanit", color, baseline: "top", maxWidth: o.maxWidth || st.safe.w * 0.5, align: o.align || "left" });
 }
 function cam(x, y, z, lx, ly) {
-  camera.fov = 40; camera.position.set(x, y, z); camera.lookAt(lx, ly, 0); camera.updateProjectionMatrix();
+  if (PORT) {  // แนวตั้ง: กล้องถอยออก วางของไว้กลางจอค่อนล่าง (ไม่ชดเชยด้านซ้ายแบบคลิปยาว)
+    camera.fov = 60; camera.position.set(x, y + 0.6, z * 1.02); camera.lookAt(x * 0.35, ly + 0.3, 0);  // ของอยู่ ~35-65% ของจอ (ซับ Shorts อยู่ล่าง)
+  } else {
+    camera.fov = 40; camera.position.set(x, y, z); camera.lookAt(lx, ly, 0);
+  }
+  camera.updateProjectionMatrix();
 }
+const TOP = () => st.safe.top + (PORT ? 150 : 8);  // Shorts: เว้นขอบบนให้ชื่อช่อง/ปุ่มของ YouTube
 
 let draw;
 if (kind === "timeline") {
   const items = (Array.isArray(P.items) ? P.items : []).filter(i => i && (i.year || i.name)).slice(0, 4);
   if (!items.length) items.push({ year: "????", name: "ใส่ปี" });
   const title = str(P.title);
-  const n = items.length, gap = 2.4, step = Math.max(1.2, (D - (title ? 3.0 : 1.2)) / n);  // มีหัวข้อสรุป → เก็บท้ายไว้ ~2.8 วิ
-  const sl = items.map((it, i) => slab(PAL[i % 4][0], PAL[i % 4][1], str(it.year), (i - (n - 1) / 2) * gap));
+  const n = items.length, gap = PORT ? 1.9 : 2.4, step = Math.max(1.2, (D - (title ? 3.0 : 1.2)) / n);  // มีหัวข้อสรุป → เก็บท้ายไว้ ~2.8 วิ
+  const sl = items.map((it, i) => slab(PAL[i % 4][0], PAL[i % 4][1], str(it.year), (i - (n - 1) / 2) * gap, PORT ? 1.45 : 1.6));
   draw = t => {
     let k = Math.min(n - 1, Math.floor((t - 0.2) / step)); if (k < 0) k = 0;
     sl.forEach((o, i) => rise(o, 0.2 + i * step, t));
@@ -88,7 +101,7 @@ if (kind === "timeline") {
     const fx = cx * (1 - end);
     cam(fx + 1.6 - 1.2 * end, 2.2 + 0.8 * end, 8.2 + (n - 1) * 1.6 * end, fx - 1.5 - 0.5 * end, 1.4 - 0.3 * end);
     world.renderToStage(st);
-    const x = st.safe.left + 10, y = st.safe.top + 8, H = 140, ctx = st.ctx;
+    const x = st.safe.left + 10, y = TOP(), H = PORT ? 130 : 140, ctx = st.ctx;
     const it = items[k];
     const a = smoothstep(0.2 + k * step + 0.4, 0.2 + k * step + 0.9, t) * (k < n - 1 ? 1 - smoothstep(0.2 + (k + 1) * step - 0.4, 0.2 + (k + 1) * step, t) : 1 - smoothstep(0, 0.25, end));
     ctx.save(); ctx.globalAlpha = a;
@@ -122,22 +135,38 @@ if (kind === "timeline") {
     const z = 9 - 1.2 * smoothstep(0, D, t);
     cam(1.4, 2.0, z, -1.6, 1.6);
     world.renderToStage(st);
-    const x = st.safe.left + 10, y = st.safe.top + 8, ctx = st.ctx;
+    const x = st.safe.left + 10, y = TOP(), ctx = st.ctx;
     ctx.save(); ctx.globalAlpha = smoothstep(0.5, 1.0, t);
-    txt(shown, x, y, 190, c[1], { maxWidth: st.safe.w * 0.45 });
-    if (P.unit) txt(str(P.unit), x, y + 205, 90, "#F8FAFC", { maxWidth: st.safe.w * 0.45 });
-    if (P.label) txt(str(P.label), x, y + (P.unit ? 310 : 215), 50, "rgba(226,232,240,0.85)", { maxWidth: st.safe.w * 0.45 });
+    txt(shown, x, y, 190, c[1], { maxWidth: st.safe.w * (PORT ? 0.9 : 0.45) });
+    if (P.unit) txt(str(P.unit), x, y + 205, 90, "#F8FAFC", { maxWidth: st.safe.w * (PORT ? 0.9 : 0.45) });
+    if (P.label) txt(str(P.label), x, y + (P.unit ? 310 : 215), 50, "rgba(226,232,240,0.85)", { maxWidth: st.safe.w * (PORT ? 0.9 : 0.45) });
     ctx.restore();
   };
 } else if (kind === "versus") {
   const L = P.left || {}, R = P.right || {};
-  const a = slab(PAL[0][0], PAL[0][1], str(L.title), -1.5, 2.2, 3.0);
-  const b = slab(PAL[1][0], PAL[1][1], str(R.title), 1.5, 2.2, 3.0);
+  const shortL = t => (t.length <= 7 ? t : (t.split(/\s+/)[0].length <= 7 ? t.split(/\s+/)[0] : ""));  // คำยาว → แผ่นเปล่า (ชื่อเต็มอยู่ด้านบน)
+  const a = slab(PAL[0][0], PAL[0][1], shortL(str(L.title)), PORT ? -1.25 : -1.5, PORT ? 2.0 : 2.2, 3.0);
+  const b = slab(PAL[1][0], PAL[1][1], shortL(str(R.title)), PORT ? 1.25 : 1.5, PORT ? 2.0 : 2.2, 3.0);
   draw = t => {
     rise(a, 0.2, t); rise(b, Math.min(1.2, D * 0.25), t);
     cam(0, 2.3, 9.4 - 0.8 * smoothstep(0, D, t), 0, 1.7);
     world.renderToStage(st);
-    const ctx = st.ctx, y = st.safe.top + 8, W = st.width;
+    const ctx = st.ctx, y = TOP(), W = st.width;
+    if (PORT) {  // แนวตั้ง: ซ้ายบน · VS · ขวา เรียงลงมา
+      const cx = W / 2;
+      ctx.save(); ctx.globalAlpha = smoothstep(0.6, 1.1, t);
+      txt(str(L.title), cx, y, 104, "#F8FAFC", { align: "center", maxWidth: W * 0.86 });
+      if (L.sub) txt(str(L.sub), cx, y + 118, 44, "rgba(226,232,240,0.85)", { align: "center", maxWidth: W * 0.86 });
+      ctx.restore();
+      ctx.save(); ctx.globalAlpha = smoothstep(Math.min(2.0, D * 0.45), Math.min(2.4, D * 0.55), t);
+      txt("VS", cx, y + 180, 90, "#FDE68A", { align: "center", maxWidth: 300 });
+      ctx.restore();
+      ctx.save(); ctx.globalAlpha = smoothstep(Math.min(1.6, D * 0.3), Math.min(2.1, D * 0.4), t);
+      txt(str(R.title), cx, y + 285, 104, "#FCA5A5", { align: "center", maxWidth: W * 0.86 });
+      if (R.sub) txt(str(R.sub), cx, y + 403, 44, "rgba(226,232,240,0.85)", { align: "center", maxWidth: W * 0.86 });
+      ctx.restore();
+      return;
+    }
     ctx.save(); ctx.globalAlpha = smoothstep(0.6, 1.1, t);
     txt(str(L.title), st.safe.left + 10, y, 96, "#F8FAFC", { maxWidth: W * 0.36 });
     if (L.sub) txt(str(L.sub), st.safe.left + 10, y + 112, 44, "rgba(226,232,240,0.85)", { maxWidth: W * 0.36 });
@@ -158,11 +187,11 @@ if (kind === "timeline") {
     const s = smoothstep(0, D, t);
     cam(1.8 - 0.8 * s, 2.2, 8.4 - 0.9 * s, -1.6, 1.6);
     world.renderToStage(st);
-    const x = st.safe.left + 10, y = st.safe.top + 40, ctx = st.ctx;
+    const x = st.safe.left + 10, y = TOP() + (PORT ? 0 : 32), ctx = st.ctx;
     ctx.save(); ctx.globalAlpha = smoothstep(0.5, 1.0, t);
     if (P.kicker) txt(str(P.kicker), x, y, 54, c[1]);
-    txt(str(P.name || "ชื่อ"), x, y + (P.kicker ? 66 : 0), 140, "#F8FAFC", { maxWidth: st.safe.w * 0.55 });
-    if (P.sub) txt(str(P.sub), x, y + (P.kicker ? 66 : 0) + 165, 52, "rgba(226,232,240,0.85)", { maxWidth: st.safe.w * 0.55 });
+    txt(str(P.name || "ชื่อ"), x, y + (P.kicker ? 66 : 0), 140, "#F8FAFC", { maxWidth: st.safe.w * (PORT ? 0.9 : 0.55) });
+    if (P.sub) txt(str(P.sub), x, y + (P.kicker ? 66 : 0) + 165, 52, "rgba(226,232,240,0.85)", { maxWidth: st.safe.w * (PORT ? 0.9 : 0.55) });
     ctx.restore();
   };
 }
