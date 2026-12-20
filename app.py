@@ -3053,15 +3053,30 @@ async def gfx_preview_api(req: Request):
     import gfx3d as GX
     body = await req.json()
     bg = None  # ภาพของฉากนั้นเป็นพื้น (แบบภาพ + ตัวเลขทับ)
-    jid_, im_ = str(body.get("job") or ""), str(body.get("img") or "")
-    if jid_ in jobs and re.fullmatch(SCENE_FILE, im_):
+    jid_ = str(body.get("job") or "")
+
+    def _find(nm):
+        nm = str(nm or "")
+        if jid_ not in jobs or not re.fullmatch(SCENE_FILE, nm):
+            return None
         d_ = job_dir(jid_)
-        for c_ in (d_ / "scenes" / im_, _work(d_, "work_cut") / "scenes" / im_):
+        for c_ in (d_ / "scenes" / nm, _work(d_, "work_cut") / "scenes" / nm):
+            c_ = c_.with_suffix(".png") if c_.suffix == ".mp4" else c_
             if c_.is_file() and c_.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
-                bg = c_
-                break
+                return c_
+        return None
+    bg = _find(body.get("img"))
+    bg2 = next((p_ for p_ in map(_find, body.get("img2") or []) if p_ and p_ != bg), None)  # ภาพที่ 2 (การ์ดภาพ/แบ่งจอ)
+    g = body.get("gfx") or {}
+    if g.get("kind") in GX.NEED_BG2 and not bg2:
+        return JSONResponse({"error": "แบบนี้ต้องมีภาพ 2 ภาพ — ฉากนี้/ฉากข้างๆ ยังไม่มีภาพ"}, status_code=400)
+    if g.get("kind") == "callout" and not g.get("pt"):
+        pt = await asyncio.to_thread(GX.locate, bg, str(g.get("name") or ""))
+        if not pt:
+            return JSONResponse({"error": f"AI หา “{g.get('name') or ''}” ในภาพของฉากนี้ไม่เจอ (ต้องมีคีย์ Gemini) — ลองพิมพ์ชื่อให้ตรงกับที่เห็นในภาพ"}, status_code=400)
+        g = {**g, "pt": pt}
     try:
-        img = await asyncio.to_thread(GX.preview, body.get("gfx") or {}, float(body.get("dur") or 6), bool(body.get("portrait")), bg)
+        img = await asyncio.to_thread(GX.preview, g, float(body.get("dur") or 6), bool(body.get("portrait")), bg, bg2)
     except Exception as e:
         return JSONResponse({"error": P.error_text(e)}, status_code=400)
     return Response(img, media_type="image/jpeg", headers={"Cache-Control": "no-store"})

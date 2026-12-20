@@ -543,7 +543,20 @@ def _user_gfx(scenes: list[dict], sc: list[dict], sd: Path, cache: Path, progres
             bgi = sd / str(x.get("img") or "") if x.get("img") else None  # ภาพของฉาก (ถ้าเป็นภาพนิ่ง) เป็นพื้น + ตัวเลขทับ
             if not (bgi and bgi.is_file() and bgi.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")):
                 bgi = None
-            GX.render(g, float(x.get("_D") or (s["b"] - s["a"])), out, cache, bg=bgi)
+            def _st(nm):
+                p_ = sd / str(nm or "")
+                return p_ if nm and p_.is_file() and p_.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") else None
+            bg2 = None
+            if g.get("kind") in GX.NEED_BG2:  # ภาพที่ 2 = ภาพฉากถัดไป/ก่อนหน้า
+                bg2 = next((p_ for p_ in (_st(y.get("img")) for y in scenes[k + 1:k + 2] + scenes[max(0, k - 1):k]) if p_ and p_ != bgi), None)
+                if not (bgi and bg2):
+                    raise RuntimeError("ภาพไม่พอสำหรับ " + GX.KINDS[g["kind"]])
+            if g.get("kind") == "callout" and not g.get("pt"):
+                pt = GX.locate(bgi, g.get("name", ""))
+                if not pt:
+                    raise RuntimeError(f"หา \"{g.get('name')}\" ในภาพไม่เจอ")
+                g["pt"] = pt
+            GX.render(g, float(x.get("_D") or (s["b"] - s["a"])), out, cache, bg=bgi, bg2=bg2)
         except Exception as e:
             print(f"วาดฉากกราฟิกฉาก {k + 1} ไม่ได้ ใช้ภาพเดิม:", str(e)[-200:])
             continue

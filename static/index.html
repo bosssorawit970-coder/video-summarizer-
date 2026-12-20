@@ -4376,7 +4376,7 @@ function edMuSheet(i, isNew) {
 }
 let edMuAudio = null;
 // 🎬 ฉากกราฟิก 3D (คลิปยาว): ไทม์ไลน์ปี · ตัวเลขใหญ่ · เทียบ 2 ฝั่ง · การ์ดชื่อ — วาดตอนกดทำวิดีโอ ~30-60 วิ/ฉาก (เพดาน 3 นาที)
-const GFX_K = [["timeline", "ไทม์ไลน์ปี"], ["bignum", "ตัวเลขใหญ่"], ["ring", "วงแหวน %"], ["change", "จาก → เป็น"], ["bars", "กราฟแท่ง"], ["versus", "เทียบ 2 ฝั่ง"], ["card", "การ์ดชื่อ"]];
+const GFX_K = [["kinetic", "หัวข้อเด้ง"], ["callout", "ป้ายชี้"], ["photo", "การ์ดภาพ"], ["split", "แบ่งจอเทียบ"], ["timeline", "ไทม์ไลน์ปี"], ["bignum", "ตัวเลขใหญ่"], ["ring", "วงแหวน %"], ["change", "จาก → เป็น"], ["bars", "กราฟแท่ง"], ["versus", "เทียบ 2 ฝั่ง"], ["card", "การ์ดชื่อ"]];
 let edGfx = null, edGfxMem = {};
 function edGfxGuess(k) {
   const sc = edScenes()[k], sh = edSh(), text = sc.is.map(i => sh[i]?.text || "").join(" ");
@@ -4388,7 +4388,7 @@ function edGfxGuess(k) {
   if (ch) return {kind: "change", from: ch[1], to: ch[3], fromLabel: "", toLabel: "", label: ""};
   const num = text.match(/\d[\d,.]*/);
   if (num) return {kind: "bignum", number: num[0], unit: "", label: ""};
-  return {kind: "card", name: "", sub: "", kicker: "", tag: ""};
+  return {kind: "kinetic", title: (sh[sc.is[0]]?.headline || "").slice(0, 24), sub: ""};
 }
 function edGfxForm() {
   const g = edGfx, v = x => esc(x || ""), inp = (f, val, ph) => `<input type="text" data-gf="${f}" value="${v(val)}" placeholder="${ph}" maxlength="40">`;
@@ -4397,6 +4397,11 @@ function edGfxForm() {
     return it.map((x, i) => `<div class="edGfxRow">${inp(`items.${i}.year`, x.year, "ปี").replace('type="text"', 'type="text" style="flex:0 0 76px"')}${inp(`items.${i}.name`, x.name, i ? "ชื่อ (ว่างได้)" : "ชื่อ")}${inp(`items.${i}.sub`, x.sub, "คำอธิบาย")}</div>`).join("")
       + `<div class="lab">หัวข้อสรุปตอนจบ (ว่างได้)</div>${inp("title", g.title, "เช่น ไตรภาคตำรวจอวกาศ")}`;
   }
+  if (g.kind === "kinetic") return `${inp("title", g.title, "คำสำคัญตัวใหญ่ เช่น ถอดออกจากร้าน")}${inp("sub", g.sub, "บรรทัดในแถบเหลือง (ว่างได้)")}`;
+  if (g.kind === "callout") return `${inp("name", g.name, "ชื่อสิ่งที่ชี้ในภาพ เช่น Depresso")}${inp("sub", g.sub, "คำอธิบาย (ว่างได้)")}<div class="hint" style="color:#b9b9c4;margin-top:6px">AI หาตำแหน่งในภาพของฉากนี้ให้เอง (ต้องมีคีย์ Gemini)</div>`;
+  if (g.kind === "photo") return `${inp("caption", g.caption, "คำบรรยายใต้ภาพ")}${inp("tag", g.tag, "ป้ายชมพู เช่น ของแถม!")}<div class="hint" style="color:#b9b9c4;margin-top:6px">ภาพในการ์ด = ภาพตัวเลือกอื่นของฉากนี้ หรือภาพฉากถัดไป</div>`;
+  if (g.kind === "split") return `<div class="lab">ภาพบน (ภาพของฉากนี้)</div><div class="edGfxRow">${inp("left.title", g.left?.title, "ชื่อ")}${inp("left.sub", g.left?.sub, "คำอธิบาย")}</div>`
+    + `<div class="lab">ภาพล่าง (ภาพฉากถัดไป)</div><div class="edGfxRow">${inp("right.title", g.right?.title, "ชื่อ")}${inp("right.sub", g.right?.sub, "คำอธิบาย")}</div>`;
   if (g.kind === "bars") {
     const it = [...(g.items || []), {}, {}, {}, {}].slice(0, 4);
     return `<div class="lab">หัวข้อ (ว่างได้)</div>${inp("title", g.title, "เช่น ยอดวิวใน 24 ชั่วโมง")}`
@@ -4516,7 +4521,8 @@ $("#edSheet").addEventListener("click", async e => {
     if (s === "gfxPrev") {
       h.textContent = "กำลังวาดตัวอย่าง… (~5 วิ)";
       try {
-        const r = await fetch("/api/gfx3d/preview", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({gfx: g, dur: Math.max(2, sc.b - sc.a), portrait: edStory, job: job?.id, img: edSh()[sc.is[0]]?.img || ""})});
+        const r = await fetch("/api/gfx3d/preview", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({gfx: g, dur: Math.max(2, sc.b - sc.a), portrait: edStory, job: job?.id, img: edSh()[sc.is[0]]?.img || "",
+          img2: [...(edSh()[sc.is[0]]?.options || []), ...[edScenes()[k + 1], edScenes()[k - 1]].filter(Boolean).map(z => edSh()[z.is[0]]?.img)].filter(Boolean)})});
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "วาดตัวอย่างไม่ได้");
         const im = $("#edGfxPrev"); URL.revokeObjectURL(im.src); im.src = URL.createObjectURL(await r.blob()); im.classList.remove("hidden");
         h.textContent = "ตัวอย่างตอนฉากขึ้นครบ · กด “ใช้ฉากนี้” แล้วกดทำวิดีโอ";

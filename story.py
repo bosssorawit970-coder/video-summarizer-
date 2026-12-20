@@ -2091,6 +2091,8 @@ def full_frame_ok(img: Path, W: int, H: int) -> bool:
         from PIL import Image
         with Image.open(img) as im:
             w, h = im.size
+        if max(W / max(1, w), H / max(1, h)) > 2.4:  # ภาพเล็กเกิน ต้องขยายเกิน 2.4 เท่า → ภาพแตก · วางกลางจอบนพื้นเบลอแทน
+            return False
         return w / max(1, h) <= 1.1
     except Exception:
         return False
@@ -2411,7 +2413,9 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         import cartoon as CT
         import mascot as MS
         dr_ = G._Draw(ass, 0, D)
-        CT.draw_label(dr_, scene, i, W, H, D, sty["mood"], scene.get("_title", ""), int(scene.get("_n") or 0))
+        n_ = int(scene.get("_n") or 0)
+        if i == 0 or (n_ > 2 and i == n_ - 1):  # ป้ายหัวข้อ (WAIT WHAT!/STORY/NO WAY!) เฉพาะฉากเปิด+ฉากจบ — เดิมขึ้นทุกฉาก บอสว่าดูเก่า/รก (จุดสำคัญใช้ "หัวข้อเด้ง" แทน)
+            CT.draw_label(dr_, scene, i, W, H, D, sty["mood"], scene.get("_title", ""), n_)
         pack = brand.get("mascot_pack") or {}
         mp = MS.pick(pack, sty["mood"], i) if pack else None
         if mp is not None:
@@ -3040,10 +3044,28 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
                 Wg, Hg = size_for(layout)
                 gd = round(float(P.probe(narr)["duration"]) + 1.0, 1)
                 gf = scene_dir / f"gfx3d_{k:03}.mp4"
-                bgi = scene_dir / s["img"] if s.get("img") else None  # ภาพของฉากเป็นพื้น + ตัวเลขทับ (ไม่มีภาพ → แผ่นเหล็ก 3D แบบเดิม)
-                if not (bgi and bgi.is_file() and bgi.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")):
-                    bgi = None
-                GX.render(s["gfx"], gd, gf, scene_dir.parent / "gfx_cache", Wg, Hg, bg=bgi)
+                def _still(nm):  # ภาพนิ่งของไฟล์ (คลิป → ภาพตัวอย่าง .png)
+                    if not nm:
+                        return None
+                    p_ = scene_dir / nm
+                    if p_.suffix.lower() == ".mp4":
+                        p_ = p_.with_suffix(".png")
+                    return p_ if p_.is_file() and p_.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") else None
+                bgi = _still(s.get("img"))  # ภาพของฉากเป็นพื้น + ตัวเลขทับ (ไม่มีภาพ → แผ่นเหล็ก 3D แบบเดิม)
+                gk_ = s["gfx"].get("kind")
+                bg2 = None
+                if gk_ in GX.NEED_BG2:  # ภาพที่ 2: ภาพตัวเลือกอื่นของฉากนี้ → ภาพฉากถัดไป → ฉากก่อนหน้า
+                    cands = [o for o in (s.get("options") or []) if o != s.get("img")]
+                    cands += [x.get("img") for x in (scenes[k + 1:k + 2] + scenes[max(0, k - 1):k])]
+                    bg2 = next((p_ for p_ in map(_still, cands) if p_ and p_ != bgi), None)
+                    if not (bgi and bg2):
+                        raise RuntimeError("ภาพไม่พอสำหรับ " + GX.KINDS[gk_])
+                if gk_ == "callout" and not s["gfx"].get("pt"):  # 🎯 ให้ AI หาว่าสิ่งที่พูดถึงอยู่ตรงไหนในภาพ (หาไม่เจอ → ใช้ภาพเดิม)
+                    pt = GX.locate(bgi, s["gfx"].get("name", ""))
+                    if not pt:
+                        raise RuntimeError(f"หา \"{s['gfx'].get('name')}\" ในภาพไม่เจอ")
+                    s["gfx"]["pt"] = pt
+                GX.render(s["gfx"], gd, gf, scene_dir.parent / "gfx_cache", Wg, Hg, bg=bgi, bg2=bg2)
                 src = gf
                 sc.update(own_video=True, img_locked=True, cam="still", graphic=None)
                 for k_ in ("_shots", "badge", "quote"):

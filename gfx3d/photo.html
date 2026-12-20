@@ -26,16 +26,28 @@ const ss = (a, b, x) => { const t = cl((x - a) / (b - a)); return t * t * (3 - 2
 const ease = x => 1 - Math.pow(1 - cl(x), 3);
 const back = x => { x = cl(x); const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
 const YEL = "#FFD400", PINK = "#FF3D8B";
-const img = new Image();
-let imgOk = false;
+const img = new Image(), img2 = new Image();
+let imgOk = false, img2Ok = false;
 
-function cover(t) {  // ภาพเต็มจอ ซูมเข้าช้าๆ นิ่งๆ (ไม่สั่น)
+let TF = { s: 1, x: 0, y: 0 };  // ตำแหน่งภาพพื้นล่าสุด (ใช้แปลงจุดในภาพ → จุดบนจอ ของป้ายชี้)
+function cover(t, fx = 0.5, fy = 0.5) {  // ภาพเต็มจอ ซูมเข้าช้าๆ นิ่งๆ (ไม่สั่น) · fx,fy = จุดที่อยากให้อยู่ในจอ
   g.fillStyle = "#111"; g.fillRect(0, 0, W, H);
   if (!imgOk) return;
-  const s = Math.max(W / img.width, H / img.height) * (1.02 + 0.06 * (t / D));
+  const z = 1.02 + 0.06 * (t / D);
+  if (PORT && img.width / img.height > 1.2) {  // ภาพแนวนอนในจอแนวตั้ง: วางเต็มความกว้างกลางจอ + พื้นเบลอ (ไม่ซูมจนภาพแตก)
+    const sb = Math.max(W / img.width, H / img.height) * 1.1;
+    g.save(); g.filter = "blur(36px) brightness(0.7)"; g.drawImage(img, (W - img.width * sb) / 2, (H - img.height * sb) / 2, img.width * sb, img.height * sb); g.restore();
+    const s = (W / img.width) * 1.18 * z, w = img.width * s, h = img.height * s;
+    const x = cl(W / 2 - fx * w, W - w, 0), y = H * 0.46 - h / 2;
+    g.drawImage(img, x, y, w, h); TF = { s, x, y }; return;
+  }
+  const s = Math.max(W / img.width, H / img.height) * z;
   const w = img.width * s, h = img.height * s;
-  g.drawImage(img, (W - w) / 2, (H - h) / 2 - (PORT ? 0 : 10 * t / D), w, h);
+  const x = cl(W / 2 - fx * w, W - w, 0), y = cl(H * 0.42 - fy * h, H - h, 0) - (PORT ? 0 : 10 * t / D);
+  g.drawImage(img, x, y, w, h); TF = { s, x, y };
 }
+function drawCover(im, x, y, w, h, z = 1) { const s = Math.max(w / im.width, h / im.height) * z, iw = im.width * s, ih = im.height * s;
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.drawImage(im, x + (w - iw) / 2, y + (h - ih) / 2, iw, ih); g.restore(); }
 function shade(a) {  // มืดลงด้านที่วางตัวหนังสือ ให้อ่านชัดแต่ยังเห็นภาพ
   const gr = PORT ? g.createLinearGradient(0, 0, 0, H * 0.7) : g.createLinearGradient(0, 0, W * 0.75, 0);
   gr.addColorStop(0, `rgba(0,0,0,${0.72 * a})`); gr.addColorStop(0.55, `rgba(0,0,0,${0.45 * a})`); gr.addColorStop(1, "rgba(0,0,0,0)");
@@ -167,6 +179,78 @@ if (P.kind === "bignum") {
     T(B ? fmt(B, A && B ? A[1] + (B[1] - A[1]) * p : B[1]) : str(P.to), L, yB + (PORT ? 60 : 52), (PORT ? 200 : 180) * (0.8 + 0.2 * back(b)), YEL, { maxW: MAXW });
     g.restore();
   };
+} else if (P.kind === "callout") {  // 🎯 ป้ายชี้: วงกลมล้อมสิ่งที่บทพูดถึงในภาพ + เส้นโยงไปป้ายชื่อ (ตำแหน่งจาก AI ดูภาพ)
+  const pt = Array.isArray(P.pt) ? P.pt : [0.5, 0.5, 0.18];
+  draw = t => {
+    cover(t, pt[0], pt[1]);
+    const cx = TF.x + pt[0] * img.width * TF.s, cy = TF.y + pt[1] * img.height * TF.s;
+    const r = Math.max(90, Math.min(W * 0.32, pt[2] * img.width * TF.s)), a = ss(0.3, 0.7, t), rr_ = r * back(ss(0.3, 0.8, t));
+    g.save(); g.globalAlpha = 0.4 * a; g.fillStyle = "#000"; g.beginPath(); g.rect(0, 0, W, H); g.arc(cx, cy, rr_, 0, Math.PI * 2, true); g.fill("evenodd"); g.restore();
+    g.save(); g.globalAlpha = a; g.strokeStyle = YEL; g.lineWidth = PORT ? 12 : 10; g.beginPath(); g.arc(cx, cy, rr_, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ss(0.3, 0.9, t)); g.stroke(); g.restore();
+    const lx = cy > H * 0.45 ? L : L, ly = cy > H * 0.45 ? TOP : Math.min(H * 0.62, cy + r + 160);
+    const b = ss(0.8, 1.2, t); if (b <= 0) return;
+    g.save(); g.globalAlpha = b;
+    const ang = Math.atan2(ly + 60 - cy, lx + 200 - cx), ex = cx + Math.cos(ang) * rr_, ey = cy + Math.sin(ang) * rr_;
+    g.strokeStyle = "#fff"; g.lineWidth = 7; g.beginPath(); g.moveTo(ex, ey); g.lineTo(ex + (lx + 200 - ex) * ease(b), ey + (ly + 66 - ey) * ease(b)); g.stroke();
+    g.font = `800 ${PORT ? 84 : 72}px Kanit`; const nw = Math.min(MAXW, g.measureText(str(P.name)).width + 60), nh = (PORT ? 84 : 72) * 1.45;
+    g.fillStyle = YEL; g.strokeStyle = "#000"; g.lineWidth = 7; g.beginPath(); g.roundRect(lx - 20, ly, nw, nh, 22); g.fill(); g.stroke();
+    T(str(P.name), lx + 10, ly + nh * 0.12, PORT ? 84 : 72, "#111", { maxW: nw - 40, stroke: "none" });
+    if (P.sub) T(str(P.sub), lx - 10, ly + nh + 14, PORT ? 54 : 46, "#fff", { maxW: MAXW });
+    g.restore();
+  };
+} else if (P.kind === "photo") {  // 🖼 การ์ดภาพเด้งเข้ามา: ภาพที่ 2 ของเรื่องซ้อนบนภาพหลัก
+  draw = t => {
+    cover(t); g.fillStyle = `rgba(0,0,0,${0.3 * ss(0, 0.4, t)})`; g.fillRect(0, 0, W, H);
+    if (!img2Ok) return;
+    const a = ss(0.25, 0.75, t), k = back(ss(0.25, 0.8, t)), cw = PORT ? 880 : 900, ch = PORT ? 700 : 600;
+    g.save(); g.translate(W / 2 + (PORT ? 0 : W * 0.12), (PORT ? H * 0.4 : H * 0.48) + 80 * (1 - a)); g.rotate(-0.05 * k); g.scale(0.7 + 0.3 * k, 0.7 + 0.3 * k); g.globalAlpha = a;
+    g.shadowColor = "rgba(0,0,0,.6)"; g.shadowBlur = 50; g.shadowOffsetY = 20;
+    g.fillStyle = "#fff"; g.beginPath(); g.roundRect(-cw / 2, -ch / 2, cw, ch, 28); g.fill(); g.shadowColor = "transparent";
+    const capH = P.caption ? 120 : 26;
+    g.save(); g.beginPath(); g.roundRect(-cw / 2 + 24, -ch / 2 + 24, cw - 48, ch - 24 - capH, 18); g.clip(); drawCover(img2, -cw / 2 + 24, -ch / 2 + 24, cw - 48, ch - 24 - capH, 1.02 + 0.05 * t / D); g.restore();
+    if (P.caption) T(str(P.caption), -cw / 2 + 30, ch / 2 - 100, PORT ? 60 : 54, "#111", { maxW: cw - 60, stroke: "none" });
+    g.restore();
+    if (P.tag) { const b = ss(0.7, 1.0, t); g.save(); g.globalAlpha = b; g.font = `800 64px Kanit`; const tw = g.measureText(str(P.tag)).width + 56;
+      const tx = PORT ? 110 : W * 0.12 + 140, ty = PORT ? H * 0.4 - 420 : H * 0.48 - 390;
+      g.fillStyle = PINK; g.beginPath(); g.roundRect(tx, ty, tw, 92, 46); g.fill(); T(str(P.tag), tx + 28, ty + 8, 64, "#fff", { stroke: "none" }); g.restore(); }
+  };
+} else if (P.kind === "split") {  // ⚔️ แบ่งจอเทียบด้วยภาพจริง 2 ภาพ + VS
+  const Lf = P.left || {}, R = P.right || {};
+  draw = t => {
+    g.fillStyle = "#111"; g.fillRect(0, 0, W, H);
+    const a = ss(0.1, 0.6, t), b = ss(0.5, 1.0, t), z = 1.04 + 0.05 * t / D;
+    if (PORT) {
+      if (imgOk) { g.save(); g.translate(-W * (1 - ease(a)), 0); drawCover(img, 0, 0, W, H / 2, z); g.restore(); }
+      if (img2Ok) { g.save(); g.translate(W * (1 - ease(b)), 0); drawCover(img2, 0, H / 2, W, H / 2, z); g.restore(); }
+    } else {
+      if (imgOk) { g.save(); g.translate(0, -H * (1 - ease(a))); drawCover(img, 0, 0, W / 2, H, z); g.restore(); }
+      if (img2Ok) { g.save(); g.translate(0, H * (1 - ease(b))); drawCover(img2, W / 2, 0, W / 2, H, z); g.restore(); }
+    }
+    g.fillStyle = "rgba(0,0,0,.28)"; g.fillRect(0, 0, W, H);
+    g.save(); g.fillStyle = "#fff"; g.beginPath();
+    if (PORT) { g.moveTo(0, H / 2 - 40); g.lineTo(W, H / 2 + 40); g.lineTo(W, H / 2 + 52); g.lineTo(0, H / 2 - 28); }
+    else { g.moveTo(W / 2 + 40, 0); g.lineTo(W / 2 - 40, H); g.lineTo(W / 2 - 28, H); g.lineTo(W / 2 + 52, 0); }
+    g.globalAlpha = ss(0.9, 1.2, t); g.fill(); g.restore();
+    const lx2 = PORT ? L : W / 2 + 70, ly1 = PORT ? TOP : TOP, ly2 = PORT ? H / 2 + 120 : TOP;
+    g.save(); g.globalAlpha = a; const f1 = T(str(Lf.title), L, ly1, PORT ? 120 : 100, "#fff", { maxW: PORT ? MAXW : W * 0.4 }); if (Lf.sub) T(str(Lf.sub), L + 4, ly1 + f1 * 1.15, PORT ? 54 : 44, "#eee", { maxW: PORT ? MAXW : W * 0.4 }); g.restore();
+    g.save(); g.globalAlpha = b; const f2 = T(str(R.title), lx2, ly2, PORT ? 120 : 100, YEL, { maxW: PORT ? MAXW : W * 0.4 }); if (R.sub) T(str(R.sub), lx2 + 4, ly2 + f2 * 1.15, PORT ? 54 : 44, "#eee", { maxW: PORT ? MAXW : W * 0.4 }); g.restore();
+    const v = back(ss(1.0, 1.4, t)); if (v > 0) { g.save(); g.translate(W / 2, H / 2 + (PORT ? 6 : 0)); g.rotate(-0.07); g.scale(v, v);
+      g.fillStyle = PINK; g.strokeStyle = "#000"; g.lineWidth = 8; g.beginPath(); g.roundRect(-110, -70, 220, 140, 30); g.fill(); g.stroke();
+      T("VS", 0, -58, 110, "#fff", { align: "center", stroke: "none" }); g.restore(); }
+  };
+} else if (P.kind === "kinetic") {  // 💥 หัวข้อเด้ง: คำสำคัญตัวใหญ่ + แถบเหลืองเฉียง (แทนป้าย STORY/NO WAY! ทุกฉาก)
+  draw = t => {
+    cover(t);
+    const gr = PORT ? g.createLinearGradient(0, 0, 0, H * 0.55) : g.createLinearGradient(0, 0, W * 0.7, 0);
+    gr.addColorStop(0, `rgba(0,0,0,${0.7 * ss(0, 0.4, t)})`); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    const a = ss(0.2, 0.55, t), k = back(ss(0.2, 0.7, t));
+    g.save(); g.translate(L, TOP + 40); g.rotate(-0.07); g.globalAlpha = a; g.translate(-60 * (1 - a), 0);
+    const f = T(str(P.title), 0, 0, (PORT ? 130 : 120) * (0.85 + 0.15 * k), "#fff", { maxW: MAXW });
+    if (P.sub) { const b = ss(0.6, 1.0, t); g.font = `800 ${PORT ? 80 : 70}px Kanit`; const sw = Math.min(MAXW, g.measureText(str(P.sub)).width + 50) * ease(b);
+      const y0 = f * 1.18; g.fillStyle = YEL; g.beginPath(); g.moveTo(-10, y0); g.lineTo(sw, y0 - 14); g.lineTo(sw - 14, y0 + (PORT ? 104 : 92)); g.lineTo(0, y0 + (PORT ? 112 : 100)); g.fill();
+      g.globalAlpha = a * b; T(str(P.sub), 20, y0 + 8, PORT ? 80 : 70, "#111", { maxW: MAXW, stroke: "none" }); }
+    g.restore();
+  };
 } else {  // card: ป้ายชื่อแนะนำตัว
   draw = t => {
     cover(t); shade(ss(0, 0.5, t) * 0.8);
@@ -182,7 +266,8 @@ if (P.kind === "bignum") {
 }
 window.seekTo = t => draw(Math.max(0, Math.min(D, t)));
 Promise.all([document.fonts.load("800 60px Kanit"), document.fonts.load("700 60px Kanit"),
-  new Promise(r => { if (!P.bg) return r(); img.onload = () => { imgOk = true; r(); }; img.onerror = () => r(); img.src = P.bg; })])
+  new Promise(r => { if (!P.bg) return r(); img.onload = () => { imgOk = true; r(); }; img.onerror = () => r(); img.src = P.bg; }),
+  new Promise(r => { if (!P.bg2) return r(); img2.onload = () => { img2Ok = true; r(); }; img2.onerror = () => r(); img2.src = P.bg2; })])
   .catch(() => 0).then(() => { draw(0); window.READY = true; });
 </script>
 </body>

@@ -24,8 +24,10 @@ import pipeline as P
 
 ROOT = Path(__file__).resolve().parent / "gfx3d"
 KINDS = {"timeline": "ไทม์ไลน์ปี", "bignum": "ตัวเลขใหญ่", "versus": "เทียบ 2 ฝั่ง", "card": "การ์ดชื่อ",
-         "bars": "กราฟแท่ง", "ring": "วงแหวน %", "change": "จาก → เป็น"}
-PHOTO_ONLY = {"bars", "ring", "change"}  # แบบที่มีแค่ในหน้า photo.html (ไม่มีภาพพื้น → พื้นมืด)
+         "bars": "กราฟแท่ง", "ring": "วงแหวน %", "change": "จาก → เป็น",
+         "callout": "ป้ายชี้", "photo": "การ์ดภาพ", "split": "แบ่งจอเทียบ", "kinetic": "หัวข้อเด้ง"}
+PHOTO_ONLY = {"bars", "ring", "change", "callout", "photo", "split", "kinetic"}
+NEED_BG2 = {"photo", "split"}  # ต้องมีภาพที่ 2  # แบบที่มีแค่ในหน้า photo.html (ไม่มีภาพพื้น → พื้นมืด)
 RENDER_CAP = 180  # เพดานต่อฉาก 3 นาที (ปกติ 5-10 วิ ต่อฉาก 5 วิ) เกินแล้วหยุด ใช้ภาพเดิมแทน
 FPS = 30
 
@@ -119,9 +121,11 @@ def _free_port() -> int:
     return p
 
 
-def _url(kind: str, data: dict, dur: float, portrait: bool = False, bg=None) -> str:
+def _url(kind: str, data: dict, dur: float, portrait: bool = False, bg=None, bg2=None) -> str:
     """มีภาพพื้น (bg) → photo.html: ภาพของฉากเต็มจอ + ตัวเลข/ปีทับ · ไม่มี → scene.html (แผ่นเหล็ก 3D)"""
     extra = {"bg": _bg_url(bg)} if bg and Path(bg).is_file() else {}
+    if bg2 and Path(bg2).is_file():
+        extra["bg2"] = _bg_url(bg2)
     d = base64.urlsafe_b64encode(json.dumps({**data, **extra, "kind": kind, "dur": dur}, ensure_ascii=False).encode()).decode().rstrip("=")
     page = "photo.html" if extra or kind in PHOTO_ONLY else "scene.html"
     return f"http://127.0.0.1:{_server()}/{page}?aspect={'9:16' if portrait else '16:9'}&capture=1&d={d}"
@@ -256,6 +260,23 @@ def _clean(g) -> dict | None:
             return None
         return {"kind": k, "from": s(g.get("from"), 20), "to": s(g.get("to"), 20), "fromLabel": s(g.get("fromLabel"), 24),
                 "toLabel": s(g.get("toLabel"), 24), "label": s(g.get("label"))}
+    if k == "kinetic":
+        return {"kind": k, "title": s(g.get("title"), 24), "sub": s(g.get("sub"), 30)} if s(g.get("title")) else None
+    if k == "callout":
+        pt = g.get("pt")
+        pt = [round(min(1.0, max(0.0, float(v))), 3) for v in pt[:3]] if isinstance(pt, list) and len(pt) >= 3 else None
+        r = {"kind": k, "name": s(g.get("name"), 24), "sub": s(g.get("sub"), 40)}
+        if pt:
+            r["pt"] = pt
+        return r if r["name"] else None
+    if k == "photo":
+        return {"kind": k, "caption": s(g.get("caption"), 40), "tag": s(g.get("tag"), 14)}
+    if k == "split":
+        L, R = g.get("left") or {}, g.get("right") or {}
+        if not (s(L.get("title")) and s(R.get("title"))):
+            return None
+        return {"kind": k, "left": {"title": s(L.get("title"), 20), "sub": s(L.get("sub"))},
+                "right": {"title": s(R.get("title"), 20), "sub": s(R.get("sub"))}}
     if k == "versus":
         L, R = g.get("left") or {}, g.get("right") or {}
         if not (s(L.get("title")) and s(R.get("title"))):
@@ -266,14 +287,14 @@ def _clean(g) -> dict | None:
             "tag": s(g.get("tag"), 12), "color": int(g.get("color") or 0) % 4} if s(g.get("name")) else None
 
 
-def render(g: dict, dur: float, out: Path, cache: Path | None = None, w: int = 1920, h: int = 1080, bg=None) -> Path:
+def render(g: dict, dur: float, out: Path, cache: Path | None = None, w: int = 1920, h: int = 1080, bg=None, bg2=None) -> Path:
     """w < h = Shorts แนวตั้ง"""
     """วาดฉากกราฟิกยาว dur วิ → out (.mp4 ไม่มีเสียง) · เคยวาดแบบเดียวกันแล้วใช้ไฟล์เดิม"""
     g = clean(g)
     if not g:
         raise RuntimeError("ข้อมูลฉากกราฟิกไม่ครบ")
     dur = round(float(dur), 2)
-    bgk = f"{Path(bg).resolve()}|{Path(bg).stat().st_mtime}" if bg and Path(bg).is_file() else ""
+    bgk = "|".join(f"{Path(b).resolve()}|{Path(b).stat().st_mtime}" for b in (bg, bg2) if b and Path(b).is_file())
     key = hashlib.sha1(json.dumps([g, dur, w, h, "v1", bgk], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
     if cache:
         hit = cache / f"gfx_{key}.mp4"
@@ -282,7 +303,7 @@ def render(g: dict, dur: float, out: Path, cache: Path | None = None, w: int = 1
             return out
     t0 = time.time()
     tmp = out.with_name(out.stem + ".part.mp4")
-    _run(_cdp_render(_url(g["kind"], g, dur, h > w, bg), dur, tmp, None, w, h), RENDER_CAP)
+    _run(_cdp_render(_url(g["kind"], g, dur, h > w, bg, bg2), dur, tmp, None, w, h), RENDER_CAP)
     tmp.replace(out)
     print(f"⏱ 🎬 วาดฉากกราฟิก ({KINDS[g['kind']]} {dur:.1f} วิ) {time.time() - t0:.1f} วิ")
     if cache:
@@ -291,13 +312,13 @@ def render(g: dict, dur: float, out: Path, cache: Path | None = None, w: int = 1
     return out
 
 
-def preview(g: dict, dur: float = 6.0, portrait: bool = False, bg=None) -> bytes:
+def preview(g: dict, dur: float = 6.0, portrait: bool = False, bg=None, bg2=None) -> bytes:
     """ภาพตัวอย่าง 1 ภาพ (ตอนฉากขึ้นครบ) ให้ดูในหน้าตัดต่อก่อนทำวิดีโอ · ~3-6 วิ"""
     g = clean(g)
     if not g:
         raise RuntimeError("ข้อมูลฉากกราฟิกไม่ครบ")
     w, h = (1080, 1920) if portrait else (1920, 1080)
-    return _run(_cdp_render(_url(g["kind"], g, dur, portrait, bg), dur, None, dur * 0.82, w, h), 60)
+    return _run(_cdp_render(_url(g["kind"], g, dur, portrait, bg, bg2), dur, None, dur * 0.82, w, h), 60)
 
 
 # ───────── 🤖 เลือกฉากที่ควรเป็นกราฟิกให้เอง (บอสให้บทมา → โปรแกรมทำแอนิเมชันให้ฉากที่มีปี/ตัวเลข/เปรียบเทียบ) ─────────
@@ -323,6 +344,37 @@ def _guess_one(t: str) -> dict | None:
     return None
 
 
+def locate(img, name: str) -> list[float] | None:
+    """🎯 ให้ Gemini ดูภาพแล้วบอกว่า "name" อยู่ตรงไหน → [x, y, รัศมี] (0..1 ของภาพ) · ไม่เจอ/ไม่มีคีย์ → None · เพดาน 25 วิ"""
+    import os
+    if not os.environ.get("GEMINI_API_KEY") or not img or not Path(img).is_file():
+        return None
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(img).convert("RGB")
+        im.thumbnail((768, 768))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=80)
+        part = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(buf.getvalue()).decode()}}
+        prompt = (f'ในภาพนี้ "{name}" อยู่ตรงไหน ตอบ JSON อย่างเดียว: {{"found":true,"box_2d":[ymin,xmin,ymax,xmax]}} '
+                  '(ค่า 0-1000 ตามขนาดภาพ) · ไม่เห็นในภาพ/ไม่แน่ใจ ตอบ {"found":false}')
+        import concurrent.futures as cf
+        with cf.ThreadPoolExecutor(1) as ex:
+            txt = ex.submit(P._ask_gemini_core, prompt, [part], True).result(timeout=25)
+        d = P._parse_json(txt)
+        b = d.get("box_2d") if d.get("found") else None
+        if not (isinstance(b, list) and len(b) == 4):
+            return None
+        y0, x0, y1, x1 = [min(1000.0, max(0.0, float(v))) / 1000 for v in b]
+        if x1 - x0 < 0.03 or y1 - y0 < 0.03:
+            return None
+        return [round((x0 + x1) / 2, 3), round((y0 + y1) / 2, 3), round(min(0.45, max(x1 - x0, y1 - y0) * 0.6), 3)]
+    except Exception as e:
+        print("หาตำแหน่งในภาพไม่ได้:", str(e)[-120:])
+        return None
+
+
 def _grounded(g: dict, t: str) -> bool:
     """🛡 กราฟิกที่โปรแกรมเลือกเองต้องมีตัวเลขจากประโยคจริง (กัน AI เลือกฉากไม่มีข้อมูลแล้วได้แผ่นเปล่า/ชื่อเกมโผล่มาเฉยๆ)
     เลือกเองได้แค่ timeline (ปี ≥2 ที่อยู่ในประโยค) กับ bignum (ตัวเลขที่อยู่ในประโยค) · versus/card ให้บอสใส่เองในหน้าตัดต่อ"""
@@ -337,6 +389,17 @@ def _grounded(g: dict, t: str) -> bool:
     if g["kind"] == "change":
         a, b = digits(g.get("from")), digits(g.get("to"))
         return bool(a and b and a != b) and a in (tn or "") and b in (tn or "")
+    sq = lambda v: _re.sub(r"\s+", "", str(v or ""))
+    T_ = sq(t)
+    inn = lambda v: bool(sq(v)) and sq(v) in T_
+    if g["kind"] == "kinetic":
+        return inn(g.get("title")) and (not g.get("sub") or inn(g.get("sub")))
+    if g["kind"] == "callout":
+        return inn(g.get("name"))
+    if g["kind"] == "photo":
+        return not g.get("caption") or inn(g.get("caption"))
+    if g["kind"] == "split":
+        return inn((g.get("left") or {}).get("title")) and inn((g.get("right") or {}).get("title"))
     if g["kind"] == "bars":
         vs = [digits(i.get("value")) for i in g.get("items") or []]
         return len(vs) >= 2 and all(v and v in (tn or "") for v in vs)
@@ -356,13 +419,22 @@ def auto_pick(texts: list[str], provider: str = "", max_n: int = 4, skip_first: 
                   f"เลือกประโยคที่ควรแสดงเป็นอินโฟกราฟิกแทนภาพ ไม่เกิน {max_n} ประโยค (ไม่เลือกประโยค 0 ไม่เลือกติดกัน) "
                   "เลือกเฉพาะประโยคที่มีตัวเลขเขียนอยู่ในประโยคจริงๆ: ปีตั้งแต่ 2 ปีขึ้นไปเรียงเหตุการณ์ (timeline) · ตัวเลขเด่นน่าทึ่ง เช่น จำนวน ราคา สถิติ (bignum) "
                   "· เปอร์เซ็นต์ (ring) · ตัวเลขเปลี่ยนจาก X เป็น Y (change) · เทียบตัวเลข 2-4 อย่างในประโยคเดียว (bars) "
+                  "· ประโยคไคลแมกซ์/หักมุม 1-2 ประโยคต่อคลิป: ดึงคำสำคัญสั้นๆ จากประโยค (kinetic) "
+                  "· พูดถึงตัวละคร/สิ่งของ/คนที่น่าจะเห็นในภาพครั้งแรก (callout: name = ชื่อนั้นตามที่เขียนในประโยค) "
+                  "· เทียบ 2 สิ่งชัดๆ เช่น A หรือ B, A ต่างจาก B (split: title ซ้าย/ขวา = คำในประโยค) "
+                  "· พูดถึงของอีกชิ้นที่ควรโชว์ภาพเพิ่ม (photo: caption = วลีจากประโยค) "
+                  "ข้อความทุกช่องต้องเป็นคำที่มีอยู่ในประโยคนั้นจริง "
                   "ประโยคที่ไม่มีตัวเลขห้ามเลือก · ไม่มีประโยคไหนเข้าเกณฑ์ ตอบ picks ว่าง\n"
                   "ข้อความในกราฟิกต้องสั้น ภาษาไทย ตรงตามบท ห้ามแต่งข้อมูลเพิ่ม\n"
                   'ตอบเป็น JSON อย่างเดียว: {"picks":[{"i":3,"kind":"timeline","items":[{"year":"1982","name":"…","sub":"…"}],"title":"…"},'
                   '{"i":7,"kind":"bignum","number":"44","unit":"ตอน","label":"…"},'
                   '{"i":9,"kind":"ring","number":"70","label":"…","unit":"…"},'
                   '{"i":11,"kind":"change","from":"1,500 บาท","to":"2,400 บาท","fromLabel":"ปี 2020","toLabel":"ปี 2026","label":"…"},'
-                  '{"i":13,"kind":"bars","title":"…","items":[{"name":"…","value":"120","unit":"ล้าน"},{"name":"…","value":"85","unit":"ล้าน"}]}]}')
+                  '{"i":13,"kind":"bars","title":"…","items":[{"name":"…","value":"120","unit":"ล้าน"},{"name":"…","value":"85","unit":"ล้าน"}]},'
+                  '{"i":15,"kind":"kinetic","title":"ถอดออกจากร้าน","sub":"ภายใน 24 ชม."},'
+                  '{"i":17,"kind":"callout","name":"Depresso","sub":"…"},'
+                  '{"i":19,"kind":"split","left":{"title":"คืนเงิน","sub":"…"},"right":{"title":"แจกเกมฟรี","sub":"…"}},'
+                  '{"i":21,"kind":"photo","caption":"…","tag":"…"}]}')
         try:
             import concurrent.futures as cf
             with cf.ThreadPoolExecutor(1) as ex:
