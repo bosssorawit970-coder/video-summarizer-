@@ -2485,8 +2485,9 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
     else:
         mx = "[mx]"
     af = 0.05 if not fades else FADE  # ไม่เฟดภาพ แต่เฟดเสียงสั้นๆ กันเสียงคลิก
+    afo = min(length / 2, float(clip.get("fade_out") or af))  # 🎵 ฮุคปิดคลิป: เพลงค่อยๆ เบาลงตอนจบ ไม่ตัดกึก
     parts.append(f"{mx}apad,atrim=0:{length:.3f},afade=t=in:st=0:d={af},"
-                 f"afade=t=out:st={length - af:.3f}:d={af}[a]")
+                 f"afade=t=out:st={length - afo:.3f}:d={afo:.2f}[a]")
 
     cmd = ["ffmpeg", "-y", "-hide_banner", *inputs,
            "-filter_complex", ";".join(parts), "-map", "[v]", "-map", "[a]",

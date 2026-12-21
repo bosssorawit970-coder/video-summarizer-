@@ -1,6 +1,5 @@
 """🎵 โหมดวิเคราะห์เพลง (หน้าสรุปจากลิงก์ · แบบสรุป = วิเคราะห์เพลง)
-โครงคลิป: เปิดด้วยฮุค 3-4 วิ → พากย์วิเคราะห์ความหมาย/เบื้องหลัง/ความเห็นของเรา (ภาพ MV เบาเสียงเพลง)
-→ ตัดเข้าท่อนฮุคเต็มๆ 8-12 วิ (ลงบีต) → ปิดด้วยข้อคิด/คำถามชวนคอมเมนต์
+โครงคลิป (บอสกำหนด): เกริ่นสั้นๆ → ความหมายเพลงสั้นๆ (เพลงคลอเบาๆ) → เข้าท่อนฮุคเต็มๆ 12-20 วิ (ลงบีต) แล้วจบ
 · หาฮุค: Gemini ฟังเพลง (เพดาน 60 วิ) → ไม่ได้ = หาท่อนที่วนซ้ำบ่อย+ดังที่สุดเอง (numpy ~1-2 วิ)
 · ไม่ใส่เนื้อเพลงบนจอ (ซับมีแค่บทพากย์ของเรา) และบทห้ามยกเนื้อเพลงมาทั้งท่อน (ลิขสิทธิ์)"""
 from __future__ import annotations
@@ -16,32 +15,29 @@ import numpy as np
 
 import pipeline as P
 
-TEASE = 3.5          # ฮุคเปิดคลิป (วิ)
-HOOK = (8.0, 12.0)   # ฮุคเต็ม (วิ)
+HOOK = (12.0, 20.0)  # ฮุคปิดคลิป (วิ) — บอส: เกริ่น → ความหมายสั้นๆ → เข้าฮุคแล้วจบ
 UNDER = 0.12         # เสียงเพลงใต้เสียงพากย์
 
 HOOK_PROMPT = """ฟังเพลงนี้ทั้งเพลง แล้วบอกช่วงเวลา "ท่อนฮุค" (ท่อนที่ติดหูที่สุด มักเป็นคอรัสที่วนซ้ำ ดังและพีคที่สุด)
-เลือกครั้งที่ฮุคมาเต็มที่และชัดที่สุด ยาว 8-12 วินาที เริ่มตรงต้นประโยคของท่อนนั้น
+เลือกครั้งที่ฮุคมาเต็มที่และชัดที่สุด ยาว 12-20 วินาที เริ่มตรงต้นประโยคของท่อนนั้น จบตรงท้ายประโยค
 ตอบ JSON อย่างเดียว: {"start": 61.5, "end": 72.0}"""
 
-SONG_PROMPT = """คุณเป็นผู้เล่าเรื่องช่อง YouTube "วิเคราะห์เพลง" ภาษาไทย น้ำเสียงเป็นกันเอง สนุก มีมุมมอง
+SONG_PROMPT = """คุณเป็นผู้เล่าเรื่องช่อง YouTube ภาษาไทย คลิปสั้นวิเคราะห์เพลง น้ำเสียงเป็นกันเอง กระชับ
 เพลง/ชื่อคลิป: {title}
-ท่อนฮุคอยู่ที่วินาที {h0:.0f}-{h1:.0f}
 คำถอดเสียงจากเพลง (ใช้ทำความเข้าใจความหมายเท่านั้น อาจสะกดผิด):
 {lyrics}
 
-เขียนบทพากย์สำหรับคลิปวิเคราะห์เพลง ยาวรวมประมาณ {chars} ตัวอักษร (อ่านราว 11 ตัวอักษรต่อวินาที):
-- "intro": เปิดเรื่องสั้นๆ 1-2 ประโยค ดึงคนดู (เช่น เพลงนี้จริงๆ แล้วพูดถึงอะไร)
-- "parts": 2-4 ท่อน เล่าความหมายของเพลง เพลงสื่อถึงอะไร ใช้ภาพเปรียบอะไร เบื้องหลัง/ที่มา และความเห็นของเรา
-  ท่อนสุดท้ายของ parts ต้องพาเข้าท่อนฮุค (เช่น "และนี่คือท่อนที่ทำให้เพลงนี้ดัง...")
-- "outro": หลังฮุคจบ ปิดด้วยข้อคิดหรือคำถามชวนคอมเมนต์ 1-2 ประโยค
+โครงคลิป: เกริ่นสั้นๆ → เล่าความหมายเพลงสั้นๆ → เข้าท่อนฮุคของเพลงแล้วจบ (หลังฮุคไม่มีพากย์)
+เขียนบทพากย์รวมประมาณ {chars} ตัวอักษร (อ่านราว 11 ตัวอักษรต่อวินาที):
+- "intro": เกริ่น 1 ประโยคสั้นๆ ดึงคนดูทันที (เช่น ชวนสงสัยว่าเพลงนี้จริงๆ พูดถึงอะไร / ทำไมคนฟังแล้วร้องไห้)
+- "meaning": ความหมายของเพลง 2-3 ประโยคสั้นๆ ตรงประเด็น (เพลงสื่อถึงอะไร + มุมมองของเรา 1 ประโยค)
+  ประโยคสุดท้ายต้องพาเข้าท่อนฮุคแบบลื่นๆ (เช่น "และท่อนนี้แหละ ที่บอกทุกอย่าง")
 กติกา:
 - ห้ามยกเนื้อเพลงมาเป็นประโยค (ลิขสิทธิ์) ให้เล่าความหมายด้วยคำพูดของเราเอง อ้างได้แค่คำสั้นๆ ไม่เกิน 3-4 คำ
 - ข้อมูลเบื้องหลัง/ศิลปิน ใส่เฉพาะที่แน่ใจว่าจริง ไม่แน่ใจให้พูดเป็นการตีความ ("เรามองว่า...")
-- ใช้ "เรา" ไม่ใช้ ผม/ฉัน · ห้ามอีโมจิ/สัญลักษณ์
-- "imgs": คำค้นภาพภาษาอังกฤษ 2-5 คำ ต่อท่อนใน parts (จำนวนเท่า parts) เป็นภาพบรรยากาศ/สิ่งที่เพลงเปรียบ
-  เช่น "sunrise over mountains", "person walking alone rain" ห้ามใส่ชื่อคน/ศิลปิน
-ตอบ JSON อย่างเดียว: {{"title": "ชื่อคลิปไทยชวนดู", "summary": "สรุป 2-3 ประโยค", "intro": "...", "parts": ["...", "..."], "imgs": ["...", "..."], "outro": "..."}}"""
+- ใช้ "เรา" ไม่ใช้ ผม/ฉัน · ห้ามอีโมจิ/สัญลักษณ์ · ห้ามยืดเยื้อ
+- "img": คำค้นภาพภาษาอังกฤษ 2-5 คำ เป็นภาพบรรยากาศ/สิ่งที่เพลงเปรียบ ใช้ประกอบช่วง meaning ห้ามใส่ชื่อคน/ศิลปิน
+ตอบ JSON อย่างเดียว: {{"title": "ชื่อคลิปไทยชวนดู", "summary": "สรุป 1-2 ประโยค", "intro": "...", "meaning": "...", "img": "..."}}"""
 
 
 def _audio(src: Path, out: Path, secs: float = 420) -> Path | None:
@@ -199,8 +195,8 @@ def add_photos(clips: list[dict], imgs: list[str], src: Path, work: Path, cap: f
     sd.mkdir(exist_ok=True)
     talk = [c for c in clips if c.get("narration") and not c.get("keep_audio")]
     for k, c in enumerate(talk):
-        if k % 2 == 0 and len(talk) > 2:
-            continue  # สลับ: ท่อนคู่ใช้ภาพ MV · ท่อนคี่ใช้ภาพจากเน็ต (คลิปยังเห็น MV/ศิลปิน)
+        if k % 2 == 0:
+            continue  # ท่อนแรก (เกริ่น) ใช้ภาพ MV เห็นศิลปิน · ท่อนความหมายใช้ภาพจากเน็ต
         q = (imgs[min(k, len(imgs) - 1)] if imgs else "").strip()
         if not q or re.search(r"[ก-๙]", q) or time.time() - t0 > cap:
             continue
@@ -227,25 +223,22 @@ def make_song_plan(segs: list[dict], provider: str, target: float, dur: float, t
     if provider == "none":
         raise RuntimeError("🎵 วิเคราะห์เพลงต้องใช้ AI เขียนบท — เลือก Gemini/Claude/Ollama ใน \"ใช้อะไรสรุปเนื้อหา\"")
     a, b, how = find_hook(src, dur, work)
-    narr_secs = max(20.0, target - TEASE - (b - a))
+    narr_secs = min(22.0, max(12.0, target - (b - a)))
     lyr = "\n".join(f"{s['start']:.0f}s: {s['text']}" for s in (segs or []))[:6000] or "(ไม่มีคำร้องที่ถอดได้)"
-    raw = P.ask_ai(provider, SONG_PROMPT.format(title=title[:300] or "-", h0=a, h1=b, lyrics=lyr, chars=int(narr_secs * 11)))
+    raw = P.ask_ai(provider, SONG_PROMPT.format(title=title[:300] or "-", lyrics=lyr, chars=int(narr_secs * 11)))
     d = P._parse_json(raw)
     intro = P.clean_text(str(d.get("intro") or ""))
-    parts = [P.clean_text(str(x)) for x in (d.get("parts") or []) if str(x).strip()][:4]
-    outro = P.clean_text(str(d.get("outro") or ""))
-    if not parts:
+    meaning = P.clean_text(str(d.get("meaning") or " ".join(str(x) for x in (d.get("parts") or []))))
+    if not meaning:
         raise RuntimeError("AI เขียนบทวิเคราะห์เพลงไม่ได้ ลองใหม่อีกครั้ง")
-    body = ([intro + " " + parts[0]] if intro else [parts[0]]) + parts[1:]
+    body = [t for t in (intro, meaning) if t]
     est = lambda t: max(3.0, len(re.sub(r"\s", "", t)) / 11.0 + 0.8)
-    starts = _ranges(dur, a, b, [est(t) for t in body] + [est(outro)] if outro else [est(t) for t in body])
-    clips = [{"start": a, "end": min(dur, a + TEASE), "narration": "", "keep_audio": True, "orig_vol": 1.0, "song": "tease"}]
-    for t, st in zip(body, starts):
-        clips.append({"start": st, "end": min(dur, st + est(t)), "narration": t, "orig_vol": UNDER, "fit": True})
-    clips.append({"start": a, "end": b, "narration": "", "keep_audio": True, "orig_vol": 1.0, "song": "hook"})
-    if outro:
-        st = starts[len(body)] if len(starts) > len(body) else min(b + 1, max(0.0, dur - est(outro)))
-        clips.append({"start": st, "end": min(dur, st + est(outro)), "narration": outro, "orig_vol": UNDER, "fit": True})
+    starts = _ranges(dur, a, b, [est(t) for t in body])
+    clips = [{"start": st, "end": min(dur, st + est(t)), "narration": t, "orig_vol": UNDER, "fit": True}
+             for t, st in zip(body, starts)]
+    clips.append({"start": a, "end": b, "narration": "", "keep_audio": True, "orig_vol": 1.0, "song": "hook",
+                  "fade_out": 1.5})
+    d["imgs"] = [str(d.get("img") or "")] * 2
     try:
         nimg = add_photos(clips, [str(x) for x in (d.get("imgs") or []) if str(x).strip()], src, work)
     except Exception as e:

@@ -4478,6 +4478,7 @@ async def render_job(req: Request):
                           **({"orig_vol": max(0.0, min(1.0, _num(c.get("orig_vol"), 0)))} if c.get("orig_vol") is not None else {}),
                           **({"song": str(c.get("song"))[:8]} if c.get("song") else {}),
                           **({"fit": True} if c.get("fit") else {}),
+                          **({"fade_out": max(0.0, min(3.0, _num(c.get("fade_out"), 0)))} if c.get("fade_out") else {}),
                           **({"src": src} if src else {})})
     if not clips:
         return JSONResponse({"error": "ต้องมีอย่างน้อย 1 ช่วงที่ยาวกว่า 0.5 วินาที"},
