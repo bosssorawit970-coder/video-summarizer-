@@ -634,9 +634,9 @@ def _break_long_holds(scenes: list[dict], sc: list[dict], sd: Path, own_dir: Pat
         for key in ("img", "options", "img_locked", "ref_direct", "ref_reuse", "own_video"):
             scenes[k].pop(key, None)
     progress(12, f"ภาพค้างนาน {len(heads)} ช่วง — หาภาพใหม่ให้")
-    if fill in ("mixed", "photos"):
+    if fill in ("mixed", "photos", "web"):
         try:
-            _fill_mixed(scenes, sc, sd, topic, progress)
+            _fill_mixed(scenes, sc, sd, topic, progress, no_paint=fill == "web")
         except Exception as e:
             print("หาภาพใหม่ให้ช่วงภาพค้างไม่ได้:", str(e)[-200:])
     else:
@@ -740,7 +740,7 @@ def _img_hash(f: Path) -> str:
         return f.name
 
 
-def _fill_mixed(scenes: list[dict], sc: list[dict], sd: Path, topic: str, progress) -> dict:
+def _fill_mixed(scenes: list[dict], sc: list[dict], sd: Path, topic: str, progress, no_paint: bool = False) -> dict:
     """🧩 ช็อตที่ยังไม่มีรูป: ฉากเหตุการณ์/คนจริง = ภาพจริงจากเน็ต · ฉากอื่น = AI วาดมุมที่ไม่เพี้ยน → ตรวจว่าตรงบท → แก้ภาพซ้ำ"""
     import re as _re
     want = [i for i, x in enumerate(scenes) if not x.get("img") and (sc[i].get("text") or "").strip()]
@@ -770,7 +770,7 @@ def _fill_mixed(scenes: list[dict], sc: list[dict], sd: Path, topic: str, progre
             q = sc[i].get("search") or ""
             kinds[i] = (bool(_re.search(r"\b(19|20)\d\d\b", q)) and sc[i].get("type") in ("clip", "photo"), q)
     used: set[str] = set()  # 🔁 ไม่ใช้ภาพเดียวกันซ้ำหลายช็อต (เคยได้ภาพสัตวแพทย์ใส่หน้ากากซ้ำ 3 ช็อต)
-    can_paint = IG_available() or ST._gem_img_ok()
+    can_paint = (IG_available() or ST._gem_img_ok()) and not no_paint  # 🌐 โหมดภาพจริงจากเน็ต: ไม่วาดเลย
     # 🎨 AI วาดไม่เกิน 1 ใน 4 ของช็อตที่ว่าง (บอส: ภาพ AI ไม่สมจริง) — เกินแล้วช็อตที่เหลือใช้รูปบอส/ฟุตเทจวนแทน
     ai_cap = max(2, len(want) // 4)
     import time as _t
@@ -783,7 +783,9 @@ def _fill_mixed(scenes: list[dict], sc: list[dict], sd: Path, topic: str, progre
         real, img_prompt = kinds[i]
         x = scenes[i]
         q_ = queries.get(i) or sc[i].get("search") or subj["photo"] or ""
-        d = {"narration": sc[i]["text"], "search": q_, "image": img_prompt or q_, "real": real}
+        d = {"narration": sc[i]["text"], "search": q_, "image": img_prompt or q_, "real": real or no_paint}
+        if no_paint:
+            d["_web"] = True  # ชื่อเฉพาะ → ภาพจาก Wikipedia ก่อน
         progress(2 + 10 * n_ / max(1, len(want)), f"หา/วาดภาพให้ช็อตที่ว่าง {n_ + 1}/{len(want)}")
         names: list[str] = []
         painted = False
@@ -791,6 +793,11 @@ def _fill_mixed(scenes: list[dict], sc: list[dict], sd: Path, topic: str, progre
             # 📷 ภาพถ่ายจริงที่การ์ดจอเช็กแล้วว่าตรงเนื้อหาก่อนเสมอ → ไม่มีค่อยให้ AI วาด (ไม่เกินโควตา) → ไม่งั้นเว้นไว้ใช้รูปบอสวน
             names = [n for n in ST.photo_first(d, i, sd, 4 if ST._smart_ok() else 3, query=d["search"] or d["image"])
                      if _img_hash(sd / n) not in used]
+            if not names and no_paint:  # ไม่เจอ → คำค้นกว้างขึ้น (ไม่เกิน 3 รอบ)
+                for q2 in ST._web_queries(d, {"title_en": subj.get("photo") or "", "title": topic})[1:]:
+                    names = [n for n in ST.photo_options(d, i, sd, 3, query=q2) if _img_hash(sd / n) not in used]
+                    if names:
+                        break
             if not names and can_paint and st["painted"] < ai_cap:
                 names, ok = ST.ai_variants(d, i, sd, "cinematic", 1, tall=False, safe=True, gemini_first=ST._gem_img_ok(),
                                            wide=_WIDE[0])
@@ -915,8 +922,8 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
                 ST.clip_rank_photos([scenes[i] for i in want if len(scenes[i].get("options") or []) > 1], sd)
             except Exception as e:
                 print("การ์ดจอเลือกภาพไม่ได้:", str(e)[-200:])
-    if fill == "mixed":
-        mx = _fill_mixed(scenes, sc, sd, topic, progress)
+    if fill in ("mixed", "web"):
+        mx = _fill_mixed(scenes, sc, sd, topic, progress, no_paint=fill == "web")
         print(f"ภาพผสม: ภาพจริง {mx['real']} · AI วาด {mx['painted']} · วาดใหม่ {mx['redo']} · แก้ภาพซ้ำ {mx['diverse']} (ช็อตที่ว่าง {mx['want']})")
     reused = _fill_gaps(scenes, sc, own_dir, sd)
     reused += ST.fill_with_refs({"scenes": scenes}, sd)

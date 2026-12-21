@@ -1291,7 +1291,7 @@ def do_autocut(jid: str, o: dict) -> None:
 
     def prog(pct, msg):
         save(jid, cut={"status": "working", "progress": round(pct), "message": msg})
-    if o.get("fill") == "mixed" and not j.get("foot") and os.environ.get("GEMINI_API_KEY"):
+    if o.get("fill") in ("mixed", "web") and not j.get("foot") and os.environ.get("GEMINI_API_KEY"):
         # 🎬 ฉากจริงก่อนภาพ AI: งานนี้ยังไม่เคยหาคลิป → หาคลิปจาก YouTube ให้เองก่อน (ข้ามคลิปติดซับ/โลโก้ · ใช้เวลา ~2-4 นาที)
         prog(1, "🎬 หาคลิปจริงจาก YouTube ให้ช็อตก่อน (ครั้งแรกของงานนี้)")
         try:
@@ -2799,7 +2799,7 @@ async def autocut_export(req: Request):
         body = await req.json()
     except Exception:
         body = {}
-    o = {"fill": body.get("fill") if body.get("fill") in ("photos", "mixed") else "reuse",
+    o = {"fill": body.get("fill") if body.get("fill") in ("photos", "mixed", "web") else "reuse",
          "subtitles": _bool(body.get("subtitles"), True), "sfx": _bool(body.get("sfx"), True),
          "music": str(body.get("music") or ""), "music_volume": max(0.0, min(1.0, _num(body.get("music_volume"), 0.2))),
          "endscreen": _bool(body.get("endscreen"), False), "fresh": _bool(body.get("fresh"), False),
