@@ -741,12 +741,16 @@ def analyze_talk(jid: str, src: Path, info: dict) -> dict:
         wav.unlink(missing_ok=True)
     save(jid, transcript=segs, step="plan", progress=82,
          message="AI กำลังสรุปเนื้อหาและเลือกไฮไลต์")
-    frames = P.clip_frames(src, info["duration"], d) if info.get("has_video", True) else []
+    has_v = info.get("has_video", True)
+    frames = P.clip_frames(src, info["duration"], d) if has_v else []
+    video = P.plan_video(src, info["duration"], d) if has_v and j["opts"]["provider"] == "gemini" else None
+    if video:
+        save(jid, message="🎬 AI กำลังดูทั้งคลิปแล้วเขียนบท (ไม่เกิน 1 นาทีครึ่ง)")
     try:
         return P.make_plan(segs, j["opts"]["provider"], j["opts"]["target_seconds"],
-                           info["duration"], title=j.get("name") or "", frames=frames)
+                           info["duration"], title=j.get("name") or "", frames=frames, video=video)
     finally:
-        for f in frames:
+        for f in frames + ([video] if video else []):
             f.unlink(missing_ok=True)
 
 

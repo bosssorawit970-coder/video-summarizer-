@@ -1103,6 +1103,25 @@ def clip_frames(src: Path, duration: float, out_dir: Path, n: int = 6) -> list[P
     return out
 
 
+def plan_video(src: Path, duration: float, out_dir: Path) -> Path | None:
+    """🎬 คลิปย่อส่งให้ Gemini ดูทั้งคลิป (ภาพเคลื่อนไหว+เสียง) — เฉพาะคลิปไม่เกิน 3 นาที · 360p เล็กพอส่งในคำขอเดียว
+    เพดานย่อ 40 วิ · ใหญ่เกิน 14 MB = ไม่ใช้ (กลับไปใช้ภาพนิ่ง)"""
+    if not duration or duration > 180:
+        return None
+    f = out_dir / "_plan.mp4"
+    try:
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-t", "180",
+                        "-vf", "scale=-2:360,fps=4", "-c:v", "libx264", "-preset", "veryfast", "-crf", "32",
+                        "-c:a", "aac", "-b:a", "48k", "-ac", "1", "-movflags", "+faststart", str(f)],
+                       capture_output=True, timeout=40)
+        if f.exists() and 0 < f.stat().st_size <= 14 * 1024 * 1024:
+            return f
+    except Exception as e:
+        print("ย่อคลิปให้ AI ดูไม่ได้ (ใช้ภาพนิ่งแทน):", str(e)[:120])
+    f.unlink(missing_ok=True)
+    return None
+
+
 RELEVANT_PROMPT = """ชื่อคลิปต้นฉบับ: {title}
 บทสรุปที่ AI เขียน: {story}
 
@@ -1134,7 +1153,8 @@ def check_relevant(plan: dict, title: str, provider: str) -> str:
 
 
 def make_plan(segs: list[dict], provider: str, target: float,
-              video_duration: float, title: str = "", frames: list[Path] | None = None) -> dict:
+              video_duration: float, title: str = "", frames: list[Path] | None = None,
+              video: Path | None = None) -> dict:
     if not segs:
         raise RuntimeError("ไม่พบเสียงพูดในคลิป จึงสรุปไม่ได้")
     if provider == "none":
@@ -1142,11 +1162,35 @@ def make_plan(segs: list[dict], provider: str, target: float,
 
     segs = merge_segments(segs, 350)
     prompt = PLAN_PROMPT.format(target=int(target), transcript=_transcript_block(segs))
-    frames = frames or []
+    frames, seen = frames or [], ""
     if title or frames:
         seen = "- แนบภาพจากคลิปเรียงตามเวลามาด้วย ใช้ดูว่าในคลิปเกิดอะไรขึ้นจริง\n" if frames and provider == "gemini" else ""
         prompt = PLAN_CONTEXT.format(title=title[:300] or "-", seen=seen) + prompt
-    if frames and provider == "gemini":
+    raw = None
+    if video and provider == "gemini":  # 🎬 ให้ Gemini ดูทั้งคลิป (เพดาน 90 วิ ไม่ทัน/ไม่ได้ → ภาพนิ่งแบบเดิม)
+        import base64
+        import concurrent.futures as cf
+        vprompt = prompt.replace(seen, "") if seen else prompt
+        vline = ("- แนบวิดีโอคลิปนี้ทั้งคลิป (ภาพ+เสียง) ดูให้จบว่าแต่ละช่วงเวลาเกิดอะไรขึ้นจริง "
+                 "แล้วเล่าให้ตรงกับภาพในช่วงนั้น\n")
+        vprompt = vprompt.replace("- บทต้องเล่า", vline + "- บทต้องเล่า", 1) if "- บทต้องเล่า" in vprompt \
+            else vline + "\n" + vprompt
+        part = [{"inline_data": {"mime_type": "video/mp4", "data": base64.b64encode(video.read_bytes()).decode()}}]
+        ex = cf.ThreadPoolExecutor(1)
+        try:
+            import time as _tv
+            t0 = _tv.time()
+            raw = ex.submit(_ask_gemini, vprompt, part).result(timeout=90)
+            _parse_json(raw)
+            print(f"⏱ 🎬 Gemini ดูทั้งคลิปแล้วเขียนบทใน {_tv.time() - t0:.0f} วิ")
+        except Exception as e:
+            raw = None
+            print("🎬 Gemini ดูทั้งคลิปไม่ได้/ไม่ทัน 90 วิ → ใช้ภาพนิ่งแทน:", str(e)[:150] or type(e).__name__)
+        finally:
+            ex.shutdown(wait=False)
+    if raw is not None:
+        pass
+    elif frames and provider == "gemini":
         import base64
         parts = [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(f.read_bytes()).decode()}}
                  for f in frames]
