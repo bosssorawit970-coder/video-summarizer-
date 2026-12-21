@@ -601,6 +601,15 @@ def _analyze_story(jid: str) -> dict:
         plan["note"] = "วาดภาพด้วย AI ไม่ได้ (ไม่มีไลบรารี/การ์ดจอ) จึงใช้ภาพพื้นหลังไล่สีแทน"
     save(jid, step="images", progress=98, message=_tm("🎯 ให้คะแนนว่าภาพตรงบทแค่ไหน"))
     ST.match_scores(plan, d / "scenes", cap=25)  # ⏱ เพดาน 25 วิ
+    try:  # 🎯 ภาพคะแนนต่ำ → ใช้ตัวเลือกที่ตรงกว่า · ที่ยังไม่ตรง → บอกบอสว่าฉากไหนควรใส่รูปเอง (เด้งเข้ามือถือตอนเสร็จ)
+        nsw, still = ST.fix_weak(plan, d / "scenes")
+        if nsw:
+            plan["note"] = ((plan.get("note") or "") + f" · 🎯 เปลี่ยนภาพที่ไม่ตรงบทเป็นตัวเลือกที่ตรงกว่า {nsw} ฉาก").strip(" ·")
+        if still:
+            plan["match_weak"] = [k + 1 for k in still]  # แจ้งเข้ามือถือตอนเสร็จ (_push_done)
+            plan["note"] = ((plan.get("note") or "") + f" · ⚠️ ฉาก {', '.join(str(k + 1) for k in still[:8])} ภาพอาจไม่ตรงบท และไม่มีภาพที่ดีกว่า — ใส่รูปเองในหน้าตัดต่อ").strip(" ·")
+    except Exception as e:
+        print("เปลี่ยนภาพที่ไม่ตรงไม่ได้:", str(e)[-150:])
     return plan
 
 

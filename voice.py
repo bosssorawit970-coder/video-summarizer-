@@ -705,11 +705,17 @@ def _pron_load() -> dict:
 _WORD = re.compile(r"[A-Za-z][A-Za-z'’\-\.]*[A-Za-z]|[A-Za-z]")
 
 
+def _wkey(w: str) -> str:
+    """คีย์คำอ่าน: ตัวย่อตัวพิมพ์ใหญ่ (WHO, NASA, UFC) แยกจากคำปกติ (who) — ไม่งั้น WHO ถูกอ่านว่า "ฮู" """
+    w = w.strip(".")
+    return w if (w.isupper() and 2 <= len(w) <= 6) else w.lower()
+
+
 def latin_words(texts: list[str]) -> list[str]:
     seen = []
     for t in texts:
         for w in _WORD.findall(t or ""):
-            k = w.lower().strip(".")
+            k = _wkey(w)
             if k and k not in seen:
                 seen.append(k)
     return seen
@@ -725,11 +731,12 @@ def learn_pron(words: list[str], context: str = "") -> dict:
             try:
                 prompt = ("Give the natural Thai-script pronunciation (คำอ่านภาษาไทย ที่คนไทยพูดจริง) for each English word "
                           "or name below, as used in a Thai YouTube narration about: " + context[:300] +
-                          "\nReturn JSON object {\"word\": \"คำอ่าน\"}. Keep brand/movie names as Thai people say them. "
+                          "\nReturn JSON object {\"word\": \"คำอ่าน\"} using the exact words as keys. Keep brand/movie names as Thai people say them. "
+                          "ALL-CAPS words are acronyms: write how Thai people say them (WHO → ดับเบิลยูเอชโอ, NASA → นาซ่า, FIFA → ฟีฟ่า, UFC → ยูเอฟซี). "
                           "Words:\n" + "\n".join(want[:200]))
                 data = P._parse_json(P._ask_gemini(prompt, lite_first=True))
                 if isinstance(data, dict):
-                    got = {str(k).lower().strip("."): str(v).strip() for k, v in data.items()
+                    got = {_wkey(str(k)): str(v).strip() for k, v in data.items()
                            if v and re.search(r"[ก-๙]", str(v)) and not re.search(r"[A-Za-z]", str(v))}
                     if got:
                         allp = {**_pron_load(), **got}
@@ -740,6 +747,83 @@ def learn_pron(words: list[str], context: str = "") -> dict:
             except Exception as e:
                 print("หาคำอ่านคำอังกฤษไม่ได้:", str(e)[-200:])
         return known
+
+
+# 🗣 เช็กคำเสี่ยงก่อนพากย์: ตัวย่อไทย (ค.ศ. กม. ดร.) · ชื่อต่างชาติที่เขียนไทย · สัญลักษณ์ (% & / ×) → คำอ่าน
+# จำทีละคำใน pron_th.json (คำเดิมไม่ถาม AI ซ้ำ · คำอ่านคงที่ → แคชเสียงพากย์ไม่เปลี่ยน ไม่เปลืองเครดิต Paxa) · เพดาน 30 วิ/ครั้ง
+TH_RISK_CAP = 30.0
+
+
+def _th_file():
+    return _pron_file().with_name("pron_th.json")
+
+
+def pron_th() -> dict:
+    try:
+        return json.loads(_th_file().read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def learn_th(texts: list[str]) -> dict:
+    import hashlib
+    import concurrent.futures as cf
+    import pipeline as P
+    body = "\n".join(t for t in texts if t).strip()
+    have = pron_th()
+    if not body or not (os.environ.get("GEMINI_API_KEY") or "").strip():
+        return have
+    seen_f = _th_file().with_name("pron_th_seen.json")  # บทที่เช็กแล้ว (ไม่ถามซ้ำทุกครั้งที่กดทำวิดีโอ)
+    try:
+        seen = json.loads(seen_f.read_text(encoding="utf-8"))
+    except Exception:
+        seen = []
+    h = hashlib.sha1(body.encode()).hexdigest()[:16]
+    if h in seen:
+        return have
+    prompt = ("ด้านล่างคือบทพากย์ภาษาไทยที่จะส่งให้เสียง AI อ่าน หาคำที่เสียง AI มักอ่านผิด เฉพาะ 3 แบบนี้:\n"
+              "1) ตัวย่อภาษาไทยที่มีจุด/ไม่มีจุด เช่น ค.ศ. พ.ศ. กม. ดร. ผอ. ม.\n"
+              "2) ชื่อคน/สถานที่/แบรนด์ต่างชาติที่เขียนเป็นตัวไทยแต่สะกดแบบอ่านยาก\n"
+              "3) สัญลักษณ์ เช่น % & / × ~ +\n"
+              "ห้ามใส่คำไทยธรรมดา ห้ามใส่ตัวเลขล้วน ห้ามใส่ภาษาอังกฤษ · คำต้องตรงตัวตามที่อยู่ในบท\n"
+              'ตอบ JSON อย่างเดียว: {"words":[{"w":"ค.ศ.","say":"คริสต์ศักราช"}]} ไม่มีก็ {"words":[]}\n\nบท:\n' + body[:6000])
+    try:
+        with cf.ThreadPoolExecutor(1) as ex:
+            data = P._parse_json(ex.submit(P._ask_gemini, prompt, lite_first=True).result(timeout=TH_RISK_CAP))
+    except Exception as e:
+        print("เช็กคำเสี่ยงก่อนพากย์ไม่ได้ (ข้ามไป):", str(e)[-150:])
+        return have
+    got = {}
+    for it in (data.get("words") if isinstance(data, dict) else None) or []:
+        w, say = str((it or {}).get("w") or "").strip(), str((it or {}).get("say") or "").strip()
+        if not w or not say or w == say or w not in body or len(w) > 30 or len(say) > 60:
+            continue
+        if re.search(r"[A-Za-z]", w + say) or re.fullmatch(r"[\d,.\s]+", w) or not re.search(r"[ก-๙]", say):
+            continue
+        if len(w) >= 4 and re.fullmatch(r"[ก-๙]+", w) and w in ("ประเทศ", "รัฐบาล"):  # กันคำธรรมดา
+            continue
+        got[w] = say
+    try:
+        if got:
+            have = {**have, **got}
+            _th_file().parent.mkdir(parents=True, exist_ok=True)
+            _th_file().write_text(json.dumps(have, ensure_ascii=False, indent=0), encoding="utf-8")
+            print("🗣 คำเสี่ยงที่แปลงก่อนพากย์:", ", ".join(f"{k}→{v}" for k, v in got.items())[:300])
+        seen_f.write_text(json.dumps((seen + [h])[-300:]), encoding="utf-8")
+    except Exception:
+        pass
+    return have
+
+
+def prepare(texts: list[str]) -> None:
+    """ก่อนคิดแคชเสียงพากย์: เรียนคำอ่านคำอังกฤษ + คำเสี่ยงภาษาไทยให้ครบก่อน (คีย์แคชจะได้ตรงกับเสียงที่พากย์จริง)"""
+    try:
+        words = latin_words(texts)
+        if words:
+            learn_pron(words, " ".join(t for t in texts if t)[:300])
+    except Exception as e:
+        print("เตรียมคำอ่านคำอังกฤษไม่ได้:", str(e)[-120:])
+    learn_th(texts)
 
 
 # 🗣 คำไทยที่เสียงพากย์ตัดคำผิด (เช่น "ก็อดซิลล่า" → อ่าน "ก็ / อด / ซิล่า" เพราะเห็น "ก็" เป็นคำเชื่อม)
@@ -792,11 +876,18 @@ def speakable(text: str, known: dict | None = None) -> str:
 
     def rep(m):
         w = m.group(0)
-        k = w.lower().strip(".")
+        k = _wkey(w)
+        if k not in known:
+            k = w.lower().strip(".")
         if k in known:
             return " " + known[k] + " "
         return w.capitalize() if w.isupper() and len(w) > 3 else w
-    out = _WORD.sub(rep, text or "")
+    out = text or ""
+    th = pron_th()
+    for k in sorted(th, key=len, reverse=True):  # คำเสี่ยงภาษาไทย/สัญลักษณ์ (คำที่บอสใส่เองชนะ)
+        if k not in mine and k in out:
+            out = out.replace(k, " " + th[k] + " ")
+    out = _WORD.sub(rep, out)
     for pat, fix in TH_FIX:
         out = re.sub(pat, fix, out)
     out = re.sub(r"\s*:\s*", " ", out)          # Godzilla x Kong:Supernova → ไม่มีโคลอน (บางเสียงอ่าน "โคลอน")

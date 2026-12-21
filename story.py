@@ -1625,6 +1625,28 @@ def match_scores(plan: dict, scene_dir: Path, cap: float = 25.0, current_only: b
     return weak
 
 
+def fix_weak(plan: dict, scene_dir: Path) -> tuple[int, list[int]]:
+    """🎯 ภาพที่คะแนนต่ำ (อาจไม่เกี่ยวกับเนื้อหา) → เปลี่ยนเป็นภาพตัวเลือกอื่นของฉากที่คะแนนดีกว่าชัดเจน
+    ไม่แตะรูปของบอส/ภาพที่บอสเลือกเอง · ใช้คะแนนที่ match_scores ทำไว้แล้ว (ไม่เสียเวลาเพิ่ม)
+    คืน (จำนวนฉากที่เปลี่ยน, เลขฉากที่ยังไม่ตรงและไม่มีตัวเลือกดีกว่า)"""
+    swapped, still = 0, []
+    used = {x.get("img") for x in plan.get("scenes") or []}
+    for k, x in enumerate(plan.get("scenes") or []):
+        m = x.get("opt_match") or {}
+        cur = m.get(x.get("img"))
+        if cur is None or cur >= MATCH_WEAK or x.get("img_locked") or x.get("ref_direct") or x.get("ref") or x.get("footage"):
+            continue
+        best = max(((v, n) for n, v in m.items() if n != x.get("img") and n not in used and (scene_dir / poster(n)).is_file()), default=None)
+        if best and best[0] >= MATCH_WEAK + 0.005 and best[0] - cur >= 0.012:
+            print(f"🎯 ฉาก {k + 1}: เปลี่ยนภาพที่ไม่ตรง ({cur:.3f}) เป็นตัวเลือกที่ตรงกว่า ({best[0]:.3f})")
+            used.add(best[1])
+            x["img"] = best[1]
+            swapped += 1
+        else:
+            still.append(k)
+    return swapped, still
+
+
 def _ahash(f: Path) -> int | None:
     """ลายนิ้วมือภาพ (8x8) — ไฟล์คนละชื่อแต่ภาพเดียวกันก็จับได้"""
     if f.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp") or not f.exists():
@@ -2858,6 +2880,7 @@ def _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe=None):
     extra = ("paxa-atempo",) if str(voice).startswith("paxa:") else ()  # เสียง Paxa รุ่นเก่า (เร่งในตัว เสียงแหลม) ไม่ใช้ซ้ำ
     # ท่อนที่มีคำอังกฤษ: เสียงเก่าอาจอ่านเพี้ยน (ก่อนมีคำอ่านไทย) → ไม่ใช้แคชเดิม
     import voice as V
+    V.prepare(texts)  # 🗣 เรียนคำอ่าน (อังกฤษ + คำเสี่ยงไทย) ก่อนคิดคีย์แคช — คีย์ตรงกับเสียงที่พากย์จริง ไม่พากย์ซ้ำ
     def _k(t):  # คำอ่านเปลี่ยน → พากย์ใหม่เฉพาะท่อนนั้น · ท่อนที่คำอ่านไม่ต่างจากบท ใช้แคชเดิมได้ (ไม่เปลืองโควตา)
         sp = V.speakable(t)
         same = re.sub(r"\s+", " ", sp).strip() == re.sub(r"\s+", " ", t).strip()
