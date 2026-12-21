@@ -734,7 +734,10 @@ def learn_pron(words: list[str], context: str = "") -> dict:
                           "\nReturn JSON object {\"word\": \"คำอ่าน\"} using the exact words as keys. Keep brand/movie names as Thai people say them. "
                           "ALL-CAPS words are acronyms: write how Thai people say them (WHO → ดับเบิลยูเอชโอ, NASA → นาซ่า, FIFA → ฟีฟ่า, UFC → ยูเอฟซี). "
                           "Words:\n" + "\n".join(want[:200]))
-                data = P._parse_json(P._ask_gemini(prompt, lite_first=True))
+                # Gemini เท่านั้น (เดิม lite_first → ไปถาม Ollama 4B ในเครื่องก่อน เขียนคำอ่านเพี้ยนแล้วจำไว้ถาวร)
+                import concurrent.futures as cf
+                with cf.ThreadPoolExecutor(1) as ex:
+                    data = P._parse_json(ex.submit(P._ask_gemini_core, prompt, None, True).result(timeout=TH_RISK_CAP))
                 if isinstance(data, dict):
                     got = {_wkey(str(k)): str(v).strip() for k, v in data.items()
                            if v and re.search(r"[ก-๙]", str(v)) and not re.search(r"[A-Za-z]", str(v))}
@@ -789,7 +792,7 @@ def learn_th(texts: list[str]) -> dict:
               'ตอบ JSON อย่างเดียว: {"words":[{"w":"ค.ศ.","say":"คริสต์ศักราช"}]} ไม่มีก็ {"words":[]}\n\nบท:\n' + body[:6000])
     try:
         with cf.ThreadPoolExecutor(1) as ex:
-            data = P._parse_json(ex.submit(P._ask_gemini, prompt, lite_first=True).result(timeout=TH_RISK_CAP))
+            data = P._parse_json(ex.submit(P._ask_gemini_core, prompt, None, True).result(timeout=TH_RISK_CAP))  # Gemini เท่านั้น (Ollama 4B แยกคำไทยไม่แม่น)
     except Exception as e:
         print("เช็กคำเสี่ยงก่อนพากย์ไม่ได้ (ข้ามไป):", str(e)[-150:])
         return have
@@ -804,6 +807,7 @@ def learn_th(texts: list[str]) -> dict:
             continue
         got[w] = say
     try:
+        print(f"🗣 เช็กคำเสี่ยงก่อนพากย์แล้ว: เจอ {len(got)} คำ")
         if got:
             have = {**have, **got}
             _th_file().parent.mkdir(parents=True, exist_ok=True)
