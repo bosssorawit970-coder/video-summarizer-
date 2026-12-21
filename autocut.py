@@ -317,7 +317,7 @@ def assign_own(texts: list[str], refs: list[Path], queries: list[str] | None = N
                 print("การ์ดจอจับคู่รูปไม่ได้:", str(e)[-200:])
         return order
     if not ST.vision_ready():
-        return fallback()
+        return _spread(fallback(), refs, queries)
     parts = []
     for k, r in enumerate(refs, 1):
         img = ST._thumb_part(r)
@@ -328,7 +328,7 @@ def assign_own(texts: list[str], refs: list[Path], queries: list[str] | None = N
         data = P._parse_json(P._ask_gemini(ASSIGN_PROMPT.format(n=m, lines=lines), parts))
     except Exception as e:
         print("AI จับคู่รูปกับประโยคไม่ได้ ใช้การ์ดจอ/ลำดับชื่อไฟล์แทน:", e)
-        return fallback()
+        return _spread(fallback(), refs, queries)
     out: list[int | None] = [None] * n
     for x in data.get("lines") or []:
         try:
@@ -338,13 +338,63 @@ def assign_own(texts: list[str], refs: list[Path], queries: list[str] | None = N
         if 0 <= i < n and 0 <= k < m:
             out[i] = k
     if not any(v is not None for v in out):
-        return fallback()
+        return _spread(fallback(), refs, queries)
     for k in range(m):  # รูปที่ AI ไม่ได้ใช้ → ใส่ประโยคที่ว่างใกล้ตำแหน่งตามลำดับเรื่อง
         if k not in out:
             want = min(n - 1, int(k * n / m))
             free = sorted((i for i in range(n) if out[i] is None), key=lambda i: abs(i - want))
             if free:
                 out[free[0]] = k
+    return _spread(out, refs, queries)
+
+
+def _spread(out: list, refs: list[Path], queries: list[str] | None) -> list:
+    """🔁 ไม่ให้รูปเดียวกันกินหลายสิบช็อต (เคยได้โปสเตอร์รวมนักแสดงรูปเดียว 52 ช็อตจาก 207)
+    รูปละไม่เกิน ~1.6 เท่าของค่าเฉลี่ย และติดกันไม่เกิน 3 ช็อต → ส่วนที่เกินใช้รูปอื่นของบอสที่ตรงรองลงมา/ยังใช้น้อย
+    (การ์ดจอให้คะแนน · ไม่มีการ์ดจอ = รูปที่อยู่ใกล้ตำแหน่งเรื่อง) · ไม่มีรูปที่เหมาะ = ปล่อยว่างให้โปรแกรมหาภาพจริงจากเน็ต"""
+    import math
+    from collections import Counter
+    n, m = len(out), len(refs)
+    if m < 2 or not n:
+        return out
+    S = None
+    if queries:
+        try:
+            import smart as SM
+            if SM.ready():
+                thumbs = [r.with_suffix(".png") if r.suffix.lower() in (".mp4", ".mov", ".m4v", ".webm", ".mkv")
+                          and r.with_suffix(".png").exists() else r for r in refs]
+                S = SM.text_emb([q or "a photo" for q in queries]) @ SM.image_emb(thumbs).T
+        except Exception as e:
+            print("ให้คะแนนรูปของบอสไม่ได้ (ใช้ลำดับเรื่องแทน):", str(e)[-120:])
+    cap, run_cap = max(4, math.ceil(1.6 * n / m)), 3
+    uses: Counter = Counter()
+    moved = 0
+    for i in range(n):
+        k = out[i]
+        if k is None:
+            continue
+        run = 0
+        while run < i and out[i - 1 - run] == k:
+            run += 1
+        if uses[k] >= cap or run >= run_cap:
+            prev = out[i - 1] if i else None
+            pos = i / max(1, n - 1)
+            key = (lambda c: (-float(S[i, c]), uses[c])) if S is not None else (lambda c: (abs(c / max(1, m - 1) - pos), uses[c]))
+            pick = None
+            for c in sorted(range(m), key=key):
+                if c in (k, prev) or uses[c] >= cap:
+                    continue
+                if S is not None and float(S[i, c]) < float(S[i, k]) - 0.04:
+                    break  # รูปที่เหลือไม่ตรงพอ → ปล่อยว่างดีกว่าใส่รูปไม่เกี่ยว
+                pick = c
+                break
+            out[i] = pick
+            moved += 1
+        if out[i] is not None:
+            uses[out[i]] += 1
+    if moved:
+        print(f"🔁 กระจายรูปของบอส: ย้าย {moved} ช็อตที่ใช้รูปซ้ำเกิน (รูปละไม่เกิน {cap} ช็อต · ติดกันไม่เกิน {run_cap})")
     return out
 
 
