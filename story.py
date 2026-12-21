@@ -3036,8 +3036,8 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
             if sc["_open"] == "cover":
                 sc["_cov_flash"] = 1  # อยู่ในกุญแจแคช → ทำฉากแรกใหม่ฉากเดียว
         src = moving.get(k) or scene_dir / s["img"]
-        if isinstance(s.get("gfx"), dict) and s["gfx"].get("auto") and (k in moving or s.get("footage") or s.get("ref_direct") or s.get("img_locked")):
-            print(f"🎬 ฉาก {k + 1} มีคลิป/รูปของบอสอยู่แล้ว → ไม่ทับด้วยกราฟิกที่โปรแกรมเลือกเอง")
+        if isinstance(s.get("gfx"), dict) and s["gfx"].get("auto") and (k in moving or s.get("footage") or str(s.get("img") or "").lower().endswith(".mp4")):
+            print(f"🎬 ฉาก {k + 1} เป็นคลิปวิดีโอ → ไม่ทับด้วยกราฟิกที่โปรแกรมเลือกเอง")  # รูปนิ่งของบอสใส่ได้ (กราฟิกใช้รูปนั้นเป็นพื้น · บอสอนุญาต 21 ธ.ค.)
         elif isinstance(s.get("gfx"), dict) and narr:  # 🎬 ฉากกราฟิก 3D (บอสเลือกในหน้าตัดต่อ) แทนภาพ · วาดไม่ได้ → ใช้ภาพเดิม
             try:
                 import gfx3d as GX
