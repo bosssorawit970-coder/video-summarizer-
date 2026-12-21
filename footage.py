@@ -713,3 +713,101 @@ def cut_at(video: Path, start: float, length: float, out: Path) -> Path:
     P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{min(1.0, length / 2):.2f}", "-i", str(out), "-frames:v", "1",
            "-vf", "scale=640:-2", str(out.with_suffix(".png"))])
     return out
+
+
+# ---------------- 🧽 เบลอซับที่ฝังในคลิปต้นฉบับ (โหมดสรุปคลิป: ซับอังกฤษเดิมซ้อนกับซับไทยของเรา) ----------------
+def caption_band(video: Path, dur: float, step: float = 0.5) -> tuple[float, float, list[tuple[float, float]]] | None:
+    """หาแถบที่มีซับฝัง (สัดส่วนความสูง y0-y1) + ช่วงเวลาที่มีซับ · ไม่เจอ = None
+    สุ่มภาพทุก 0.5 วิ (ไม่เกิน 360 ภาพ) ขนาดเล็ก 240px — คลิป 1 นาที ~2 วิ"""
+    import subprocess
+    step = max(step, dur / 360) if dur else step
+    W = 240
+    try:
+        p = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-vf", f"fps={1 / step:.4f},scale={W}:-2,format=gray",
+                            "-f", "rawvideo", "-"], capture_output=True, timeout=60)
+        pr = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                             "-of", "csv=p=0", str(video)], capture_output=True, text=True, timeout=15)
+        w0, h0 = [int(x) for x in pr.stdout.strip().split(",")[:2]]
+    except Exception as e:
+        print("หาซับฝังไม่ได้:", str(e)[:100])
+        return None
+    H = int(round(h0 * W / w0 / 2)) * 2
+    n = len(p.stdout) // (W * H)
+    if n < 4:
+        return None
+    from PIL import Image, ImageFilter
+    _MinF = ImageFilter.MinFilter
+    fr = np.frombuffer(p.stdout[:n * W * H], np.uint8).reshape(n, H, W)
+    bh = max(3, int(H * 0.07))
+    cen, texty, tops, bots = [], [], [], []
+    for k in range(n):
+        a_ = fr[k].astype(np.int16)
+        mn = np.asarray(Image.fromarray(fr[k]).filter(_MinF(5)), np.int16)
+        m = (a_ > 200) & (a_ - mn > 110)  # ตัวหนังสือขาวขอบเข้ม (แบบเดียวกับ text_score — เข้มกว่า _stroke_mask กันขอบฉากธรรมดา)
+        tr = (m[:, 1:] & ~m[:, :-1]).sum(1).astype(np.float32)
+        band = np.convolve(tr, np.ones(bh), "valid") / bh
+        c = int(np.argmax(band))
+        hit = band[c] >= 5.0  # 240px (เกณฑ์ภาพ 320px = 10 · ซับเล็กแบบ TikTok ได้ราว 6-12)
+        texty.append(c if hit else None)
+        if hit:
+            win = tr[c:c + bh]
+            on = np.where(win >= 0.4 * win.max())[0]
+            # ขยายขึ้น/ลงตามแถวที่ยังมีเส้นตัวอักษรหนาแน่น (ซับ 2 บรรทัด)
+            t0, t1 = c + int(on[0]), c + int(on[-1])
+            while t0 > 0 and tr[t0 - 1] >= 0.4 * win.max():
+                t0 -= 1
+            while t1 < H - 1 and tr[t1 + 1] >= 0.4 * win.max():
+                t1 += 1
+            cen.append(c + bh / 2)
+            tops.append(t0)
+            bots.append(t1)
+    if len(cen) < max(3, 0.15 * n):
+        return None  # มีตัวหนังสือแค่ไม่กี่ภาพ = ไม่ใช่ซับ (ป้าย/ฉากหลัง)
+    # ตำแหน่งที่ตัวหนังสือโผล่บ่อยที่สุด (ซับอยู่ที่เดิม) ต้องเป็นอย่างน้อย 30% ของภาพที่มีตัวหนังสือ
+    cen_a = np.array(cen)
+    bins = np.arange(0, H + 1, max(2, int(H * 0.04)))
+    hist, _ = np.histogram(cen_a, bins)
+    j = int(np.argmax(np.convolve(hist, [1, 1, 1], "same")))
+    mid = (bins[j] + bins[j + 1]) / 2
+    near = np.abs(cen_a - mid) <= H * 0.08
+    if near.sum() < max(3, 0.3 * len(cen)):
+        return None
+    tp, bt = np.array(tops)[near], np.array(bots)[near]
+    y0 = max(0.0, float(np.percentile(tp, 10)) / H - 0.02)
+    y1 = min(1.0, float(np.percentile(bt, 90) + 1) / H + 0.02)
+    if y1 - y0 > 0.4:
+        return None  # ตัวหนังสือกระจายทั้งจอ (ฉากป้าย/เอกสาร) — ไม่เบลอ จะเสียภาพ
+    keep = [(c is not None and abs(c + bh / 2 - mid) <= H * 0.08) for c in texty]
+    spans: list[list[float]] = []
+    for k, t in enumerate(keep):
+        if t:
+            s, e = k * step - step, k * step + step * 1.5
+            if spans and s <= spans[-1][1]:
+                spans[-1][1] = e
+            else:
+                spans.append([max(0.0, s), e])
+    return y0, y1, [(s, e) for s, e in spans]
+
+
+def blur_captions(video: Path, out: Path, dur: float) -> Path | None:
+    """เบลอแถบซับฝังเฉพาะช่วงที่มีซับ · คืนไฟล์ใหม่ หรือ None (ไม่มีซับ/ทำไม่ได้ → ใช้ต้นฉบับ) · เพดาน 3 นาที"""
+    import pipeline as P
+    cb = caption_band(video, dur)
+    if not cb:
+        return None
+    y0, y1, spans = cb
+    whole = sum(e - s for s, e in spans) >= 0.45 * dur or len(spans) > 40
+    en = "" if whole else ":enable='" + "+".join(f"between(t,{s:.2f},{e:.2f})" for s, e in spans) + "'"
+    fc = (f"[0:v]split[a][b];[b]crop=iw:trunc(ih*{y1 - y0:.4f}/2)*2:0:trunc(ih*{y0:.4f}/2)*2,"
+          f"boxblur=luma_radius=min(h\\,w)/4:luma_power=3,eq=brightness=-0.06[bl];"
+          f"[a][bl]overlay=0:trunc(H*{y0:.4f}/2)*2{en}[v]")
+    try:
+        P.run(["ffmpeg", "-y", "-hide_banner", "-i", str(video), "-filter_complex", fc, "-map", "[v]", "-map", "0:a?",
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-c:a", "copy", str(out)], timeout=180)
+        print(f"🧽 เบลอซับฝังในคลิปต้นฉบับ: แถบ {y0 * 100:.0f}-{y1 * 100:.0f}% ของความสูง · "
+              + ("ทั้งคลิป" if whole else f"{len(spans)} ช่วง"))
+        return out
+    except Exception as e:
+        print("เบลอซับฝังไม่ได้ (ใช้คลิปเดิม):", str(e)[-150:])
+        out.unlink(missing_ok=True)
+        return None

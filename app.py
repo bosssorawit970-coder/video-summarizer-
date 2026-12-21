@@ -838,6 +838,7 @@ def do_render(jid: str) -> None:
         clips = _game_clips(j)
         brand = _brand(r)
         src = _resolve(j["source"]) if j.get("multi") else d / j["source"]
+        src = _nosub(jid, src)
         # ภาพปก: เฟรมจังหวะเด็ดที่สุด + ชื่อคลิป
         thumb = d / "thumb.jpg"
         thumb.unlink(missing_ok=True)
@@ -926,6 +927,26 @@ def _game_pack(jid: str, clips: list[dict], durs: list[float], src: Path) -> Non
     pk = GK.pack(j.get("plan") or {}, j["opts"], clips, durs, j["opts"].get("provider", "none"))
     pk["frames"] = [f.name for f in frames]
     save(jid, gpack=pk)
+
+
+def _nosub(jid: str, src: Path) -> Path:
+    """🧽 โหมดสรุปคลิป: ต้นฉบับมีซับฝัง (เช่น ซับอังกฤษคำต่อคำ) → เบลอแถบนั้น ไม่ให้ซ้อนกับซับไทยของเรา
+    เฉพาะคลิปไม่เกิน 10 นาที · ทำครั้งเดียวต่องาน (เก็บไว้ใช้ตอนตัดต่อใหม่) · หาซับ ~2 วิ/นาที + เข้ารหัสใหม่ เพดาน 3 นาที"""
+    import footage as FT
+    j = jobs[jid]
+    if j["opts"].get("mode") != "talk" or j.get("multi") or not src.exists():
+        return src
+    out = job_dir(jid) / "src_nosub.mp4"
+    st = j.get("nosub") or {}
+    if st.get("mtime") == src.stat().st_mtime:
+        return out if st.get("file") and out.exists() else src
+    dur = float(j.get("duration") or 0) or float(P.probe(src).get("duration") or 0)
+    made = None
+    if 0 < dur <= 600:
+        save(jid, message="🧽 ตรวจซับที่ฝังในคลิปต้นฉบับ")
+        made = FT.blur_captions(src, out, dur)
+    save(jid, nosub={"mtime": src.stat().st_mtime, "file": bool(made)})
+    return made or src
 
 
 def _tall(frames: list) -> bool:
@@ -3717,7 +3738,7 @@ def do_capcut(jid: str) -> None:
                                     subtitles=False, progress=prog, clean=True, frame=r.get("frame", "full"))
             prefix, labels = "ฉาก", ["" for _ in parts]
         else:
-            src = _resolve(j["source"]) if j.get("multi") else d / j["source"]
+            src = _nosub(jid, _resolve(j["source"]) if j.get("multi") else d / j["source"])
             parts = P.render(src, j["plan"]["clips"], work, full,
                              voice=r["voice"], tone=r.get("tone", "natural"), rate=r["rate"], orig_volume=r["orig_volume"], orig_mode=r.get("orig_mode", "all"),
                              subtitles=False, layout=r.get("layout", "original"),
