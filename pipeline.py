@@ -190,6 +190,12 @@ def download_url(url: str, outdir: Path, progress: Progress) -> tuple[Path, str]
         raise
     except Exception as e:
         msg = error_text(e)
+        if "403" in msg and not _needs_login(msg):
+            # 🔄 YouTube เปลี่ยนระบบบ่อย yt-dlp เก่า = โหลดไม่ได้ (HTTP 403) → อัปเดต yt-dlp แล้วโหลดใหม่ด้วยตัวใหม่ทันที (เพดาน ~4 นาที)
+            got = _ytdlp_fresh(url, outdir, progress)
+            if got:
+                return got
+            raise RuntimeError(_explain_download_error(msg)) from e
         if not _needs_login(msg) or opts.get("cookiefile"):
             raise RuntimeError(_explain_download_error(msg)) from e
         # 🔑 เว็บบังคับล็อกอิน (Reddit/คลิปจำกัดอายุ) → ลองใช้การล็อกอินในเบราว์เซอร์บนคอม (Brave ก่อน) · ไม่แตะรหัสผ่าน
@@ -223,6 +229,42 @@ def download_url(url: str, outdir: Path, progress: Progress) -> tuple[Path, str]
 
 MAX_SECONDS = int(os.environ.get("MAX_SECONDS") or 3 * 3600)
 BROWSERS = ("brave", "chrome", "edge", "firefox")  # 🔑 เบราว์เซอร์ที่ลองใช้การล็อกอิน (บอสใช้ Brave)
+
+
+def _ytdlp_fresh(url: str, outdir: Path, progress) -> tuple[Path, str] | None:
+    """อัปเดต yt-dlp (pip เพดาน 90 วิ) แล้วโหลดด้วยโปรเซสใหม่ (ได้โค้ดตัวใหม่ทันที ไม่ต้องปิดโปรแกรม) เพดาน 150 วิ"""
+    import time as _t
+    t0 = _t.time()
+    progress(0, "🔄 YouTube ไม่ให้โหลด (403) — กำลังอัปเดตตัวโหลดคลิปแล้วลองใหม่")
+    try:
+        p = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--upgrade", "yt-dlp[default]"],
+                           capture_output=True, text=True, timeout=90)
+        print("🔄 อัปเดต yt-dlp:", "สำเร็จ" if p.returncode == 0 else (p.stderr or "")[-200:])
+        try:
+            (Path(sys.executable).parent.parent / "ytdlp.ok").write_text("ok")
+        except Exception:
+            pass
+    except Exception as e:
+        print("🔄 อัปเดต yt-dlp ไม่ได้:", str(e)[:120])
+    for f in outdir.glob("source.*"):
+        f.unlink(missing_ok=True)
+    progress(1, "🔄 ลองโหลดคลิปใหม่ด้วยตัวโหลดเวอร์ชันล่าสุด")
+    try:
+        p = subprocess.run([sys.executable, "-m", "yt_dlp", "--no-playlist", "--no-warnings", "-q",
+                            "-f", "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b", "--merge-output-format", "mp4",
+                            "--retries", "5", "-o", str(outdir / "source.%(ext)s"), "--print", "after_move:title", url],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=150)
+    except Exception as e:
+        print("🔄 โหลดด้วยตัวใหม่ไม่ได้:", str(e)[:120])
+        return None
+    files = [f for f in sorted(outdir.glob("source.*"), key=lambda f: f.stat().st_size, reverse=True)
+             if f.suffix not in (".part", ".ytdl", ".json")]
+    if p.returncode != 0 or not files:
+        print("🔄 โหลดด้วยตัวใหม่ก็ยังไม่ได้:", (p.stderr or "")[-200:])
+        return None
+    title = (p.stdout or "").strip().splitlines()[-1:] or ["วิดีโอจากลิงก์"]
+    print(f"🔄 อัปเดต yt-dlp แล้วโหลดได้ ใน {_t.time() - t0:.0f} วิ")
+    return files[0], title[0]
 
 
 def _needs_login(msg: str) -> bool:

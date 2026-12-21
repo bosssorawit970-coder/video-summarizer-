@@ -71,6 +71,12 @@ if not exist .venv\installed.ok (
   echo ok> .venv\installed.ok
 )
 
+rem == 4b) yt-dlp: YouTube changes often - upgrade every 3 days (else links fail with HTTP 403) ==
+.venv\Scripts\python -c "import os,time,sys; p='.venv/ytdlp.ok'; sys.exit(0 if os.path.exists(p) and time.time()-os.path.getmtime(p)<3*86400 else 1)" >nul 2>nul || (
+  echo Updating yt-dlp ...
+  .venv\Scripts\python -m pip install -q --upgrade "yt-dlp[default]" && echo ok> .venv\ytdlp.ok
+)
+
 rem == 5) NVIDIA card: CUDA libraries so speech-to-text runs on the GPU (much faster) ==
 if not exist .venv\gpu.ok (
   where nvidia-smi >nul 2>nul && (
