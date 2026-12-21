@@ -163,8 +163,9 @@ def download_url(url: str, outdir: Path, progress: Progress) -> tuple[Path, str]
     if cookies and Path(cookies).exists():
         opts["cookiefile"] = cookies
     progress(0, "กำลังอ่านข้อมูลจากลิงก์")
-    try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
+
+    def _go(o: dict):
+        with yt_dlp.YoutubeDL(o) as ydl:
             info = ydl.extract_info(url, download=False)
             if info.get("_type") == "playlist":
                 entries = [x for x in (info.get("entries") or []) if x]
@@ -181,11 +182,38 @@ def download_url(url: str, outdir: Path, progress: Progress) -> tuple[Path, str]
                                    f"({MAX_SECONDS // 3600} ชั่วโมง) ใช้คลิปที่สั้นลง")
             if dur:
                 progress(1, f"พบคลิปยาว {fmt_time(dur)} — เริ่มดาวน์โหลด")
-            info = ydl.process_ie_result(info, download=True)
+            return ydl.process_ie_result(info, download=True)
+
+    try:
+        info = _go(opts)
     except RuntimeError:
         raise
     except Exception as e:
-        raise RuntimeError(_explain_download_error(error_text(e))) from e
+        msg = error_text(e)
+        if not _needs_login(msg) or opts.get("cookiefile"):
+            raise RuntimeError(_explain_download_error(msg)) from e
+        # 🔑 เว็บบังคับล็อกอิน (Reddit/คลิปจำกัดอายุ) → ลองใช้การล็อกอินในเบราว์เซอร์บนคอม (Brave ก่อน) · ไม่แตะรหัสผ่าน
+        info, notes = None, []
+        for br in BROWSERS:
+            progress(0, f"🔑 ลิงก์นี้ต้องล็อกอิน — ลองใช้การล็อกอินใน {br.title()}")
+            try:
+                info = _go({**opts, "cookiesfrombrowser": (br,)})
+                print(f"🔑 โหลดลิงก์ที่ต้องล็อกอินได้ด้วยการล็อกอินใน {br.title()}")
+                break
+            except RuntimeError:
+                raise
+            except Exception as e2:
+                t = error_text(e2)
+                notes.append(f"{br}: {t[:160]}")
+                print(f"🔑 ใช้การล็อกอินใน {br.title()} ไม่ได้:", t[:200])
+        if info is None:
+            locked = any("could not copy" in n.lower() or "permission" in n.lower() or "decrypt" in n.lower() for n in notes)
+            raise RuntimeError(
+                "คลิปนี้ต้องล็อกอินก่อนดู — "
+                + ("ปิด Brave บนคอมก่อนแล้วกดลองใหม่ (เปิด Brave ค้างไว้ โปรแกรมอ่านการล็อกอินไม่ได้) "
+                   if locked else "ล็อกอินเว็บนี้ใน Brave บนคอมไว้ครั้งเดียว แล้วกดลองใหม่ ")
+                + "หรือดาวน์โหลดคลิปลงมือถือแล้วอัปโหลดไฟล์แทน"
+                + f"\n(รายละเอียด: {msg[:200]})") from e
     files = sorted(outdir.glob("source.*"), key=lambda f: f.stat().st_size, reverse=True)
     files = [f for f in files if f.suffix not in (".part", ".ytdl", ".json")]
     if not files:
@@ -194,6 +222,13 @@ def download_url(url: str, outdir: Path, progress: Progress) -> tuple[Path, str]
 
 
 MAX_SECONDS = int(os.environ.get("MAX_SECONDS") or 3 * 3600)
+BROWSERS = ("brave", "chrome", "edge", "firefox")  # 🔑 เบราว์เซอร์ที่ลองใช้การล็อกอิน (บอสใช้ Brave)
+
+
+def _needs_login(msg: str) -> bool:
+    m = msg.lower()
+    return any(k in m for k in ("authentication is required", "login required", "log in", "sign in", "--cookies",
+                                "age-restricted", "confirm your age", "nsfw", "over18"))
 
 
 def error_text(e: BaseException) -> str:
