@@ -852,7 +852,8 @@ def do_render(jid: str) -> None:
                 t_ = float(c.get("mark") or (float(c["start"]) + float(c["end"])) / 2)
                 frames.append(CV.grab_frame(csrc, t_, work / f"cframe_{k}.png"))
             tag = CV.tag_from_top(brand.get("top", "")) or (best.get("label") or "").title()
-            if not _covers(jid, frames, r.get("layout", "original").startswith("vertical"), title,
+            lay = r.get("layout", "original")
+            if not _covers(jid, frames, lay.startswith("vertical") or (lay == "original" and _tall(frames)), title,
                            j["plan"].get("summary", ""), tag, work, brand):
                 raise RuntimeError("ทำปกแบบใหม่ไม่ได้")
         except Exception as e:
@@ -925,6 +926,18 @@ def _game_pack(jid: str, clips: list[dict], durs: list[float], src: Path) -> Non
     pk = GK.pack(j.get("plan") or {}, j["opts"], clips, durs, j["opts"].get("provider", "none"))
     pk["frames"] = [f.name for f in frames]
     save(jid, gpack=pk)
+
+
+def _tall(frames: list) -> bool:
+    """เฟรมจากคลิปต้นฉบับเป็นแนวตั้งไหม (โหมดคงขนาดเดิม: คลิปตั้ง → ปกตั้ง 1080x1920 · เคยได้ปกแนวนอนกับคลิปตั้ง)"""
+    from PIL import Image
+    for f in frames:
+        try:
+            with Image.open(f) as im:
+                return im.height > im.width
+        except Exception:
+            continue
+    return False
 
 
 def _covers(jid: str, frames: list[Path], vertical: bool, title: str, summary: str, tag: str,
