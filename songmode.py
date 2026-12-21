@@ -39,7 +39,9 @@ SONG_PROMPT = """คุณเป็นผู้เล่าเรื่องช
 - ห้ามยกเนื้อเพลงมาเป็นประโยค (ลิขสิทธิ์) ให้เล่าความหมายด้วยคำพูดของเราเอง อ้างได้แค่คำสั้นๆ ไม่เกิน 3-4 คำ
 - ข้อมูลเบื้องหลัง/ศิลปิน ใส่เฉพาะที่แน่ใจว่าจริง ไม่แน่ใจให้พูดเป็นการตีความ ("เรามองว่า...")
 - ใช้ "เรา" ไม่ใช้ ผม/ฉัน · ห้ามอีโมจิ/สัญลักษณ์
-ตอบ JSON อย่างเดียว: {{"title": "ชื่อคลิปไทยชวนดู", "summary": "สรุป 2-3 ประโยค", "intro": "...", "parts": ["...", "..."], "outro": "..."}}"""
+- "imgs": คำค้นภาพภาษาอังกฤษ 2-5 คำ ต่อท่อนใน parts (จำนวนเท่า parts) เป็นภาพบรรยากาศ/สิ่งที่เพลงเปรียบ
+  เช่น "sunrise over mountains", "person walking alone rain" ห้ามใส่ชื่อคน/ศิลปิน
+ตอบ JSON อย่างเดียว: {{"title": "ชื่อคลิปไทยชวนดู", "summary": "สรุป 2-3 ประโยค", "intro": "...", "parts": ["...", "..."], "imgs": ["...", "..."], "outro": "..."}}"""
 
 
 def _audio(src: Path, out: Path, secs: float = 420) -> Path | None:
@@ -168,6 +170,58 @@ def _ranges(dur: float, a: float, b: float, lens: list[float]) -> list[float]:
     return out
 
 
+def _still_clip(img: Path, src: Path, a0: float, L: float, out: Path, W: int, H: int) -> bool:
+    """ภาพนิ่งซูมช้าๆ + เสียงเพลงช่วงเดียวกัน (ให้เพลงคลอใต้เสียงพากย์เหมือนช่วง MV) · เพดาน 40 วิ"""
+    fr = int(L * 30) + 30
+    vf = (f"scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,crop={W * 2}:{H * 2},"
+          f"zoompan=z='min(1+0.0009*on,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={fr}:s={W}x{H}:fps=30,"
+          f"format=yuv420p")
+    try:
+        P.run(["ffmpeg", "-y", "-hide_banner", "-loop", "1", "-t", f"{L:.2f}", "-i", str(img),
+               "-ss", f"{a0:.2f}", "-t", f"{L:.2f}", "-i", str(src), "-map", "0:v", "-map", "1:a?", "-vf", vf,
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k",
+               "-t", f"{L:.2f}", str(out)], timeout=40)
+        return out.exists()
+    except Exception as e:
+        print("🎵 ทำภาพประกอบเป็นคลิปไม่ได้:", str(e)[-150:])
+        return False
+
+
+def add_photos(clips: list[dict], imgs: list[str], src: Path, work: Path, cap: float = 60.0) -> int:
+    """🖼 ช่วงพากย์ใช้ภาพจริงจากเน็ต (ตรงความหมายเพลง · การ์ดจอตรวจว่าตรงคำค้น) สลับกับภาพ MV — ภาพไม่ซ้ำทั้งคลิป
+    ไม่เจอ/เกินเพดาน = ใช้ภาพ MV แบบเดิม · ไม่ใช้ภาพบุคคล (ไม่ค้นชื่อศิลปิน)"""
+    import story as ST
+    t0, n = time.time(), 0
+    info = P.probe(src)
+    w0, h0 = int(info.get("width") or 1920), int(info.get("height") or 1080)
+    W, H = (1920, 1080) if w0 >= h0 else (1080, 1920)
+    sd = work / "songimg"
+    sd.mkdir(exist_ok=True)
+    talk = [c for c in clips if c.get("narration") and not c.get("keep_audio")]
+    for k, c in enumerate(talk):
+        if k % 2 == 0 and len(talk) > 2:
+            continue  # สลับ: ท่อนคู่ใช้ภาพ MV · ท่อนคี่ใช้ภาพจากเน็ต (คลิปยังเห็น MV/ศิลปิน)
+        q = (imgs[min(k, len(imgs) - 1)] if imgs else "").strip()
+        if not q or re.search(r"[ก-๙]", q) or time.time() - t0 > cap:
+            continue
+        try:
+            names = ST.photo_first({"narration": c["narration"]}, 900 + k, sd, 3, query=q)
+        except Exception as e:
+            print("🎵 หาภาพประกอบไม่ได้:", str(e)[:120])
+            continue
+        if not names:
+            continue
+        L = float(c["end"]) - float(c["start"]) + 2.0
+        out = work / f"song_{k:02}.mp4"
+        if _still_clip(sd / ST.poster(names[0]), src, float(c["start"]), L, out, W, H):
+            c["src"] = f"{work.name}/{out.name}"
+            c["start"], c["end"] = 0.0, L - 2.0
+            c["img_q"] = q
+            n += 1
+    print(f"⏱ 🖼 ภาพประกอบช่วงพากย์ {n} ท่อน ใน {time.time() - t0:.0f} วิ")
+    return n
+
+
 def make_song_plan(segs: list[dict], provider: str, target: float, dur: float, title: str,
                    src: Path, work: Path) -> dict:
     if provider == "none":
@@ -192,6 +246,11 @@ def make_song_plan(segs: list[dict], provider: str, target: float, dur: float, t
     if outro:
         st = starts[len(body)] if len(starts) > len(body) else min(b + 1, max(0.0, dur - est(outro)))
         clips.append({"start": st, "end": min(dur, st + est(outro)), "narration": outro, "orig_vol": UNDER, "fit": True})
-    note = f"🎵 ท่อนฮุค {P.fmt_time(a)}-{P.fmt_time(b)} ({how}) · ไม่ใส่เนื้อเพลงบนจอ · ใช้เสียงเพลงจริง YouTube มักเคลมลิขสิทธิ์"
+    try:
+        nimg = add_photos(clips, [str(x) for x in (d.get("imgs") or []) if str(x).strip()], src, work)
+    except Exception as e:
+        nimg = 0
+        print("🎵 ใส่ภาพประกอบไม่ได้ (ใช้ภาพ MV):", str(e)[:150])
+    note = (f"🖼 ภาพจากเน็ต {nimg} ท่อน · " if nimg else "") + f"🎵 ท่อนฮุค {P.fmt_time(a)}-{P.fmt_time(b)} ({how}) · ไม่ใส่เนื้อเพลงบนจอ · ใช้เสียงเพลงจริง YouTube มักเคลมลิขสิทธิ์"
     return {"title": str(d.get("title") or title), "summary": str(d.get("summary") or ""), "clips": clips,
             "note": note, "song": {"hook": [a, b], "how": how}}

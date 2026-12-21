@@ -875,7 +875,7 @@ def do_render(jid: str) -> None:
                 print("ทำภาพปกไม่ได้:", e2)
         rfiles = P.render(src, clips, work, out,
                  voice=r["voice"], tone=r.get("tone", "natural"), rate=r["rate"], orig_volume=r["orig_volume"], orig_mode=r.get("orig_mode", "all"),
-                 subtitles=_subs(r) or any(c.get("cues") for c in clips), layout=r.get("layout", "original"),
+                 subtitles=_subs(r) or any(c.get("cues") for c in clips), layout=_song_layout(j, r.get("layout", "original")),
                  fx=r.get("fx", False), brand=brand,
                  cover=thumb if r.get("cover") and thumb.exists() else None,
                  src_resolver=_resolve, fps=_out_fps(j, src),
@@ -934,13 +934,18 @@ def _game_pack(jid: str, clips: list[dict], durs: list[float], src: Path) -> Non
     save(jid, gpack=pk)
 
 
+def _song_layout(j: dict, lay: str) -> str:
+    """🎵 วิเคราะห์เพลง: แนวตั้งแบบครอปตัด MV/Lyric Video แนวนอนเหลือแค่ขอบภาพ → เห็นภาพเต็ม พื้นหลังเบลอ"""
+    return "vertical_blur" if (j.get("opts") or {}).get("talk_style") == "song" and lay == "vertical_crop" else lay
+
+
 def _nosub(jid: str, src: Path) -> Path:
     """🧽 โหมดสรุปคลิป: ต้นฉบับมีซับฝัง (เช่น ซับอังกฤษคำต่อคำ) → เบลอแถบนั้น ไม่ให้ซ้อนกับซับไทยของเรา
     เฉพาะคลิปไม่เกิน 10 นาที · ทำครั้งเดียวต่องาน (เก็บไว้ใช้ตอนตัดต่อใหม่) · หาซับ ~2 วิ/นาที + เข้ารหัสใหม่ เพดาน 3 นาที"""
     import footage as FT
     j = jobs[jid]
-    if j["opts"].get("mode") != "talk" or j.get("multi") or not src.exists():
-        return src
+    if j["opts"].get("mode") != "talk" or j.get("multi") or not src.exists() or j["opts"].get("talk_style") == "song":
+        return src  # 🎵 วิเคราะห์เพลง: ตัวหนังสือใน MV/Lyric Video เป็นของคลิปเอง — เบลอแล้วเป็นแถบใหญ่กลางจอ (บอสไม่ชอบ)
     out = job_dir(jid) / "src_nosub.mp4"
     st = j.get("nosub") or {}
     if st.get("mtime") == src.stat().st_mtime:
@@ -3746,7 +3751,7 @@ def do_capcut(jid: str) -> None:
             src = _nosub(jid, _resolve(j["source"]) if j.get("multi") else d / j["source"])
             parts = P.render(src, j["plan"]["clips"], work, full,
                              voice=r["voice"], tone=r.get("tone", "natural"), rate=r["rate"], orig_volume=r["orig_volume"], orig_mode=r.get("orig_mode", "all"),
-                             subtitles=False, layout=r.get("layout", "original"),
+                             subtitles=False, layout=_song_layout(j, r.get("layout", "original")),
                              progress=prog, clean=True, src_resolver=_resolve, fps=_out_fps(j, src))
             prefix, labels = "ช็อต", [c.get("label") or "" for c in j["plan"]["clips"]]
         names = [full.name]
@@ -4460,7 +4465,7 @@ async def render_job(req: Request):
     for c in body.get("clips", []):
         s, e = float(c.get("start", 0)), float(c.get("end", 0))
         src = str(c.get("src") or "")
-        if src and not re.fullmatch(r"[0-9a-f]{10}/source\.\w+", src):
+        if src and not re.fullmatch(r"[0-9a-f]{10}/(?:source\.\w+|song_\d\d\.mp4)", src):
             src = ""
         if not src:
             s, e = max(0, min(s, dur)), max(0, min(e, dur))
