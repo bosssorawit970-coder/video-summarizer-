@@ -3865,7 +3865,7 @@ def job_opts(form) -> dict:
         opts["style"] = str(form.get("style") or "") if form.get("style") in imagegen.STYLES else "cinematic"
         opts["script_mode"] = "rewrite" if form.get("script_mode") == "rewrite" or opts.get("source_url") \
             else "verbatim"
-        opts["image_source"] = ("mixed" if form.get("image_source") == "mixed" else
+        opts["image_source"] = ("mixed" if form.get("image_source") == "mixed" else "web" if form.get("image_source") == "web" else
                                 "photo" if form.get("image_source") in ("photo", "editorial", "cartoon") else "ai")
         if form.get("image_source") == "cartoon" or form.get("clip_style") == "cartoon" or _bool(form.get("cartoon"), False):
             opts["cartoon"] = True

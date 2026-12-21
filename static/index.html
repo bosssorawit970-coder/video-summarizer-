@@ -1155,8 +1155,9 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
       <div class="hint" id="scriptHint" style="margin:6px 2px 0">ความยาวคลิปจะเท่ากับความยาวบท — AI แค่แบ่งฉาก คิดภาพประกอบ และข้อความบนจอ</div>
       <label class="f">ภาพประกอบ</label>
       <div class="seg" id="srcSeg">
+        <label id="srcWeb"><input type="radio" name="image_source" value="web" checked> 🌐 ภาพจริงจากเน็ต (ไม่วาด) <span class="hint">Wikipedia · Wikimedia · คลังภาพฟรี · หาไม่เจอ = คลิปฟรี/ภาพฉากข้างๆ + บอกให้ใส่รูปเอง</span></label>
         <label id="srcMixed"><input type="radio" name="image_source" value="mixed"> 🧩 ผสม (แนะนำคลิปยาว) <span class="hint">ฉากเหตุการณ์/คนจริง = ภาพจริง · ฉากอื่น = AI วาดมุมไม่เพี้ยน · ตรวจว่าตรงบท</span></label>
-        <label><input type="radio" name="image_source" value="ai" checked> 🎨 AI วาดภาพ</label>
+        <label><input type="radio" name="image_source" value="ai"> 🎨 AI วาดภาพ</label>
         <label id="srcPhoto"><input type="radio" name="image_source" value="photo"> 📷 ภาพถ่ายจริง (คลังภาพฟรี) <span class="tag" id="pexTag"></span></label>
         <label><input type="radio" name="image_source" value="editorial"> 📰 สารคดีนิตยสาร (ภาพจริง + ตัวหนังสือใหญ่ + ไดคัท)</label>
       </div>
@@ -4174,7 +4175,7 @@ function edTools() {
     const i0 = sc[s.i].is[0], x = sh[i0] || {};
     lb = `ฉาก ${s.i + 1} · ${edT(sc[s.i].a)}–${edT(sc[s.i].b)} · “${x.text || ""}”`;
     tools = [["pick", "เปลี่ยนภาพ", ED_I.swap], ...((edStory ? (x.options || []).length > 1 : (x.auto_alts || []).length && !x.own) ? [["next", "ภาพถัดไป", ED_I.next]] : []),
-      ["look", "จัดภาพ", ED_I.move], ...(edStory ? [["gfx", x.gfx?.kind ? "แก้กราฟิก" : "กราฟิก", ED_I.gfx]] : [["trim", "ยืด/หด", ED_I.trim], x.split?.img ? ["unsplit", "เลิกแบ่ง", ED_I.x] : ["split", "แบ่งภาพ", ED_I.split], ["gfx", x.gfx?.kind ? "แก้กราฟิก" : "กราฟิก", ED_I.gfx]]),
+      ["look", "จัดภาพ", ED_I.move], ["webFind", "หารูปเน็ต", ED_I.star], ...(edStory ? [["gfx", x.gfx?.kind ? "แก้กราฟิก" : "กราฟิก", ED_I.gfx]] : [["trim", "ยืด/หด", ED_I.trim], x.split?.img ? ["unsplit", "เลิกแบ่ง", ED_I.x] : ["split", "แบ่งภาพ", ED_I.split], ["gfx", x.gfx?.kind ? "แก้กราฟิก" : "กราฟิก", ED_I.gfx]]),
       ...(s.i && edStory ? [["trOpen", "รอยต่อ", ED_I.tr]] : []), ...(edStory ? [["playSc", "เล่นฉากนี้", ED_I.play]] : [])];  // คลิปยาว: รอยต่อแตะที่เพชรบนไทม์ไลน์
   } else if (s?.k === "tr" && sc[s.i]) {
     const x = sh[sc[s.i].is[0]] || {};
@@ -4229,6 +4230,21 @@ function edStatus() {
   st.textContent = edDirty.size ? `${nSc ? `แก้ภาพ ${nSc} ฉาก (ทำใหม่เฉพาะฉากนี้)` : ""}${nSc && trOnly ? " + " : ""}${trOnly ? "เปลี่ยนรอยต่อ" : ""}${dirtyOv ? " + ตัวหนังสือ/เสียง" : ""}${el ? " + " + el : ""}`
     : dl ? `${el || "แก้เสียง/เพลง"} · ยังไม่ได้ทำวิดีโอ${dirtyOv ? " + ตัวหนังสือ" : ""}`
     : dirtyOv ? "เพิ่มตัวหนังสือ/สติกเกอร์/เสียงแล้ว ยังไม่ได้ใส่ลงคลิป" : !edStory && job.edlw?.status === "error" ? `ทำไม่สำเร็จ: ${job.edlw.message || ""}` : c.status === "error" ? `ทำไม่สำเร็จ: ${c.message || ""}` : "ยังไม่ได้แก้อะไร";
+}
+function edWebSheet(si) {  // 🔎 ลิงก์ค้นหารูปของฉากนี้ (บอสเลือกเองจากมือถือ → บันทึก → กด "เปลี่ยนภาพ" แล้วอัปโหลด) — ไม่ดาวน์โหลดภาพมีลิขสิทธิ์ให้เอง
+  const sc = edScenes()[si]; if (!sc) return;
+  const x = edSh()[sc.is[0]] || {}, ps = edStory ? (job.plan?.scenes || [])[sc.is[0]] || {} : {};
+  const th = (x.text || "").replace(/[“”"!?]/g, " ").trim().split(/\s+/).slice(0, 8).join(" ");
+  const en = (ps.search || x.search || "").trim();
+  const L = [["Google รูปภาพ (ไทย)", `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(th)}`],
+    ...(en ? [["Google รูปภาพ (อังกฤษ)", `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(en)}`]] : []),
+    ["Wikimedia Commons (ใช้ได้ ใส่เครดิต)", `https://commons.wikimedia.org/w/index.php?search=${encodeURIComponent(en || th)}&title=Special:MediaSearch&type=image`],
+    ["Pexels (ฟรี)", `https://www.pexels.com/search/${encodeURIComponent(en || th)}/`]];
+  edSheet(`<div class="hd"><b>🔎 หารูปให้ฉาก ${si + 1}</b><span class="spacer"></span>${edX}</div>
+    <div class="hint" style="color:#b9b9c4;margin:4px 0 10px">“${esc(x.text || "")}”</div>
+    ${L.map(([t, u]) => `<a class="btn" href="${u}" target="_blank" rel="noopener" style="display:block;margin:6px 0;padding:12px 14px;border-radius:12px;background:#24242c;color:#fff;text-decoration:none">${esc(t)} ↗</a>`).join("")}
+    <div class="hint" style="color:#b9b9c4;margin-top:8px">กดค้าง → บันทึกรูป → กลับมากด “เปลี่ยนภาพ” แล้วอัปโหลด · ภาพจาก Google ส่วนใหญ่มีลิขสิทธิ์ ใช้แหล่งที่อนุญาต/ใส่เครดิตทุกครั้ง</div>`);
+  $("#edSheet [data-s=close]").onclick = edSheetClose;
 }
 function edRevoiceSheet(i) {  // 🗣 คลิปยาว: พากย์ประโยคนี้ใหม่ (Paxa API) หรืออัปเสียงจากเว็บ Paxa เอง → ฟังก่อน → ใช้แทนท่อนเดิม
   const r = edSubs().find(q => q[0] === i); if (!r) return;
@@ -4355,6 +4371,7 @@ async function edAct(a) {
   else if (a === "trOpen") edTrSheet(s.i);
   else if (a === "playSc") { v.currentTime = sc[s.i].a; v.play(); }
   else if (a === "playTr") { v.currentTime = Math.max(0, sc[s.i].a - 1.2); v.play(); }
+  else if (a === "webFind") edWebSheet(s.i);
   else if (a === "pronFix") edPronSheet(s.i);
   else if (a === "revoice") edRevoiceSheet(s.i);
   else if (a === "playSub") { const r = edSubs().find(q => q[0] === s.i); if (r) { v.currentTime = r[1]; v.play(); } }

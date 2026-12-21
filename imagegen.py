@@ -405,6 +405,58 @@ def commons_photos(query: str, outs: list[Path]) -> list[Path]:
     return got
 
 
+def wiki_photos(query: str, outs: list[Path]) -> list[Path]:
+    """🌐 ภาพหลักจากหน้า Wikipedia ของชื่อนั้น (คน สถานที่ องค์กร เหตุการณ์) — แม่นกว่าค้นคลังภาพฟรีมากสำหรับชื่อเฉพาะ
+    ใช้เฉพาะไฟล์ที่อยู่บน Wikimedia Commons และสัญญาอนุญาตเสรี (ไม่เอาภาพ fair use/โลโก้/โปสเตอร์ที่มีลิขสิทธิ์) · เก็บ .credit"""
+    from PIL import Image
+    q = " ".join(query.split()[:6])
+    if not q or not outs:
+        return []
+    try:
+        res = _get_json("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
+            {"action": "query", "format": "json", "generator": "search", "gsrsearch": q, "gsrlimit": 4,
+             "prop": "pageimages", "piprop": "name", "redirects": 1}))
+        pages = sorted(((res.get("query") or {}).get("pages") or {}).values(), key=lambda x: x.get("index", 99))
+        files = [p["pageimage"] for p in pages if p.get("pageimage")][:4]
+        if not files:
+            return []
+        info = _get_json("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(
+            {"action": "query", "format": "json", "titles": "|".join("File:" + f for f in files),
+             "prop": "imageinfo", "iiprop": "url|extmetadata|mime|size", "iiurlwidth": 1280}))
+    except Exception as e:
+        print("ค้น Wikipedia ไม่ได้:", e)
+        return []
+    got = []
+    for pg in ((info.get("query") or {}).get("pages") or {}).values():
+        if len(got) >= len(outs) or int(pg.get("ns", 6)) != 6 or "missing" in pg:  # missing = ไม่ได้อยู่บน Commons (มักเป็นภาพมีลิขสิทธิ์)
+            continue
+        ii = (pg.get("imageinfo") or [{}])[0]
+        meta = ii.get("extmetadata") or {}
+        lic = re.sub(r"<[^>]+>", "", (meta.get("LicenseShortName") or {}).get("value", "")).strip()
+        if ii.get("mime") not in ("image/jpeg", "image/png") or min(ii.get("width", 0), ii.get("height", 0)) < 400:
+            continue
+        if not lic or re.search(r"fair use|non-free", lic, re.I):
+            continue
+        artist = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", (meta.get("Artist") or {}).get("value", ""))).strip()[:60]
+        out = outs[len(got)]
+        try:
+            req = urllib.request.Request(ii.get("thumburl") or ii["url"], headers=UA)
+            tmp = out.with_suffix(".dl")
+            with urllib.request.urlopen(req, timeout=30) as r:
+                tmp.write_bytes(r.read())
+            im = Image.open(tmp).convert("RGB")
+            im.thumbnail((2048, 2048))
+            im.save(out)
+            out.with_suffix(".credit").write_text(
+                f"{artist or 'ไม่ระบุชื่อ'} · {lic} · {ii.get('descriptionurl', '')}", encoding="utf-8")
+            got.append(out)
+        except Exception:
+            pass
+        finally:
+            out.with_suffix(".dl").unlink(missing_ok=True)
+    return got
+
+
 def credit_of(path: Path) -> str:
     c = path.with_suffix(".credit")
     return c.read_text(encoding="utf-8").strip() if c.exists() else ""

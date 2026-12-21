@@ -974,11 +974,13 @@ def photo_options(s: dict, i: int, scene_dir: Path, n: int = 4, query: str = "")
             lang = "th" if re.search(r"[ก-๙]", query) else "en"
     else:
         query, lang = scene_query(s)
-    names = next_names(scene_dir, i, n + 3)
+    names = next_names(scene_dir, i, n + 5)
     real = bool(s.get("badge") or s.get("real"))  # ฉากเหตุการณ์/บุคคล/สถานที่จริง
     commons = []
     if lang == "en":  # ภาพจริงจาก Wikimedia Commons (ฉากเหตุการณ์จริงเอามาก่อน)
-        commons = imagegen.commons_photos(query, names[n:n + (3 if real else 2)])
+        if real or s.get("_web"):  # 🌐 ชื่อเฉพาะ → ภาพหลักจากหน้า Wikipedia ก่อน (แม่นสุด)
+            commons = imagegen.wiki_photos(query, names[n + 3:n + 5])
+        commons += imagegen.commons_photos(query, names[n:n + (3 if real else 2)])
     try:
         got = imagegen.search_photos(query, names[:n], lang)
     except RuntimeError:
@@ -1073,6 +1075,8 @@ def verify_images(plan: dict, scene_dir: Path, layout: str, style: str, progress
         except Exception as e:
             print("หาภาพถ่ายไม่ได้:", e)
         try:  # 2) เขียนคำสั่งวาดใหม่ให้ชัดขึ้น แล้ววาดใหม่
+            if plan.get("no_draw"):  # 🌐 โหมดภาพจริงจากเน็ต: ไม่วาด
+                raise RuntimeError("โหมดภาพจริงจากเน็ต — ไม่วาด")
             fix = P._parse_json(P._ask_gemini(FIX_PROMPT.format(narration=s.get("narration", ""), topic=topic,
                                                                 old=s.get("image", ""))))
             if fix.get("image"):
@@ -1441,6 +1445,26 @@ def _gem_img_ok() -> bool:
         return False
 
 
+def _web_queries(s: dict, plan: dict) -> list[str]:
+    """คำค้นภาพจริงของฉาก: คำค้นที่ AI เขียน → คำบรรยายภาพแบบสั้น → 2 คำแรก → ชื่อเรื่อง (ภาษาอังกฤษ) · ไม่ซ้ำ สูงสุด 4"""
+    qs = [str(s.get("search") or "").strip()]
+    img = re.sub(r"[^\w\s-]", " ", str(s.get("image") or "")).split()
+    qs.append(" ".join(img[:6]))
+    if qs[0]:
+        qs.append(" ".join(qs[0].split()[:2]))
+    t = str(plan.get("title_en") or "").strip()
+    if not t and plan.get("title"):
+        t = imagegen.translate_th_en(str(plan.get("title"))[:80])
+        plan["title_en"] = t
+    qs.append(" ".join(str(t).split()[:4]))
+    out = []
+    for q in qs:
+        q = re.sub(r"\s+", " ", q).strip()
+        if q and not re.search(r"[ก-๙]", q) and q.lower() not in [o.lower() for o in out]:
+            out.append(q)
+    return out[:4] or ["nature"]
+
+
 def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
                 only_missing: bool = True, source: str = "ai", quick: bool = False) -> int:
     """หาภาพทุกฉาก (AI วาด หรือภาพถ่ายจริง) คืนจำนวนฉากที่ได้ภาพจริง (ไม่ใช่ภาพไล่สี)
@@ -1454,9 +1478,38 @@ def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
     if source == "ai" and not imagegen.available():  # ไม่มีการ์ดจอ → ใช้ภาพถ่ายจริงแทน
         source = "photo"
         plan["note"] = f"เครื่องนี้ไม่มีการ์ดจอ จึงใช้ภาพถ่ายจริงจาก {imagegen.photo_source()} แทนการวาดด้วย AI"
+    web = source == "web"  # 🌐 ภาพจริงจากเน็ตอย่างเดียว ไม่วาด (บอส: ภาพวาดไม่สมจริง)
+    if web:
+        plan["no_draw"] = True
     photo_scenes: list[dict] = []
     for i, s in enumerate(plan["scenes"]):
         if only_missing and s.get("img") and (scene_dir / s["img"]).exists():
+            continue
+        if web:
+            s["_web"] = True
+            progress(i / n * 100, f"หาภาพจริงจากเน็ต ฉากที่ {i + 1}/{n}")
+            names = []
+            for q in _web_queries(s, plan):  # เจาะจง → กว้างขึ้นเรื่อยๆ (เพดาน 4 คำค้น)
+                try:
+                    names = photo_options(s, i, scene_dir, 3 if quick else 5, query=q)
+                except Exception as e:
+                    print(f"ฉาก {i + 1}: ค้น “{q}” ไม่ได้:", str(e)[-100:])
+                if names:
+                    break
+            if not names and not quick:  # ภาพไม่เจอ → คลิปวิดีโอฟรี
+                try:
+                    vs = imagegen.search_videos(_web_queries(s, plan)[0], [scene_dir / f"vid_{i:03}_web.mp4"])
+                    names = [v.name for v in vs]
+                except Exception as e:
+                    print(f"ฉาก {i + 1}: หาคลิปฟรีไม่ได้:", str(e)[-100:])
+            if names:
+                s["options"], s["img"] = names, names[0]
+                s["auto_photo"] = True
+                s.pop("need_own", None)
+                photo_scenes.append(s)
+                ok += 1
+            else:
+                s["need_own"] = True  # เติมด้วยภาพฉากข้างๆ ท้ายฟังก์ชัน + แจ้งให้บอสใส่รูปเอง
             continue
         # AI คิดภาพไม่ได้ (ภาพทั่วไปไม่เกี่ยวกับเรื่อง) → ใช้ภาพถ่ายฟรีจากคำสำคัญในบทแทนการวาด
         # ฉากเหตุการณ์/บุคคล/สถานที่จริง → ภาพจริง (Wikimedia Commons ก่อน) ดีกว่าให้ AI วาดหน้าคนจริง
@@ -1515,6 +1568,20 @@ def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
             print("การ์ดจอเลือกภาพไม่ได้:", str(e)[-200:])
     if photo_scenes and vision_ready() and not quick and not over_budget():
         rank_photos(photo_scenes, scene_dir, plan.get("title") or "", lambda m: progress(99, m))
+    if web:  # ฉากที่หาภาพไม่เจอ → ยืมภาพตัวเลือกที่ยังไม่ได้ใช้จากฉากข้างๆ (ไม่วาด) แล้วบอกบอสให้ใส่รูปเอง
+        used = {x.get("img") for x in plan["scenes"]}
+        for k, x in enumerate(plan["scenes"]):
+            if x.get("img") and (scene_dir / x["img"]).exists():
+                continue
+            pool = [o for d in (1, -1, 2, -2, 3, -3) if 0 <= k + d < n for o in (plan["scenes"][k + d].get("options") or [])]
+            pick = next((o for o in pool if o not in used and (scene_dir / o).exists()), None) or \
+                next((plan["scenes"][k + d]["img"] for d in (1, -1, 2, -2) if 0 <= k + d < n and plan["scenes"][k + d].get("img")), None)
+            if pick:
+                x["img"], x["options"], x["need_own"] = pick, [pick], True
+                used.add(pick)
+            else:  # ทั้งคลิปหาภาพไม่ได้เลย (เน็ตล่ม) → ยอมวาด ดีกว่าจอว่าง
+                names, ai = ai_variants(x, k, scene_dir, style, 1, tall=layout != "original")
+                x["options"], x["img"] = names, names[0]
     dedupe_images(plan, scene_dir)
     try:
         nd = diversify_images(plan, scene_dir, lambda m: progress(99, m))
@@ -1528,8 +1595,10 @@ def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
                         "ภาพไหนไม่ตรง กด 📷 ภาพถ่ายจริง เพื่อดูภาพอื่น หรือพิมพ์คำค้นเอง").strip(" ·")
     own = [str(k + 1) for k, s in enumerate(plan["scenes"]) if s.get("need_own")]
     if own:
-        plan["note"] = ((plan.get("note") or "") + f" · ⚡ หาภาพไม่เจอ {len(own)} ฉาก (ฉาก {', '.join(own[:30])}"
-                        f"{'…' if len(own) > 30 else ''}) — เว้นไว้ให้ใส่เองใน CapCut หรือกด 📁 รูป/คลิปของฉัน").strip(" ·")
+        plan["note"] = ((plan.get("note") or "") + f" · {'🌐' if web else '⚡'} หาภาพไม่เจอ {len(own)} ฉาก (ฉาก {', '.join(own[:30])}"
+                        f"{'…' if len(own) > 30 else ''}) — " + ("ใช้ภาพฉากข้างๆ ไปก่อน · กด 🔎 หารูปเน็ต ในหน้าตัดต่อ" if web else "เว้นไว้ให้ใส่เองใน CapCut หรือกด 📁 รูป/คลิปของฉัน")).strip(" ·")
+        if web:
+            plan["match_weak"] = sorted(set((plan.get("match_weak") or []) + [int(o) for o in own]))
     weak = [str(k + 1) for k, s in enumerate(plan["scenes"]) if s.get("weak_photo")]
     if weak:
         plan["note"] = ((plan.get("note") or "") + f" · AI ดูแล้วว่าฉาก {', '.join(weak)} ยังไม่มีภาพที่ตรงบทนัก "
