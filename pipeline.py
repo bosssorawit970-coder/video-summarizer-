@@ -2813,6 +2813,8 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
         f = workdir / f"clip_{i:03}.mp4"
         # orig_mode: "key" = เสียงต้นฉบับเฉพาะฉากสำคัญ (ฉากอื่นพากย์อย่างเดียว) · "all" = เบาๆ ทั้งคลิป · "none" = ปิด
         vol = (1.0 if keeps_original(c) else 0.0) if orig_mode == "key" else (0.0 if orig_mode == "none" else orig_volume)
+        if c.get("orig_vol") is not None and orig_mode != "none":  # 🎵 วิเคราะห์เพลง: ฮุคดังเต็ม · ใต้เสียงพากย์เบาๆ
+            vol = float(c["orig_vol"])
         render_clip(s_path, infos[s_path], {**c, "narration": text, "_fps": fps, "_first": i == 0 and not (cover and not clean)}, narr, f,
                     vol, (subtitles if not clean else False), workdir, layout=layout,
                     extras=not clean, fades=not clean, fx=fx and not clean,

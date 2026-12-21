@@ -1183,6 +1183,14 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
         <label class="f">ใช้อะไรสรุปเนื้อหา</label>
         <div class="seg" id="providers"></div>
       </div>
+      <div class="talkOnly">
+        <label class="f">แบบสรุป</label>
+        <select id="talkStyle0">
+          <option value="">สรุป/เล่าเรื่องในคลิป (ปกติ)</option>
+          <option value="song">🎵 วิเคราะห์เพลง — เปิดฮุค · เล่าความหมาย · ตัดเข้าท่อนฮุค</option>
+        </select>
+        <div class="hint hidden" id="songHint" style="margin-top:4px">⚠️ ใช้เสียงเพลงจริง = YouTube มักเคลมลิขสิทธิ์ (รายได้ไปค่ายเพลง/บางประเทศอาจบล็อก) · ไม่ใส่เนื้อเพลงบนจอ</div>
+      </div>
       <div>
         <label class="f">ความยาวคลิปสรุป: <span id="tgtV" class="stat">60 วินาที</span></label>
         <input type="range" id="target" min="20" max="300" step="10" value="60">
@@ -2072,9 +2080,10 @@ function refreshTabs() {
 }
 $("#tabBar").addEventListener("click", e => { const b = e.target.closest("button[data-tab]"); if (!b) return; $("#tabBar").dataset.cur = b.dataset.tab; refreshTabs(); });
 $("#modeSeg").onchange = modeChanged;
+$("#talkStyle0").onchange = () => $("#songHint").classList.toggle("hidden", $("#talkStyle0").value !== "song");
 // ⚙️ ตั้งค่าคลิปนี้ — บรรทัดละเรื่อง เห็นครบในจอเดียว (ช่องพวกนี้แค่ "สะท้อน" ตัวเลือกเดิมในแผงละเอียด ค่าเดิม/ชุดค่าใช้ได้เหมือนเดิม)
 const shortLbl = el => { if (!el) return ""; const l = el.closest("label"); let t = (l ? l.textContent : el.textContent || "").replace(/\(.*$|—.*$/s, "").replace(/\s+/g, " ").trim(); return t.length > 30 ? t.slice(0, 29) + "…" : t; };
-const QS = [["ภาพประกอบ", "r:image_source"], ["แบบคลิป", "r:clip_style"], ["เสียงพากย์", "#voice0"], ["ขนาดจอ", "#layout0"],
+const QS = [["แบบสรุป", "#talkStyle0"], ["ภาพประกอบ", "r:image_source"], ["แบบคลิป", "r:clip_style"], ["เสียงพากย์", "#voice0"], ["ขนาดจอ", "#layout0"],
   ["เพลง", "#music0"], ["เอฟเฟกต์เสียง", "#sfx0"], ["มาสคอต", "#mascot0"], ["ปกคลิป", "c:#cover0"]];
 const qsShown = el => { for (let n = el; n && n.id !== "upSide" && n !== document.body; n = n.parentElement) if (n.classList.contains("hidden") || n.hidden) return false; return true; };
 function qsSrc(k) {
@@ -2526,6 +2535,7 @@ function commonFields(fd) {
   fd.append("mode", mode());
   fd.append("layout", $("#layout0").value);
   fd.append("note", $("#note").value);
+  if (mode() === "talk" && $("#talkStyle0")?.value) fd.append("talk_style", $("#talkStyle0").value);
   fd.append("narrate", document.querySelector("input[name=narrate]:checked")?.value ?? "1");
   fd.append("game", document.querySelector("input[name=game]:checked")?.value ?? "mlbb");
   { const sv = document.querySelector("input[name=series]:checked")?.value || "0", ser = sv !== "0";

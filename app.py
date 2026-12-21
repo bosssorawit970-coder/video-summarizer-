@@ -741,6 +741,11 @@ def analyze_talk(jid: str, src: Path, info: dict) -> dict:
         wav.unlink(missing_ok=True)
     save(jid, transcript=segs, step="plan", progress=82,
          message="AI กำลังสรุปเนื้อหาและเลือกไฮไลต์")
+    if j["opts"].get("talk_style") == "song":  # 🎵 วิเคราะห์เพลง
+        import songmode as SG
+        save(jid, message="🎵 กำลังหาท่อนฮุคและเขียนบทวิเคราะห์เพลง")
+        return SG.make_song_plan(segs, j["opts"]["provider"], j["opts"]["target_seconds"], info["duration"],
+                                 j.get("name") or "", src, d)
     has_v = info.get("has_video", True)
     frames = P.clip_frames(src, info["duration"], d) if has_v else []
     video = P.plan_video(src, info["duration"], d) if has_v and j["opts"]["provider"] == "gemini" else None
@@ -3876,6 +3881,7 @@ def job_opts(form) -> dict:
         "auto": str(form.get("auto") or "") in ("1", "true", "on"),
         "mode": "game" if form.get("mode") == "game" else "talk",
         "note": str(form.get("note") or "")[:300],
+        "talk_style": "song" if str(form.get("talk_style") or "") == "song" else "",
     }
     if form.get("mode") == "product":  # 🛒 โหมดสินค้า = งานแบบข้อความ→คลิป ที่ใช้บทป้ายยา
         opts["mode"] = "story"
@@ -4464,11 +4470,13 @@ async def render_job(req: Request):
                           "mark": _num(c.get("mark"), s), "score": _num(c.get("score"), 0),
                           "desc": str(c.get("desc") or "")[:100],
                           **({"keep_audio": True} if c.get("keep_audio") else {}),
+                          **({"orig_vol": max(0.0, min(1.0, _num(c.get("orig_vol"), 0)))} if c.get("orig_vol") is not None else {}),
+                          **({"song": str(c.get("song"))[:8]} if c.get("song") else {}),
                           **({"src": src} if src else {})})
     if not clips:
         return JSONResponse({"error": "ต้องมีอย่างน้อย 1 ช่วงที่ยาวกว่า 0.5 วินาที"},
                             status_code=400)
-    if not j.get("multi"):
+    if not j.get("multi") and (j.get("opts") or {}).get("talk_style") != "song":  # 🎵 วิเคราะห์เพลง: ฮุคเปิดคลิปอยู่ก่อน ห้ามเรียงตามเวลา
         clips.sort(key=lambda c: c["start"])
     if (j.get("opts") or {}).get("talk"):  # 🎙️ ซับคำพูดของบอส: คิดใหม่ตามช่วงที่แก้ (เลื่อนเวลา/ลบช็อตได้)
         segs = [x for x in (j.get("transcript") or []) if (x.get("text") or "").strip()]
