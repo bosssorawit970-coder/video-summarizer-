@@ -405,6 +405,25 @@ def commons_photos(query: str, outs: list[Path]) -> list[Path]:
     return got
 
 
+WM_UA = {"User-Agent": "sarupclip/1.0 (https://github.com/bosssorawit970-coder/video-summarizer-; video maker)"}
+
+
+def _wm_json(url: str) -> dict:
+    """เรียก API ของ Wikimedia/Wikipedia: เว้นระยะ 1.2 วิ + ลองใหม่เมื่อโดนจำกัด (429) · ใส่ User-Agent ตามกติกา Wikimedia"""
+    import time as _t
+    for attempt in range(4):
+        _t.sleep(max(0.0, _commons_last[0] + 1.2 - _t.time()))
+        _commons_last[0] = _t.time()
+        try:
+            return _get_json(url, WM_UA)
+        except urllib.error.HTTPError as e:
+            if e.code == 429 and attempt < 3:
+                _t.sleep(3 * (attempt + 1))
+                continue
+            raise
+    return {}
+
+
 def wiki_photos(query: str, outs: list[Path]) -> list[Path]:
     """🌐 ภาพหลักจากหน้า Wikipedia ของชื่อนั้น (คน สถานที่ องค์กร เหตุการณ์) — แม่นกว่าค้นคลังภาพฟรีมากสำหรับชื่อเฉพาะ
     ใช้เฉพาะไฟล์ที่อยู่บน Wikimedia Commons และสัญญาอนุญาตเสรี (ไม่เอาภาพ fair use/โลโก้/โปสเตอร์ที่มีลิขสิทธิ์) · เก็บ .credit"""
@@ -413,14 +432,17 @@ def wiki_photos(query: str, outs: list[Path]) -> list[Path]:
     if not q or not outs:
         return []
     try:
-        res = _get_json("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
+        res = _wm_json("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
             {"action": "query", "format": "json", "generator": "search", "gsrsearch": q, "gsrlimit": 4,
-             "prop": "pageimages", "piprop": "name", "redirects": 1}))
+             "prop": "pageimages|categories", "piprop": "name", "cllimit": "max", "redirects": 1}))
         pages = sorted(((res.get("query") or {}).get("pages") or {}).values(), key=lambda x: x.get("index", 99))
-        files = [p["pageimage"] for p in pages if p.get("pageimage")][:4]
+        # ไม่เอาหน้าบุคคล (ภาพหลักเป็นรูปคน — กฎช่อง: ไม่ดึงภาพบุคคลสาธารณะใส่ให้อัตโนมัติ)
+        person = lambda p: any(re.search(r"Living people|\d{3,4}s? births|\d{3,4}s? deaths|People from", c.get("title", ""))
+                               for c in p.get("categories") or [])
+        files = [p["pageimage"] for p in pages if p.get("pageimage") and not person(p)][:4]
         if not files:
             return []
-        info = _get_json("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(
+        info = _wm_json("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(
             {"action": "query", "format": "json", "titles": "|".join("File:" + f for f in files),
              "prop": "imageinfo", "iiprop": "url|extmetadata|mime|size", "iiurlwidth": 1280}))
     except Exception as e:
@@ -440,7 +462,7 @@ def wiki_photos(query: str, outs: list[Path]) -> list[Path]:
         artist = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", (meta.get("Artist") or {}).get("value", ""))).strip()[:60]
         out = outs[len(got)]
         try:
-            req = urllib.request.Request(ii.get("thumburl") or ii["url"], headers=UA)
+            req = urllib.request.Request(ii.get("thumburl") or ii["url"], headers=WM_UA)
             tmp = out.with_suffix(".dl")
             with urllib.request.urlopen(req, timeout=30) as r:
                 tmp.write_bytes(r.read())

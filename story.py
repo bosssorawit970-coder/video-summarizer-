@@ -989,6 +989,31 @@ def photo_first(s: dict, i: int, scene_dir: Path, n: int = 4, query: str = "") -
         return names
 
 
+def _no_people(files: list[Path], query: str) -> list[Path]:
+    """ภาพจาก Wikipedia ที่เป็นรูปคน (หน้าตาคนชัด) → ไม่ใช้ (กฎช่อง: ไม่ดึงภาพบุคคลสาธารณะใส่ให้อัตโนมัติ) · ใช้สมองการ์ดจอดู"""
+    if not files:
+        return files
+    try:
+        import smart as SM
+        Q = SM.text_emb(["a portrait photo of a person's face", "a photo of a politician or king or celebrity", query])
+        E = SM.image_emb(files)
+        sc = E @ Q.T
+        keep = []
+        for f, r in zip(files, sc):
+            if max(float(r[0]), float(r[1])) > float(r[2]) + 0.01:
+                print("ข้ามภาพ Wikipedia ที่เป็นรูปคน:", f.name)
+                f.unlink(missing_ok=True)
+                f.with_suffix(".credit").unlink(missing_ok=True)
+            else:
+                keep.append(f)
+        return keep
+    except Exception as e:
+        print("ตรวจภาพคนไม่ได้ — ไม่ใช้ภาพ Wikipedia:", str(e)[-100:])
+        for f in files:
+            f.unlink(missing_ok=True)
+        return []
+
+
 def photo_options(s: dict, i: int, scene_dir: Path, n: int = 4, query: str = "") -> list[str]:
     if query:
         lang = "th" if re.search(r"[ก-๙]", query) else "en"
@@ -1001,8 +1026,8 @@ def photo_options(s: dict, i: int, scene_dir: Path, n: int = 4, query: str = "")
     real = bool(s.get("badge") or s.get("real"))  # ฉากเหตุการณ์/บุคคล/สถานที่จริง
     commons = []
     if lang == "en":  # ภาพจริงจาก Wikimedia Commons (ฉากเหตุการณ์จริงเอามาก่อน)
-        if real or s.get("_web"):  # 🌐 ชื่อเฉพาะ → ภาพหลักจากหน้า Wikipedia ก่อน (แม่นสุด)
-            commons = imagegen.wiki_photos(query, names[n + 3:n + 5])
+        if (real or s.get("_web")) and _smart_ok():  # 🌐 ชื่อเฉพาะ → ภาพหลักจากหน้า Wikipedia ก่อน (แม่นสุด)
+            commons = _no_people(imagegen.wiki_photos(query, names[n + 3:n + 5]), query)
         commons += imagegen.commons_photos(query, names[n:n + (3 if real else 2)])
     try:
         got = imagegen.search_photos(query, names[:n], lang)
