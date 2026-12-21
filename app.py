@@ -4472,6 +4472,7 @@ async def render_job(req: Request):
                           **({"keep_audio": True} if c.get("keep_audio") else {}),
                           **({"orig_vol": max(0.0, min(1.0, _num(c.get("orig_vol"), 0)))} if c.get("orig_vol") is not None else {}),
                           **({"song": str(c.get("song"))[:8]} if c.get("song") else {}),
+                          **({"fit": True} if c.get("fit") else {}),
                           **({"src": src} if src else {})})
     if not clips:
         return JSONResponse({"error": "ต้องมีอย่างน้อย 1 ช่วงที่ยาวกว่า 0.5 วินาที"},

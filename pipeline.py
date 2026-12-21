@@ -2273,7 +2273,7 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
     mark_rel = float(clip.get("mark") or start) - start if clip.get("mark") is not None else None
 
     src_len = max(0.1, min(want, avail))
-    if narr and orig_volume <= 0 and not clip.get("keep_audio"):
+    if narr and (orig_volume <= 0 or clip.get("fit")) and not clip.get("keep_audio"):  # fit = 🎵 วิเคราะห์เพลง (ไม่ปล่อยเพลงเบาๆ ค้างหลังพากย์จบ)
         # ปิดเสียงต้นฉบับ + บทพากย์จบก่อนภาพ → เหลือภาพเงียบสนิทหลายวินาที (คนดูนึกว่าคลิปเสีย)
         # ตัดภาพให้จบพร้อมเสียงพากย์ (เผื่อหายใจนิดเดียว)
         src_len = min(src_len, max(2.0, narr_dur + LEAD_IN + 0.5))

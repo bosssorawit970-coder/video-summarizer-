@@ -187,11 +187,11 @@ def make_song_plan(segs: list[dict], provider: str, target: float, dur: float, t
     starts = _ranges(dur, a, b, [est(t) for t in body] + [est(outro)] if outro else [est(t) for t in body])
     clips = [{"start": a, "end": min(dur, a + TEASE), "narration": "", "keep_audio": True, "orig_vol": 1.0, "song": "tease"}]
     for t, st in zip(body, starts):
-        clips.append({"start": st, "end": min(dur, st + est(t)), "narration": t, "orig_vol": UNDER})
+        clips.append({"start": st, "end": min(dur, st + est(t)), "narration": t, "orig_vol": UNDER, "fit": True})
     clips.append({"start": a, "end": b, "narration": "", "keep_audio": True, "orig_vol": 1.0, "song": "hook"})
     if outro:
         st = starts[len(body)] if len(starts) > len(body) else min(b + 1, max(0.0, dur - est(outro)))
-        clips.append({"start": st, "end": min(dur, st + est(outro)), "narration": outro, "orig_vol": UNDER})
+        clips.append({"start": st, "end": min(dur, st + est(outro)), "narration": outro, "orig_vol": UNDER, "fit": True})
     note = f"🎵 ท่อนฮุค {P.fmt_time(a)}-{P.fmt_time(b)} ({how}) · ไม่ใส่เนื้อเพลงบนจอ · ใช้เสียงเพลงจริง YouTube มักเคลมลิขสิทธิ์"
     return {"title": str(d.get("title") or title), "summary": str(d.get("summary") or ""), "clips": clips,
             "note": note, "song": {"hook": [a, b], "how": how}}
