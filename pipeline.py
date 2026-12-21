@@ -1079,8 +1079,62 @@ def keeps_original(clip: dict) -> bool:
     return bool(clip.get("keep_audio")) or not clean_text(clip.get("narration", ""))
 
 
+PLAN_CONTEXT = """ข้อมูลประกอบ (สำคัญ):
+- ชื่อคลิปต้นฉบับ/แฮชแท็ก: {title}
+{seen}- บทต้องเล่าเรื่องที่เกิดขึ้นจริงในคลิปนี้ ให้ตรงกับชื่อคลิปและสิ่งที่เห็นในภาพ
+- ถ้าคำถอดเสียงมีแต่เสียงหัวเราะ เสียงอุทาน หรือคำพูดสั้นๆ ให้เล่าจากภาพและชื่อคลิปแทน ห้ามแต่งเหตุการณ์ที่ไม่มีในคลิป
+
+"""
+
+
+def clip_frames(src: Path, duration: float, out_dir: Path, n: int = 6) -> list[Path]:
+    """ภาพจากคลิปต้นฉบับ n ภาพ (กว้าง 384px) ให้ AI ดูตอนเขียนบท · เพดาน 20 วิ"""
+    out = []
+    for k in range(n):
+        f = out_dir / f"_plan_{k}.jpg"
+        try:
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{duration * (k + 0.5) / n:.2f}", "-i", str(src),
+                            "-frames:v", "1", "-vf", "scale=384:-2", "-q:v", "5", str(f)],
+                           capture_output=True, timeout=20 / n)
+            if f.exists() and f.stat().st_size:
+                out.append(f)
+        except Exception:
+            pass
+    return out
+
+
+RELEVANT_PROMPT = """ชื่อคลิปต้นฉบับ: {title}
+บทสรุปที่ AI เขียน: {story}
+
+บทสรุปนี้เล่าเรื่องเดียวกับคลิปตามชื่อหรือไม่
+- ถ้าชื่อคลิปไม่บอกว่าเป็นเรื่องอะไร (เช่น "Part 2", ชื่อคน, อีโมจิ) ให้ตอบ ok: true
+- ตอบ ok: false เฉพาะเมื่อบทเล่าคนละเรื่องกับชื่อคลิปชัดเจน
+ตอบ JSON อย่างเดียว: {{"ok": true, "why": "สั้นๆ"}}"""
+
+
+def check_relevant(plan: dict, title: str, provider: str) -> str:
+    """🧐 บทตรงกับคลิปไหม (เคยได้ "ความวุ่นวายในสวน" กับคลิปทดลองน้ำแข็งแห้ง ตอน Gemini รุ่นหลักไม่ว่าง)
+    คืนเหตุผลถ้าไม่ตรง · "" = ตรง/ตรวจไม่ได้ · เพดาน ~20 วิ (Ollama ในเครื่องก่อน)"""
+    story = (plan.get("title", "") + " — " + plan.get("summary", "") + " " +
+             " ".join(c.get("narration", "") for c in plan.get("clips", [])))[:1500]
+    if provider == "none" or len(re.sub(r"[#@\W_\d]", "", title)) < 6 or not story.strip(" —"):
+        return ""
+    prompt = RELEVANT_PROMPT.format(title=title[:300], story=story)
+    import concurrent.futures as cf
+    ex = cf.ThreadPoolExecutor(1)
+    try:
+        fut = ex.submit(_ask_gemini, prompt, None, True) if provider == "gemini" else ex.submit(ask_ai, provider, prompt)
+        d = _parse_json(fut.result(timeout=25))  # เพดาน 25 วิ — ตอบไม่ทัน = ข้ามการตรวจ ไม่ให้งานค้าง
+        return "" if d.get("ok", True) is not False else (str(d.get("why") or "เล่าคนละเรื่องกับชื่อคลิป"))[:200]
+    except Exception as e:
+        print("ตรวจว่าบทตรงกับคลิปไม่ได้ (ข้าม):", str(e)[:120] or type(e).__name__)
+        return ""
+    finally:
+        ex.shutdown(wait=False)
+
+
 def make_plan(segs: list[dict], provider: str, target: float,
-              video_duration: float) -> dict:
+              video_duration: float, title: str = "", frames: list[Path] | None = None) -> dict:
     if not segs:
         raise RuntimeError("ไม่พบเสียงพูดในคลิป จึงสรุปไม่ได้")
     if provider == "none":
@@ -1088,7 +1142,23 @@ def make_plan(segs: list[dict], provider: str, target: float,
 
     segs = merge_segments(segs, 350)
     prompt = PLAN_PROMPT.format(target=int(target), transcript=_transcript_block(segs))
-    raw = ask_ai(provider, prompt)
+    frames = frames or []
+    if title or frames:
+        seen = "- แนบภาพจากคลิปเรียงตามเวลามาด้วย ใช้ดูว่าในคลิปเกิดอะไรขึ้นจริง\n" if frames and provider == "gemini" else ""
+        prompt = PLAN_CONTEXT.format(title=title[:300] or "-", seen=seen) + prompt
+    if frames and provider == "gemini":
+        import base64
+        parts = [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(f.read_bytes()).decode()}}
+                 for f in frames]
+        try:
+            raw = _ask_gemini(prompt, extra_parts=parts)
+        except Exception as e:
+            if not ollama_model():
+                raise
+            print("🦙 Gemini ดูภาพเขียนบทไม่ได้ → Ollama เขียนจากคำถอดเสียง+ชื่อคลิป:", str(e)[:150])
+            raw = _ask_ollama(prompt.replace(seen, ""), timeout=600)
+    else:
+        raw = ask_ai(provider, prompt)
     data = _parse_json(raw)
 
     clips = []
@@ -1129,6 +1199,10 @@ def make_plan(segs: list[dict], provider: str, target: float,
     if not clips:
         raise RuntimeError("AI ไม่ได้เลือกช่วงไฮไลต์ที่ใช้ได้ ลองใหม่อีกครั้ง")
     plan = {"title": str(data.get("title", "")), "summary": str(data.get("summary", "")), "clips": clips}
+    why = check_relevant(plan, title, provider)
+    if why:
+        raise RuntimeError(f"🧐 บทที่ AI เขียนไม่ตรงกับคลิป ({why}) — หยุดไว้ก่อนไม่ตัดต่อคลิปมั่ว "
+                           "มักเกิดตอน Gemini รุ่นหลักไม่ว่าง กด 🔁 ลองใหม่ภายหลัง (บ่าย-หัวค่ำ Gemini ว่างกว่า)")
     if provider == "gemini" and ("lite" in main_model or "lite" in (LAST_GEMINI_MODEL[0] or "")):
         plan["note"] = ("⚠️ บทนี้เขียนด้วย Gemini รุ่นเล็ก (lite) เพราะรุ่นหลักไม่ว่าง/โควตาหมด — สรุปอาจไม่ดีเท่าปกติ "
                         "ถ้าไม่พอใจ กด 🔁 ลองใหม่ ตอนบ่าย-หัวค่ำ (Gemini ว่างกว่า และโควตารีเซ็ตบ่าย 3 โมง)")

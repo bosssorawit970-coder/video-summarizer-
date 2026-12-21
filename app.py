@@ -741,8 +741,13 @@ def analyze_talk(jid: str, src: Path, info: dict) -> dict:
         wav.unlink(missing_ok=True)
     save(jid, transcript=segs, step="plan", progress=82,
          message="AI กำลังสรุปเนื้อหาและเลือกไฮไลต์")
-    return P.make_plan(segs, j["opts"]["provider"], j["opts"]["target_seconds"],
-                       info["duration"])
+    frames = P.clip_frames(src, info["duration"], d) if info.get("has_video", True) else []
+    try:
+        return P.make_plan(segs, j["opts"]["provider"], j["opts"]["target_seconds"],
+                           info["duration"], title=j.get("name") or "", frames=frames)
+    finally:
+        for f in frames:
+            f.unlink(missing_ok=True)
 
 
 def _brand(r: dict) -> dict:
