@@ -2427,8 +2427,30 @@ def _gain_expr(vol: list) -> str:
     return "*".join(f"if(between(t,{float(a):.3f},{float(b):.3f}),{max(0.0, min(2.0, float(g))):.3f},1)" for a, b, g in vol)
 
 
+def voice_replace(src: Path, reps: list, out: Path, mono: bool = False) -> None:
+    """🗣 เสียงพากย์: แทนท่อน [a,b] ด้วยเสียงประโยคใหม่ (ยืด/หดให้พอดีช่วงเดิม ±20% · เกินนั้นตัด/เติมเงียบ) · เฟดสั้นๆ กันเสียงคลิก
+    เวลาในคลิปไม่เปลี่ยน → ภาพ ซับ ตัวหนังสือ ยังตรงที่เดิม"""
+    norm = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
+    vin = "pan=stereo|c0=c0|c1=c0," if mono else ""
+    mute = "".join(f",volume=enable='between(t,{r['a']:.3f},{r['b']:.3f})':volume=0" for r in reps)
+    inp, fc, labs = ["-i", str(src)], f"[0:a]{vin}{norm}{mute}[v0];", ["[v0]"]
+    for k, r in enumerate(reps, 1):
+        seg = float(r["b"]) - float(r["a"])
+        try:
+            nd = float(probe(Path(r["path"]))["duration"])
+        except Exception:
+            continue
+        ratio = max(0.8, min(1.25, nd / max(0.2, seg)))  # เสียงใหม่ยาว/สั้นกว่าเดิม → ปรับความเร็วไม่เกิน 20% (ไม่ให้เสียงแปลก)
+        inp += ["-i", str(r["path"])]
+        fc += (f"[{k}:a]{norm},atempo={ratio:.4f},apad,atrim=0:{seg:.3f},afade=t=in:d=0.03,"
+               f"afade=t=out:st={max(0.0, seg - 0.06):.3f}:d=0.06,adelay={int(float(r['a']) * 1000)}|{int(float(r['a']) * 1000)}[r{k}];")
+        labs.append(f"[r{k}]")
+    fc += "".join(labs) + f"amix=inputs={len(labs)}:duration=first:dropout_transition=0:normalize=0[a]"
+    run(["ffmpeg", "-y", "-hide_banner", *inp, "-filter_complex", fc, "-map", "[a]", "-c:a", "pcm_s16le", str(out)], timeout=EDIT_CAP)
+
+
 def edit_cut(base: Path, cuts: list, vol: list, out: Path, voice: Path | None = None, sfx: Path | None = None,
-             mono: bool = False) -> None:
+             mono: bool = False, stems: bool = False) -> None:
     """✂️ หน้าตัดต่อ: ตัดช่วงที่บอสลบออก (ภาพ+เสียงพร้อมกัน ฉากหลังจากนั้นเลื่อนขึ้นมา) + ปรับความดังเสียงพากย์บางช่วง
     cuts = [[เริ่ม, จบ]] เวลาบนคลิปที่ตัดจากโปรแกรม · vol = [[เริ่ม, จบ, เท่า]] เวลาหลังตัดแล้ว (0 = ปิดเสียง)
     มีเสียงพากย์/เอฟเฟกต์แยก → ปรับเฉพาะเสียงพากย์ · ไม่มี (คลิปตัดก่อนอัปเดต) → ปรับทั้งเสียงช่วงนั้น
@@ -2437,7 +2459,7 @@ def edit_cut(base: Path, cuts: list, vol: list, out: Path, voice: Path | None = 
     bdur = float(probe(base)["duration"])
     sel_a = f"aselect='{_cut_expr(cuts)}',asetpts=N/SR/TB" if cuts else "anull"
     gain = f",volume='{_gain_expr(vol)}':eval=frame" if vol else ""
-    stems = bool(vol and voice and sfx and Path(voice).is_file() and Path(sfx).is_file())
+    stems = bool((vol or stems) and voice and sfx and Path(voice).is_file() and Path(sfx).is_file())
     inp = ["-i", str(base)]
     if stems:
         inp += ["-i", str(voice), "-i", str(sfx)]

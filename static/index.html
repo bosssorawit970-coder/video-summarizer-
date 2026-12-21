@@ -1039,6 +1039,9 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
       <input id="shTitle" maxlength="80" placeholder="เช่น เส้นทางตำนาน Canyon">
       <label class="f">บทพูด <span class="hint">(ตัวเดียวกับที่ใช้สร้างเสียง · ขึ้นบรรทัดด้วย ## = ชื่อบท)</span></label>
       <textarea id="shText" rows="9" maxlength="60000" placeholder="## เปิดเรื่อง&#10;ลองนึกภาพตามนะครับ…&#10;&#10;## จุดเริ่มต้น&#10;…"></textarea>
+      <div class="row" style="gap:8px;margin-top:6px;flex-wrap:wrap"><button type="button" id="pxGo">🗣 ทำบทสำหรับวาง Paxa</button><span class="hint" id="pxMsg">แปลงตัวย่อ/ชื่อ/คำอังกฤษ/สัญลักษณ์เป็นคำอ่าน ก่อนก๊อปไปสร้างเสียงในเว็บ Paxa · ช่องบทด้านบนไม่เปลี่ยน (ใช้ทำซับ)</span></div>
+      <div id="pxBox" class="hidden" style="margin-top:6px"><textarea id="pxOut" rows="6" readonly style="width:100%"></textarea>
+        <div class="row" style="gap:8px;margin-top:4px"><button type="button" class="primary" id="pxCopy">📋 ก๊อปไปวาง Paxa</button><span class="hint" id="pxCopyMsg"></span></div></div>
       <label class="f">ไฟล์เสียง <span class="hint">(mp3 / wav / m4a)</span></label>
       <input type="file" id="shAudio" accept="audio/*,.wav,.mp3,.m4a">
       <label class="f">รูป/คลิปประกอบของบอส <span class="hint">(ไม่บังคับ · เลือกหลายไฟล์ได้ สูงสุด 80)</span></label>
@@ -3320,6 +3323,20 @@ function enterShots() {
   smartCheck();
 }
 let footPoll = null;
+$("#pxGo").onclick = async () => {
+  const t = $("#shText").value.trim(); if (!t) { $("#pxMsg").textContent = "ใส่บทก่อน"; return; }
+  $("#pxGo").disabled = true; $("#pxMsg").textContent = "⏳ กำลังแปลงคำอ่าน (ไม่เกิน 45 วิ)…";
+  try {
+    const r = await api("/api/speakable", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text: t})});
+    $("#pxOut").value = r.text; $("#pxBox").classList.remove("hidden");
+    $("#pxMsg").textContent = r.changed ? `แปลงคำอ่านแล้ว ${r.changed} บรรทัด · ตัดบรรทัด ## ออกแล้ว` : "ไม่มีคำที่ต้องแปลง · ตัดบรรทัด ## ออกแล้ว";
+  } catch (e) { $("#pxMsg").textContent = "ทำไม่ได้: " + e.message; }
+  $("#pxGo").disabled = false;
+};
+$("#pxCopy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("#pxOut").value); $("#pxCopyMsg").textContent = "ก๊อปแล้ว ✓"; }
+  catch (e) { $("#pxOut").select(); document.execCommand("copy"); $("#pxCopyMsg").textContent = "ก๊อปแล้ว ✓"; }
+};
 async function pronLoad() {
   const r = await api("/api/pron").catch(() => null); if (!r) return;
   $("#pronBox").value = Object.entries(r.mine || {}).map(([k, v]) => `${k} = ${v}`).join("\n");
@@ -3967,12 +3984,12 @@ const edLookA = (own, auto, focus, cam, tr, trd, aOff, split, hold, gfx) => JSON
 const edLook = x => edLookA(x.own, x.auto, x.focus, x.cam, x.tr, x.trd, x.a_off, x.split, x.hold, x.gfx);
 // ✂️ ลบช่วง/ความดังเสียงพากย์/เพลงหลายช่วง (คลิปยาว) — edl = ที่แก้ในหน้านี้ · edlApplied = ที่อยู่ในคลิปตอนนี้
 let edl = {cuts: [], vol: [], music: null}, edlApplied = '{"cuts":[],"vol":[],"music":null}', edlJob = null, edMarkA = null;
-const edlS = e => JSON.stringify({cuts: e?.cuts || [], vol: e?.vol || [], music: e?.music ?? null});
+const edlS = e => JSON.stringify({cuts: e?.cuts || [], vol: e?.vol || [], music: e?.music ?? null, rep: e?.rep || []});
 async function edlInit(force) {
   if (edStory || (!force && edlJob === job.id)) return;
   edlJob = job.id;
   try { const r = await api(`/api/jobs/${job.id}/edl`); edl = JSON.parse(edlS(r.edl)); edlApplied = edlS(r.applied); }
-  catch (e) { edl = {cuts: [], vol: [], music: null}; edlApplied = edlS(edl); }
+  catch (e) { edl = {cuts: [], vol: [], music: null, rep: []}; edlApplied = edlS(edl); }
 }
 const edAc = () => { try { return JSON.parse(edlApplied).cuts || []; } catch (e) { return []; } };
 function edM(t) { let o = t; for (const [a, b] of edAc()) { if (t >= b) o -= b - a; else if (t > a) o -= t - a; } return Math.max(0, o); }  // เวลาคลิปเดิม → เวลาในวิดีโอตอนนี้
@@ -4172,7 +4189,7 @@ function edTools() {
     lb = `พากย์: “${sh[s.i]?.text || ""}”${r ? ` · ${edT(r[1])}–${edT(r[2])}` : ""}`;
     const pc = !edStory && r ? edCuts().find(c => c.st === "new" && r[3] >= c.a - 0.05 && r[4] <= c.b + 0.3) : null;
     tools = edStory ? [["pronFix", "แก้คำอ่าน", ED_I.text], ["playSub", "เล่นช่วงนี้", ED_I.play]]
-      : [pc ? ["cutUndoSub", "ยกเลิกลบ", ED_I.undo] : ["cutSub", "ลบท่อนนี้", ED_I.del], ["markA", "ตัดช่วงเอง", ED_I.cut], ["vol", "ความดัง", ED_I.hear], ["playSub", "เล่นช่วงนี้", ED_I.play]];
+      : [["revoice", (edl.rep || []).some(q => r && Math.abs(q.a - r[3]) < 0.05) ? "เสียงใหม่ ✓" : "พากย์ใหม่", ED_I.text], pc ? ["cutUndoSub", "ยกเลิกลบ", ED_I.undo] : ["cutSub", "ลบท่อนนี้", ED_I.del], ["markA", "ตัดช่วงเอง", ED_I.cut], ["vol", "ความดัง", ED_I.hear], ["playSub", "เล่นช่วงนี้", ED_I.play]];
   } else if (s?.k === "cut" && edCuts()[s.i]) {
     const c = edCuts()[s.i];
     lb = c.st === "undo" ? `ช่วงที่ลบ ${(c.b - c.a).toFixed(1)} วิ · จะเอาคืนตอนกดทำวิดีโอ` : `ช่วงที่ลบแล้ว ${(c.b - c.a).toFixed(1)} วิ (ตรงรอยต่อนี้)`;
@@ -4204,7 +4221,7 @@ function edStatus() {
   let el = "";
   if (dl) {
     const ap = JSON.parse(edlApplied), nc = edCuts().filter(x => x.st !== "done").length;
-    el = [nc ? `ลบ/คืนเสียง ${nc} ช่วง` : "", edlS({vol: edl.vol}) !== edlS({vol: ap.vol}) ? "ความดังพากย์" : "", JSON.stringify(edl.music ?? null) !== JSON.stringify(ap.music ?? null) ? "เพลง" : ""].filter(Boolean).join(" · ");
+    el = [nc ? `ลบ/คืนเสียง ${nc} ช่วง` : "", edlS({vol: edl.vol}) !== edlS({vol: ap.vol}) ? "ความดังพากย์" : "", JSON.stringify(edl.music ?? null) !== JSON.stringify(ap.music ?? null) ? "เพลง" : "", JSON.stringify(edl.rep || []) !== JSON.stringify(ap.rep || []) ? `พากย์ใหม่ ${(edl.rep || []).length} ประโยค` : ""].filter(Boolean).join(" · ");
   }
   b.disabled = !(edDirty.size || dirtyOv || dl || (edStory && edPron));
   b.textContent = "ทำวิดีโอ";
@@ -4212,6 +4229,49 @@ function edStatus() {
   st.textContent = edDirty.size ? `${nSc ? `แก้ภาพ ${nSc} ฉาก (ทำใหม่เฉพาะฉากนี้)` : ""}${nSc && trOnly ? " + " : ""}${trOnly ? "เปลี่ยนรอยต่อ" : ""}${dirtyOv ? " + ตัวหนังสือ/เสียง" : ""}${el ? " + " + el : ""}`
     : dl ? `${el || "แก้เสียง/เพลง"} · ยังไม่ได้ทำวิดีโอ${dirtyOv ? " + ตัวหนังสือ" : ""}`
     : dirtyOv ? "เพิ่มตัวหนังสือ/สติกเกอร์/เสียงแล้ว ยังไม่ได้ใส่ลงคลิป" : !edStory && job.edlw?.status === "error" ? `ทำไม่สำเร็จ: ${job.edlw.message || ""}` : c.status === "error" ? `ทำไม่สำเร็จ: ${c.message || ""}` : "ยังไม่ได้แก้อะไร";
+}
+function edRevoiceSheet(i) {  // 🗣 คลิปยาว: พากย์ประโยคนี้ใหม่ (Paxa API) หรืออัปเสียงจากเว็บ Paxa เอง → ฟังก่อน → ใช้แทนท่อนเดิม
+  const r = edSubs().find(q => q[0] === i); if (!r) return;
+  const line = edSh()[i]?.text || "", a = +r[3], b = +r[4];
+  const cur = (edl.rep || []).find(q => Math.abs(q.a - a) < 0.05);
+  const vs = [...($("#voice0")?.options || [])].filter(o => o.value).map(o => [o.value, o.text]);
+  const vdef = store.get("revoice") || (vs.find(v => v[0].startsWith("paxa:")) || vs[0] || [""])[0];
+  let got = null;
+  edSheet(`<div class="hd"><b>🗣 พากย์ประโยคนี้ใหม่</b><span class="spacer"></span>${edX}</div>
+    <div class="hint" style="color:#b9b9c4;margin:4px 0 8px">“${esc(line)}” · ${(b - a).toFixed(1)} วิ</div>
+    <div class="lab">คำที่อ่านเพี้ยน → ให้อ่านว่า <span class="hint">(ไม่บังคับ · จำไว้ทุกคลิป)</span></div>
+    <div class="edGfxRow"><input type="text" id="rvW" placeholder="เช่น WHO"><input type="text" id="rvS" placeholder="เช่น ดับเบิลยูเอชโอ"></div>
+    <div class="lab" style="margin-top:8px">เสียง</div><select id="rvV" style="width:100%">${vs.map(([v, t]) => `<option value="${esc(v)}"${v === vdef ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>
+    <div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap"><button type="button" class="primary" id="rvMake">สร้างเสียงประโยคนี้</button>
+      <label class="hint" style="cursor:pointer">หรืออัปไฟล์จากเว็บ Paxa <input type="file" id="rvUp" accept="audio/*,.wav,.mp3,.m4a" style="max-width:180px"></label></div>
+    <div id="rvRes" class="hidden" style="margin-top:10px"><audio id="rvAu" controls style="width:100%"></audio>
+      <div class="row" style="gap:8px;margin-top:6px"><button type="button" class="primary" id="rvUse">ใช้แทนท่อนเดิม</button><span class="hint" id="rvLen"></span></div></div>
+    ${cur ? `<button type="button" id="rvOld" style="margin-top:10px">เอาเสียงเดิมคืน</button>` : ""}
+    <div class="hint" id="rvMsg" style="color:#b9b9c4;margin-top:8px">เสียง Paxa ใช้เครดิตแค่ประโยคเดียว · ฟังก่อนแล้วค่อยกดใช้ · ความยาวต่างจากเดิมโปรแกรมปรับความเร็วให้พอดี (ไม่เกิน ±20%)</div>`);
+  $("#edSheet [data-s=close]").onclick = edSheetClose;
+  const show = (res) => { got = res; $("#rvAu").src = res.url; $("#rvRes").classList.remove("hidden");
+    const ratio = res.dur / Math.max(0.2, b - a);
+    $("#rvLen").textContent = `ยาว ${res.dur} วิ (เดิม ${(b - a).toFixed(1)} วิ)${ratio > 1.25 ? " · ยาวเกิน ท้ายประโยคจะถูกตัด" : ratio < 0.8 ? " · สั้นกว่า จะมีช่วงเงียบท้าย" : ""}`; };
+  $("#rvMake").onclick = async () => {
+    const w = $("#rvW").value.trim(), sy = $("#rvS").value.trim(), v = $("#rvV").value; store.set("revoice", v);
+    $("#rvMake").disabled = true; $("#rvMsg").textContent = "⏳ กำลังสร้างเสียง (ไม่เกิน 90 วิ)…";
+    try {
+      if (w && sy) { const p = await api("/api/pron"); await api("/api/pron", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({mine: {...(p.mine || {}), [w]: sy}})}); }
+      show(await api(`/api/jobs/${job.id}/revoice`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({a, b, text: line, voice: v})}));
+      $("#rvMsg").textContent = "ฟังดูก่อน ถ้าโอเคกด “ใช้แทนท่อนเดิม”";
+    } catch (e) { $("#rvMsg").textContent = "สร้างไม่ได้: " + e.message; }
+    $("#rvMake").disabled = false;
+  };
+  $("#rvUp").onchange = async () => {
+    const f = $("#rvUp").files[0]; if (!f) return; const fd = new FormData(); fd.append("file", f);
+    $("#rvMsg").textContent = "⏳ กำลังอัปไฟล์…";
+    try { show(await api(`/api/jobs/${job.id}/revoice`, {method: "POST", body: fd})); $("#rvMsg").textContent = "ฟังดูก่อน ถ้าโอเคกด “ใช้แทนท่อนเดิม”"; }
+    catch (e) { $("#rvMsg").textContent = "อัปไม่ได้: " + e.message; }
+  };
+  $("#rvUse").onclick = () => { if (!got) return;
+    edl.rep = (edl.rep || []).filter(q => Math.abs(q.a - a) >= 0.05).concat([{a, b, file: got.file}]);
+    edSheetClose(); edlChanged(); };
+  if (cur) $("#rvOld").onclick = () => { edl.rep = (edl.rep || []).filter(q => q !== cur); edSheetClose(); edlChanged(); };
 }
 function edPronSheet(i) {  // 🗣 คำในท่อนนี้อ่านเพี้ยน → บอกคำอ่านที่ถูก → จำไว้ทุกคลิป + พากย์ใหม่เฉพาะท่อนที่มีคำนี้
   const line = edSh()[i]?.text || "";
@@ -4296,6 +4356,7 @@ async function edAct(a) {
   else if (a === "playSc") { v.currentTime = sc[s.i].a; v.play(); }
   else if (a === "playTr") { v.currentTime = Math.max(0, sc[s.i].a - 1.2); v.play(); }
   else if (a === "pronFix") edPronSheet(s.i);
+  else if (a === "revoice") edRevoiceSheet(s.i);
   else if (a === "playSub") { const r = edSubs().find(q => q[0] === s.i); if (r) { v.currentTime = r[1]; v.play(); } }
   else if (a === "ovEdit") edOvSheet(s.i);
   else if (a === "hear") new Audio(`/api/sfx/${ovl[s.i].fx}`).play().catch(() => {});

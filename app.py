@@ -1490,6 +1490,25 @@ async def post_poster(req: Request):
                                                     str(b.get("layout") or "one"))})
 
 
+async def speakable_api(req: Request):
+    """🗣 บทสำหรับวางในเว็บ Paxa: แปลงตัวย่อ/ชื่อ/คำอังกฤษ/สัญลักษณ์เป็นคำอ่าน (บรรทัด ## = ชื่อบท ตัดออก) · เพดาน 45 วิ"""
+    body = await req.json()
+    text = str(body.get("text") or "")[:60000]
+    lines = text.split("\n")
+    keep = [ln for ln in lines if not ln.strip().startswith("##")]
+
+    def _go():
+        V.prepare([ln for ln in keep if ln.strip()])
+        return [V.speakable(ln) if ln.strip() else "" for ln in keep]
+    try:
+        out = await asyncio.wait_for(asyncio.to_thread(_go), timeout=45)
+    except asyncio.TimeoutError:
+        return JSONResponse({"error": "นานเกิน 45 วิ — ลองใหม่อีกครั้ง"}, status_code=504)
+    res = re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+    changed = sum(1 for a, b in zip([ln for ln in keep], out) if re.sub(r"\s+", " ", a).strip() != re.sub(r"\s+", " ", b).strip())
+    return JSONResponse({"text": res, "changed": changed})
+
+
 async def pron_api(req: Request):
     """🗣 คำอ่านของฉัน (คำในบท → คำที่ให้เสียงพากย์อ่าน)"""
     import voice as V
@@ -2946,12 +2965,22 @@ def _edl_clean(e) -> dict:
                           "fin": round(max(0.0, min(10.0, num(m.get("fin"), 1.0))), 1),
                           "fout": round(max(0.0, min(10.0, num(m.get("fout"), 2.0))), 1), "duck": m.get("duck") is not False})
         music.sort(key=lambda m: m["at"])
-    return {"cuts": merged, "vol": sorted(vol), "music": music}
+    rep = []  # 🗣 พากย์ประโยคใหม่แทนท่อนเดิม: [{a,b,file}] เวลาบนคลิปที่ตัดจากโปรแกรม (= เวลาบนไฟล์เสียงพากย์)
+    for r in (e.get("rep") or [])[:60]:
+        try:
+            a, b, f = max(0.0, num(r.get("a"))), num(r.get("b")), str(r.get("file") or "")
+        except AttributeError:
+            continue
+        if b - a >= 0.2 and re.fullmatch(r"rep_[0-9a-f]{12}\.(wav|mp3|m4a)", f):
+            rep.append({"a": round(a, 3), "b": round(b, 3), "file": f})
+    rep.sort(key=lambda r: r["a"])
+    return {"cuts": merged, "vol": sorted(vol), "music": music, "rep": rep}
 
 
 def _edl_on(j: dict) -> bool:
     e = _edl_clean(j.get("edl"))
-    return bool(e["cuts"] or e["vol"] or e["music"] is not None or _edl_clean(j.get("edl_applied"))["cuts"])
+    return bool(e["cuts"] or e["vol"] or e["rep"] or e["music"] is not None or _edl_clean(j.get("edl_applied"))["cuts"]
+                or _edl_clean(j.get("edl_applied"))["rep"])
 
 
 def _cut_map(cuts: list, t: float) -> float:
@@ -3015,15 +3044,21 @@ def _finish_final(jid: str, fresh: bool = False) -> None:
         ov = _edl_remap(j.get("overlays") or [], old["cuts"], e["cuts"], "t", "d")
         save(jid, overlays=OV.clean(ov))
     t0 = time.time()
-    if e["cuts"] or e["vol"]:
+    if e["cuts"] or e["vol"] or e["rep"]:
         ed = d / "final_edit.mp4"
-        sig = json.dumps([e["cuts"], e["vol"], base.stat().st_size, int(base.stat().st_mtime)])
+        sig = json.dumps([e["cuts"], e["vol"], e["rep"], base.stat().st_size, int(base.stat().st_mtime)])
         if fresh or j.get("edl_sig") != sig or not ed.exists():
             import autocut as AC
             voice = d / j["source"] if j.get("source") else None
+            mono = bool(voice and voice.exists() and AC._channels(voice) == 1)
+            if e["rep"]:  # 🗣 เอาเสียงประโยคใหม่ไปแทนท่อนเดิมในเสียงพากย์ก่อน แล้วค่อยตัด/ปรับความดัง
+                if not (voice and voice.exists() and (d / "final_sfx.m4a").exists()):
+                    raise RuntimeError("คลิปนี้ตัดก่อนมีเสียงแยก — กด \"ตัดต่อ\" ใหม่ 1 ครั้ง แล้วค่อยพากย์ประโยคใหม่")
+                vr = d / "voice_rep.wav"
+                P.voice_replace(voice, [dict(r, path=d / "rep" / r["file"]) for r in e["rep"]], vr, mono)
+                voice, mono = vr, False
             tmp = d / "final_edit.part.mp4"
-            P.edit_cut(base, e["cuts"], e["vol"], tmp, voice, d / "final_sfx.m4a",
-                       mono=bool(voice and voice.exists() and AC._channels(voice) == 1))
+            P.edit_cut(base, e["cuts"], e["vol"], tmp, voice, d / "final_sfx.m4a", mono=mono, stems=bool(e["rep"]))
             tmp.replace(ed)
             save(jid, edl_sig=sig)
     else:
@@ -3116,6 +3151,76 @@ async def edl_api(req: Request):
         save(jid, edlw={"status": "working", "message": "รอคิว"})
         executor.submit(do_edl, jid)
     return JSONResponse({"edl": e, "job": public(jobs[jid])})
+
+
+async def revoice_api(req: Request):
+    """🗣 คลิปยาว: พากย์ประโยคเดียวใหม่ (POST json {a,b,text,voice}) หรืออัปไฟล์เสียงเอง (POST form file,a,b)
+    → ไฟล์ใน rep/ ให้หน้าตัดต่อฟังก่อน แล้วค่อยใส่ใน edl.rep · เพดาน 90 วิ"""
+    import hashlib
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    d = job_dir(jid)
+    rd = d / "rep"
+    rd.mkdir(exist_ok=True)
+    ct = req.headers.get("content-type", "")
+    if ct.startswith("multipart/"):
+        form = await req.form()
+        up = form.get("file")
+        if not up or not getattr(up, "filename", ""):
+            return JSONResponse({"error": "เลือกไฟล์เสียงก่อน"}, status_code=400)
+        ext = Path(up.filename).suffix.lower()
+        if ext not in (".wav", ".mp3", ".m4a"):
+            return JSONResponse({"error": "ใช้ไฟล์ mp3 / wav / m4a"}, status_code=400)
+        data = await up.read()
+        if len(data) > 30 * 1024 * 1024:
+            return JSONResponse({"error": "ไฟล์ใหญ่เกิน 30 MB (ประโยคเดียวไม่ควรเกิน 1 นาที)"}, status_code=400)
+        name = f"rep_{hashlib.sha1(data).hexdigest()[:12]}{ext}"
+        (rd / name).write_bytes(data)
+    else:
+        body = await req.json()
+        text = str(body.get("text") or "").strip()[:500]
+        voice = str(body.get("voice") or "").strip()
+        if not text or not voice:
+            return JSONResponse({"error": "ไม่มีประโยค/เสียง"}, status_code=400)
+        name = f"rep_{hashlib.sha1(f'{text}|{voice}'.encode()).hexdigest()[:12]}.wav"
+        if not (rd / name).exists():
+            import concurrent.futures as cf
+            def _tts():
+                wd = rd / f"tmp_{name[:-4]}"
+                wd.mkdir(exist_ok=True)
+                try:
+                    out = P.tts_all([text], wd, voice, 0, "", lambda *a: None, total=100)[0]
+                    if not out or not Path(out).exists():
+                        raise RuntimeError("สร้างเสียงไม่ได้")
+                    if P.LAST_TTS_USED and P.LAST_TTS_USED[0] != voice:
+                        raise RuntimeError(f"เสียง {voice} ใช้ไม่ได้ตอนนี้ (ได้เสียงสำรองมาแทน — ไม่ใช้)")
+                    P.run(["ffmpeg", "-y", "-hide_banner", "-i", str(out), "-ar", "44100", str(rd / name)], timeout=60)
+                finally:
+                    shutil.rmtree(wd, ignore_errors=True)
+            try:
+                await asyncio.wait_for(asyncio.to_thread(_tts), timeout=90)
+            except asyncio.TimeoutError:
+                return JSONResponse({"error": "สร้างเสียงนานเกิน 90 วิ — ลองใหม่อีกครั้ง"}, status_code=504)
+            except Exception as e:
+                return JSONResponse({"error": str(e)[-200:]}, status_code=500)
+    try:
+        dur = round(float(P.probe(rd / name)["duration"]), 2)
+    except Exception:
+        dur = 0.0
+    return JSONResponse({"file": name, "dur": dur, "url": f"/api/jobs/{jid}/rep/{name}"})
+
+
+async def rep_file_api(req: Request):
+    jid, name = req.path_params["jid"], req.path_params["name"]
+    j, err = _get(jid)
+    if err:
+        return err
+    f = job_dir(jid) / "rep" / name
+    if not re.fullmatch(r"rep_[0-9a-f]{12}\.(wav|mp3|m4a)", name) or not f.is_file():
+        return JSONResponse({"error": "ไม่พบไฟล์"}, status_code=404)
+    return FileResponse(f)
 
 
 def _apply_overlays(jid: str) -> None:
@@ -5644,6 +5749,9 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/retime", retime_shots, methods=["POST"]),
     Route("/api/smart", smart_status, methods=["GET", "POST"]),
     Route("/api/pron", pron_api, methods=["GET", "POST"]),
+    Route("/api/jobs/{jid}/revoice", revoice_api, methods=["POST"]),
+    Route("/api/jobs/{jid}/rep/{name}", rep_file_api),
+    Route("/api/speakable", speakable_api, methods=["POST"]),
     Route("/api/post/ideas", post_ideas, methods=["POST"]),
     Route("/api/post/write", post_write, methods=["POST"]),
     Route("/api/post/evergreen", post_evergreen, methods=["POST"]),
