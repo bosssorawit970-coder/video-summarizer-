@@ -1539,7 +1539,8 @@ def draw_images(plan: dict, scene_dir: Path, layout: str, style: str, progress,
             names = []
             for q in _web_queries(s, plan):  # เจาะจง → กว้างขึ้นเรื่อยๆ (เพดาน 4 คำค้น)
                 try:
-                    names = photo_options(s, i, scene_dir, 3 if quick else 5, query=q)
+                    # 🧠 ทุกคำค้นต้องผ่านการ์ดจอว่าภาพตรงคำค้น (เคยได้แก้ว "shot" ตอนค้น "Ben White cross")
+                    names = photo_first(s, i, scene_dir, 3 if quick else 5, query=q)
                 except Exception as e:
                     print(f"ฉาก {i + 1}: ค้น “{q}” ไม่ได้:", str(e)[-100:])
                 if names:
@@ -3001,7 +3002,7 @@ def _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe=None):
     import voice as V
     V.prepare(texts)  # 🗣 เรียนคำอ่าน (อังกฤษ + คำเสี่ยงไทย) ก่อนคิดคีย์แคช — คีย์ตรงกับเสียงที่พากย์จริง ไม่พากย์ซ้ำ
     def _k(t):  # คำอ่านเปลี่ยน → พากย์ใหม่เฉพาะท่อนนั้น · ท่อนที่คำอ่านไม่ต่างจากบท ใช้แคชเดิมได้ (ไม่เปลืองโควตา)
-        sp = V.speakable(t)
+        sp = V.speakable(t, legacy=True)  # คีย์แบบเดิม: แก้ระยะเว้นวรรคแล้วเสียงเก่ายังใช้ได้ (ไม่พากย์ Paxa ใหม่)
         same = re.sub(r"\s+", " ", sp).strip() == re.sub(r"\s+", " ", t).strip()
         return _sha(t if same else sp, voice, rate, tone, *extra)
     keys = [_k(t) if t else "" for t in texts]

@@ -845,7 +845,7 @@ def _fill_mixed(scenes: list[dict], sc: list[dict], sd: Path, topic: str, progre
                      if _img_hash(sd / n) not in used]
             if not names and no_paint:  # ไม่เจอ → คำค้นกว้างขึ้น (ไม่เกิน 3 รอบ)
                 for q2 in ST._web_queries(d, {"title_en": subj.get("photo") or "", "title": topic})[1:]:
-                    names = [n for n in ST.photo_options(d, i, sd, 3, query=q2) if _img_hash(sd / n) not in used]
+                    names = [n for n in ST.photo_first(d, i, sd, 3, query=q2) if _img_hash(sd / n) not in used]
                     if names:
                         break
             if not names and can_paint and st["painted"] < ai_cap:

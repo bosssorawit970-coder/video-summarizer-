@@ -788,6 +788,8 @@ def learn_th(texts: list[str]) -> dict:
               "1) ตัวย่อภาษาไทยที่มีจุด/ไม่มีจุด เช่น ค.ศ. พ.ศ. กม. ดร. ผอ. ม.\n"
               "2) ชื่อคน/สถานที่/แบรนด์ต่างชาติที่เขียนเป็นตัวไทยแต่สะกดแบบอ่านยาก\n"
               "3) สัญลักษณ์ เช่น % & / × ~ +\n"
+              "4) ชื่อคน/ทีม/สถานที่ต่างชาติที่เขียนเป็นตัวไทยแล้วมีช่องว่างคั่น เช่น เบน ไวต์ · ปิเอโร ฮินคาปิเอ → say เขียนติดกัน "
+              "(เบนไวต์ · ปิเอโรฮินคาปิเอ) เพราะเสียง AI หยุดตรงช่องว่างกลางชื่อ\n"
               "ห้ามใส่คำไทยธรรมดา ห้ามใส่ตัวเลขล้วน ห้ามใส่ภาษาอังกฤษ · คำต้องตรงตัวตามที่อยู่ในบท\n"
               'ตอบ JSON อย่างเดียว: {"words":[{"w":"ค.ศ.","say":"คริสต์ศักราช"}]} ไม่มีก็ {"words":[]}\n\nบท:\n' + body[:6000])
     try:
@@ -867,14 +869,39 @@ def calm(text: str) -> str:
     return t
 
 
-def speakable(text: str, known: dict | None = None) -> str:
+PAD, NAMEJ = "\x00", "\x01"
+
+
+def _unpad(t: str) -> str:
+    """ช่องว่างที่ใส่รอบคำที่แปลง: ระหว่างตัวไทยกับตัวไทย/ช่องว่าง → ไม่ต้องเว้น (Paxa หยุดทุกช่องว่าง)
+    ติดอังกฤษ/ตัวเลขฝั่งใดฝั่งหนึ่ง → เว้นวรรค 1 ช่อง · กลางชื่อหลายคำ (\\x01) → ติดกัน"""
+    t = re.sub(r"[\x00\x01]*\x01[\x00\x01]*", "\x01", t)
+    t = re.sub(r"\x00+", "\x00", t)
+
+    def sep(m):
+        a, b = m.group(1), m.group(3)
+        if not a or not b or a.isspace() or b.isspace():
+            return a + b
+        return a + (" " if re.match(r"[A-Za-z0-9]", a) or re.match(r"[A-Za-z0-9]", b) else "") + b
+    prev = None
+    while prev != t:
+        prev = t
+        t = re.sub(r"(^|.)([\x00\x01])(.|$)", sep, t, flags=re.S)
+    return t
+
+
+def speakable(text: str, known: dict | None = None, legacy: bool = False) -> str:
     """แทนคำอังกฤษด้วยคำอ่านไทย · คำที่ไม่รู้คำอ่าน: ตัวพิมพ์ใหญ่ทั้งคำ → ตัวเล็ก (ไม่ให้สะกดทีละตัว)"""
     known = known if known is not None else {**PRON_BUILTIN, **_pron_load()}
     mine = pron_mine()
     text = text or ""
+    # ชื่ออังกฤษหลายคำ (Ben White, Manchester United) → คำอ่านไทยติดกัน (เสียง AI/Paxa หยุดตรงช่องว่างกลางชื่อ)
+    for _ in range(0 if legacy else 2):  # รอบสอง: ชื่อ 3 คำขึ้นไป
+        text = re.sub(r"(?<![A-Za-z])([A-Z][a-z]+)[ \t]+(?=[A-Z][a-z])", r"\1" + NAMEJ, text)
     for k in sorted(mine, key=len, reverse=True):  # คำของบอสก่อน (คำยาวก่อน ไม่ให้คำสั้นไปตัดคำยาว)
         if re.search(r"[A-Za-z]", k):
-            text = re.sub(r"(?<![A-Za-z])" + re.escape(k) + r"(?![A-Za-z])", " " + mine[k] + " ", text, flags=re.I)
+            text = re.sub(r"(?<![A-Za-z])" + re.escape(k).replace(r"\ ", "[ \t\x01]+") + r"(?![A-Za-z])",
+                          PAD + mine[k] + PAD, text, flags=re.I)
         else:
             text = text.replace(k, mine[k])
 
@@ -884,14 +911,15 @@ def speakable(text: str, known: dict | None = None) -> str:
         if k not in known:
             k = w.lower().strip(".")
         if k in known:
-            return " " + known[k] + " "
+            return PAD + known[k] + PAD
         return w.capitalize() if w.isupper() and len(w) > 3 else w
     out = text or ""
     th = pron_th()
     for k in sorted(th, key=len, reverse=True):  # คำเสี่ยงภาษาไทย/สัญลักษณ์ (คำที่บอสใส่เองชนะ)
         if k not in mine and k in out:
-            out = out.replace(k, " " + th[k] + " ")
+            out = out.replace(k, PAD + th[k] + PAD)
     out = _WORD.sub(rep, out)
+    out = out.replace(PAD, " ") if legacy else _unpad(out)  # legacy = แบบเดิม (คีย์แคชเสียงเก่า ไม่พากย์ซ้ำเปลืองเครดิต)
     for pat, fix in TH_FIX:
         out = re.sub(pat, fix, out)
     out = re.sub(r"\s*:\s*", " ", out)          # Godzilla x Kong:Supernova → ไม่มีโคลอน (บางเสียงอ่าน "โคลอน")
