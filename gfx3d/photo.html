@@ -157,7 +157,7 @@ if (P.kind === "bignum") {
     g.lineWidth = R * 0.26; g.strokeStyle = "rgba(255,255,255,.25)"; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.stroke();
     g.strokeStyle = YEL; g.beginPath(); g.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (pct / 100) * p); g.stroke();
     T(Math.round(pct * p) + "%", cx, cy - R * 0.42, R * 0.8, "#fff", { align: "center", maxW: R * 1.5 });
-    if (P.unit) T(str(P.unit), PORT ? L : cx + R * 1.4, PORT ? cy + R * 1.42 : cy - 40, PORT ? 70 : 64, "#fff", { maxW: PORT ? MAXW : W * 0.4 });
+    if (P.unit && !/^\s*(%|เปอร์เซ็นต์|percent)\s*$/i.test(str(P.unit))) T(str(P.unit), PORT ? L : cx + R * 1.4, PORT ? cy + R * 1.42 : cy - 40, PORT ? 70 : 64, "#fff", { maxW: PORT ? MAXW : W * 0.4 });
     g.restore();
   };
 } else if (P.kind === "change") {  // 📈 ตัวเลขเปลี่ยน: จาก X → เป็น Y (เช่น ราคา ประชากร)
