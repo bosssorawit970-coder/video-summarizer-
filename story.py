@@ -326,6 +326,25 @@ def finish_moods(scenes: list[dict]) -> None:
         sc["mood"] = clean_mood(sc.get("mood"), sc.get("narration", ""), i, len(scenes))
 
 
+def _nums_grounded(g, narration: str) -> bool:
+    """ทุกตัวเลขในกราฟิก (ค่า/ป้าย/หน่วย) ต้องอยู่ในบทของฉากนั้น"""
+    nums: list[str] = []
+
+    def walk(v):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                if k != "type":
+                    walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+        elif isinstance(v, (str, int, float)):
+            nums.extend(n.replace(",", "") for n in re.findall(r"\d[\d,]*(?:\.\d+)?", str(v)))
+    walk(g)
+    have = {n.replace(",", "") for n in re.findall(r"\d[\d,]*(?:\.\d+)?", narration or "")}
+    return all(n in have or n.rstrip("0").rstrip(".") in have for n in nums)
+
+
 def finish_graphics(scenes: list[dict]) -> None:
     finish_moods(scenes)
     finish_sound(scenes)
@@ -336,6 +355,10 @@ def finish_graphics(scenes: list[dict]) -> None:
         return
     for s in scenes:
         if "graphic" not in s:
+            s["graphic"] = G.guess(s.get("narration", ""))
+        elif s.get("graphic") and not _nums_grounded(s["graphic"], s.get("narration", "")):
+            # 🛡 ตัวเลขในกราฟิกต้องมีอยู่ในบทจริง (เคยได้ "1823 ปี" ทั้งที่บทพูด "ปี 1990" — AI แต่งเลขเอง)
+            print("ตัดกราฟิกที่มีตัวเลขไม่ตรงบท:", str(s["graphic"])[:120])
             s["graphic"] = G.guess(s.get("narration", ""))
     limit, used, prev = max(1, (len(scenes) + 1) // 2), 0, None
     for s in scenes:
