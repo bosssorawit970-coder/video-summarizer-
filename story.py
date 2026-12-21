@@ -349,10 +349,12 @@ def finish_graphics(scenes: list[dict]) -> None:
 
 
 def _split_sentences(text: str) -> list[str]:
-    parts = re.split(r"(?<=[.!?。])\s+|\n+|\s{2,}", text.strip())
+    # ตัวย่อไทย (ดร. ค.ศ. พ.ศ. นพ. กม.) ไม่ใช่จุดจบประโยค — เดิม "ดร. ทันดิน" โดนตัดเป็นคนละฉาก
+    text = re.sub(r"(?<![^\s(“\"])((?:[ก-ฮ]{1,3}\.){1,3})\s+(?=\S)", "\\1\u2060", text.strip())
+    parts = re.split(r"(?<=[.!?。])\s+|\n+|\s{2,}", text)
     out = []
     for p in parts:
-        p = p.strip()
+        p = p.replace("\u2060", " ").strip()
         while len(p) > 140:  # ประโยคยาวมาก → ตัดที่ช่องว่าง หรือรอยต่อคำไทยใกล้ 110 ตัวอักษร
             cut = p.rfind(" ", 50, 120)
             if cut <= 0:
