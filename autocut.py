@@ -889,9 +889,9 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
           fill: str = "reuse", subtitles: bool = True, sfx: bool = True, brand: dict | None = None,
           music: Path | None = None, music_volume: float = 0.2, progress=lambda p, m: None,
           layout: str = "original", endscreen: bool = False, keep_dir: Path | None = None, topic: str = "",
-          cache_dir: Path | None = None, fresh: bool = False) -> dict:
+          cache_dir: Path | None = None, fresh: bool = False, prep_only: bool = False) -> dict:
     """cache_dir = แคชฉากที่ตัดแล้ว (ตัดใหม่หลังแก้บางช็อต → ทำใหม่เฉพาะฉากที่เปลี่ยน)
-    fresh = ไม่ใช้ภาพที่โปรแกรมหาให้รอบก่อน (หา/วาดใหม่ทั้งหมด)"""
+    fresh = ไม่ใช้ภาพที่โปรแกรมหาให้รอบก่อน (หา/วาดใหม่ทั้งหมด) · prep_only = หาภาพให้ครบแล้วหยุด (ไว้ตรวจภาพก่อนตัด)"""
     import imagegen as IG
     workdir = workdir.resolve()
     _WIDE[0] = layout == "original"
@@ -984,6 +984,8 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     except Exception as e:
         print("แก้ภาพค้างนานไม่ได้:", str(e)[-200:])
     auto_map = _keep_auto(scenes, sc, sd, own_dir)
+    if prep_only:
+        return {"auto": auto_map}
     scenes, sc = _merge(scenes, sc)
     n = len(scenes)
     for k in range(1, n):  # ภาพเดียวกันต่อจากฉากก่อน → มุมกล้องต่างกัน (ตัดฉับ)

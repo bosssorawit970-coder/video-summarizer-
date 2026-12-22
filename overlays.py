@@ -17,7 +17,8 @@ CREDIT = "สติกเกอร์อีโมจิ: Twemoji (CC BY 4.0) htt
 TEXT_STYLES = {  # สีตัวหนังสือ, สีขอบ
     "white": ("FFFFFF", "000000"), "yellow": ("FFD43B", "000000"), "pink": ("FF4FA3", "FFFFFF"), "red": ("FF3B3B", "FFFFFF"),
 }
-MAX_ITEMS = 60
+MAX_ITEMS = 160
+SFX_DIR: Path | None = None  # เสียงฉากที่โปรแกรมโหลดมา (app.py ตั้งให้)
 
 
 def clean(items: list) -> list[dict]:
@@ -40,9 +41,36 @@ def clean(items: list) -> list[dict]:
                 out.append({"kind": "sticker", "t": round(t, 2), "d": d, "pos": pos, "emoji": str(it["emoji"])})
             elif kind == "sfx" and str(it.get("fx")) in G.FX_NAMES:
                 out.append({"kind": "sfx", "t": round(t, 2), "d": d, "fx": str(it["fx"])})
+            elif kind == "sfx" and amb_file(str(it.get("fx") or ""), None):  # 🔊 เสียงบรรยากาศ/ไฟล์ในคลัง คลอยาวเท่าฉาก
+                x = {"kind": "sfx", "t": round(t, 2), "d": round(max(0.5, min(60.0, float(it.get("d") or 4))), 2),
+                     "fx": str(it["fx"]), "vol": round(max(0.05, min(1.5, float(it.get("vol") or 0.5))), 2)}
+                if it.get("auto"):
+                    x["auto"] = True
+                if isinstance(it.get("si"), list):
+                    x["si"] = [int(v) for v in it["si"][:60]]
+                out.append(x)
         except (TypeError, ValueError):
             continue
     return sorted(out, key=lambda x: x["t"])
+
+
+def amb_file(ref: str, workdir: Path | None) -> Path | None:
+    """"file:<ชื่อในคลังเสียง>" · "amb:<เสียงในโปรแกรม>" · "lib:amb/…" → ไฟล์ (workdir=None = เช็กว่ามีจริง คืน Path เปล่าได้)"""
+    import graphics as G
+    if ref.startswith("file:") and SFX_DIR:
+        n = ref[5:]
+        f = SFX_DIR / n
+        return f if n and "/" not in n and "\\" not in n and not n.startswith(".") and f.is_file() else None
+    if ref.startswith("amb:") and ref[4:] in G.AMB:
+        if workdir is None:
+            return Path("amb")
+        workdir.mkdir(parents=True, exist_ok=True)
+        f = G.make_amb(workdir, ref[4:])
+        return Path(f) if f else None
+    if ref.startswith("lib:"):
+        import sfxlib as SL
+        return SL.path(ref)
+    return None
 
 
 def sfx_file(name: str, workdir: Path) -> Path | None:
@@ -77,7 +105,8 @@ def apply(base: Path, items: list[dict], out: Path, workdir: Path, progress=lamb
     items = [x for x in items if x["t"] < dur]
     texts = [x for x in items if x["kind"] == "text"]
     stks = [x for x in items if x["kind"] == "sticker" and (EMOJI_DIR / f"{x['emoji']}.png").is_file()]
-    fxs = [(x, sfx_file(x["fx"], workdir)) for x in items if x["kind"] == "sfx"]
+    fxs = [(x, sfx_file(x["fx"], workdir) if x["fx"] in G.FX_NAMES else amb_file(x["fx"], workdir))
+           for x in items if x["kind"] == "sfx"]
     fxs = [(x, f) for x, f in fxs if f]
     if not items:
         shutil.copy(base, out)
@@ -114,8 +143,18 @@ def apply(base: Path, items: list[dict], out: Path, workdir: Path, progress=lamb
         parts = []
         for k, (x, f) in enumerate(fxs):
             n_ = inputs.count("-i")
-            inputs += ["-i", str(f)]
             ms = int(x["t"] * 1000)
+            if x["fx"] not in G.FX_NAMES:  # คลอยาวเท่าฉาก วนถ้าสั้น เฟดหัวท้าย · เสียงในโปรแกรม -26 LUFS / คลัง -24 → ยกให้เท่า -20
+                d_ = min(x["d"], dur - x["t"])
+                g = x.get("vol", 0.5) * (2.0 if x["fx"].startswith("amb:") else 1.6 if x["fx"].startswith("lib:") else 1.0)
+                fo = min(0.8, d_ / 3)
+                inputs += ["-stream_loop", "-1", "-t", f"{d_:.2f}", "-i", str(f)]
+                achain += (f"[{n_}:a]aresample=44100,aformat=channel_layouts=stereo,volume={g:.3f},"
+                           f"afade=t=in:st=0:d={min(0.5, d_ / 3):.2f},afade=t=out:st={d_ - fo:.2f}:d={fo:.2f},"
+                           f"adelay={ms}|{ms}[f{k}];")
+                parts.append(f"[f{k}]")
+                continue
+            inputs += ["-i", str(f)]
             achain += f"[{n_}:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.45,adelay={ms}|{ms}[f{k}];"
             parts.append(f"[f{k}]")
         achain += (f"[0:a]aresample=44100,aformat=channel_layouts=stereo[a0];[a0]{''.join(parts)}"

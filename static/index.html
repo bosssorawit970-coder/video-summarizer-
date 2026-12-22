@@ -711,6 +711,9 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
 #ed .edGo{background:#fff;color:#000;border-radius:8px;min-height:34px;padding:0 16px;font-family:"Kanit",sans-serif;font-weight:700}
 .edTop .ttl b{font-size:13px;color:#d7d7de}
 .edCtl{background:#000}
+.shSrc{display:grid;grid-template-columns:1fr 1fr;gap:8px}.shSrc label{display:flex;gap:6px;align-items:center;padding:10px;border:1.5px solid var(--line,#ddd);border-radius:12px;font-size:14px;cursor:pointer}.shSrc label:has(input:checked){border-color:var(--pri,#ff5a1f);font-weight:600}
+.ckRow{display:grid;grid-template-columns:96px 1fr;gap:10px;padding:10px 0;border-top:1px solid #0001}.ckRow>img{width:96px;aspect-ratio:16/9;object-fit:cover;border-radius:8px;background:#ddd}.ckAlt{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.ckAlt button{min-height:36px;padding:4px 10px}.ckAlt .pic{padding:0;width:72px;height:41px;min-height:0;overflow:hidden;border-radius:8px}.ckAlt .pic img{width:100%;height:100%;object-fit:cover;display:block}
+.edCtl .ic:disabled{opacity:.3}
 #ed .edPlay{background:transparent;width:48px}
 .edTlW{background:#121216;border-top:0}
 .edHead{background:#fff}
@@ -1034,16 +1037,24 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
       <div class="hint" style="margin-top:8px;background:#fff4d6;color:#7a5200;padding:8px;border-radius:8px">✅ คลิปแอนิเมชันไม่มีภาพสินค้าจริง — คนดูจะกดลิงก์ไปดูของจริงเอง · AI เขียนจากข้อมูลจริงเท่านั้น ไม่แต่งรีวิว/ประสบการณ์ใช้ · แคปชันบอกว่าเป็นลิงก์ affiliate ให้ · งานขายของใช้เสียงโคลนไม่ได้ (สัญญาอนุญาตห้ามเชิงพาณิชย์) — แนะนำเสียง ✨ Gemini</div>
     </div>
     <div class="shotsOnly hidden">
-      <h2>บทพูด + ไฟล์เสียง</h2>
+      <h2>บทพูด + เสียงพากย์</h2>
       <label class="f">ชื่อเรื่อง <span class="hint">(ไม่บังคับ — ช่วยให้ AI แนะนำภาพตรงขึ้น)</span></label>
       <input id="shTitle" maxlength="80" placeholder="เช่น เส้นทางตำนาน Canyon">
       <label class="f">บทพูด <span class="hint">(ตัวเดียวกับที่ใช้สร้างเสียง · ขึ้นบรรทัดด้วย ## = ชื่อบท)</span></label>
       <textarea id="shText" rows="9" maxlength="60000" placeholder="## เปิดเรื่อง&#10;ลองนึกภาพตามนะครับ…&#10;&#10;## จุดเริ่มต้น&#10;…"></textarea>
+      <label class="f">เสียงพากย์</label>
+      <div class="shSrc"><label><input type="radio" name="shSrc" value="voice" checked> 🗣 พากย์ในโปรแกรม</label><label><input type="radio" name="shSrc" value="file"> 📁 มีไฟล์เสียงแล้ว</label></div>
+      <div id="shVoiceBox">
+        <div class="row" style="gap:8px;margin-top:6px"><select id="shVoice" style="flex:1;min-width:0"></select><button type="button" id="shHear">▶ ฟัง</button></div>
+        <div class="hint" id="shVoiceMsg" style="margin-top:4px"></div>
+      </div>
+      <div id="shFileBox" class="hidden">
       <div class="row" style="gap:8px;margin-top:6px;flex-wrap:wrap"><button type="button" id="pxGo">🗣 ทำบทสำหรับวาง Paxa</button><span class="hint" id="pxMsg">แปลงตัวย่อ/ชื่อ/คำอังกฤษ/สัญลักษณ์เป็นคำอ่าน ก่อนก๊อปไปสร้างเสียงในเว็บ Paxa · ช่องบทด้านบนไม่เปลี่ยน (ใช้ทำซับ)</span></div>
       <div id="pxBox" class="hidden" style="margin-top:6px"><textarea id="pxOut" rows="6" readonly style="width:100%"></textarea>
         <div class="row" style="gap:8px;margin-top:4px"><button type="button" class="primary" id="pxCopy">📋 ก๊อปไปวาง Paxa</button><span class="hint" id="pxCopyMsg"></span></div></div>
       <label class="f">ไฟล์เสียง <span class="hint">(mp3 / wav / m4a)</span></label>
       <input type="file" id="shAudio" accept="audio/*,.wav,.mp3,.m4a">
+      </div>
       <label class="f">รูป/คลิปประกอบของบอส <span class="hint">(ไม่บังคับ · เลือกหลายไฟล์ได้ สูงสุด 80)</span></label>
       <input type="file" id="shRefs" accept="image/*,video/*" multiple>
       <div class="hint" id="shRefsHint" style="margin-top:4px">AI จะดูรูปแล้วจับคู่กับประโยคที่ตรงให้ · ตั้งชื่อไฟล์เรียงตามเรื่อง (01, 02, 03…) จะยิ่งแม่น · ใส่/เปลี่ยนทีละช็อตทีหลังได้</div>
@@ -1054,7 +1065,7 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
       <label class="f">ให้ AI แนะนำภาพแต่ละช็อต</label>
       <select id="shAI"><option value="gemini">Gemini (ฟรี)</option><option value="claude">Claude</option><option value="none">ไม่ต้อง — เอาแค่แบ่งช็อต+เวลา+ซับ</option></select>
       <p class="hint" style="margin:10px 2px">🎬 <b>ใหม่: ตัดต่อให้เสร็จทั้งคลิป</b> — แบ่งช็อตเสร็จแล้วกดปุ่ม "ตัดต่อเลย" ในหน้าผลลัพธ์ ได้วิดีโอพร้อมอัป (รูปของบอส + กล้องขยับ + ทรานซิชัน + ซับ + เสียงประกอบ + เสียงพากย์)<br>หรือเอาไฟล์ไปตัดเองใน CapCut: <b>วิดีโอไกด์</b> (เสียงของบอส + บนจอบอกเลขช็อตและภาพที่ควรใส่ — ลากเป็นแทร็กล่างสุด แล้ววางภาพทับทีละช็อต) · <b>ซับ .srt</b> สะกดตามบท · <b>ตารางช็อต</b> (เปิดใน Excel/Google Sheets) · <b>บทในคลิป</b> ไว้วางในคำอธิบาย YouTube</p>
-      <div class="row goBar"><span class="spacer"></span><button class="primary" id="shGo" disabled>แบ่งช็อตจากเสียง</button></div>
+      <div class="row goBar"><span class="spacer"></span><button class="primary" id="shGo" disabled>เริ่มทำคลิปยาว</button></div>
     </div>
     <div class="motionOnly hidden">
       <h2>1. เลือกรูป</h2>
@@ -1503,7 +1514,9 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
       <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutSfx" checked> เสียงประกอบ/เอฟเฟกต์</label>
       <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutEnd"> 🎬 ฉากจบ 20 วิ (ปุ่มติดตาม/คลิปถัดไป)</label><br>
       <label class="hint">🎵 เพลงประกอบ <select id="cutMusic" style="max-width:220px"></select></label>
-      <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="cutBtn">ตัดต่อเลย</button><a href="#board" class="hint" onclick="event.preventDefault();$('#board').scrollIntoView({behavior:'smooth'})">🖼 ตรวจภาพในกระดานช็อตก่อน ↓</a><span class="hint" id="cutMsg"></span></div>
+      <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="cutBtn">ตัดต่อเลย</button><button type="button" id="ckBtn">🖼 หาภาพ+ตรวจก่อนตัด</button><span class="hint" id="cutMsg"></span></div>
+      <div id="ckBox" class="hidden" style="margin-top:10px"></div>
+      <div id="muCred" class="hidden hint" style="margin-top:8px"></div>
       <div id="cutCcBox" class="hidden" style="background:#f4f6ff;border-radius:12px;padding:10px 12px;margin:8px 0">
         <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><button class="ccBig" id="cutCcBtn">🎬 ส่งเข้า CapCut (แบบที่ Claude ตัด)</button><span class="hint" id="cutCcMsg"></span></div>
         <div class="hint" style="margin-top:4px"><a href="#" id="ccdShow">หรือส่งแบบภาพดิบทีละช็อต (หาภาพใหม่ · ไม่มีกล้อง/ทรานซิชัน) ›</a></div>
@@ -1592,7 +1605,9 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
       <div class="edCtl">
         <span class="tm" id="edTm">0:00.0</span>
         <span class="spacer"></span>
+        <button type="button" class="ic" id="edUndo" aria-label="ย้อนกลับ" disabled><svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7L4 12l5 5M4 12h11a5 5 0 010 10" fill="none" stroke="#f2f2f5" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <button type="button" class="edPlay" id="edPlay" aria-label="เล่น"><svg id="edPlayI" width="26" height="26" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2l10 6-10 6z" fill="#fff"/></svg></button>
+        <button type="button" class="ic" id="edRedo" aria-label="ทำซ้ำ" disabled><svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 7l5 5-5 5M20 12H9a5 5 0 000 10" fill="none" stroke="#f2f2f5" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <span class="spacer"></span>
         <button type="button" class="ic" id="edZo" aria-label="ย่อไทม์ไลน์"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" stroke="#f2f2f5" stroke-width="2.4" stroke-linecap="round"/></svg></button>
         <button type="button" class="ic" id="edZi" aria-label="ขยายไทม์ไลน์"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14" stroke="#f2f2f5" stroke-width="2.4" stroke-linecap="round"/></svg></button>
@@ -3161,8 +3176,12 @@ function fillVoices(list) {
     return vs.length ? `<optgroup label="${VGROUP[g]}">${vs.map(v => `<option value="${v.id}">${esc(v.name)}</option>`).join("")}</optgroup>` : "";
   }).join("");
   for (const id of ["voice", "voice0"]) { const el = $("#" + id), v = el.value; el.innerHTML = html; if (v && list.some(x => x.id === v)) el.value = v; }
+  const lv = $("#shVoice"), lw = lv.value || store.get("shVoice") || "";
+  lv.innerHTML = html; lv.value = list.some(x => x.id === lw) ? lw : (list.find(x => x.group === "paxa") || list[0] || {}).id || "";
+  if (typeof shInit === "function") shInit();
   voiceChanged();
 }
+function shInit() { setTimeout(() => shReady(), 0); }
 $("#elevenBtn").onclick = async () => {
   let info = {};
   try { info = await api("/api/eleven"); } catch {}
@@ -3293,17 +3312,37 @@ $("#postRegen").onclick = async () => {
 
 // ── ผลลัพธ์ ──
 // ── 📋 ช็อตลิสต์ ──
-const shReady = () => { $("#shGo").disabled = $("#shText").value.trim().length < 20 || !$("#shAudio").files.length; };
+const shByVoice = () => document.querySelector("input[name=shSrc]:checked").value === "voice";
+const shReady = () => {
+  const v = shByVoice(), t = $("#shText").value.trim(), id = $("#shVoice").value;
+  $("#shVoiceBox").classList.toggle("hidden", !v); $("#shFileBox").classList.toggle("hidden", v);
+  $("#shGo").disabled = t.length < 20 || (v ? !id : !$("#shAudio").files.length);
+  const n = t.split("\n").filter(l => !/^\s*#/.test(l)).join("").length;
+  $("#shVoiceMsg").textContent = (n ? `บทนี้ ${n.toLocaleString()} ตัวอักษร ≈ ${Math.max(1, Math.round(n / 14 / 60))} นาที` : "")
+    + (n && id.startsWith("paxa:") ? ` · ใช้ราว ${Math.ceil(n / 100)} เครดิต Paxa` : "") + (n ? " · " : "") + "ประโยคไหนอ่านเพี้ยน แก้เฉพาะประโยคนั้นได้ในหน้าตัดต่อ";
+};
 $("#shText").oninput = shReady; $("#shAudio").onchange = shReady;
+$("#shVoice").onchange = () => { store.set("shVoice", $("#shVoice").value); shReady(); };
+document.querySelectorAll("input[name=shSrc]").forEach(r => r.onchange = shReady);
+$("#shHear").onclick = async () => {
+  const b = $("#shHear"); b.disabled = true; b.textContent = "⏳";
+  try {
+    const t = $("#shText").value.split("\n").filter(l => l.trim() && !/^\s*#/.test(l)).join(" ").slice(0, 120);
+    const r = await api("/api/voice-preview", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({voice: $("#shVoice").value, tone: "natural", rate: 0, text: t})});
+    new Audio(r.url).play().catch(() => {}); if (r.warn) $("#shVoiceMsg").textContent = r.warn;
+  } catch (e) { $("#shVoiceMsg").textContent = "ฟังไม่ได้: " + e.message; }
+  b.disabled = false; b.textContent = "▶ ฟัง";
+};
 $("#shGo").onclick = async () => {
   job = null; show("s-progress"); $("#errRow").classList.add("hidden"); $("#bar").style.width = "0";
   setSteps("transcribe", "media");
   try {
-    const f = $("#shAudio").files[0];
-    const uid = await uploadFile(f, pct => { $("#msg").textContent = `อัปโหลดไฟล์เสียง — ${pct.toFixed(0)}%`; $("#bar").style.width = pct + "%"; });
+    const f = shByVoice() ? null : $("#shAudio").files[0];
+    const uid = f && await uploadFile(f, pct => { $("#msg").textContent = `อัปโหลดไฟล์เสียง — ${pct.toFixed(0)}%`; $("#bar").style.width = pct + "%"; });
     const fd = new FormData();
     fd.append("mode", "shots"); fd.append("text", $("#shText").value.trim()); fd.append("title", $("#shTitle").value.trim());
-    fd.append("upload_id", uid); fd.append("filename", f.name || "voice.mp3"); fd.append("provider", $("#shAI").value);
+    if (f) { fd.append("upload_id", uid); fd.append("filename", f.name || "voice.mp3"); } else fd.append("voice", $("#shVoice").value);
+    fd.append("provider", $("#shAI").value);
     const refs = [...$("#shRefs").files].slice(0, 80), rids = [], rnames = [];
     for (let k = 0; k < refs.length; k++) {
       rids.push(await uploadFile(refs[k], pct => { $("#msg").textContent = `อัปโหลดรูป/คลิปประกอบ ${k + 1}/${refs.length} — ${pct.toFixed(0)}%`; }));
@@ -3328,8 +3367,8 @@ function enterShots() {
   const KIND = {clip: "🎬 คลิป", photo: "🖼 ภาพ", graphic: "🔤 กราฟิก"};
   shotTable();
   ccdView(job.ccd); if (job.ccd?.status === "working") watchCcd();
-  $("#cutMusic").innerHTML = `<option value="">ไม่ใส่เพลง</option>` + (assets.music || []).map(n => `<option>${esc(n)}</option>`).join("");
-  cutView(job.cut); if (job.cut?.status === "working") watchCut();
+  $("#cutMusic").innerHTML = `<option value="__auto__">✨ เพลงตามช่วงเรื่อง (อัตโนมัติ)</option><option value="">ไม่ใส่เพลง</option>` + (assets.music || []).map(n => `<option>${esc(n)}</option>`).join("");
+  ckView(); cutView(job.cut); if (job.cut?.status === "working") watchCut();
   scutView(job.scut); if (job.scut?.status === "working") watchScut();
   footView(job.foot); if (job.foot?.status === "working") watchFoot();
   smartCheck();
@@ -3638,11 +3677,14 @@ function qcView(el, q, vid) {
 }
 function cutView(c) {
   const st = c?.status, m = $("#cutMsg"), b = $("#cutBtn"), v = $("#cutVid");
+  $("#ckBtn").disabled = st === "working";
+  $("#muCred").classList.toggle("hidden", !(st === "done" && job.music_credit));
+  if (job.music_credit) $("#muCred").innerHTML = `🎵 เครดิตเพลง (ใส่ในคำอธิบายคลิป) <button type="button" onclick="navigator.clipboard.writeText(job.music_credit).then(()=>this.textContent='ก๊อปแล้ว ✓')" style="padding:4px 10px">📋 ก๊อป</button><div style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px">${esc(job.music_credit)}</div>`;
   b.disabled = st === "working";
   b.textContent = st === "done" ? "ตัดต่อใหม่อีกรอบ" : st === "error" ? "ลองใหม่" : "ตัดต่อเลย";
   const mm = t => `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, "0")}`;
   m.innerHTML = st === "working" ? `⏳ ${c.progress || 0}% · ${esc(c.message || "")}`
-    : st === "done" ? `✅ เสร็จแล้ว ${c.scenes} ฉาก · ยาว ${mm(c.duration || 0)} (รูปของบอส ${c.mine}${c.found ? ` · หาภาพเจอ ${c.found}` : ""}${c.reused ? ` · ใช้รูปซ้ำ ${c.reused}` : ""}) · <a href="/api/jobs/${job.id}/files/final.mp4?download=1">⬇️ ดาวน์โหลดคลิป</a>`
+    : st === "done" ? `✅ เสร็จแล้ว ${c.scenes} ฉาก · ยาว ${mm(c.duration || 0)} (รูปของบอส ${c.mine}${c.found ? ` · หาภาพเจอ ${c.found}` : ""}${c.reused ? ` · ใช้รูปซ้ำ ${c.reused}` : ""})${c.note ? ` · ${esc(c.note)}` : ""} · <a href="/api/jobs/${job.id}/files/final.mp4?download=1">⬇️ ดาวน์โหลดคลิป</a>`
     : st === "error" ? `<span class="err">ทำไม่สำเร็จ: ${esc(c.message)}</span>` : "";
   v.classList.toggle("hidden", st !== "done");
   qcView($("#cutQc"), st === "done" ? c.qc : null, "#cutVid");
@@ -3695,11 +3737,46 @@ async function watchCutCc() {
 $("#cutCcBtn").onclick = async () => {
   try { await api(`/api/jobs/${job.id}/cutcc`, {method: "POST"}); watchCutCc(); } catch (e) { alert(e.message); }
 };
+function ckView() {  // 🖼 ช็อตที่ตัวตรวจภาพไม่แน่ใจ → แตะเลือกภาพใหม่/ใช้ภาพเดิม · ไม่ทำก็ตัดต่อได้
+  const c = job.imgchk, box = $("#ckBox"), it = c?.items || [];
+  const src = n => `/api/jobs/${job.id}/own/${encodeURIComponent((n || "").replace(/\.(mp4|mov|m4v|webm|mkv)$/i, ".png"))}`;
+  box.classList.toggle("hidden", !c || job.cut?.status === "working");
+  if (!c) return;
+  if (c.status === "error") { box.innerHTML = `<span class="hint">ตรวจภาพไม่ได้รอบนี้: ${esc(c.message || "")} (ตัดต่อได้ตามปกติ)</span>`; return; }
+  const ch = (c.changed || []).length, all = box.dataset.all === "1", show = all ? it : it.slice(0, 5);
+  box.innerHTML = `<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><b>${it.length ? `ภาพที่ควรดู ${it.length} ช็อต` : "✅ ภาพผ่านทุกช็อต"}</b>${ch ? `<span class="hint">เปลี่ยนให้แล้ว ${ch} ช็อต</span>` : ""}${it.length ? '<span class="spacer"></span><button type="button" data-ck="all">ใช้ภาพเดิมทั้งหมด</button>' : ""}</div>
+    ${c.scored ? "" : '<div class="hint">การ์ดจอไม่พร้อม รอบนี้ตรวจได้แค่ภาพซ้ำ ภาพค้าง และซับฝัง</div>'}
+    ${show.map(x => `<div class="ckRow" data-i="${x.i}"><img loading="lazy" src="${src(x.img)}" alt=""><div style="min-width:0"><div style="font-size:14px">“${esc(job.shots?.[x.i]?.text || "")}”</div><div class="hint">${esc(x.why)}</div>
+      <div class="ckAlt">${x.alts.map(a => `<button type="button" class="pic" data-ck="use" data-n="${esc(a)}" aria-label="ใช้ภาพนี้แทน"><img loading="lazy" src="${src(a)}" alt=""></button>`).join("")}<button type="button" data-ck="more">เลือก/อัปโหลด</button><button type="button" data-ck="ok">ใช้ภาพเดิม</button></div></div></div>`).join("")}
+    ${!all && it.length > 5 ? `<button type="button" data-ck="show">ดูอีก ${it.length - 5} ช็อต</button>` : ""}`;
+}
+$("#ckBox").onclick = async e => {
+  const b = e.target.closest("[data-ck]"); if (!b) return;
+  const a = b.dataset.ck, i = +b.closest(".ckRow")?.dataset.i;
+  const post = body => api(`/api/jobs/${job.id}/imgchk`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  try {
+    if (a === "show") { $("#ckBox").dataset.all = "1"; ckView(); return; }
+    if (a === "more") { openPick(i); return; }
+    if (a === "use") _shotsSet(await api(`/api/jobs/${job.id}/shots/${i}/own`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name: b.dataset.n, also: []})}));
+    const r = await post(a === "all" ? {all: true} : {i});
+    job.imgchk = r.imgchk; _shotsSet(r); ckView();
+  } catch (er) { alert(er.message); }
+};
+$("#ckBtn").onclick = async () => {
+  try {
+    await api(`/api/jobs/${job.id}/autocut`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({check_only: true, fill: document.querySelector("input[name=cutFill]:checked").value, fresh: $("#cutFresh").checked})});
+    $("#cutFresh").checked = false; watchCut();
+  } catch (e) { alert(e.message); }
+};
 async function watchCut() {
   clearTimeout(cutPoll);
   const j = await api(`/api/jobs/${job.id}`).catch(() => null);
   if (!j || j.id !== job?.id) return;
-  job.cut = j.cut; $("#cutVid").removeAttribute("src"); cutView(j.cut);
+  if (j.cut?.status !== "working") {  // ตัดเสร็จ: โปรแกรมเติมเพลง/เสียงฉาก/เปลี่ยนภาพให้แล้ว → โหลดของใหม่ (ไม่ให้ของเก่าในหน้าเว็บทับ)
+    Object.assign(job, {shots: j.shots, overlays: j.overlays, imgchk: j.imgchk, music_credit: j.music_credit, cut_opts: j.cut_opts});
+    clearTimeout(ovlSaveT); clearTimeout(edlSaveT); ovlJob = null; edlJob = null; edBase = null; shotTable();
+  }
+  job.cut = j.cut; $("#cutVid").removeAttribute("src"); cutView(j.cut); ckView();
   if (j.cut?.status === "working") cutPoll = setTimeout(watchCut, 2000);
 }
 $("#cutBtn").onclick = async () => {
@@ -3893,13 +3970,17 @@ async function ovlInit() {
   ovlView();
 }
 const opt = (list, v) => list.map(([k, t]) => `<option value="${k}"${k === v ? " selected" : ""}>${t}</option>`).join("");
+const fxAmb = fx => /^(file|amb|lib):/.test(fx || "");
+const fxName = fx => (ovlMeta?.fx || {})[fx] || (ovlMeta?.amb || {})[fx] || ((ovlMeta?.scene || []).find(q => q[2] === fx) || [])[1] || (fx || "").replace(/^(file|amb|lib):/, "").replace(/\.[a-z0-9]+$/i, "");
+let fxAu = null;
+const fxPlay = x => { try { fxAu?.pause(); fxAu = new Audio(fxAmb(x.fx) ? `/api/sfx/ref?r=${encodeURIComponent(x.fx)}` : `/api/sfx/${x.fx}`); fxAu.play().catch(() => {}); const a = fxAu; setTimeout(() => a.pause(), 6000); } catch (e) {} };
 function ovlView() {
   const m = ovlMeta || {emoji: {}, fx: {}};
   $("#ovlList").innerHTML = ovl.length ? ovl.map((x, i) => `<div class="ovlRow" data-i="${i}">
       <button type="button" class="tm" data-a="seek" title="ไปที่เวลานี้">▶ ${fmtT(x.t)}</button><button type="button" data-a="now" title="ย้ายมาตำแหน่งวิดีโอตอนนี้" style="padding:2px 8px;min-height:30px">⏱</button>
       ${x.kind === "text" ? `<input type="text" data-f="text" value="${esc(x.text || "")}" placeholder="พิมพ์ข้อความ" maxlength="80"><select data-f="color">${opt(OVL_COL, x.color)}</select>`
         : x.kind === "sticker" ? `<div class="emoGrid">${Object.entries(m.emoji || {}).map(([k, e]) => `<button type="button" data-emo="${k}" class="${k === x.emoji ? "on" : ""}" title="${e}"><img src="/emoji/${k}.png" alt="${e}"></button>`).join("")}</div>`
-        : `<select data-f="fx">${opt(Object.entries(m.fx || {}), x.fx)}</select><button type="button" data-a="hear" style="padding:2px 8px;min-height:30px">🔈 ฟัง</button>`}
+        : `${fxAmb(x.fx) ? `<span class="hint">เสียงฉาก: ${esc(fxName(x.fx))} · ${x.d} วิ</span>` : `<select data-f="fx">${opt(Object.entries(m.fx || {}), x.fx)}</select>`}<button type="button" data-a="hear" style="padding:2px 8px;min-height:30px">🔈 ฟัง</button>`}
       ${x.kind !== "sfx" ? `<select data-f="pos">${opt(OVL_POS, x.pos)}</select><select data-f="d">${opt([["1.5", "1.5 วิ"], ["2.5", "2.5 วิ"], ["4", "4 วิ"], ["6", "6 วิ"]], String(x.d))}</select>` : ""}
       <button type="button" data-a="del" title="ลบ" style="padding:2px 8px;min-height:30px">✕</button></div>`).join("")
     : '<div class="hint">ยังไม่มี — หยุดวิดีโอตรงที่ต้องการแล้วกดปุ่มด้านบน</div>';
@@ -3943,7 +4024,7 @@ $("#ovlList").addEventListener("click", e => {
   if (a === "seek") { v.currentTime = Math.max(0, x.t - 0.5); v.play(); }
   else if (a === "now") { x.t = Math.round((v.currentTime || 0) * 10) / 10; ovlChanged(); }
   else if (a === "del") { ovl.splice(i, 1); ovlChanged(); }
-  else if (a === "hear") { new Audio(`/api/sfx/${x.fx}`).play().catch(() => {}); }
+  else if (a === "hear") { fxPlay(x); }
 });
 $("#ovlList").addEventListener("change", e => {
   const row = e.target.closest(".ovlRow"), f = e.target.dataset.f; if (!row || !f) return;
@@ -4014,7 +4095,7 @@ function edCuts() {  // ช่วงที่ลบ: new = ยังไม่ไ
 function edMusic() {  // เพลงบนไทม์ไลน์ · ยังไม่เคยแก้ = เพลงทั้งคลิปแบบเดิม
   if (Array.isArray(edl.music)) return edl.music;
   const m = job.cut?.music;
-  return m ? [{name: m, at: 0, dur: Math.round(edDur() * 10) / 10, off: 0, vol: job.cut?.music_volume ?? 0.2, fin: 2, fout: 5, duck: true, old: true}] : [];
+  return m && m !== "__auto__" ? [{name: m, at: 0, dur: Math.round(edDur() * 10) / 10, off: 0, vol: job.cut?.music_volume ?? 0.2, fin: 2, fout: 5, duck: true, old: true}] : [];
 }
 function edMusicEdit() { if (!Array.isArray(edl.music)) edl.music = edMusic().map(m => { const c = {...m}; delete c.old; return c; }); return edl.music; }
 let edStory = false, edPlan = [];  // 📱 Shorts: ฉากจากบท (แก้ในหน้านี้ก่อน แล้วส่งทำวิดีโอใหม่ทีเดียว)
@@ -4064,7 +4145,7 @@ function edOpen() {
   if (!v.src.includes(`/api/jobs/${job.id}/`)) v.src = want;
   document.querySelectorAll("#ed .edLong").forEach(x => x.classList.toggle("hidden", edStory));
   edMarkA = null;
-  Promise.all([ovlInit(), edlInit()]).then(edRender); edRender();
+  edHistOn = false; Promise.all([ovlInit(), edlInit()]).then(() => { edHistReset(); edRender(); }); edRender();
   history.pushState({ed: 1}, "");
 }
 function edClose() {
@@ -4116,16 +4197,15 @@ function edRender() {
     h += `<button type="button" class="edIt ${x.kind}${on ? " on" : ""}" data-ov="${i}" style="left:${X(x.t)}px;width:${Math.max(30, x.d * Z)}px;height:22px">${x.kind === "text" ? esc(x.text || "(ยังไม่พิมพ์)") : `<img src="/emoji/${x.emoji}.png" alt="สติกเกอร์">`}</button>`;
   });
   h += `</div><div class="edRow" style="top:102px;height:22px">`;
-  const fxn = ovlMeta?.fx || {};
   ovl.forEach((x, i) => {
     if (x.kind !== "sfx") return;
-    h += `<button type="button" class="edIt sfx${edSel?.k === "ovl" && edSel.i === i ? " on" : ""}" data-ov="${i}" style="left:${X(x.t)}px;width:${Math.max(40, Math.max(0.8, x.d) * Z)}px">${esc(fxn[x.fx] || x.fx)}</button>`;
+    h += `<button type="button" class="edIt sfx${edSel?.k === "ovl" && edSel.i === i ? " on" : ""}" data-ov="${i}" style="left:${X(x.t)}px;width:${Math.max(40, Math.max(0.8, x.d) * Z)}px">${esc(fxName(x.fx))}</button>`;
   });
   h += `</div>`;
   if (!edStory) {
     h += `<div class="edRow" style="top:128px;height:22px">`;
     edMusic().forEach((m, i) => {
-      h += `<button type="button" class="edIt mu${m.old ? " old" : ""}${edSel?.k === "mu" && edSel.i === i ? " on" : ""}" data-mu="${i}" style="left:${X(+m.at)}px;width:${Math.max(30, Math.min(+m.dur, D - m.at) * Z - 2)}px">${m.old ? "ทั้งคลิป · " : ""}${esc(m.name.replace(/\.[a-z0-9]+$/i, ""))} · ${Math.round(m.vol * 100)}%</button>`;
+      h += `<button type="button" class="edIt mu${m.old ? " old" : ""}${edSel?.k === "mu" && edSel.i === i ? " on" : ""}" data-mu="${i}" style="left:${X(+m.at)}px;width:${Math.max(30, Math.min(+m.dur, D - m.at) * Z - 2)}px">${m.old ? "ทั้งคลิป · " : m.mood ? esc(m.mood) + " · " : ""}${esc(m.name.replace(/\.[a-z0-9]+$/i, ""))} · ${Math.round(m.vol * 100)}%</button>`;
     });
     h += `</div>`;
   }
@@ -4148,8 +4228,40 @@ function edRender() {
   }
   const tr = $("#edTrack");
   tr.style.width = (D * Z + tlw) + "px"; tr.innerHTML = h;
-  edSync(true); edTools(); edStatus();
+  edSync(true); edTools(); edStatus(); edSnap();
 }
+// ↶ ย้อนกลับ/ทำซ้ำ: จำสภาพหน้าตัดต่อทุกครั้งที่มีการแก้ (ตัวหนังสือ/เสียง/เพลง/ช่วงที่ลบ/ภาพของช็อต) · ไม่เกิน 60 ขั้น
+let edHist = [], edHi = -1, edHistOn = false;
+const ED_LK = ["own", "auto", "auto_alts", "focus", "cam", "tr", "trd", "a_off", "split", "hold", "gfx", "pin"];
+const edState = () => JSON.stringify({ovl, edl: edStory ? null : edl, sh: edStory ? edPlan : (job.shots || []).map(x => ED_LK.map(k => x[k] ?? ""))});
+function edHistReset() { edHist = [edState()]; edHi = 0; edHistOn = true; edHistBtn(); }
+function edHistBtn() { $("#edUndo").disabled = edHi < 1; $("#edRedo").disabled = edHi >= edHist.length - 1; }
+function edSnap() {
+  if (!edHistOn) return;
+  const s = edState(); if (s === edHist[edHi]) return;
+  edHist = edHist.slice(0, edHi + 1); edHist.push(s); if (edHist.length > 60) edHist.shift();
+  edHi = edHist.length - 1; edHistBtn();
+}
+async function edJump(d) {
+  const w = edHist[edHi + d]; if (!w) return;
+  const o = JSON.parse(w), was = JSON.parse(edHist[edHi]);
+  edHi += d; edHistOn = false; edSel = null; edMarkA = null; edSheetClose(); edHistBtn();
+  try {
+    ovl = o.ovl; ovlChanged();
+    if (edStory) { edPlan = o.sh; edMarkShots(edPlan); }
+    else {
+      edl = o.edl; edlChanged();
+      const items = {}; o.sh.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(was.sh[i])) items[i] = Object.fromEntries(ED_LK.map((k, q) => [k, x[q]])); });
+      if (Object.keys(items).length) _shotsSet(await api(`/api/jobs/${job.id}/shotsback`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({items})}));
+    }
+  } catch (e) { alert(e.message); }
+  edHist[edHi] = edState(); edHistOn = true; edRender();
+}
+$("#edUndo").onclick = () => edJump(-1); $("#edRedo").onclick = () => edJump(1);
+document.addEventListener("keydown", e => {
+  if (!edOn || !(e.ctrlKey || e.metaKey) || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  const k = e.key.toLowerCase(); if (k === "z" || k === "y") { e.preventDefault(); const b = k === "y" || e.shiftKey ? $("#edRedo") : $("#edUndo"); if (!b.disabled) b.click(); }
+});
 function edSync(force) {  // ตำแหน่งไทม์ไลน์ตามเวลาวิดีโอ
   const v = $("#edVid"), Z = ED_ZOOM[edZ], tl = $("#edTl");
   const want = Math.round((v.currentTime || 0) * Z);
@@ -4194,7 +4306,7 @@ function edTools() {
     tools = [["trOpen", "เปลี่ยนแบบ", ED_I.tr], ["playTr", "ดูรอยต่อ", ED_I.play]];
   } else if (s?.k === "ovl" && ovl[s.i]) {
     const x = ovl[s.i];
-    lb = x.kind === "text" ? `ตัวหนังสือ “${x.text || ""}” · ${edT(x.t)}` : x.kind === "sticker" ? `สติกเกอร์ · ${edT(x.t)}` : `เสียง ${(ovlMeta?.fx || {})[x.fx] || x.fx} · ${edT(x.t)}`;
+    lb = x.kind === "text" ? `ตัวหนังสือ “${x.text || ""}” · ${edT(x.t)}` : x.kind === "sticker" ? `สติกเกอร์ · ${edT(x.t)}` : `${fxAmb(x.fx) ? "เสียงฉาก" : "เสียง"} ${fxName(x.fx)} · ${edT(x.t)}${fxAmb(x.fx) ? `–${edT(x.t + x.d)} · ดัง ${Math.round((x.vol ?? .5) * 100)}%` : ""}`;
     tools = [["ovEdit", "แก้", ED_I.edit], ...(x.kind === "sfx" ? [["hear", "ฟัง", ED_I.hear]] : []), ["here", "ย้ายมาตรงนี้", ED_I.here], ["ovDel", "ลบ", ED_I.del]];
   } else if (s?.k === "sub") {
     const r = edSubs().find(q => q[0] === s.i);
@@ -4208,7 +4320,7 @@ function edTools() {
     tools = c.st === "undo" ? [["cutRedo", "ลบเหมือนเดิม", ED_I.del]] : [["cutUndo", "เอาคืน", ED_I.undo], ["playCut", "ดูรอยต่อ", ED_I.play]];
   } else if (s?.k === "mu" && edMusic()[s.i]) {
     const m = edMusic()[s.i];
-    lb = `เพลง ${m.name} · ${edT(+m.at)}–${edT(Math.min(edDur(), +m.at + +m.dur))} · ดัง ${Math.round(m.vol * 100)}%${m.duck ? " · เบาลงตอนพูด" : ""}`;
+    lb = `เพลง${m.mood ? `ช่วง${m.mood}` : ""} ${m.name} · ${edT(+m.at)}–${edT(Math.min(edDur(), +m.at + +m.dur))} · ดัง ${Math.round(m.vol * 100)}%${m.duck ? " · เบาลงตอนพูด" : ""}`;
     tools = [["muEdit", "ปรับเพลง", ED_I.fade], ["muSplit", "แบ่งตรงนี้", ED_I.split], ["muDel", "ลบ", ED_I.del]];
   }
   if (edMarkA != null && !edStory) {
@@ -4342,7 +4454,9 @@ function edOvSheet(i) {
     <div class="lab">สี</div><div class="edChips">${OVL_COL.map(([k, t]) => `<button type="button" class="edCol${k === x.color ? " on" : ""}" data-f="color" data-v="${k}" aria-label="${t}" style="background:${OVL_HEX[k]}"></button>`).join("")}</div>${pos}`;
   else if (x.kind === "sticker") body = `<div class="lab">สติกเกอร์</div><div class="edChips">${Object.entries(m.emoji || {}).map(([k, e]) => `<button type="button" class="edEmo${k === x.emoji ? " on" : ""}" data-f="emoji" data-v="${k}" aria-label="${e}"><img src="/emoji/${k}.png" alt=""></button>`).join("")}</div>${pos}
     <div class="hint" style="color:#b9b9c4;margin-top:8px">${esc(m.credit || "")}</div>`;
-  else body = `<div class="lab">เสียง (แตะเพื่อฟังและเลือก · ดังไม่เกินเสียงพากย์)</div><div class="edChips">${Object.entries(m.fx || {}).map(([k, t]) => `<button type="button" data-f="fx" data-v="${k}" class="${k === x.fx ? "on" : ""}">${esc(t)}</button>`).join("")}</div>`;
+  else body = `${fxAmb(x.fx) ? `<div class="lab">ความดัง</div><div class="edChips">${[[.25, "เบามาก"], [.5, "ปกติ"], [.8, "ดังขึ้น"], [1.2, "ดังสุด"]].map(([v, t]) => `<button type="button" data-f="vol" data-v="${v}" class="${Math.abs((x.vol ?? .5) - v) < .01 ? "on" : ""}">${t}</button>`).join("")}</div>
+    <div class="lab">ยาว</div><div class="edChips">${[3, 5, 8, 15, 30].map(v => `<button type="button" data-f="d" data-v="${v}" class="${+x.d === v ? "on" : ""}">${v} วิ</button>`).join("")}</div>` : ""}<div class="lab">เสียง (แตะเพื่อฟังและเลือก · ดังไม่เกินเสียงพากย์)</div><div class="edChips">${Object.entries(m.fx || {}).map(([k, t]) => `<button type="button" data-f="fx" data-v="${k}" class="${k === x.fx ? "on" : ""}">${esc(t)}</button>`).join("")}</div>
+    <div class="lab">เสียงฉาก (คลอยาวเท่าฉาก · โหลดฟรีครั้งแรก 5-30 วิ)</div><div class="edChips">${(m.scene || []).map(([c, t, ref]) => `<button type="button" data-snd="${c}" class="${ref === x.fx ? "on" : ""}">${esc(t)}</button>`).join("")}${Object.entries(m.amb || {}).filter(([k]) => !/rain|waves|fire|war|night|space|wind/.test(k)).map(([k, t]) => `<button type="button" data-snd="${k}" class="${k === x.fx ? "on" : ""}">${esc(t)}</button>`).join("")}</div>`;
   edSheet(`<div class="row" style="gap:8px"><h4>${x.kind === "text" ? "ตัวหนังสือ" : x.kind === "sticker" ? "สติกเกอร์" : "เสียงเอฟเฟกต์"} · ${edT(x.t)}</h4>${close}</div>${body}
     <div class="edRowBtns"><button type="button" data-s="ovDel">ลบ</button><button type="button" data-s="here">ย้ายมาตรงนี้</button><button type="button" class="pri" data-s="close">เสร็จ</button></div>`);
   $("#edSheet").dataset.i = i;
@@ -4387,7 +4501,7 @@ async function edAct(a) {
   else if (a === "revoice") edRevoiceSheet(s.i);
   else if (a === "playSub") { const r = edSubs().find(q => q[0] === s.i); if (r) { v.currentTime = r[1]; v.play(); } }
   else if (a === "ovEdit") edOvSheet(s.i);
-  else if (a === "hear") new Audio(`/api/sfx/${ovl[s.i].fx}`).play().catch(() => {});
+  else if (a === "hear") fxPlay(ovl[s.i]);
   else if (a === "here") { const x = ovl[s.i]; x.t = Math.round((v.currentTime || 0) * 10) / 10; ovlChanged(); edSel = {k: "ovl", i: ovl.indexOf(x)}; edRender(); }
   else if (a === "ovDel") { ovl.splice(s.i, 1); edSel = null; edSheetClose(); edOvChanged(); }
   else if (a === "cutSub" || a === "cutUndoSub") {  // ลบทั้งประโยค + ช่วงเงียบหลังประโยค (เว้นหายใจ 0.12 วิก่อนประโยคถัดไป)
@@ -4431,7 +4545,7 @@ async function edAct(a) {
   else if (a === "unsplit") edLookSend(s.i, {split: {}});
   else if (a === "gfx") edGfxSheet(s.i);
   else if (a === "muEdit") edMuSheet(s.i);
-  else if (a === "muDel") { edMusicEdit().splice(s.i, 1); edSel = null; edlChanged(); }
+  else if (a === "muDel") { edMusicEdit().splice(s.i, 1); edl.music.forEach(m => delete m.auto); edSel = null; edlChanged(); }
   else if (a === "muSplit") {
     const L = edMusicEdit(), m = L[s.i], t = v.currentTime || 0;
     if (!m || t < m.at + 0.5 || t > m.at + m.dur - 0.5) return alert("เลื่อนเส้นแดงไปไว้ในช่วงเพลงนี้ก่อน แล้วกดแบ่ง");
@@ -4664,7 +4778,8 @@ $("#edSheet").addEventListener("click", async e => {
   }
   if (sh.dataset.mu != null && (ms || mr || mf || md || s === "muDel")) {
     const L = edMusicEdit(), m = L[+sh.dataset.mu]; if (!m) return;
-    if (s === "muDel") { L.splice(+sh.dataset.mu, 1); edSel = null; edSheetClose(); edlChanged(); return; }
+    delete m.auto;  // บอสแก้เอง → ตัดใหม่แล้วไม่ทับ
+    if (s === "muDel") { L.splice(+sh.dataset.mu, 1); L.forEach(q => delete q.auto); edSel = null; edSheetClose(); edlChanged(); return; }
     if (ms) {
       m.name = ms.dataset.ms; sh.querySelectorAll("[data-ms]").forEach(x => x.classList.toggle("on", x === ms));
       try { edMuAudio?.pause(); edMuAudio = new Audio(`/api/assets/music/${encodeURIComponent(m.name)}`); edMuAudio.play().catch(() => {}); setTimeout(() => edMuAudio?.pause(), 8000); } catch (er) {}
@@ -4678,6 +4793,17 @@ $("#edSheet").addEventListener("click", async e => {
     if (md) { m.duck = md.dataset.md === "1"; sh.querySelectorAll("[data-md]").forEach(x => x.classList.toggle("on", x === md)); }
     L.sort((x, y) => x.at - y.at); sh.dataset.mu = L.indexOf(m); edSel = {k: "mu", i: L.indexOf(m)}; edlChanged(); return;
   }
+  const sd = e.target.closest("[data-snd]");
+  if (sd && sh.dataset.i != null) {  // 🔊 เสียงฉาก: ยังไม่มีไฟล์ → เครื่องบอสโหลดเสียงฟรีให้ก่อน
+    const x = ovl[+sh.dataset.i]; if (!x) return;
+    let ref = sd.dataset.snd;
+    if (!ref.startsWith("amb:")) {
+      const t0 = sd.textContent; sd.textContent = "⏳ " + t0; sd.disabled = true;
+      try { ref = (await api(`/api/scenesound/${ref}`, {method: "POST"})).ref; } catch (er) { sd.textContent = t0; sd.disabled = false; alert(er.message); return; }
+    }
+    if (!fxAmb(x.fx)) { const q = edScenes()[edSceneAt(x.t)]; x.d = q ? Math.max(1, Math.round((q.b - x.t) * 10) / 10) : 4; x.vol = .5; }
+    x.fx = ref; fxPlay(x); edOvChanged(); edOvSheet(ovl.indexOf(x)); return;
+  }
   const trv = e.target.closest("[data-trv]"), spd = e.target.closest("[data-spd]"), f = e.target.closest("[data-f]");
   if (trv) { sh.querySelectorAll("[data-trv]").forEach(x => x.classList.toggle("on", x === trv)); return; }
   const pk = e.target.closest("[data-pk]");
@@ -4686,9 +4812,9 @@ $("#edSheet").addEventListener("click", async e => {
   if (spd) { sh.querySelectorAll("[data-spd]").forEach(x => x.classList.toggle("on", x === spd)); return; }
   if (f && sh.dataset.i != null && !sh.querySelector(".trGrid")) {
     const x = ovl[+sh.dataset.i]; if (!x) return;
-    x[f.dataset.f] = f.dataset.f === "d" ? +f.dataset.v : f.dataset.v;
+    x[f.dataset.f] = ["d", "vol"].includes(f.dataset.f) ? +f.dataset.v : f.dataset.v;
     sh.querySelectorAll(`[data-f="${f.dataset.f}"]`).forEach(y => y.classList.toggle("on", y === f));
-    if (f.dataset.f === "fx") new Audio(`/api/sfx/${x.fx}`).play().catch(() => {});
+    if (f.dataset.f === "fx") { x.d = 1; delete x.vol; delete x.auto; fxPlay(x); }
     edOvChanged(); return;
   }
   if (s === "close") { edSheetClose(); ["i", "vs", "tk", "mu", "gfxk"].forEach(k => delete sh.dataset[k]); edMuAudio?.pause(); return; }
@@ -4794,7 +4920,8 @@ async function edWatch() {
   const v = $("#edVid"), t = v.currentTime;
   v.src = edStory ? `/api/jobs/${job.id}/output?t=${Date.now()}` : `/api/jobs/${job.id}/files/final.mp4?v=${Date.now()}`;
   v.addEventListener("loadedmetadata", () => { v.currentTime = t; }, {once: true});
-  if (edStory) { $("#outVid").src = `/api/jobs/${job.id}/output?t=${Date.now()}`; if (j.status === "error") edStatus(); } else cutView(job.cut);
+  if (edStory) { $("#outVid").src = `/api/jobs/${job.id}/output?t=${Date.now()}`; if (j.status === "error") edStatus(); } else { Object.assign(job, {imgchk: j.imgchk, music_credit: j.music_credit}); cutView(job.cut); }
+  if (edOn) edHistReset();  // เวลาในคลิปเปลี่ยนแล้ว → เริ่มจำใหม่
   edRender();
 }
 window.addEventListener("resize", () => edOn && edRender());
