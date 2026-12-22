@@ -2380,10 +2380,13 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
     if fx and mark_out is not None:  # แฟลชขาว + ภาพแยกสี (glitch) ตอนเก็บคิล
         vf.append(f"eq=brightness=0.35:enable='between(t,{mark_out:.2f},{mark_out + 0.1:.2f})'")
         vf.append(f"rgbashift=rh=-16:bh=16:enable='between(t,{mark_out:.2f},{mark_out + max(0.25, freeze):.2f})'")
+    # 🎵 วิเคราะห์เพลง: ช่วงพากย์ที่มีเพลงคลอเข้าฮุค → ตัดตรงเข้าฮุค ไม่จางดำ/เสียงไม่หาย (เคยวูบดำ+เงียบแว๊บก่อนฮุค)
+    no_in, no_out = clip.get("song") == "hook", bool(clip.get("lead"))
     if fades:
-        if not clip.get("_first"):  # ช็อตแรกไม่จางจากดำ: เฟรมแรกต้องเห็นภาพเลย
+        if not clip.get("_first") and not no_in:  # ช็อตแรกไม่จางจากดำ: เฟรมแรกต้องเห็นภาพเลย
             vf.append(f"fade=t=in:st=0:d={FADE}")
-        vf.append(f"fade=t=out:st={length - FADE:.3f}:d={FADE}")
+        if not no_out:
+            vf.append(f"fade=t=out:st={length - FADE:.3f}:d={FADE}")
 
     # ป้ายเหตุการณ์ เช่น SAVAGE / MANIAC ตอนจังหวะนั้นพอดี
     label, font = str(clip.get("label") or ""), _label_font()
@@ -2497,7 +2500,9 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
             mx = "[mxl]"
     af = 0.05 if not fades else FADE  # ไม่เฟดภาพ แต่เฟดเสียงสั้นๆ กันเสียงคลิก
     afo = min(length / 2, float(clip.get("fade_out") or af))  # 🎵 ฮุคปิดคลิป: เพลงค่อยๆ เบาลงตอนจบ ไม่ตัดกึก
-    parts.append(f"{mx}apad,atrim=0:{length:.3f},afade=t=in:st=0:d={af},"
+    afi = 0.02 if no_in else af
+    afo = 0.02 if no_out else afo  # ต่อเพลงเข้าฮุคไม่ให้มีช่วงเงียบ (เฟดแค่ 20 มิลลิวิ กันเสียงคลิก)
+    parts.append(f"{mx}apad,atrim=0:{length:.3f},afade=t=in:st=0:d={afi},"
                  f"afade=t=out:st={length - afo:.3f}:d={afo:.2f}[a]")
 
     cmd = ["ffmpeg", "-y", "-hide_banner", *inputs,
