@@ -2484,6 +2484,16 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
         mx = "[mx2]"
     else:
         mx = "[mx]"
+    ld = clip.get("lead") if clip.get("_lead_src") else None
+    if ld:  # 🎵 วิเคราะห์เพลง: เพลงช่วงก่อนฮุคค่อยๆ ดังขึ้นตอนพากย์ใกล้จบ แล้วต่อเข้าฮุคพอดี (ช่วงพากย์ไม่มีเพลงคลอ)
+        ldd = min(float(ld.get("d") or 3.0), length - 0.2)
+        if ldd > 0.5:
+            inputs += ["-ss", f"{max(0.0, float(ld['t']) - ldd):.3f}", "-t", f"{ldd:.3f}", "-i", clip["_lead_src"]]
+            il = n_in; n_in += 1
+            dl = int((length - ldd) * 1000)
+            parts.append(f"[{il}:a]{norm},afade=t=in:st=0:d={ldd * 0.85:.2f},volume=0.9,adelay={dl}|{dl},apad[ld]")
+            parts.append(f"{mx}[ld]amix=inputs=2:duration=first:dropout_transition=0,volume=2[mxl]")
+            mx = "[mxl]"
     af = 0.05 if not fades else FADE  # ไม่เฟดภาพ แต่เฟดเสียงสั้นๆ กันเสียงคลิก
     afo = min(length / 2, float(clip.get("fade_out") or af))  # 🎵 ฮุคปิดคลิป: เพลงค่อยๆ เบาลงตอนจบ ไม่ตัดกึก
     parts.append(f"{mx}apad,atrim=0:{length:.3f},afade=t=in:st=0:d={af},"
@@ -2858,7 +2868,8 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
         vol = (1.0 if keeps_original(c) else 0.0) if orig_mode == "key" else (0.0 if orig_mode == "none" else orig_volume)
         if c.get("orig_vol") is not None and orig_mode != "none":  # 🎵 วิเคราะห์เพลง: ฮุคดังเต็ม · ใต้เสียงพากย์เบาๆ
             vol = float(c["orig_vol"])
-        render_clip(s_path, infos[s_path], {**c, "narration": text, "_fps": fps, "_first": i == 0 and not (cover and not clean)}, narr, f,
+        render_clip(s_path, infos[s_path], {**c, "narration": text, "_fps": fps, "_first": i == 0 and not (cover and not clean),
+                                            **({"_lead_src": str(src)} if c.get("lead") else {})}, narr, f,
                     vol, (subtitles if not clean else False), workdir, layout=layout,
                     extras=not clean, fades=not clean, fx=fx and not clean,
                     brand=None if clean else brand)

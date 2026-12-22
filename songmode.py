@@ -16,7 +16,8 @@ import numpy as np
 import pipeline as P
 
 HOOK = (12.0, 20.0)  # ฮุคปิดคลิป (วิ) — บอส: เกริ่น → ความหมายสั้นๆ → เข้าฮุคแล้วจบ
-UNDER = 0.12         # เสียงเพลงใต้เสียงพากย์
+UNDER = 0.0          # ช่วงพากย์ไม่มีเพลงคลอ (บอส) — เพลงค่อยๆ ขึ้นช่วงท้ายพากย์แล้วต่อเข้าฮุค
+LEAD = 3.0           # เพลงช่วงก่อนฮุคเริ่มดังขึ้นก่อนพากย์จบ (วิ)
 
 HOOK_PROMPT = """ฟังเพลงนี้ทั้งเพลง แล้วบอกช่วงเวลา "ท่อนฮุค" (ท่อนที่ติดหูที่สุด มักเป็นคอรัสที่วนซ้ำ ดังและพีคที่สุด)
 เลือกครั้งที่ฮุคมาเต็มที่และชัดที่สุด ยาว 12-20 วินาที เริ่มตรงต้นประโยคของท่อนนั้น จบตรงท้ายประโยค
@@ -111,6 +112,80 @@ def repeat_hook(src: Path, dur: float, L: float = 10.0) -> tuple[float, float] |
     return i * hop, min(dur, i * hop + L)
 
 
+def lyrics(src: Path, work: Path, model: str, dur: float, cap: float = 120) -> list[dict]:
+    """ถอดเนื้อร้องทั้งเพลงแบบไม่ตัดช่วงดนตรีทิ้ง (ถอดเสียงปกติตัดเสียงเพลงทิ้งจนเหลือไม่กี่ประโยค) · เพดาน 2 นาที"""
+    wav = work / "_lyrics.wav"
+    ex = cf.ThreadPoolExecutor(1)
+    try:
+        P.extract_audio(src, wav)
+
+        def go():
+            m = P._load_whisper(model)
+            segs, _ = m.transcribe(P.load_wav(wav), language="th", vad_filter=False, beam_size=1,
+                                   condition_on_previous_text=False)
+            return [{"start": round(x.start, 2), "end": round(x.end, 2), "text": x.text.strip()} for x in segs if x.text.strip()]
+        return ex.submit(go).result(timeout=cap)
+    except Exception as e:
+        print("🎵 ถอดเนื้อร้องไม่ได้/ไม่ทัน:", str(e)[:120] or type(e).__name__)
+        return []
+    finally:
+        ex.shutdown(wait=False)
+        try:
+            wav.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def _norm(t: str) -> str:
+    return re.sub(r"[\s\W_]+", "", t or "").lower()
+
+
+def lyric_hook(segs: list[dict], title: str, dur: float) -> tuple[float, float] | None:
+    """ฮุค = ประโยคที่ "วนกลับมาร้องซ้ำ" (คอรัส) — เลือกคอรัสรอบที่ 2 (มาเต็มที่ ก่อนช่วงแยก/ท่อนจบ)
+    ถ้าชื่อเพลงอยู่ในท่อนนั้น ให้ฮุคจบที่ประโยคชื่อเพลง (ท่อนติดหูที่สุด)"""
+    from difflib import SequenceMatcher
+    L = [(float(x["start"]), float(x["end"]), _norm(x["text"])) for x in segs if len(_norm(x["text"])) >= 4]
+    n = len(L)
+    if n < 6:
+        return None
+    sim = lambda a, b: SequenceMatcher(None, a, b).ratio()
+    rep = [sum(1 for j in range(n) if abs(L[j][0] - L[i][0]) > 20 and sim(L[i][2], L[j][2]) >= 0.55) for i in range(n)]
+    # ช่วงคอรัส = ประโยคที่ซ้ำติดกัน (ห่างกันไม่เกิน 4 วิ)
+    blocks, cur = [], []
+    for i in range(n):
+        if rep[i] >= 1 and (not cur or L[i][0] - L[cur[-1]][1] <= 4.0):
+            cur.append(i)
+        else:
+            if len(cur) >= 2:
+                blocks.append(cur)
+            cur = [i] if rep[i] >= 1 else []
+    if len(cur) >= 2:
+        blocks.append(cur)
+    if not blocks:
+        return None
+    m = re.search(r"-\s*([^(\[|]+)", title or "")
+    th = re.findall(r"[ก-๙]+", re.split(r"\b(?:ft|feat)\b", m.group(1), flags=re.I)[0]) if m else []
+    tw = max(th, key=len) if th else ""  # ชื่อเพลงภาษาไทย (ตัด ft./ภาษาอังกฤษออก)
+    tw = tw if len(tw) >= 3 else ""
+    has_t = lambda b: bool(tw) and any(tw in L[i][2] or sim(tw, L[i][2][-len(tw):]) >= 0.7 for i in b)
+    big = max(len(b) for b in blocks)
+    good = [b for b in blocks if len(b) >= max(2, big // 2)]
+    pick = good[1] if len(good) >= 2 else good[0]  # คอรัสรอบ 2
+    st = L[pick[0]][0]
+    end = st
+    tline = next((i for i in pick if tw and (tw in L[i][2] or sim(tw, L[i][2][-len(tw):]) >= 0.7)), None)
+    for i in pick:
+        if L[i][1] - st > (26 if tline is not None else HOOK[1]):
+            break
+        end = L[i][1]
+        if tline is not None and i >= tline and end - st >= HOOK[0]:
+            break
+    if end - st < HOOK[0]:
+        end = min(dur, st + HOOK[0])
+    print(f"🎵 คอรัสจากเนื้อร้อง: {len(good)} รอบ · ใช้รอบ {2 if len(good) >= 2 else 1}" + (" · จบที่ประโยคชื่อเพลง" if has_t(pick) else ""))
+    return st, end
+
+
 def _snap(t: float, beats: list[float], lim: float = 0.6) -> float:
     if not beats:
         return t
@@ -118,10 +193,14 @@ def _snap(t: float, beats: list[float], lim: float = 0.6) -> float:
     return b if abs(b - t) <= lim else t
 
 
-def find_hook(src: Path, dur: float, work: Path) -> tuple[float, float, str]:
+def find_hook(src: Path, dur: float, work: Path, title: str = "", model: str = "small") -> tuple[float, float, str]:
     t0 = time.time()
     hk, how = None, ""
-    au = _audio(src, work / "_song.ogg")
+    ly = lyrics(src, work, model, dur)
+    if ly:  # แม่นสุด: ท่อนที่ร้องซ้ำจริง (Gemini รุ่นเล็กเคยชี้ท่อนแยกผิดเป็นฮุค)
+        hk = lyric_hook(ly, title, dur)
+        how = "ท่อนที่ร้องซ้ำ"
+    au = _audio(src, work / "_song.ogg") if not hk else None
     if au:
         hk, how = gemini_hook(au, dur), "Gemini ฟังเพลง"
         au.unlink(missing_ok=True)
@@ -136,7 +215,7 @@ def find_hook(src: Path, dur: float, work: Path) -> tuple[float, float, str]:
     except Exception:
         bts = []
     a = _snap(a, bts)
-    b = max(a + HOOK[0], min(a + HOOK[1], b))
+    b = max(a + HOOK[0], min(a + (26 if how == "ท่อนที่ร้องซ้ำ" else HOOK[1]), b))
     b = min(dur, _snap(b, bts, 0.4))
     print(f"⏱ 🎵 หาท่อนฮุค ({how}) {P.fmt_time(a)}-{P.fmt_time(b)} ใน {time.time() - t0:.0f} วิ")
     return a, b, how
@@ -219,10 +298,10 @@ def add_photos(clips: list[dict], imgs: list[str], src: Path, work: Path, cap: f
 
 
 def make_song_plan(segs: list[dict], provider: str, target: float, dur: float, title: str,
-                   src: Path, work: Path) -> dict:
+                   src: Path, work: Path, model: str = "small") -> dict:
     if provider == "none":
         raise RuntimeError("🎵 วิเคราะห์เพลงต้องใช้ AI เขียนบท — เลือก Gemini/Claude/Ollama ใน \"ใช้อะไรสรุปเนื้อหา\"")
-    a, b, how = find_hook(src, dur, work)
+    a, b, how = find_hook(src, dur, work, title, model)
     narr_secs = min(22.0, max(12.0, target - (b - a)))
     lyr = "\n".join(f"{s['start']:.0f}s: {s['text']}" for s in (segs or []))[:6000] or "(ไม่มีคำร้องที่ถอดได้)"
     raw = P.ask_ai(provider, SONG_PROMPT.format(title=title[:300] or "-", lyrics=lyr, chars=int(narr_secs * 11)))
@@ -236,6 +315,7 @@ def make_song_plan(segs: list[dict], provider: str, target: float, dur: float, t
     starts = _ranges(dur, a, b, [est(t) for t in body])
     clips = [{"start": st, "end": min(dur, st + est(t)), "narration": t, "orig_vol": UNDER, "fit": True}
              for t, st in zip(body, starts)]
+    clips[-1]["lead"] = {"t": round(a, 2), "d": LEAD}  # เพลงก่อนฮุคค่อยๆ ขึ้นช่วงท้ายพากย์ → ต่อเข้าฮุคพอดี
     clips.append({"start": a, "end": b, "narration": "", "keep_audio": True, "orig_vol": 1.0, "song": "hook",
                   "fade_out": 1.5})
     d["imgs"] = [str(d.get("img") or "")] * 2
