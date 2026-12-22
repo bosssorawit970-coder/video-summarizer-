@@ -15,12 +15,13 @@ import numpy as np
 
 import pipeline as P
 
-HOOK = (12.0, 20.0)  # ฮุคปิดคลิป (วิ) — บอส: เกริ่น → ความหมายสั้นๆ → เข้าฮุคแล้วจบ
+HOOK_MAX = 45.0      # ฮุคร้องจนจบท่อนคอรัส ยาวได้ไม่เกินนี้ (บอส: 20 วิสั้นไป)
+HOOK = (25.0, 35.0)  # ฮุคปิดคลิป (วิ) — บอส: เกริ่น → ความหมายสั้นๆ → เข้าฮุคแล้วจบ
 UNDER = 0.0          # ช่วงพากย์ไม่มีเพลงคลอ (บอส) — เพลงค่อยๆ ขึ้นช่วงท้ายพากย์แล้วต่อเข้าฮุค
 LEAD = 8.0           # เพลงก่อนฮุคเริ่มคลอเบาๆ ค่อยๆ ดังขึ้นช่วงท้ายพากย์ แล้วตัดเข้าฮุค (วิ)
 
 HOOK_PROMPT = """ฟังเพลงนี้ทั้งเพลง แล้วบอกช่วงเวลา "ท่อนฮุค" (ท่อนที่ติดหูที่สุด มักเป็นคอรัสที่วนซ้ำ ดังและพีคที่สุด)
-เลือกครั้งที่ฮุคมาเต็มที่และชัดที่สุด ยาว 12-20 วินาที เริ่มตรงต้นประโยคของท่อนนั้น จบตรงท้ายประโยค
+เลือกครั้งที่ฮุคมาเต็มที่และชัดที่สุด ยาว 25-45 วินาที ให้ครบทั้งท่อน เริ่มตรงต้นประโยคของท่อนนั้น จบตรงท้ายประโยค
 ตอบ JSON อย่างเดียว: {"start": 61.5, "end": 72.0}"""
 
 SONG_PROMPT = """คุณเป็นผู้เล่าเรื่องช่อง YouTube ภาษาไทย คลิปสั้นวิเคราะห์เพลง น้ำเสียงเป็นกันเอง กระชับ
@@ -56,7 +57,7 @@ def gemini_hook(audio: Path, dur: float, cap: float = 60) -> tuple[float, float]
     try:
         d = P._parse_json(ex.submit(P._ask_gemini, HOOK_PROMPT, part).result(timeout=cap))
         a, b = float(d["start"]), float(d["end"])
-        if 0 <= a < b <= dur + 1 and 4 <= b - a <= 30:
+        if 0 <= a < b <= dur + 1 and 4 <= b - a <= 60:
             return a, b
         print("🎵 Gemini บอกช่วงฮุคแปลกๆ ไม่ใช้:", d)
     except Exception as e:
@@ -122,8 +123,9 @@ def lyrics(src: Path, work: Path, model: str, dur: float, cap: float = 120) -> l
         def go():
             m = P._load_whisper(model)
             segs, _ = m.transcribe(P.load_wav(wav), language="th", vad_filter=False, beam_size=1,
-                                   condition_on_previous_text=False)
-            return [{"start": round(x.start, 2), "end": round(x.end, 2), "text": x.text.strip()} for x in segs if x.text.strip()]
+                                   condition_on_previous_text=False, word_timestamps=True)
+            # เริ่มที่คำแรกจริง (ต้นประโยคมักรวมช่วงดนตรีก่อนร้อง)
+            return [{"start": round(x.words[0].start if x.words else x.start, 2), "end": round(x.end, 2), "text": x.text.strip()} for x in segs if x.text.strip()]
         return ex.submit(go).result(timeout=cap)
     except Exception as e:
         print("🎵 ถอดเนื้อร้องไม่ได้/ไม่ทัน:", str(e)[:120] or type(e).__name__)
@@ -210,11 +212,15 @@ def lyric_hook(segs: list[dict], title: str, dur: float, provider: str = "") -> 
         else:
             st = L[pick[0]][0]
             end = st
-            for i in pick:
-                if L[i][1] - st > HOOK[1]:
+        # 🎵 ร้องต่อจนจบท่อนคอรัส: ประโยคติดกันไปเรื่อยๆ จบที่ประโยคที่ร้องซ้ำประโยคสุดท้าย (ไม่ตัดกลางท่อน)
+        if tline is None or end - st < HOOK[0]:
+            i0 = next(i for i in range(n) if L[i][0] >= st - 0.01)
+            for i in range(i0, n):
+                if L[i][1] - st > HOOK_MAX or (i > i0 and L[i][0] - L[i - 1][1] > 3.0):
                     break
-                end = L[i][1]
-        if end - st < HOOK[0]:
+                if rep[i] or L[i][1] - st <= HOOK[0]:
+                    end = max(end, L[i][1])
+        if end - st < 12:
             end = min(dur, st + HOOK[0])
         return st, end, tline is not None
 
@@ -279,7 +285,10 @@ def find_hook(src: Path, dur: float, work: Path, title: str = "", model: str = "
     except Exception:
         bts = []
     a = _snap(a, bts)
-    b = max(a + HOOK[0], min(a + (36 if how == "ท่อนที่ร้องซ้ำ" else HOOK[1]), b))
+    if how == "ท่อนที่ร้องซ้ำ":  # จบตรงท้ายประโยคอยู่แล้ว ไม่ยืดเลยท่อน
+        b = min(a + HOOK_MAX + 1, max(a + 12, b))
+    else:
+        b = max(a + HOOK[0], min(a + HOOK_MAX, b))
     b = min(dur, _snap(b, bts, 0.4))
     print(f"⏱ 🎵 หาท่อนฮุค ({how}) {P.fmt_time(a)}-{P.fmt_time(b)} ใน {time.time() - t0:.0f} วิ")
     return a, b, how
@@ -366,7 +375,7 @@ def make_song_plan(segs: list[dict], provider: str, target: float, dur: float, t
     if provider == "none":
         raise RuntimeError("🎵 วิเคราะห์เพลงต้องใช้ AI เขียนบท — เลือก Gemini/Claude/Ollama ใน \"ใช้อะไรสรุปเนื้อหา\"")
     a, b, how = find_hook(src, dur, work, title, model, provider)
-    narr_secs = min(22.0, max(12.0, target - (b - a)))
+    narr_secs = min(22.0, max(12.0, min(target, 59.0) - (b - a)))
     lyr = "\n".join(f"{s['start']:.0f}s: {s['text']}" for s in (segs or []))[:6000] or "(ไม่มีคำร้องที่ถอดได้)"
     raw = P.ask_ai(provider, SONG_PROMPT.format(title=title[:300] or "-", lyrics=lyr, chars=int(narr_secs * 11)))
     d = P._parse_json(raw)

@@ -2855,7 +2855,7 @@ def concat(clips: list[Path], out: Path, workdir: Path, fps: int = 30) -> None:
     run(base + va + tail, cwd=workdir)
 
 
-def _song_bed(clips: list[dict], narrs: list) -> list[dict]:
+def _song_bed(clips: list[dict], narrs: list, tall: bool = False) -> list[dict]:
     """🎵 วิเคราะห์เพลง (บอส): เพลงคลอเบาๆ ตั้งแต่ต้นคลิป ต่อเนื่องทุกช่วงพากย์ แล้วค่อยๆ ดังขึ้นจนตัดเข้าฮุค
     ช่วงพากย์ที่ติด "bed" ได้เพลงช่วงก่อนฮุคต่อกันพอดี (คำนวณความยาวจริงจากเสียงพากย์ที่สร้างแล้ว)"""
     hk = next((k for k, c in enumerate(clips) if c.get("song") == "hook"), None)
@@ -2873,6 +2873,11 @@ def _song_bed(clips: list[dict], narrs: list) -> list[dict]:
     t_end, done = float(clips[hk]["start"]), 0.0
     vol = lambda x: 0.10 + 0.40 * x * x  # คลอเบาตลอด แล้วค่อยๆ ดังขึ้นช่วงท้าย (โค้ง) → ฮุคเสียงเต็ม
     out = [dict(c) for c in clips]
+    if tall:  # Shorts ที่ใช้เพลงแล้วโดนเคลม ถ้ายาวเกิน 1 นาที YouTube บล็อก → คุมทั้งคลิปไม่เกิน 59 วิ
+        h0, h1 = float(out[hk]["start"]), float(out[hk]["end"])
+        if total + h1 - h0 > 59.0:
+            out[hk]["end"] = max(h0 + 15.0, h0 + 59.0 - total)
+            print(f"🎵 คลิปแนวตั้งเกิน 1 นาที → ฮุคเหลือ {out[hk]['end'] - h0:.0f} วิ")
     after = total
     for k in beds:
         L = lens[k]
@@ -2901,7 +2906,9 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
     n, files = len(clips), []
     texts = [clean_text(c.get("narration", "")) for c in clips]
     narrs = tts_all(texts, workdir, voice, rate, tone, progress, total=30)
-    clips = _song_bed(clips, narrs)
+    _i0 = infos.get(src) or probe(src)
+    clips = _song_bed(clips, narrs, layout.startswith("vertical") or
+                      (layout == "original" and int(_i0.get("height") or 0) >= int(_i0.get("width") or 1)))
     for i, c in enumerate(clips):
         s_path = Path(src_resolver(c["src"])).resolve() if c.get("src") and src_resolver else src
         if s_path not in infos:
