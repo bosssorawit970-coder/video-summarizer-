@@ -367,7 +367,7 @@ def make_song_plan(segs: list[dict], provider: str, target: float, dur: float, t
     if provider == "none":
         raise RuntimeError("🎵 วิเคราะห์เพลงต้องใช้ AI เขียนบท — เลือก Gemini/Claude/Ollama ใน \"ใช้อะไรสรุปเนื้อหา\"")
     a, b, how = find_hook(src, dur, work, title, model, provider)
-    narr_secs = min(22.0, max(12.0, min(target, 59.0) - (b - a)))
+    narr_secs = min(22.0, max(12.0, min(target, 59.0) - 2.4 - (b - a)))
     lyr = "\n".join(f"{s['start']:.0f}s: {s['text']}" for s in (segs or []))[:6000] or "(ไม่มีคำร้องที่ถอดได้)"
     raw = P.ask_ai(provider, SONG_PROMPT.format(title=title[:300] or "-", lyrics=lyr, chars=int(narr_secs * 11)))
     d = P._parse_json(raw)

@@ -2163,6 +2163,7 @@ def sub_chunks(text: str, start: float, dur: float, max_chars: int = 42) -> list
 
 FADE = 0.3
 LEAD_IN = 0.25  # เว้นช่วงก่อนเริ่มพากย์
+SONG_IN = 2.0   # 🎵 วิเคราะห์เพลง: เพลงเฟดเข้ามาก่อนกี่วิ แล้วค่อยเริ่มพากย์ (บอส)
 
 LAYOUTS = {
     "original": "ตามต้นฉบับ",
@@ -2269,6 +2270,7 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
     want = float(clip["end"]) - start
     avail = max(0.1, info["duration"] - start)
     narr_dur = probe(narr)["duration"] if narr else 0.0
+    lead_in = float(clip.get("_lead_in") or LEAD_IN)
     vertical = layout.startswith("vertical")
     mark_rel = float(clip.get("mark") or start) - start if clip.get("mark") is not None else None
 
@@ -2276,7 +2278,7 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
     if narr and (orig_volume <= 0 or clip.get("fit")) and not clip.get("keep_audio"):  # fit = 🎵 วิเคราะห์เพลง (ไม่ปล่อยเพลงเบาๆ ค้างหลังพากย์จบ)
         # ปิดเสียงต้นฉบับ + บทพากย์จบก่อนภาพ → เหลือภาพเงียบสนิทหลายวินาที (คนดูนึกว่าคลิปเสีย)
         # ตัดภาพให้จบพร้อมเสียงพากย์ (เผื่อหายใจนิดเดียว)
-        src_len = min(src_len, max(2.0, narr_dur + LEAD_IN + 0.5))
+        src_len = min(src_len, max(2.0, narr_dur + lead_in + 0.5))
     # ช่วงสโลว์โมชันรอบจังหวะเก็บคิล
     FPS = int(clip.get("_fps") or 30)
     slow = None
@@ -2291,7 +2293,7 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
     freeze = FREEZE if slow and fx and slow[0] < mark_rel < slow[1] else 0.0
     extra_slow = (slow[1] - slow[0]) * (1 / SLOW - 1) + freeze if slow else 0.0
     eff = src_len + extra_slow
-    need = narr_dur + LEAD_IN + 0.4 if narr else 0.0
+    need = narr_dur + lead_in + 0.4 if narr else 0.0
     if need > eff:  # บทพากย์ยาว → ใช้ภาพต้นฉบับต่ออีก ถ้าไม่มีก็หยุดภาพค้าง
         add = min(avail - src_len, need - eff)
         src_len += max(0.0, add)
@@ -2424,7 +2426,7 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
         else:
             ass.toptext(top, length, W // 2, int(H * 0.04), align=8)
     if extras and subtitles and narr:
-        ass.subs(clip["narration"], LEAD_IN, narr_dur, 22 if vertical else 40, pop=subtitles == "pop")
+        ass.subs(clip["narration"], lead_in, narr_dur, 22 if vertical else 40, pop=subtitles == "pop")
     if extras and subtitles and clip.get("cues"):  # ซับคำพูดจริงในคลิป (เสียงไมค์ของบอส)
         for c0, c1, txt in clip["cues"]:
             for t0, t1, chunk in sub_chunks(str(txt), float(c0), max(0.4, float(c1) - float(c0)), 14 if vertical else 24):
@@ -2458,7 +2460,7 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
         parts.append(f"{cur}{','.join(vf)}[v]")
 
     if narr:
-        d = int(LEAD_IN * 1000)
+        d = int(lead_in * 1000)
         parts.append(f"[{idx_narr}:a]{norm},adelay={d}|{d},apad" + (",asplit=2[nar][key]" if has_a else "[nar]"))
     if has_a:
         a_in = asrc if slow else f"{asrc}"
@@ -2868,16 +2870,18 @@ def _song_bed(clips: list[dict], narrs: list, tall: bool = False) -> list[dict]:
             nd = float(probe(Path(narrs[k])).get("duration") or 0)
         except Exception:
             nd = 0.0
-        lens[k] = max(2.0, nd + LEAD_IN + 0.5)
+        lens[k] = max(2.0, nd + (SONG_IN if k == beds[0] else LEAD_IN) + 0.5)
     total = sum(lens.values()) or 1.0
     t_end, done = float(clips[hk]["start"]), 0.0
     vol = lambda x: 0.10 + 0.40 * x * x  # คลอเบาตลอด แล้วค่อยๆ ดังขึ้นช่วงท้าย (โค้ง) → ฮุคเสียงเต็ม
     out = [dict(c) for c in clips]
     if tall:  # Shorts ที่ใช้เพลงแล้วโดนเคลม ถ้ายาวเกิน 1 นาที YouTube บล็อก → คุมทั้งคลิปไม่เกิน 59 วิ
         h0, h1 = float(out[hk]["start"]), float(out[hk]["end"])
-        if total + h1 - h0 > 59.0:
-            out[hk]["end"] = max(h0 + 15.0, h0 + 59.0 - total)
+        if total + h1 - h0 > 58.6:  # เผื่อภาพปกต้นคลิป 0.4 วิ
+            out[hk]["end"] = max(h0 + 15.0, h0 + 58.6 - total)
             print(f"🎵 คลิปแนวตั้งเกิน 1 นาที → ฮุคเหลือ {out[hk]['end'] - h0:.0f} วิ")
+    if beds:
+        out[beds[0]]["_lead_in"] = SONG_IN
     after = total
     for k in beds:
         L = lens[k]
@@ -2901,9 +2905,9 @@ def _lufs(f: Path, a: float = 0.0, d: float | None = None) -> float | None:
         return None
 
 
-def song_mix(video: Path, src: Path, join: float, h0: float, workdir: Path) -> None:
+def song_mix(video: Path, src: Path, join: float, h0: float, workdir: Path, voice_at: float = 0.0) -> None:
     """🎵 วิเคราะห์เพลง: วางเพลงเป็น "เส้นเดียว" ต่อเนื่องทั้งคลิป (เดิมเพลงคลอกับฮุคเป็นคนละไฟล์มาต่อกัน → กระตุก/เสียงหายตรงรอยต่อ)
-    คลอเบา → ค่อยๆ ดังแบบโค้งนุ่ม 3 วิคร่อมจุดเข้าฮุค → เต็มเสียง (เบากว่าเสียงพากย์นิดเดียว ไม่กระแทก) · เสียงอย่างเดียว ภาพไม่แปลงใหม่"""
+    เฟดเข้ามาก่อนพากย์ (ถึง voice_at) → พอพากย์เริ่ม หรี่ลงเป็นคลอเบา → ค่อยๆ ดังแบบโค้งนุ่ม 3 วิคร่อมจุดเข้าฮุค → เต็มเสียง (เบากว่าเสียงพากย์นิดเดียว ไม่กระแทก) · เสียงอย่างเดียว ภาพไม่แปลงใหม่"""
     T = float(probe(video)["duration"])
     lv, lh = _lufs(video, 0, join), _lufs(src, h0, T - join)
     gv = min(4.0, max(0.25, 10 ** ((-14.5 - lv) / 20))) if lv is not None else 1.0
@@ -2912,12 +2916,14 @@ def song_mix(video: Path, src: Path, join: float, h0: float, workdir: Path) -> N
     dl = int(round(max(0.0, -s0) * 1000))
     r0, r1 = max(0.5, join - 2.2), join + 0.8
     x = f"clip((t-{r0:.3f})/{r1 - r0:.3f},0,1)"
-    db = f"(-17+4*clip(t/{r0:.3f},0,1)+13*({x})*({x})*(3-2*({x})))"
+    fin, y = max(1.0, voice_at - 0.2), f"clip((t-{max(0.0, voice_at - 0.35):.3f})/0.9,0,1)"
+    duck = f"+15*(1-({y})*({y})*(3-2*({y})))" if voice_at > 1 else ""  # ก่อนพากย์ดังชัด → หรี่ลงนุ่มๆ ตอนเริ่มพูด
+    db = f"(-17{duck}+4*clip(t/{r0:.3f},0,1)+13*({x})*({x})*(3-2*({x})))"
     norm = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
     tmp = workdir / "song_mix.mp4"
     fc = (f"[0:a]{norm},volume={gv:.3f},apad,atrim=0:{T:.3f}[v];"
           f"[1:a]{norm},adelay={dl}|{dl},volume='{gh:.4f}*pow(10,{db}/20)':eval=frame,apad,atrim=0:{T:.3f},"
-          f"afade=t=in:st=0:d=1,afade=t=out:st={max(0.0, T - 1.8):.3f}:d=1.7[m];"
+          f"afade=t=in:st=0:d={fin:.2f}:curve=qsin,afade=t=out:st={max(0.0, T - 1.8):.3f}:d=1.7[m];"
           f"[v][m]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.84:level=disabled[a]")
     run(["ffmpeg", "-y", "-hide_banner", "-i", str(video), "-ss", f"{max(0.0, s0):.4f}", "-t", f"{T + 1:.2f}", "-i", str(src),
          "-filter_complex", fc, "-map", "0:v", "-map", "[a]", "-c:v", "copy", *FINAL_AUDIO,
@@ -2977,7 +2983,9 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
     concat(seq, out, workdir, fps=fps)
     if one_song:
         before = seq[:seq.index(files[hk])]
-        song_mix(out, src, sum(float(probe(x)["duration"]) for x in before), float(clips[hk]["start"]), workdir)
+        cov = float(probe(seq[0])["duration"]) if len(seq) > len(files) else 0.0
+        song_mix(out, src, sum(float(probe(x)["duration"]) for x in before), float(clips[hk]["start"]), workdir,
+                 voice_at=cov + SONG_IN if clips[0].get("_lead_in") else 0.0)
     return files
 
 
