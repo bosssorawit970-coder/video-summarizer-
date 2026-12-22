@@ -140,11 +140,30 @@ def _norm(t: str) -> str:
     return re.sub(r"[\s\W_]+", "", t or "").lower()
 
 
-def lyric_hook(segs: list[dict], title: str, dur: float) -> tuple[float, float] | None:
-    """ฮุค = ประโยคที่ "วนกลับมาร้องซ้ำ" (คอรัส) — เลือกคอรัสรอบที่ 2 (มาเต็มที่ ก่อนช่วงแยก/ท่อนจบ)
-    ถ้าชื่อเพลงอยู่ในท่อนนั้น ให้ฮุคจบที่ประโยคชื่อเพลง (ท่อนติดหูที่สุด)"""
+HOOK_CHECK = """เพลง: {title}
+เนื้อร้องที่ถอดได้ (เวลา นาที:วินาที อาจสะกดผิด):
+{lyrics}
+
+ท่อนที่วนกลับมาร้องซ้ำในเพลง (ผู้สมัครเป็น "ท่อนฮุค"):
+{cands}
+
+เลือกผู้สมัครที่เป็น "ท่อนฮุค" จริง = ท่อนคอรัสหลักที่ติดหูที่สุด คนจำเพลงนี้ได้จากท่อนนี้ มักมีชื่อเพลงอยู่
+ห้ามเลือก: ท่อนจบเพลง/เอาท์โทร (ร้องซ้ำเบาๆ ก่อนเพลงจบ), ท่อนแยก (bridge), อินโทร, ท่อนเวิร์ส
+ถ้ารู้จักเพลงนี้ ให้ใช้ความรู้ว่าฮุคจริงคือท่อนไหนด้วย
+ตอบ JSON อย่างเดียว: {{"pick": 2, "why": "สั้นๆ"}}"""
+
+
+def _mmss(t: float) -> str:
+    return f"{int(t // 60)}:{int(t % 60):02}"
+
+
+def lyric_hook(segs: list[dict], title: str, dur: float, provider: str = "") -> tuple[float, float] | None:
+    """ฮุค = ท่อนที่ "วนกลับมาร้องซ้ำ" (คอรัส) — ทำผู้สมัครทุกรอบที่ร้องซ้ำ (ตัดท่อนท้ายเพลง/เอาท์โทรออก)
+    แล้วให้ AI อ่านเนื้อร้องทั้งเพลงช่วยตรวจว่ารอบไหนคือฮุคจริง (เพดาน 30 วิ) · AI ไม่ตอบ = คอรัสรอบ 2 ที่ไม่ใช่ช่วงท้ายเพลง
+    ถ้ามีชื่อเพลงในท่อนนั้น: ฮุคเริ่มประโยคก่อนชื่อเพลง ร้องต่อจนจบประโยคชื่อเพลงรอบถัดไป"""
     from difflib import SequenceMatcher
-    L = [(float(x["start"]), float(x["end"]), _norm(x["text"])) for x in segs if len(_norm(x["text"])) >= 4]
+    raw = [x for x in segs if len(_norm(x["text"])) >= 4]
+    L = [(float(x["start"]), float(x["end"]), _norm(x["text"])) for x in raw]
     n = len(L)
     if n < 6:
         return None
@@ -167,35 +186,63 @@ def lyric_hook(segs: list[dict], title: str, dur: float) -> tuple[float, float] 
     th = re.findall(r"[ก-๙]+", re.split(r"\b(?:ft|feat)\b", m.group(1), flags=re.I)[0]) if m else []
     tw = max(th, key=len) if th else ""  # ชื่อเพลงภาษาไทย (ตัด ft./ภาษาอังกฤษออก)
     tw = tw if len(tw) >= 3 else ""
-    has_t = lambda b: bool(tw) and any(tw in L[i][2] or sim(tw, L[i][2][-len(tw):]) >= 0.7 for i in b)
+    is_t = lambda i: bool(tw) and (tw in L[i][2] or sim(tw, L[i][2][-len(tw):]) >= 0.7)
     big = max(len(b) for b in blocks)
     good = [b for b in blocks if len(b) >= max(2, big // 2)]
-    pick = good[1] if len(good) >= 2 else good[0]  # คอรัสรอบ 2
-    is_t = lambda i: bool(tw) and (tw in L[i][2] or sim(tw, L[i][2][-len(tw):]) >= 0.7)
-    tline = next((i for i in pick if is_t(i)), None)
-    if tline is not None:
-        # 🎯 บอส: ฮุคเริ่มที่ประโยคก่อนชื่อเพลง ("ต่อให้โลกจะหมุน… เหมือนเคย") แล้วร้องต่อจนจบประโยคชื่อเพลงรอบถัดไป
-        si = tline - 1 if tline - 1 in pick and L[tline][0] - L[tline - 1][1] <= 3.0 else tline
-        st = L[si][0]
-        end, last_t = st, None
-        for i in range(si, n):  # ร้องต่อเนื่องจากต้นฮุค (ทุกประโยค ไม่ใช่แค่ประโยคที่ถอดได้ว่าซ้ำ)
-            if L[i][1] - st > 36 or (i > si and L[i][0] - L[i - 1][1] > 3.0):
-                break
-            if L[i][1] - st <= 22:
+    # ❌ ตัดรอบที่อยู่ช่วงท้ายเพลง (เอาท์โทร/ร้องซ้ำก่อนจบ) — บอสเจอ "เอาท่อนจะจบเพลงมา ฟีลไม่ได้"
+    early = [b for b in good if L[b[0]][0] < dur * 0.78 and L[b[-1]][1] < dur - 12]
+    good = early or good[:1]
+
+    def window(pick: list[int]) -> tuple[float, float, bool]:
+        tline = next((i for i in pick if is_t(i)), None)
+        if tline is not None:
+            si = tline - 1 if tline - 1 in pick and L[tline][0] - L[tline - 1][1] <= 3.0 else tline
+            st = L[si][0]
+            end, last_t = st, None
+            for i in range(si, n):  # ร้องต่อเนื่องจากต้นฮุค (ทุกประโยค ไม่ใช่แค่ประโยคที่ถอดได้ว่าซ้ำ)
+                if L[i][1] - st > 36 or (i > si and L[i][0] - L[i - 1][1] > 3.0):
+                    break
+                if L[i][1] - st <= 22:
+                    end = L[i][1]
+                if is_t(i) and L[i][1] - st >= HOOK[0]:
+                    last_t = L[i][1]
+            end = max(end, last_t or 0)
+        else:
+            st = L[pick[0]][0]
+            end = st
+            for i in pick:
+                if L[i][1] - st > HOOK[1]:
+                    break
                 end = L[i][1]
-            if is_t(i) and L[i][1] - st >= HOOK[0]:
-                last_t = L[i][1]
-        end = max(end, last_t or 0)
-    else:
-        st = L[pick[0]][0]
-        end = st
-        for i in pick:
-            if L[i][1] - st > HOOK[1]:
-                break
-            end = L[i][1]
-    if end - st < HOOK[0]:
-        end = min(dur, st + HOOK[0])
-    print(f"🎵 คอรัสจากเนื้อร้อง: {len(good)} รอบ · ใช้รอบ {2 if len(good) >= 2 else 1}" + (" · จบที่ประโยคชื่อเพลง" if has_t(pick) else ""))
+        if end - st < HOOK[0]:
+            end = min(dur, st + HOOK[0])
+        return st, end, tline is not None
+
+    cands = []
+    for b in good:  # ไม่เอาผู้สมัครที่ซ้อนอยู่ในรอบก่อนหน้า (ท่อนเดียวกัน)
+        w = window(b)
+        if not any(a0 - 1 <= w[0] < b0 for a0, b0, _ in cands):
+            cands.append(w)
+    k = 1 if len(cands) >= 2 else 0  # ค่าตั้งต้น: คอรัสรอบ 2
+    how = f"คอรัสรอบ {k + 1}"
+    if provider and provider != "none" and len(cands) >= 2:
+        txt = lambda a, b: " / ".join(x["text"].strip() for x in raw if a - 0.5 <= float(x["start"]) < b)[:300]
+        prompt = HOOK_CHECK.format(
+            title=title[:200] or "-",
+            lyrics="\n".join(f"{_mmss(float(x['start']))} {x['text'].strip()}" for x in raw)[:5000],
+            cands="\n".join(f"{j + 1}) {_mmss(a)}-{_mmss(b)}: {txt(a, b)}" for j, (a, b, _) in enumerate(cands)))
+        ex = cf.ThreadPoolExecutor(1)
+        try:
+            d = P._parse_json(ex.submit(P.ask_ai, provider, prompt).result(timeout=30))
+            j = int(d.get("pick")) - 1
+            if 0 <= j < len(cands):
+                k, how = j, f"AI ตรวจแล้วเลือกรอบ {j + 1}/{len(cands)} ({str(d.get('why') or '')[:60]})"
+        except Exception as e:
+            print("🎵 AI ตรวจท่อนฮุคไม่ได้/ไม่ทัน (ใช้คอรัสรอบ 2):", str(e)[:120] or type(e).__name__)
+        finally:
+            ex.shutdown(wait=False)
+    st, end, ht = cands[k]
+    print(f"🎵 ฮุคจากเนื้อร้อง: ผู้สมัคร {len(cands)} รอบ · {how}" + (" · จบที่ประโยคชื่อเพลง" if ht else ""))
     return st, end
 
 
@@ -206,16 +253,20 @@ def _snap(t: float, beats: list[float], lim: float = 0.6) -> float:
     return b if abs(b - t) <= lim else t
 
 
-def find_hook(src: Path, dur: float, work: Path, title: str = "", model: str = "small") -> tuple[float, float, str]:
+def find_hook(src: Path, dur: float, work: Path, title: str = "", model: str = "small",
+              provider: str = "") -> tuple[float, float, str]:
     t0 = time.time()
     hk, how = None, ""
     ly = lyrics(src, work, model, dur)
     if ly:  # แม่นสุด: ท่อนที่ร้องซ้ำจริง (Gemini รุ่นเล็กเคยชี้ท่อนแยกผิดเป็นฮุค)
-        hk = lyric_hook(ly, title, dur)
+        hk = lyric_hook(ly, title, dur, provider)
         how = "ท่อนที่ร้องซ้ำ"
     au = _audio(src, work / "_song.ogg") if not hk else None
     if au:
         hk, how = gemini_hook(au, dur), "Gemini ฟังเพลง"
+        if hk and hk[0] > dur * 0.8:  # ไม่เอาช่วงท้ายเพลง
+            print("🎵 Gemini ชี้ช่วงท้ายเพลง — ไม่ใช้")
+            hk = None
         au.unlink(missing_ok=True)
     if not hk:
         hk, how = repeat_hook(src, dur), "หาท่อนที่วนซ้ำ"
@@ -314,7 +365,7 @@ def make_song_plan(segs: list[dict], provider: str, target: float, dur: float, t
                    src: Path, work: Path, model: str = "small") -> dict:
     if provider == "none":
         raise RuntimeError("🎵 วิเคราะห์เพลงต้องใช้ AI เขียนบท — เลือก Gemini/Claude/Ollama ใน \"ใช้อะไรสรุปเนื้อหา\"")
-    a, b, how = find_hook(src, dur, work, title, model)
+    a, b, how = find_hook(src, dur, work, title, model, provider)
     narr_secs = min(22.0, max(12.0, target - (b - a)))
     lyr = "\n".join(f"{s['start']:.0f}s: {s['text']}" for s in (segs or []))[:6000] or "(ไม่มีคำร้องที่ถอดได้)"
     raw = P.ask_ai(provider, SONG_PROMPT.format(title=title[:300] or "-", lyrics=lyr, chars=int(narr_secs * 11)))
