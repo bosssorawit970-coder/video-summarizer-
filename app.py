@@ -1288,6 +1288,23 @@ def _vis_footage(jid: str, sh: list[dict], vids: list[Path], prog) -> int | None
         if made[key]:
             x["own"] = made[key]
             n += 1
+    clips = {own / v for v in made.values() if v}
+    prog(93, "🧹 ตรวจซับ/โลโก้ในฉากที่ตัดมา")
+    nogo = {f.name for f in VM.text_check(sorted(clips), wk / "txt")} if clips else set()
+    if nogo:  # ฉากที่มีตัวหนังสือฝัง → ภาพตัวเลือกถัดไป (รูปของบอส หรือฉากที่ผ่านแล้ว) ที่เป็นตัวละครเดียวกัน
+        for k, x in enumerate(body):
+            if x.get("pin") or x.get("own") not in nogo:
+                continue
+            near = {body[q].get("own") for q in (k - 1, k + 1) if 0 <= q < len(body)}
+            opts = [p.name if isinstance(p, Path) else made.get((str(p["video"]), p["start"]), "") for p in r["rank"].get(k) or []]
+            opts = [m for m in opts if m and m not in nogo]
+            nx = next((m for m in opts if m not in near), "")
+            if nx:
+                x["own"] = nx
+            else:
+                x.pop("own", None)
+                x["doubt"] = True
+                n -= 1
     try:
         n += _find_missing(jid, sh, body, lens, vids, prog)
     except Exception as e:
@@ -1786,7 +1803,9 @@ def _motions(jid: str, o: dict) -> str:
             lines.append((a, b, x["text"], head))
             head = ""
             if isinstance(x.get("gfx"), dict) and x["gfx"].get("kind"):
-                busy.append((a, b))
+                busy.append((a - 1, b + 1))
+            elif x.get("type") == "number" or re.search(r"ตอนที่\s*\d|\d[\d,.]*\s*(%|ล้าน|พัน|หมื่น|แสน)", x["text"]):
+                busy.append((a, b, "stat"))  # ฉากนี้ตัวตัดต่อขึ้นการ์ดตัวเลขเองอยู่แล้ว (เคยซ้อนกันสองอัน)
         busy += [(float(x["t"]), float(x["t"]) + float(x["d"])) for x in ov if x["kind"] in ("text", "sticker")]
         total = float(j.get("output_duration") or 0) or (lines[-1][1] if lines else 0)
         got = MG.pick(lines, total, str((j.get("opts") or {}).get("title") or ""), "gemini" if os.environ.get("GEMINI_API_KEY") else "", busy=busy)

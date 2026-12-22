@@ -105,9 +105,14 @@ def pick(lines: list[tuple], total: float, title: str = "", provider: str = "", 
                 x["a"] = ""
             if st == "stat" and not re.search(r"\d", x["a"]):
                 continue
-            if st == "name":
-                if _n(x["a"]) in names:
-                    continue
+            if st == "stat" and re.match(r"(ของ|ที่|และ|ใน|จาก|เป็น)", x["b"]):
+                x["b"] = ""
+            if st == "flow" and not re.search(r"กลายเป็น|เปลี่ยน|มาเป็น|กลับเป็น|จาก.{1,60}(เป็น|สู่)", text):
+                continue  # ไม่ได้พูดถึงการเปลี่ยนแปลงจริง (เคยได้ "TheBee Zecter → ปฏิเสธเขา")
+            if st == "key" and (k >= len(lines) - 2 or _n(x["a"]) in ("waitwhat",)):
+                continue
+            if st == "name" and (_n(x["a"]) in names or not x["b"]):
+                continue
         # เวลา: ขึ้นตอนที่พูดถึงคำนั้น (ตามตำแหน่งคำในประโยค)
         key = _n(x["items"][0] if st == "list" else x["a"])
         body = _n(text)
@@ -115,10 +120,10 @@ def pick(lines: list[tuple], total: float, title: str = "", provider: str = "", 
         t = a0 + (b0 - a0) * (pos / max(1, len(body)) if pos > 0 else 0) - 0.15
         d = DUR[st]
         t = max(0.6, min(t, total - d - 0.5))
-        if any(t < b + 0.3 and t + d > a - 0.3 for a, b in busy) or any(abs(t - o["t"]) < GAP for o in out):
+        if any(t < q[1] + 0.3 and t + d > q[0] - 0.3 and (len(q) < 3 or q[2] == st) for q in busy) or any(abs(t - o["t"]) < GAP for o in out):
             continue
         nch += st == "chapter"
-        if st == "name":
+        if st in ("name", "chapter"):
             names.add(_n(x["a"]))
         out.append({"kind": "motion", "t": round(t, 2), "d": d, "mg": True, **x})
         if len(out) >= n:
@@ -183,18 +188,18 @@ def draw(ass: "P.Ass", it: dict, W: int, H: int) -> None:
                        G._rect(round(x1) - round(x0), ys[q + 1] - ys[q]) + "{\\p0}")
     st = it["style"]
     if st == "name":  # ป้ายชื่อ: แท่งชมพูงอก → แผ่นเข้มกวาดออก → ชื่อเหลือง + คำอธิบายขาว
-        ls, px = _wrap(it["a"], 84 * u, W * 0.55, 1)
+        ls, px = _wrap(it["a"], 100 * u, W * 0.6, 1)
         sub = it.get("b") or ""
-        sp = 44 * u
+        sp = min(56 * u, 56 * u * W * 0.6 / max(1, G.text_w(sub, 56 * u))) if sub else 56 * u
         w = max(G.text_w(ls[0], px), G.text_w(sub, sp) if sub else 0) + 74 * u
-        h = (178 if sub else 118) * u
+        h = (204 if sub else 132) * u
         y = H * 0.70 - h
         box(1, X, y, w + 14 * u, h, INK, "2C", 0.08, 380)
         box(2, X, y, 14 * u, h, PNK, "00", 0, 220)
         box(2, X, y + h - 6 * u, w + 14 * u, 6 * u, YEL, "00", 0.25, 520)
-        txt(3, X + 44 * u, y + (62 if sub else 56) * u, ls[0], px, YEL, dl=0.22, dx=-46 * u)
+        txt(3, X + 44 * u, y + (70 if sub else 63) * u, ls[0], px, YEL, dl=0.22, dx=-46 * u)
         if sub:
-            txt(3, X + 44 * u, y + 132 * u, sub, sp, WHT, dl=0.36, dx=-46 * u)
+            txt(3, X + 44 * u, y + 150 * u, sub, sp, WHT, dl=0.36, dx=-46 * u)
     elif st == "chapter":  # เปิดบท: เงาไล่จากซ้าย + เลขบท + ชื่อบทตัวใหญ่ + เส้นเหลืองลาก
         shade([(W * 0.8 * k / 40, W * 0.8 * (k + 1) / 40, 0.80 * (1 - (k / 40) ** 1.4)) for k in range(40)])
         ls, px = _wrap(it["a"], 128 * u, W * 0.58)
