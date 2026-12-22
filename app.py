@@ -1211,7 +1211,7 @@ def _shots_public(sh: list[dict]) -> list[dict]:
             for x in sh]
 
 
-def _match_own(sh: list[dict], ref_dir: Path, d: Path, prog) -> int:
+def _match_own(sh: list[dict], ref_dir: Path, d: Path, prog, title: str = "", out: dict | None = None) -> int:
     """จับคู่รูป/คลิปของบอสกับช็อต (AI ดูภาพ+ประโยค · AI ไม่ว่าง = เรียงตามลำดับชื่อไฟล์) → shot["own"]"""
     import story as ST
     own = d / "own"
@@ -1229,19 +1229,91 @@ def _match_own(sh: list[dict], ref_dir: Path, d: Path, prog) -> int:
     if not refs or not body:
         return 0
     prog(97, f"🖼 จับคู่รูป/คลิปของบอส {len(refs)} ไฟล์กับประโยค")
-    import autocut as AC
-    # รูปเดียวใช้ต่อเนื่องหลายประโยคได้ ตามเรื่องที่กำลังพูด (เดิมรูปละไม่เกิน 2 ช็อต → ที่เหลือหยิบรูปไม่ตรงมาแทรก)
-    picks = AC.assign_own([x["text"] for x in body], refs, [x.get("search") or x.get("show") or "" for x in body])
+    import visionmatch as VM
+    r = VM.assign([x["text"] for x in body], [float(x.get("end") or 0) - float(x.get("start") or 0) for x in body], refs, [], title,
+                  say=lambda m: prog(97, "🎯 " + m))
     n = 0
-    for x, k in zip(body, picks):
-        if k is not None:
-            x["own"] = refs[k].name
+    for x, f in zip(body, r["pick"]):
+        if f is not None:
+            x["own"] = f.name
             n += 1
+    if out is not None:
+        out["how"] = r["how"]
     return n
 
 
-def _voice_chunks(text: str, hi: int = 350) -> list[tuple[str, float]]:
-    """บทคลิปยาว → [(ข้อความ, เงียบหลังท่อน วิ)] · พากย์ทีละย่อหน้า (น้ำเสียงต่อเนื่อง ไม่ขาดเป็นท่อนๆ) ย่อหน้ายาวตัดตรงช่องว่าง"""
+def _vis_footage(jid: str, sh: list[dict], vids: list[Path], prog) -> int | None:
+    """🎯 รูปของบอส + ฉากจากคลิปต้นฉบับ → Gemini เลือกให้ทุกช็อตพร้อมกันโดยรู้ทั้งเรื่อง · None = Gemini ไม่ว่าง (ใช้วิธีเดิม)"""
+    import autocut as AC
+    import footage as FT
+    import visionmatch as VM
+    d = job_dir(jid)
+    own = d / "own"
+    own.mkdir(exist_ok=True)
+    body = [x for x in sh if not x.get("head") and (x.get("text") or "").strip()]
+    photos = [f for f in AC._pool(own) if not f.name.startswith(("foot_", AC.AUTO))]
+    wk = _work(d, "work_foot")
+    sc = FT.scene_pool(vids, wk, 72, lambda p, m: prog(30 + p * 0.3, m)) if vids else []
+    if not sc and len(photos) < 2:
+        return None
+    lens = [float(x.get("end") or 0) - float(x.get("start") or 0) for x in body]
+    r = VM.assign([x["text"] for x in body], lens, photos, sc, (jobs[jid].get("opts") or {}).get("title") or "",
+                  say=lambda m: prog(62, "🎯 " + m))
+    if r["how"] != "gemini":
+        return None
+    n, made = 0, {}
+    for k, (x, p) in enumerate(zip(body, r["pick"])):
+        if x.get("pin"):
+            continue
+        for key in ("own", "auto", "auto_alts", "hold"):
+            x.pop(key, None)
+        if p is None:
+            continue
+        if isinstance(p, Path):
+            x["own"] = p.name
+            n += 1
+            continue
+        prog(70 + 28 * k / max(1, len(body)), f"ตัดฉากจากคลิป ช็อต {k + 1}/{len(body)}")
+        key = (str(p["video"]), p["start"])
+        if key not in made:
+            out = own / f"foot_{sh.index(x):03}.mp4"
+            try:
+                FT.cut_at(p["video"], p["start"], max(1.6, min(p["len"], lens[k] + 0.8)), out)
+                made[key] = out.name
+            except Exception as e:
+                print(f"ไม่ใช้ฉากของช็อต {k + 1}:", str(e)[:120])
+                made[key] = ""
+        if made[key]:
+            x["own"] = made[key]
+            n += 1
+    save(jid, vis=True)
+    return n
+
+
+def _match_new(jid: str) -> None:
+    """🎯 ปุ่ม "จับคู่ภาพใหม่ทั้งคลิป": ใช้คลิปต้นฉบับที่โหลดไว้แล้ว + รูปของบอส (ช็อตที่บอสเลือกเองไม่แตะ)"""
+    d = job_dir(jid)
+
+    def prog(pct, msg):
+        save(jid, foot={"status": "working", "progress": round(pct), "message": msg})
+    try:
+        sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+        vids = [f for k in ("footage", "footage2") if (d / k).is_dir() for f in sorted((d / k).iterdir()) if f.suffix.lower() in VID_EXT]
+        n = _vis_footage(jid, sh, vids, prog)
+        if n is None:
+            raise RuntimeError("Gemini ไม่ว่าง/โควตาหมดตอนนี้ — ภาพเดิมยังอยู่ครบ ลองกดใหม่อีกครั้งภายหลัง")
+        (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
+        shutil.rmtree(_work(d, "work_foot"), ignore_errors=True)
+        save(jid, shots=_shots_public(sh), imgchk=None,
+             foot={"status": "done", "progress": 100, "message": "จับคู่ภาพใหม่แล้ว — กดตัดต่อเลยได้", "matched": n, "total": n, "how": "gemini"})
+    except Exception as e:
+        traceback.print_exc()
+        save(jid, foot={"status": "error", "progress": 0, "message": P.error_text(e)})
+
+
+def _voice_chunks(text: str, hi: int = 1500) -> list[tuple[str, float]]:
+    """บทคลิปยาว → [(ข้อความ, เงียบหลังท่อน วิ)] · รวมหลายย่อหน้าเป็นก้อนยาว ~1,500 ตัว
+    (เคยส่งทีละย่อหน้า → 89 ท่อน น้ำเสียง/ระดับเสียงเริ่มใหม่ทุกประโยค ฟังเพี้ยน · ในเว็บ Paxa วางทั้งบทจึงเนียนกว่า)"""
     import shots as SH
     out: list = []
     for para in re.split(r"\n+", text or ""):
@@ -1264,14 +1336,21 @@ def _voice_chunks(text: str, hi: int = 350) -> list[tuple[str, float]]:
             else:
                 parts.append(cur.strip())
         for k, t in enumerate(parts):
-            out.append([t, 0.35 if k == len(parts) - 1 else 0.12])
+            if out and out[-1][1] == 0.35 and k == 0 and len(out[-1][0]) + len(t) < hi:
+                out[-1][0] += "\n\n" + t  # ย่อหน้าถัดไป ก้อนเดียวกัน
+                out[-1][1] = 0.35 if len(parts) == 1 else 0.12
+            else:
+                out.append([t, 0.35 if k == len(parts) - 1 else 0.12])
+    if len(out) > 1 and len(out[-1][0]) < 200 and out[-2][1] < 0.7:  # เศษท้ายสั้นๆ → รวมกับก้อนก่อน
+        tail = out.pop()
+        out[-1][0] += "\n\n" + tail[0]
     return [(t, g) for t, g in out if re.search(r"\w", t)]
 
 
 def _make_long_voice(jid: str, prog) -> str:
     """🗣 สร้างเสียงพากย์ทั้งบทด้วยเสียงที่เลือก → voice.wav เป็นไฟล์เสียงของงาน · คืนคำเตือน (ถ้าได้เสียงสำรอง)"""
     d, o = job_dir(jid), jobs[jid]["opts"]
-    ch = _voice_chunks(o["text"])
+    ch = _voice_chunks(o["text"], 300 if str(o["voice"]).startswith("clone:") else 1500)
     if not ch:
         raise RuntimeError("บทว่าง")
     t0, wd = time.time(), d / "voice_parts"
@@ -1281,6 +1360,17 @@ def _make_long_voice(jid: str, prog) -> str:
     miss = [k for k, f in enumerate(files) if not f or not Path(f).exists()]
     if miss:
         raise RuntimeError(f"สร้างเสียงพากย์ไม่ครบ ({len(miss)} จาก {len(ch)} ท่อน) — ลองใหม่ หรือเลือกเสียงอื่น")
+    for k, (f, (t, _)) in enumerate(zip(files, ch)):  # ก้อนยาวอาจถูกตัดจบก่อน → เสียงสั้นผิดปกติ = พากย์ก้อนนั้นใหม่เป็นสองท่อน
+        if len(t) > 200 and float(P.probe(Path(f))["duration"]) < len(t) / 24:
+            print(f"🗣 ก้อน {k + 1} เสียงสั้นผิดปกติ — พากย์ใหม่")
+            two = _voice_chunks(t, max(200, len(t) // 2 + 60))
+            sub = wd / f"re{k}"
+            sub.mkdir(exist_ok=True)
+            ff = [x for x in P.tts_all([a for a, _ in two], sub, o["voice"], int(o.get("rate") or 0), o.get("tone") or "natural",
+                                       lambda p, m: None, total=100) if x]
+            (sub / "l.txt").write_text("\n".join(f"file '{Path(x).name}'" for x in ff), encoding="utf-8")
+            P.run(["ffmpeg", "-y", "-hide_banner", "-f", "concat", "-safe", "0", "-i", str(sub / "l.txt"), "-c:a", "libmp3lame", "-q:a", "2", str(wd / f"fix{k}.mp3")], timeout=120)
+            files[k] = wd / f"fix{k}.mp3"
     lst = []
     for k, (f, (_, gap)) in enumerate(zip(files, ch)):
         w = wd / f"p{k:03}.wav"
@@ -1317,7 +1407,9 @@ def do_shots(jid: str) -> None:
         n = SH.suggest(sh, o.get("provider", "gemini"), o.get("title", ""), prog)
         if o.get("ref_dir") and Path(o["ref_dir"]).is_dir():
             try:
-                _match_own(sh, Path(o["ref_dir"]), d, prog)
+                how: dict = {}
+                _match_own(sh, Path(o["ref_dir"]), d, prog, o.get("title") or "", how)
+                save(jid, vis=how.get("how") == "gemini")
             except Exception as e:
                 print("จับคู่รูปของบอสไม่ได้:", e)
         info = SH.write_outputs(sh, total, d, o.get("title", ""))
@@ -1408,9 +1500,12 @@ def _prep_images(jid: str, shots: list[dict], total: float, fill: str, fresh: bo
     import imgcheck as IC
     import story as ST
     d, wd = job_dir(jid), _work(job_dir(jid), "work_prep")
+    vis = bool(jobs[jid].get("vis"))
+    if vis:  # Gemini จับคู่ทั้งเรื่องแล้ว → ไม่เอาภาพสต็อกจากเน็ตมาแทรก (เคยได้รูปชนเผ่าใส่หน้ากากแทนตัวละคร)
+        fill = "reuse"
     try:
         r = AC.build(shots, d / jobs[jid]["source"], total, d / "own", wd, d / "prep.mp4", fill=fill, fresh=fresh,
-                     topic=str(jobs[jid].get("name") or ""), prep_only=True, progress=lambda p, m: prog(min(9, p * 0.6), m))
+                     topic=str(jobs[jid].get("name") or ""), prep_only=True, keep_holds=vis, progress=lambda p, m: prog(min(9, p * 0.6), m))
         _save_auto(jid, r.get("auto") or {}, fresh)
         sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
         fd = wd / "find"
@@ -1425,7 +1520,7 @@ def _prep_images(jid: str, shots: list[dict], total: float, fill: str, fresh: bo
             nm = f"{AC.AUTO}{hashlib.sha1(f.read_bytes()).hexdigest()[:10]}{f.suffix.lower()}"
             shutil.copy(f, d / "own" / nm)
             return nm
-        res = IC.check(sh, d / "own", fetch=fetch if fill != "reuse" else None, progress=lambda p, m: prog(9 + p * 0.03, "🖼 " + m))
+        res = IC.check(sh, d / "own", fetch=fetch if fill != "reuse" else None, trust=vis, progress=lambda p, m: prog(9 + p * 0.03, "🖼 " + m))
         _apply_swaps(jid, res.pop("swap"))
         save(jid, imgchk={**res, "status": "done"})
     except Exception as e:  # ตรวจไม่ได้ = ตัดต่อแบบเดิม
@@ -1590,7 +1685,7 @@ def do_autocut(jid: str, o: dict) -> None:
                 _prep_images(jid, shots, total, fill, fresh, prog)
             save(jid, imgchk={**(j.get("imgchk") or {}), "ready": bool(o.get("check_only"))})  # กดตรวจไว้แล้ว → ตัดเลยไม่ตรวจซ้ำ
             shots = json.loads((d / "shots.json").read_text(encoding="utf-8"))
-            if any(x.get("auto") or x.get("hold") for x in shots):
+            if j.get("vis") or any(x.get("auto") or x.get("hold") for x in shots):
                 fill, fresh = "reuse", False
             if o.get("check_only"):
                 save(jid, cut={**(j.get("cut_was") or {"status": "", "progress": 0}), "message": ""})
@@ -1603,7 +1698,7 @@ def do_autocut(jid: str, o: dict) -> None:
                      music=asset_path("music", o.get("music") or ""),
                      music_volume=o.get("music_volume", 0.2), progress=prog, endscreen=bool(o.get("endscreen")),
                      keep_dir=d / "cut_cc", topic=str(j.get("name") or ""),
-                     cache_dir=d / "cut_cache", fresh=fresh)
+                     cache_dir=d / "cut_cache", fresh=fresh, keep_holds=bool(j.get("vis")))
         _save_auto(jid, r.pop("auto", None) or {}, fresh)
         try:  # ✂️ หน้าตัดต่อเทียบกับตอนนี้ → รู้ว่าช็อตไหนแก้หลังตัดครั้งล่าสุด
             r["sig"] = [[x.get(k) or "" for k in ("own", "auto", "focus", "cam", "tr", "trd", "a_off", "split", "hold", "gfx")]
@@ -2398,6 +2493,19 @@ def do_footage(jid: str, o: dict) -> None:
         want = body if o.get("replace") else _foot_slots(sh, body)
         if not want:
             raise RuntimeError("ทุกช็อตมีรูป/คลิปของบอสแล้ว (ไม่มีรูปที่ใช้ซ้ำ) — ติ๊ก \"แทนที่ของเดิม\" ถ้าอยากให้ใช้คลิปจากลิงก์แทน")
+        if not o.get("replace"):  # 🎯 Gemini ดูรูปของบอส+ฉากจากคลิป เทียบกับบททั้งเรื่อง (รู้จักชื่อตัวละคร)
+            try:
+                nv = _vis_footage(jid, sh, vids, prog)
+            except Exception as e:
+                traceback.print_exc()
+                print("🎯 จับคู่ทั้งเรื่องไม่สำเร็จ ใช้วิธีเดิม:", str(e)[-200:])
+                sh, nv = json.loads((d / "shots.json").read_text(encoding="utf-8")), None
+            if nv is not None:
+                (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
+                shutil.rmtree(_work(d, "work_foot"), ignore_errors=True)
+                save(jid, shots=_shots_public(sh), foot={"status": "done", "progress": 100, "message": "เสร็จแล้ว (Gemini ดูภาพเทียบกับบททั้งเรื่อง)",
+                     "matched": sum(1 for x in sh if str(x.get("own") or "").startswith("foot_")), "total": len(body), "how": "gemini"})
+                return
         import smart as SM
         m, how = None, "gemini"
         qs_ = [sh[k].get("search") or sh[k].get("show") or sh[k]["text"] for k in want]
@@ -3791,6 +3899,47 @@ async def own_rematch(req: Request):
         return JSONResponse({"error": str(e)}, status_code=400)
 
 
+async def visall_api(req: Request):
+    """🎯 ให้ Gemini จับคู่ภาพใหม่ทั้งคลิป (เบื้องหลัง ~1-4 นาที)"""
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    if "working" in ((j.get("cut") or {}).get("status"), (j.get("foot") or {}).get("status")):
+        return JSONResponse({"error": "กำลังทำงานอยู่ รอให้เสร็จก่อน"}, status_code=409)
+    save(jid, foot={"status": "working", "progress": 0, "message": "รอคิว"})
+    executor.submit(_match_new, jid)
+    return JSONResponse({"ok": True})
+
+
+async def redo_long(req: Request):
+    """🔁 ทำใหม่ทั้งคลิป (พากย์+จับคู่ภาพใหม่) เป็นงานใหม่ ใช้บท/รูป/ลิงก์เดิม — งานเดิมอยู่ครบ"""
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    o = dict(j.get("opts") or {})
+    if o.get("mode") != "shots" or not o.get("text"):
+        return JSONResponse({"error": "ใช้ได้กับงานคลิปยาว"}, status_code=409)
+    try:
+        body = await req.json()
+    except Exception:
+        body = {}
+    o["voice"] = str(body.get("voice") or o.get("voice") or "")[:120]
+    if not o["voice"]:
+        return JSONResponse({"error": "เลือกเสียงพากย์ก่อน"}, status_code=400)
+    own = job_dir(jid) / "own"
+    mine = [f for f in sorted(own.iterdir()) if f.is_file() and not f.name.startswith(("foot_", "auto_", "_"))] if own.is_dir() else []
+    o.pop("ref_dir", None)
+    if mine:
+        rd = JOBS_DIR / "_uploads" / f"refs_{uuid.uuid4().hex}"
+        rd.mkdir(parents=True)
+        for f in mine:
+            shutil.copy(f, rd / f.name)
+        o["ref_dir"] = str(rd)
+    return JSONResponse({"id": new_job("📋 " + (o.get("title") or "คลิปยาว") + ".mp3", "", None, o)})
+
+
 async def own_file(req: Request):
     """ภาพตัวอย่างของรูป/คลิปที่บอสใส่ (คลิป → ภาพนิ่ง .png)"""
     j, err = _get(req.path_params["jid"])
@@ -4082,7 +4231,7 @@ def do_capcut(jid: str) -> None:
 def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
-            "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver", "music_credit", "imgchk", "timeline", "qc",
+            "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver", "music_credit", "vis", "imgchk", "timeline", "qc",
             "cut_opts", "overlays", "ovl", "edl", "edl_applied", "edlw", "gfx_auto")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
@@ -6169,6 +6318,8 @@ app = Starlette(routes=[
     Route("/api/yt/callback", yt_callback),
     Route("/api/jobs/{jid}/shots/{idx:int}/own", shot_own, methods=["POST", "DELETE"]),
     Route("/api/jobs/{jid}/ownpool", own_pool),
+    Route("/api/jobs/{jid}/visall", visall_api, methods=["POST"]),
+    Route("/api/jobs/{jid}/redo", redo_long, methods=["POST"]),
     Route("/api/jobs/{jid}/ownmatch", own_rematch, methods=["POST"]),
     Route("/api/jobs/{jid}/own/{name}", own_file),
     Route("/api/phone", phone_info),

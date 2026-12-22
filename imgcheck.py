@@ -65,8 +65,9 @@ def subs_in(own: Path, names: list[str], cap: float = 40) -> set[str]:
     return {n for n in key if mem.get(key[n])}
 
 
-def check(shots: list[dict], own: Path, *, fetch=None, progress=lambda p, m: None, cap: float = 110, emb=None) -> dict:
+def check(shots: list[dict], own: Path, *, fetch=None, progress=lambda p, m: None, cap: float = 110, emb=None, trust: bool = False) -> dict:
     """คืน {"swap": {i: ชื่อใหม่}, "items": [...ให้บอสดู...], "changed": [...], "scored": bool}
+    trust = Gemini จับคู่ทั้งเรื่องแล้ว → ไม่ให้คะแนนด้วยการ์ดจอ (ไม่รู้จักชื่อตัวละคร) และไม่สลับภาพเอง แจ้งอย่างเดียว
     fetch(i, shot) → ชื่อไฟล์ใหม่ใน own (หาจากเน็ต) หรือ "" """
     t0 = time.time()
     body = [i for i, x in enumerate(shots) if not x.get("head") and (x.get("text") or "").strip()]
@@ -84,7 +85,7 @@ def check(shots: list[dict], own: Path, *, fetch=None, progress=lambda p, m: Non
     S, row, col = None, {}, {n: k for k, n in enumerate(pool)}
     q = {i: (shots[i].get("search") or "").strip() for i in lead}
     qi = [i for i in lead if q[i] and not any("ก" <= c <= "๙" for c in q[i])]
-    if qi and pool:
+    if qi and pool and not trust:
         try:
             import smart as SM
             if emb or SM.ready():
@@ -114,7 +115,7 @@ def check(shots: list[dict], own: Path, *, fetch=None, progress=lambda p, m: Non
         prev = cur(shots[lead[n_ - 1]]) if n_ else ""
         why = "วิดีโอมีซับฝัง" if c in bad_sub else "ไม่พบไฟล์ภาพ" if c not in col else \
             "ภาพอาจไม่ตรงกับที่พูด" if s is not None and s < WEAK else \
-            f"ใช้ภาพนี้ไปแล้ว {seen[c] - 1} ช็อต" if seen[c] > lim and c != prev else \
+            f"ใช้ภาพนี้ไปแล้ว {seen[c] - 1} ช็อต" if seen[c] > lim and c != prev and not trust else \
             f"ภาพค้าง {span[i]:.0f} วิ" if span[i] > HOLD and c != prev else ""
         if why and not shots[i].get("pin"):
             flags[i] = why

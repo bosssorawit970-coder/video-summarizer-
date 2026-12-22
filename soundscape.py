@@ -134,16 +134,21 @@ def _free_local(music_dir: Path) -> list[Path]:
     return sorted(out)
 
 
+LOUD = re.compile(r"drum ?(and|n|&) ?bass|dnb|hardcore|dubstep|techno|trance|house|edm|metal|punk|rap|hip ?hop|remix|vocal|song|lyric", re.I)
+
+
 def _rank(files: list[Path], text: str) -> list[Path]:
     """การ์ดจอฟังเพลง เทียบกับอารมณ์ · หักเพลงที่มีเสียงร้อง (ชนกับเสียงพากย์)"""
+    files = [f for f in files if not LOUD.search(f.stem)]  # แนวตื๊ด/มีเสียงร้อง ชนเสียงพากย์
     try:
         import smart as SM
-        if len(files) < 2 or not SM.ready():
+        if not files or not SM.ready():
             return files
         E = SM.audio_emb(files)
         q = SM.audio_text_emb([f"{text} instrumental background music", "a person singing vocals", "speech, a person talking"])
         sc = E @ q[0] - 0.6 * (E @ q[1:].T).max(1).clip(0)
-        return [files[k] for k in (-sc).argsort()]
+        ok = E @ q[0] > (E @ q[1:].T).max(1)  # ฟังแล้วเหมือนมีคนร้อง/พูดมากกว่าดนตรี = ไม่ใช้
+        return [files[k] for k in (-sc).argsort() if ok[k]]
     except Exception as e:
         print("🎼 การ์ดจอเลือกเพลงไม่ได้:", str(e)[-120:])
         return files
@@ -237,8 +242,11 @@ def classify(frames: list[Path | None], texts: list[str]) -> list[str]:
     E = SM.image_emb([frames[k] for k in idx])
     Q, N = SM.text_emb([f"a photo of {s[2]}" for s in SOUNDS]), SM.text_emb(NEUTRAL)
     out = [""] * len(frames)
+    amb = {"rain", "storm", "sea", "river", "fire", "forest", "snow", "night", "city", "space"}
+    may = np.array([[s[0] in amb or s[0] in word[k] for s in SOUNDS] for k in range(len(frames))])
     for e, k in zip(E, idx):
         sc = Q @ e + np.array([0.025 if s[0] in word[k] else 0.0 for s in SOUNDS])
+        sc[~may[k]] = -1  # เสียงการกระทำ (ดาบ/รถ/ระเบิด/กองเชียร์) ต้องมีในบทด้วย ภาพอย่างเดียวเดาผิดบ่อย
         j, base = int(sc.argmax()), float((N @ e).max())
         if sc[j] >= 0.23 and sc[j] > base + 0.015:  # ต้องชัดกว่าภาพทั่วไป ไม่ชัด = ไม่ใส่ดีกว่าใส่ผิด
             out[k] = SOUNDS[j][0]

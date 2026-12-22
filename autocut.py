@@ -889,7 +889,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
           fill: str = "reuse", subtitles: bool = True, sfx: bool = True, brand: dict | None = None,
           music: Path | None = None, music_volume: float = 0.2, progress=lambda p, m: None,
           layout: str = "original", endscreen: bool = False, keep_dir: Path | None = None, topic: str = "",
-          cache_dir: Path | None = None, fresh: bool = False, prep_only: bool = False) -> dict:
+          cache_dir: Path | None = None, fresh: bool = False, prep_only: bool = False, keep_holds: bool = False) -> dict:
     """cache_dir = แคชฉากที่ตัดแล้ว (ตัดใหม่หลังแก้บางช็อต → ทำใหม่เฉพาะฉากที่เปลี่ยน)
     fresh = ไม่ใช้ภาพที่โปรแกรมหาให้รอบก่อน (หา/วาดใหม่ทั้งหมด) · prep_only = หาภาพให้ครบแล้วหยุด (ไว้ตรวจภาพก่อนตัด)"""
     import imagegen as IG
@@ -978,7 +978,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     reused = _fill_gaps(scenes, sc, own_dir, sd)
     reused += ST.fill_with_refs({"scenes": scenes}, sd)
     try:
-        nb = 0 if reuse_auto else _break_long_holds(scenes, sc, sd, own_dir, fill, topic, progress, own_copy)
+        nb = 0 if reuse_auto or keep_holds else _break_long_holds(scenes, sc, sd, own_dir, fill, topic, progress, own_copy)
         if nb:
             print(f"ภาพค้างนาน: เปลี่ยนภาพใหม่ {nb} ช่วง")
     except Exception as e:

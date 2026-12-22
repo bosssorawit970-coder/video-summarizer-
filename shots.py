@@ -136,6 +136,7 @@ Rules:
 - "show": short Thai description of the visual, max 60 chars.
 - "search": an English search query to find it (YouTube/Google), include names + year.
 - "onscreen": optional short Thai text to put on screen (a date, score, name, number) or "".
+- Romanise every Thai-spelled name exactly as it sounds (คาเงยามะ = Kageyama, never Kagami) and keep it identical in every shot.
 - Consecutive shots about the same moment may share a visual, but vary angle (close-up, crowd, trophy...).
 Shots:
 {shots}
@@ -151,11 +152,15 @@ def suggest(shots: list[dict], provider: str, title: str = "", progress=lambda p
         part = body[k:k + 35]
         progress(78 + 12 * k / max(1, len(body)), f"AI แนะนำภาพช็อต {k + 1}-{k + len(part)} จาก {len(body)}")
         lines = "\n".join(f"{k + n + 1} · {s['text'][:200]}" for n, s in enumerate(part))
-        try:
-            data = P._parse_json(P.ask_ai(provider, SUGGEST_PROMPT.format(title=title or "-", shots=lines)))
-        except Exception as e:
-            print("AI แนะนำภาพไม่ได้:", str(e)[-200:])
-            continue
+        data = {}
+        for t in range(2):  # เคยพลาดชุดแรกชุดเดียว → 35 ช็อตแรกไม่มีคำค้นภาพเลย
+            try:
+                data = P._parse_json(P.ask_ai(provider, SUGGEST_PROMPT.format(title=title or "-", shots=lines)))
+                if data.get("shots"):
+                    break
+            except Exception as e:
+                print("AI แนะนำภาพไม่ได้:", str(e)[-200:])
+                data = {}
         for it in data.get("shots") or []:
             try:
                 i = int(it.get("id")) - 1

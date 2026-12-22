@@ -695,11 +695,16 @@ def _pron_file():
     return base / "_assets" / "pron.json"
 
 
+_BAD_TH = re.compile(r"(^|[^ก-ฮ])[ัิ-ฺ]|ั([^ก-ฮ่-๋]|$)|[เแโใไ]([^ก-ฮ]|$)|[ั-ฺ]{2}|[่-๋]{2}")  # สะกดไทยพัง เช่น "บัเคิล" → เสียงอ่านมั่ว
+PRON_FIX = {"who": "ฮู", "what": "ว็อท", "wait": "เวท", "buckle": "บัคเคิล", "ZECT": "เซกต์", "punch": "พันช์", "pok": "โป"}
+
+
 def _pron_load() -> dict:
     try:
-        return json.loads(_pron_file().read_text(encoding="utf-8"))
+        d = json.loads(_pron_file().read_text(encoding="utf-8"))
     except Exception:
-        return {}
+        d = {}
+    return {**{k: v for k, v in d.items() if not _BAD_TH.search(v)}, **PRON_FIX}
 
 
 _WORD = re.compile(r"[A-Za-z][A-Za-z'’\-\.]*[A-Za-z]|[A-Za-z]")
@@ -740,7 +745,7 @@ def learn_pron(words: list[str], context: str = "") -> dict:
                     data = P._parse_json(ex.submit(P._ask_gemini_core, prompt, None, True).result(timeout=TH_RISK_CAP))
                 if isinstance(data, dict):
                     got = {_wkey(str(k)): str(v).strip() for k, v in data.items()
-                           if v and re.search(r"[ก-๙]", str(v)) and not re.search(r"[A-Za-z]", str(v))}
+                           if v and re.search(r"[ก-๙]", str(v)) and not re.search(r"[A-Za-z]", str(v)) and not _BAD_TH.search(str(v))}
                     if got:
                         allp = {**_pron_load(), **got}
                         f = _pron_file()

@@ -1514,7 +1514,7 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
       <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutSfx" checked> เสียงประกอบ/เอฟเฟกต์</label>
       <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutEnd"> 🎬 ฉากจบ 20 วิ (ปุ่มติดตาม/คลิปถัดไป)</label><br>
       <label class="hint">🎵 เพลงประกอบ <select id="cutMusic" style="max-width:220px"></select></label>
-      <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="cutBtn">ตัดต่อเลย</button><button type="button" id="ckBtn">🖼 หาภาพ+ตรวจก่อนตัด</button><span class="hint" id="cutMsg"></span></div>
+      <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="cutBtn">ตัดต่อเลย</button><button type="button" id="ckBtn">🖼 หาภาพ+ตรวจก่อนตัด</button><button type="button" id="visBtn">🎯 จับคู่ภาพใหม่ทั้งคลิป</button><button type="button" id="redoBtn">🔁 พากย์+จับคู่ใหม่ทั้งคลิป</button><span class="hint" id="cutMsg"></span></div>
       <div id="ckBox" class="hidden" style="margin-top:10px"></div>
       <div id="muCred" class="hidden hint" style="margin-top:8px"></div>
       <div id="cutCcBox" class="hidden" style="background:#f4f6ff;border-radius:12px;padding:10px 12px;margin:8px 0">
@@ -3761,6 +3761,32 @@ $("#ckBox").onclick = async e => {
     const r = await post(a === "all" ? {all: true} : {i});
     job.imgchk = r.imgchk; _shotsSet(r); ckView();
   } catch (er) { alert(er.message); }
+};
+$("#visBtn").onclick = async () => {
+  try {
+    await api(`/api/jobs/${job.id}/visall`, {method: "POST"});
+    job.foot = {status: "working", progress: 0, message: "รอคิว"}; footView(job.foot); visWatch();
+  } catch (e) { alert(e.message); }
+};
+async function visWatch() {
+  const id = job?.id, j = await api(`/api/jobs/${id}`).catch(() => null);
+  if (!j || job?.id !== id) return;
+  const f = j.foot || {}; footView(f);
+  $("#cutMsg").textContent = f.status === "working" ? `🎯 ${f.progress || 0}% · ${f.message || ""}` : f.status === "error" ? "❌ " + f.message : "✅ " + f.message;
+  if (f.status === "working") { setTimeout(visWatch, 2000); return; }
+  Object.assign(job, {foot: f, shots: j.shots, imgchk: j.imgchk}); shotTable(); ckView();
+}
+$("#redoBtn").onclick = async () => {
+  const b = $("#redoBtn");
+  if (!b.dataset.ok) {  // กดครั้งแรก = บอกเครดิต · กดซ้ำ = ทำ
+    const n = (job.shots || []).reduce((s, x) => s + (x.head ? 0 : (x.text || "").length), 0), v = $("#shVoice").value;
+    b.dataset.ok = "1"; b.textContent = `กดอีกครั้งเพื่อเริ่ม${v.startsWith("paxa:") ? ` (~${Math.ceil(n / 100)} เครดิต Paxa)` : ""}`;
+    setTimeout(() => { delete b.dataset.ok; b.textContent = "🔁 พากย์+จับคู่ใหม่ทั้งคลิป"; }, 6000); return;
+  }
+  b.disabled = true;
+  try { const r = await api(`/api/jobs/${job.id}/redo`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({})}); location.hash = r.id; location.reload(); }
+  catch (e) { alert(e.message); }
+  b.disabled = false;
 };
 $("#ckBtn").onclick = async () => {
   try {

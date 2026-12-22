@@ -144,7 +144,10 @@ def audio_emb(paths: list[Path], progress=lambda p, m: None) -> np.ndarray:
     out = []
     for i in range(0, len(paths), 16):
         wavs = [_load_audio(p) for p in paths[i:i + 16]]
-        inp = pr(audios=wavs, sampling_rate=48000, return_tensors="pt")
+        try:  # transformers รุ่นใหม่เปลี่ยนชื่อช่องจาก audios เป็น audio (เคยพังทั้งรอบ → เลือกเพลง/เสียงมั่ว)
+            inp = pr(audio=wavs, sampling_rate=48000, return_tensors="pt")
+        except (TypeError, ValueError):
+            inp = pr(audios=wavs, sampling_rate=48000, return_tensors="pt")
         with torch.no_grad():
             out.append(_feat(m.get_audio_features(**{k: v.to(_dev()) for k, v in inp.items()})).float().cpu().numpy())
         progress(100 * min(len(paths), i + 16) / max(1, len(paths)), f"การ์ดจอฟังเสียง {min(len(paths), i + 16)}/{len(paths)}")

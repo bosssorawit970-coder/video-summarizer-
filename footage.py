@@ -698,6 +698,35 @@ def smart_match(queries: list[str], lens: list[float], videos: list[Path], work:
     return res
 
 
+def scene_pool(videos: list[Path], work: Path, n: int = 72, progress=lambda p, m: None) -> list[dict]:
+    """ทุกคลิป → ฉากที่สะอาด (ไม่มีซับฝัง/โลโก้/หัวท้ายช่อง/มืด/เบลอ) กระจายทั่วเรื่อง → [{video, start, len, img}] ให้ Gemini เลือก"""
+    fr = _smart_frames(videos, work, progress)
+    if not fr:
+        return []
+    sharp = np.array([f["sharp"] for f in fr], np.float32)
+    lo = float(np.percentile(sharp, 10))
+    runs: list[list[dict]] = []
+    for vi in sorted({f["vi"] for f in fr}):
+        mine = [f for f in fr if f["vi"] == vi]
+        lim = max(18.0, float(np.percentile([f["mot"] for f in mine], 88)))
+        cur: list[dict] = []
+        for f in mine:
+            ok = not (f["texty"] or f["edge"] or f["range"] < 30 or f["sharp"] < lo)
+            if cur and (not ok or f["mot"] > lim or f["t"] - cur[-1]["t"] > 0.75 or f["t"] - cur[0]["t"] >= 8):
+                runs.append(cur)
+                cur = []
+            if ok:
+                cur.append(f)
+        if cur:
+            runs.append(cur)
+    out = [{"video": r[0]["video"], "start": r[0]["t"] + 0.1, "len": r[-1]["t"] - r[0]["t"] + 0.4, "img": r[len(r) // 2]["img"]}
+           for r in runs if len(r) >= 4]
+    if len(out) > n:  # กระจายเท่าๆ กันทั้งเรื่อง ช่วงใกล้กันเอาฉากที่ยาวกว่า
+        k = len(out) / n
+        out = [max(out[int(i * k):max(int(i * k) + 1, int((i + 1) * k))], key=lambda s: min(s["len"], 5)) for i in range(n)]
+    return out
+
+
 def cut_at(video: Path, start: float, length: float, out: Path) -> Path:
     """ตัดคลิปตรงจุดเริ่มที่เลือก (ยาวได้ถึง 15 วิ — ไม่ต้องวนซ้ำภาพ) ไม่มีเสียง + ภาพตัวอย่าง .png"""
     dur = P.probe(video)["duration"]
