@@ -633,7 +633,7 @@ def paxa_tts(text: str, out: Path, voice_id: str, rate: int = 0) -> None:
     last = None
     for attempt in range(4):
         try:
-            data, _ = _paxa(body)
+            data, _ = _paxa(body, timeout=120 if len(body["text"]) < 1000 else 360)  # ก้อนยาว = รอนานขึ้น (ตัดก่อน = เสียเครดิตซ้ำ)
             if len(data) < 500:
                 raise RuntimeError("Paxa ส่งเสียงว่างกลับมา")
             if abs(tempo - 1) < 0.01:

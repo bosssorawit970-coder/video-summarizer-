@@ -1,6 +1,6 @@
 """🎯 Gemini ดูรูปของบอส + ฉากจากคลิปต้นฉบับ พร้อมบททั้งเรื่อง แล้วเลือกภาพให้ทุกช็อต
 ทำไมไม่ใช้การ์ดจอ (CLIP): CLIP ไม่รู้จักชื่อตัวละคร (เคยใส่รูปชนเผ่าใส่หน้ากากแทน KickHopper, เอาคนอื่นแทนตัวที่พูดถึง)
-⏱ คำขอเดียวทั้งคลิป ~20-60 วิ · ลอง 3 รอบ เพดานรวม 150 วิ · Gemini ไม่ว่าง → เรียงตามลำดับรูปที่บอสอัป (ไม่เดามั่ว)"""
+⏱ จับคู่ ~20-60 วิ (เพดาน 150) + ตรวจซ้ำทุกช็อต ~20-60 วิ (เพดาน 90) · Gemini ไม่ว่าง → เรียงตามลำดับรูปที่บอสอัป (ไม่เดามั่ว)"""
 from __future__ import annotations
 
 import hashlib
@@ -84,6 +84,61 @@ def ask(texts: list[str], tiles: list[dict], title: str, cap: float = 150, say=l
     return None
 
 
+VERIFY = """Final quality check of a Thai documentary edit. Title: {title}
+Contact sheets with yellow codes are attached, all tiles you may use. What the tiles were identified as:
+{tiles}
+Every narration line and the tile now on screen for it ("-" = previous picture stays):
+{lines}
+
+Look at each picture again and be strict. List every line whose picture is WRONG: different person/character/form/object than the line's subject,
+or it contradicts the line (e.g. happy scene for a death, wrong fighter winning). General but correct-subject pictures are fine, do not list them.
+Also list "-" lines longer than 5 s where some tile truly fits.
+For each, give up to 3 better codes ([] if no tile honestly fits).
+Reply JSON only: {{"wrong": [{{"id": 12, "better": ["V3"]}}]}}"""
+
+
+def verify(texts: list[str], lens: list[float], codes: list[str], tiles: list[dict], seen: dict, info: dict, title: str,
+           cap: float = 90, say=lambda m: None) -> tuple[list[str], set[int], bool]:
+    """🔍 Gemini ตรวจซ้ำทุกช็อต: ผิด → เปลี่ยนเป็นภาพที่ตรงกว่า · ไม่มีภาพที่ตรง → ไม่ใส่ภาพผิด + แจ้งบอส
+    → (codes ใหม่, ช็อตที่ไม่มั่นใจ, ตรวจสำเร็จไหม)"""
+    import footage as FT
+    say("Gemini ตรวจซ้ำทุกช็อตว่าภาพตรงประโยค")
+    pr = VERIFY.format(title=(title or "-")[:200], tiles="\n".join(f"{k}: {v}" for k, v in seen.items())[:9000],
+                       lines="\n".join(f"{i + 1}. [{codes[i] or '-'}] ({lens[i]:.0f}s) {t[:200]}" for i, t in enumerate(texts)))
+    try:
+        with P.gemini_deadline(cap):
+            d = P._parse_json(P._ask_gemini_core(pr, FT._sheets(tiles)))
+        wrong = d["wrong"]
+    except Exception as e:
+        print("🔍 Gemini ตรวจซ้ำไม่ได้ (ใช้ผลรอบแรก):", str(e)[:200])
+        return codes, set(), False
+    out, doubt, n = list(codes), set(), 0
+    if len(wrong) > 0.6 * len(texts):  # ตอบแบบเหมาผิดเกือบหมด = เชื่อไม่ได้
+        print(f"🔍 Gemini บอกว่าผิด {len(wrong)}/{len(texts)} — ผิดปกติ ไม่เปลี่ยนตาม")
+        return codes, set(), False
+    for x in wrong:
+        try:
+            i = int(x.get("id")) - 1
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if not 0 <= i < len(out):
+            continue
+        if out[i] and out[i] in [str(v).strip().upper() for v in x.get("better") or []]:
+            continue  # บอกว่าผิดแต่เสนอภาพเดิม = ภาพเดิมใช้ได้
+        near = {info[out[k]]["key"] for k in (i - 1, i + 1) if 0 <= k < len(out) and out[k]}
+        good = [c for c in (str(v).strip().upper() for v in x.get("better") or []) if c in info and c != out[i]]
+        pick = next((c for c in good if info[c]["key"] not in near and not (c in out and info[c]["len"])), None) or (good[0] if good else "")
+        if pick:
+            out[i] = pick
+            n += 1
+        else:
+            if i and out[i]:
+                out[i] = ""
+            doubt.add(i)
+    print(f"🔍 Gemini ตรวจซ้ำ {len(texts)} ช็อต · เปลี่ยน {n} · ไม่มีภาพที่ตรง {len(doubt)}")
+    return out, doubt, True
+
+
 def choose(lines: dict[int, list[str]], n: int, lens: list[float], info: dict[str, dict]) -> list[str]:
     """ตัวเลือกของ AI → ภาพเดียวต่อช็อต: ตรงก่อน แล้วค่อยกันซ้ำ · "" = ใช้ภาพก่อนหน้าต่อ
     info[code] = {"key": กุญแจภาพซ้ำ, "len": ความยาวคลิป (รูป = 0)}"""
@@ -147,12 +202,16 @@ def assign(texts: list[str], lens: list[float], photos: list[Path], scenes: list
         tiles.append({"code": c, "img": s["img"]})
         src[c], info[c] = s, {"key": c, "len": s["len"]}
     if not tiles or not texts:
-        return {"pick": [None] * len(texts), "seen": {}, "how": "none"}
+        return {"pick": [None] * len(texts), "seen": {}, "how": "none", "doubt": set()}
     import story as ST
     t0 = time.time()
     r = ask(texts, tiles, title, cap, say) if ST.vision_ready() else None
     codes = choose(r["lines"], len(texts), lens, info) if r else by_order(len(texts), [t["code"] for t in tiles if t["code"][0] == "P"])
+    doubt: set[int] = set()
+    if r:
+        codes, doubt, _ = verify(texts, lens, codes, tiles, r["tiles"], info, title, 90, say)
+        doubt |= {i for i in range(len(texts)) if not r["lines"].get(i) and lens[i] > 2.5 and not codes[i]}
     print(f"⏱ 🎯 จับคู่ภาพทั้งเรื่อง ({'Gemini ดูภาพ' if r else 'ตามลำดับรูปที่อัป'}) {len(tiles)} ภาพ {len(texts)} ช็อต "
           f"· ใช้ {len(set(c for c in codes if c))} ภาพ · {time.time() - t0:.0f} วิ")
-    return {"pick": [src.get(c) for c in codes], "how": "gemini" if r else "order",
+    return {"pick": [src.get(c) for c in codes], "how": "gemini" if r else "order", "doubt": doubt,
             "seen": {(src[c].name if isinstance(src[c], Path) else c): v for c, v in (r or {}).get("tiles", {}).items() if c in src}}

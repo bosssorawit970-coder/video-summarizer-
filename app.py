@@ -1233,7 +1233,8 @@ def _match_own(sh: list[dict], ref_dir: Path, d: Path, prog, title: str = "", ou
     r = VM.assign([x["text"] for x in body], [float(x.get("end") or 0) - float(x.get("start") or 0) for x in body], refs, [], title,
                   say=lambda m: prog(97, "🎯 " + m))
     n = 0
-    for x, f in zip(body, r["pick"]):
+    for k, (x, f) in enumerate(zip(body, r["pick"])):
+        x["doubt"] = k in r["doubt"]
         if f is not None:
             x["own"] = f.name
             n += 1
@@ -1265,6 +1266,7 @@ def _vis_footage(jid: str, sh: list[dict], vids: list[Path], prog) -> int | None
     for k, (x, p) in enumerate(zip(body, r["pick"])):
         if x.get("pin"):
             continue
+        x["doubt"] = k in r["doubt"]
         for key in ("own", "auto", "auto_alts", "hold"):
             x.pop(key, None)
         if p is None:
@@ -1347,10 +1349,51 @@ def _voice_chunks(text: str, hi: int = 1500) -> list[tuple[str, float]]:
     return [(t, g) for t, g in out if re.search(r"\w", t)]
 
 
+def _pitch(f: Path) -> float:
+    """ระดับเสียงกลาง (Hz) ของไฟล์พากย์ — ฟังสูงสุด 3 นาทีแรก"""
+    import subprocess
+    import numpy as np
+    a = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", str(f), "-t", "180", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
+                                     capture_output=True, timeout=120).stdout, np.float32)
+    out = []
+    for i in range(0, len(a) - 1024, 800):
+        w = a[i:i + 1024]
+        if float((w ** 2).mean()) < 9e-4:
+            continue
+        w = w - w.mean()
+        r = np.fft.irfft(np.abs(np.fft.rfft(w, 2048)) ** 2)[:260]
+        k = int(np.argmax(r[45:230])) + 45
+        if r[k] > 0.45 * r[0]:
+            out.append(16000 / k)
+    return float(np.median(out)) if len(out) >= 40 else 0.0
+
+
+def _same_tone(files: list[Path]) -> int:
+    """🗣 ก้อนที่ระดับเสียงเพี้ยนจากค่ากลางของคลิป 2-12% → ปรับเข้าหากัน (ความเร็วเท่าเดิม) · ต่างกว่านั้น = ไม่ฝืน เสียงจะผิดธรรมชาติ"""
+    if len(files) < 2:
+        return 0
+    ps = [_pitch(f) for f in files]
+    ok = sorted(p for p in ps if p)
+    if len(ok) < 2:
+        return 0
+    mid, n = (ok[(len(ok) - 1) // 2] + ok[len(ok) // 2]) / 2, 0
+    for f, p in zip(files, ps):
+        r = mid / p if p else 1.0
+        if 0.02 < abs(r - 1) <= 0.12:
+            tmp = f.with_name(f.stem + "_tone.mp3")
+            P.run(["ffmpeg", "-y", "-hide_banner", "-i", str(f), "-af",
+                   f"aresample=44100,asetrate={round(44100 * r)},aresample=44100,atempo={1 / r:.5f}", "-c:a", "libmp3lame", "-q:a", "2", str(tmp)], timeout=180)
+            tmp.replace(f)
+            n += 1
+    print("🗣 ระดับเสียงแต่ละก้อน (Hz):", [round(p) for p in ps], f"· ปรับ {n} ก้อน")
+    return n
+
+
 def _make_long_voice(jid: str, prog) -> str:
     """🗣 สร้างเสียงพากย์ทั้งบทด้วยเสียงที่เลือก → voice.wav เป็นไฟล์เสียงของงาน · คืนคำเตือน (ถ้าได้เสียงสำรอง)"""
     d, o = job_dir(jid), jobs[jid]["opts"]
-    ch = _voice_chunks(o["text"], 300 if str(o["voice"]).startswith("clone:") else 1500)
+    v_ = str(o["voice"])  # Paxa รับได้ 4,900 ตัว/ครั้ง → ก้อนใหญ่สุดเท่าที่ปลอดภัย (รอยต่อน้อย โทนเดียวกัน)
+    ch = _voice_chunks(o["text"], 300 if v_.startswith("clone:") else 3900 if v_.startswith("paxa:") else 1500)
     if not ch:
         raise RuntimeError("บทว่าง")
     t0, wd = time.time(), d / "voice_parts"
@@ -1371,6 +1414,10 @@ def _make_long_voice(jid: str, prog) -> str:
             (sub / "l.txt").write_text("\n".join(f"file '{Path(x).name}'" for x in ff), encoding="utf-8")
             P.run(["ffmpeg", "-y", "-hide_banner", "-f", "concat", "-safe", "0", "-i", str(sub / "l.txt"), "-c:a", "libmp3lame", "-q:a", "2", str(wd / f"fix{k}.mp3")], timeout=120)
             files[k] = wd / f"fix{k}.mp3"
+    try:
+        _same_tone([Path(f) for f in files])
+    except Exception as e:
+        print("🗣 ปรับโทนเสียงไม่ได้ (ใช้เสียงเดิม):", str(e)[-150:])
     lst = []
     for k, (f, (_, gap)) in enumerate(zip(files, ch)):
         w = wd / f"p{k:03}.wav"

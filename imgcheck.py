@@ -76,6 +76,7 @@ def check(shots: list[dict], own: Path, *, fetch=None, progress=lambda p, m: Non
         last = cur(shots[i]) or last
         img[i] = last
     lead = [i for i in body if cur(shots[i])]  # ช็อตที่ "เริ่ม" ภาพใหม่
+    doubt = {i for i in body if trust and shots[i].get("doubt") and not shots[i].get("pin")}
     pool = [f.name for f in sorted(own.iterdir()) if f.is_file() and not f.name.startswith("_")
             and f.suffix.lower() in VID + (".jpg", ".jpeg", ".png", ".webp")
             and not (f.suffix.lower() == ".png" and any(f.with_suffix(v).exists() for v in VID))] if own.is_dir() else []
@@ -117,6 +118,8 @@ def check(shots: list[dict], own: Path, *, fetch=None, progress=lambda p, m: Non
             "ภาพอาจไม่ตรงกับที่พูด" if s is not None and s < WEAK else \
             f"ใช้ภาพนี้ไปแล้ว {seen[c] - 1} ช็อต" if seen[c] > lim and c != prev and not trust else \
             f"ภาพค้าง {span[i]:.0f} วิ" if span[i] > HOLD and c != prev else ""
+        if i in doubt and not why:
+            why = "Gemini ไม่มั่นใจว่าภาพตรงกับประโยคนี้"
         if why and not shots[i].get("pin"):
             flags[i] = why
     swap, changed, items, fetched = {}, [], [], 0
@@ -155,6 +158,9 @@ def check(shots: list[dict], own: Path, *, fetch=None, progress=lambda p, m: Non
             changed.append({"i": i, "from": old, "to": new, "why": why})
         else:
             items.append({"i": i, "img": old, "why": why, "alts": c})
+    for i in sorted(doubt - set(lead)):  # ไม่มีภาพที่ตรงเลย (ใช้ภาพก่อนหน้าต่อ) → บอกบอสให้หามาใส่
+        items.append({"i": i, "img": img.get(i, ""), "why": "ไม่มีภาพที่ตรงประโยคนี้ — ใช้ภาพก่อนหน้าต่ออยู่", "alts": []})
+    items.sort(key=lambda x: x["i"])
     print(f"⏱ 🖼 ตรวจภาพ {len(lead)} ภาพ · เปลี่ยนเอง {len(changed)} · ให้บอสดู {len(items)} · {time.time() - t0:.1f} วิ")
     return {"swap": swap, "items": items[:60], "changed": changed, "scored": S is not None, "total": len(body),
             "videos": len({i for i in lead if is_vid(cur(shots[i]))})}
