@@ -17,7 +17,7 @@ CREDIT = "สติกเกอร์อีโมจิ: Twemoji (CC BY 4.0) htt
 TEXT_STYLES = {  # สีตัวหนังสือ, สีขอบ
     "white": ("FFFFFF", "000000"), "yellow": ("FFD43B", "000000"), "pink": ("FF4FA3", "FFFFFF"), "red": ("FF3B3B", "FFFFFF"),
 }
-MAX_ITEMS = 160
+MAX_ITEMS = 220
 SFX_DIR: Path | None = None  # เสียงฉากที่โปรแกรมโหลดมา (app.py ตั้งให้)
 
 
@@ -39,6 +39,17 @@ def clean(items: list) -> list[dict]:
                             "color": it.get("color") if it.get("color") in TEXT_STYLES else "white"})
             elif kind == "sticker" and str(it.get("emoji")) in EMOJI:
                 out.append({"kind": "sticker", "t": round(t, 2), "d": d, "pos": pos, "emoji": str(it["emoji"])})
+            elif kind == "motion":  # ✨ กราฟิกโมชั่น
+                import mograph as MG
+                m = MG.clean(it)
+                if not m:
+                    continue
+                x = {"kind": "motion", "t": round(t, 2), "d": d, **m, "snd": it.get("snd") is not False}
+                if it.get("mg"):
+                    x["mg"] = True
+                if str(it.get("no") or "").isdigit():
+                    x["no"] = int(it["no"])
+                out.append(x)
             elif kind == "sfx" and str(it.get("fx")) in G.FX_NAMES:
                 out.append({"kind": "sfx", "t": round(t, 2), "d": d, "fx": str(it["fx"])})
             elif kind == "sfx" and amb_file(str(it.get("fx") or ""), None):  # 🔊 เสียงบรรยากาศ/ไฟล์ในคลัง คลอยาวเท่าฉาก
@@ -104,10 +115,16 @@ def apply(base: Path, items: list[dict], out: Path, workdir: Path, progress=lamb
     W, H, dur = int(info["width"]), int(info["height"]), float(info["duration"])
     items = [x for x in items if x["t"] < dur]
     texts = [x for x in items if x["kind"] == "text"]
+    motions = [x for x in items if x["kind"] == "motion"]
     stks = [x for x in items if x["kind"] == "sticker" and (EMOJI_DIR / f"{x['emoji']}.png").is_file()]
     fxs = [(x, sfx_file(x["fx"], workdir) if x["fx"] in G.FX_NAMES else amb_file(x["fx"], workdir))
            for x in items if x["kind"] == "sfx"]
     fxs = [(x, f) for x, f in fxs if f]
+    for x in motions:  # เสียงฟิ้วเบาๆ เฉพาะเปิดบท/เทียบสองฝั่ง
+        if x.get("snd", True) and x["style"] in ("chapter", "versus"):
+            f = sfx_file("whoosh", workdir)
+            if f:
+                fxs.append(({"t": x["t"], "d": 1, "fx": "whoosh", "low": True}, f))
     if not items:
         shutil.copy(base, out)
         return out
@@ -122,7 +139,7 @@ def apply(base: Path, items: list[dict], out: Path, workdir: Path, progress=lamb
                    f"fade=out:st={max(0.1, x['d'] - 0.2):.2f}:d=0.2:alpha=1,setpts=PTS+{x['t']:.3f}/TB[s{k}];"
                    f"{last}[s{k}]overlay={px}:{py}:eof_action=pass:format=auto[v{k}];")
         last = f"[v{k}]"
-    if texts:  # ตัวหนังสือ: ตัวหนาขอบดำหนา เด้งเข้า
+    if texts or motions:  # ตัวหนังสือ: ตัวหนาขอบดำหนา เด้งเข้า
         a = P.Ass(W, H)
         font = P.thai_font()
         fs = int(H * 0.075)
@@ -134,6 +151,13 @@ def apply(base: Path, items: list[dict], out: Path, workdir: Path, progress=lamb
             tag = (f"\\an{an}\\pos({px},{py})\\fn{font}\\fs{fs}\\b1\\bord{max(4, fs // 9)}\\shad3\\1c{G._c(fc)}\\3c{G._c(oc)}"
                    f"\\4c{G._c('000000')}\\4a&H60&\\fscx40\\fscy40\\t(0,150,\\fscx110\\fscy110)\\t(150,250,\\fscx100\\fscy100)\\fad(0,150)")
             a.add("Sub", x["t"], x["t"] + x["d"], x["text"], tag)
+        if motions:
+            import mograph as MG
+            for x in motions:
+                try:
+                    MG.draw(a, {**x, "d": min(x["d"], dur - x["t"])}, W, H)
+                except Exception as e:
+                    print("✨ วาดกราฟิกโมชั่นไม่ได้:", x.get("style"), str(e)[-120:])
         ap = workdir / "overlay.ass"
         a.write(ap)
         vchain += f"{last}{P.ass_filter(ap.name)}[vt];"
@@ -155,12 +179,12 @@ def apply(base: Path, items: list[dict], out: Path, workdir: Path, progress=lamb
                 parts.append(f"[f{k}]")
                 continue
             inputs += ["-i", str(f)]
-            achain += f"[{n_}:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.45,adelay={ms}|{ms}[f{k}];"
+            achain += f"[{n_}:a]aresample=44100,aformat=channel_layouts=stereo,volume={0.22 if x.get('low') else 0.45},adelay={ms}|{ms}[f{k}];"
             parts.append(f"[f{k}]")
         achain += (f"[0:a]aresample=44100,aformat=channel_layouts=stereo[a0];[a0]{''.join(parts)}"
                    f"amix=inputs={len(parts) + 1}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[ao];")
         amap = "[ao]"
-    visual = bool(stks or texts)
+    visual = bool(stks or texts or motions)
     fc = (vchain + achain).rstrip(";")
     cmd = ["ffmpeg", "-y", "-hide_banner", *inputs]
     if fc:

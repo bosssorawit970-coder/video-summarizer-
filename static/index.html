@@ -597,7 +597,7 @@ label.hint:has(> input[type=radio]) + br,label.hint:has(> input[type=checkbox]) 
 #ed .edTr{position:absolute;top:10px;width:22px;height:28px;margin-left:-11px;padding:0;min-height:0;border-radius:6px;background:#8b8b96;display:flex;align-items:center;justify-content:center;z-index:2;box-shadow:0 0 0 2px #17171d}
 #ed .edTr.cus{background:#ffd43b}#ed .edTr.on{background:#ff3d5e}
 #ed .edIt{position:absolute;top:0;height:26px;min-height:0;padding:0 6px;border-radius:6px;font-size:11px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
-#ed .edIt.text{background:#5a3a14;color:#ffe08a}#ed .edIt.sticker{background:#3a2a52;color:#e6d8ff}#ed .edIt.sfx{background:#4a1f1f;color:#ffc2c2;height:22px}
+#ed .edIt.text{background:#5a3a14;color:#ffe08a}#ed .edIt.motion{background:#4b4410;color:#ffe45c}#ed .edMg{width:100%;min-height:42px;border-radius:10px;border:1px solid #3a3a46;background:#1b1b22;color:#f2f2f5;padding:8px 12px;font-size:16px}#ed .edIt.sticker{background:#3a2a52;color:#e6d8ff}#ed .edIt.sfx{background:#4a1f1f;color:#ffc2c2;height:22px}
 #ed .edIt.sub{background:#22222b;color:#d9d9e0;height:26px}
 #ed .edIt.mu{background:#24481f;color:#d8f5c8;height:22px}#ed .edIt.mu.old{background:#1f3a2e}
 #ed .edIt.cutm{background:#e0284e;color:#fff;height:26px;width:18px;padding:0;text-align:center;font-weight:700;z-index:2}
@@ -1512,6 +1512,7 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
       <div class="gpBlock" style="margin:6px 0"><div class="hint">🎨 สไตล์กราฟิก:</div><select id="cutGstyle"><option value="neon">🌈 นีออนเกมมิ่ง</option><option value="classic">🌙 การ์ดเข้มแบบเดิม</option><option value="white_gold">🤍 ขาวล้วน + ทอง (หรู)</option><option value="ivory">📰 งาช้าง + ดำ (นิตยสาร)</option><option value="glass">🪟 กระจกขาวฝ้า</option></select></div>
       <label class="hint"><input type="checkbox" id="cutSubs" checked> ซับตามเสียง</label>
       <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutSfx" checked> เสียงประกอบ/เอฟเฟกต์</label>
+      <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutMotion" checked> ✨ กราฟิกโมชั่น (ป้ายชื่อ เปิดบท ไฮไลต์คำ)</label>
       <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutEnd"> 🎬 ฉากจบ 20 วิ (ปุ่มติดตาม/คลิปถัดไป)</label><br>
       <label class="hint">🎵 เพลงประกอบ <select id="cutMusic" style="max-width:220px"></select></label>
       <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="cutBtn">ตัดต่อเลย</button><button type="button" id="ckBtn">🖼 หาภาพ+ตรวจก่อนตัด</button><button type="button" id="visBtn">🎯 จับคู่ภาพใหม่ทั้งคลิป</button><button type="button" id="redoBtn">🔁 พากย์+จับคู่ใหม่ทั้งคลิป</button><span class="hint" id="cutMsg"></span></div>
@@ -1619,7 +1620,7 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
       </div>
       <div class="edBar"><div class="lb" id="edLb"></div><div class="edTools" id="edTools"></div></div>
       <div class="edAdd">
-        <button type="button" data-add="text" data-ic="text">ข้อความ</button><button type="button" data-add="sticker" data-ic="sticker">สติกเกอร์</button><button type="button" data-add="sfx" data-ic="star">เอฟเฟกต์</button><button type="button" data-add="music" data-ic="music" class="edLong">เพลง</button><button type="button" data-add="gfx" data-ic="gfx">กราฟิก</button>
+        <button type="button" data-add="motion" data-ic="gfx">โมชั่น</button><button type="button" data-add="text" data-ic="text">ข้อความ</button><button type="button" data-add="sticker" data-ic="sticker">สติกเกอร์</button><button type="button" data-add="sfx" data-ic="star">เอฟเฟกต์</button><button type="button" data-add="music" data-ic="music" class="edLong">เพลง</button><button type="button" data-add="gfx" data-ic="gfx">กราฟิก</button>
       </div>
       <div class="edSheet hidden" id="edSheet"></div>
       <input type="file" id="edUp" accept="image/*,video/*" class="hidden">
@@ -3808,7 +3809,7 @@ async function watchCut() {
 $("#cutBtn").onclick = async () => {
   try {
     await api(`/api/jobs/${job.id}/autocut`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
-      fill: document.querySelector("input[name=cutFill]:checked").value, subtitles: $("#cutSubs").checked, sfx: $("#cutSfx").checked, endscreen: $("#cutEnd").checked, gfx_style: $("#cutGstyle").value,
+      fill: document.querySelector("input[name=cutFill]:checked").value, subtitles: $("#cutSubs").checked, sfx: $("#cutSfx").checked, motion: $("#cutMotion").checked, endscreen: $("#cutEnd").checked, gfx_style: $("#cutGstyle").value,
       music: $("#cutMusic").value, fresh: $("#cutFresh").checked})});
     $("#cutFresh").checked = false;
     watchCut();
@@ -3996,6 +3997,8 @@ async function ovlInit() {
   ovlView();
 }
 const opt = (list, v) => list.map(([k, t]) => `<option value="${k}"${k === v ? " selected" : ""}>${t}</option>`).join("");
+const mgName = x => `${(ovlMeta?.motion || {})[x.style] || "กราฟิก"}: ${x.a || (x.items || []).join(" / ")}${x.b ? " · " + x.b : ""}`;
+const mgBox = x => `<div class="pt" style="left:50%;top:${x.style === "quote" || x.style === "chapter" ? 42 : 62}%;transform:translate(-50%,-50%);color:#FFD43B;font-size:.8em">✨ ${esc(x.a || (x.items || []).join(" · "))}</div>`;
 const fxAmb = fx => /^(file|amb|lib):/.test(fx || "");
 const fxName = fx => (ovlMeta?.fx || {})[fx] || (ovlMeta?.amb || {})[fx] || ((ovlMeta?.scene || []).find(q => q[2] === fx) || [])[1] || (fx || "").replace(/^(file|amb|lib):/, "").replace(/\.[a-z0-9]+$/i, "");
 let fxAu = null;
@@ -4006,8 +4009,9 @@ function ovlView() {
       <button type="button" class="tm" data-a="seek" title="ไปที่เวลานี้">▶ ${fmtT(x.t)}</button><button type="button" data-a="now" title="ย้ายมาตำแหน่งวิดีโอตอนนี้" style="padding:2px 8px;min-height:30px">⏱</button>
       ${x.kind === "text" ? `<input type="text" data-f="text" value="${esc(x.text || "")}" placeholder="พิมพ์ข้อความ" maxlength="80"><select data-f="color">${opt(OVL_COL, x.color)}</select>`
         : x.kind === "sticker" ? `<div class="emoGrid">${Object.entries(m.emoji || {}).map(([k, e]) => `<button type="button" data-emo="${k}" class="${k === x.emoji ? "on" : ""}" title="${e}"><img src="/emoji/${k}.png" alt="${e}"></button>`).join("")}</div>`
+        : x.kind === "motion" ? `<span class="hint">✨ ${esc(mgName(x))}</span>`
         : `${fxAmb(x.fx) ? `<span class="hint">เสียงฉาก: ${esc(fxName(x.fx))} · ${x.d} วิ</span>` : `<select data-f="fx">${opt(Object.entries(m.fx || {}), x.fx)}</select>`}<button type="button" data-a="hear" style="padding:2px 8px;min-height:30px">🔈 ฟัง</button>`}
-      ${x.kind !== "sfx" ? `<select data-f="pos">${opt(OVL_POS, x.pos)}</select><select data-f="d">${opt([["1.5", "1.5 วิ"], ["2.5", "2.5 วิ"], ["4", "4 วิ"], ["6", "6 วิ"]], String(x.d))}</select>` : ""}
+      ${x.kind !== "sfx" && x.kind !== "motion" ? `<select data-f="pos">${opt(OVL_POS, x.pos)}</select><select data-f="d">${opt([["1.5", "1.5 วิ"], ["2.5", "2.5 วิ"], ["4", "4 วิ"], ["6", "6 วิ"]], String(x.d))}</select>` : ""}
       <button type="button" data-a="del" title="ลบ" style="padding:2px 8px;min-height:30px">✕</button></div>`).join("")
     : '<div class="hint">ยังไม่มี — หยุดวิดีโอตรงที่ต้องการแล้วกดปุ่มด้านบน</div>';
   $("#ovlCredit").textContent = ovl.some(x => x.kind === "sticker") ? `ถ้าใช้สติกเกอร์ ใส่เครดิตในคำอธิบายคลิป: ${m.credit || ""}` : "";
@@ -4026,7 +4030,7 @@ function ovlPrev() {  // ตัวอย่างบนวิดีโอ (เ�
   box.style.top = (v.offsetTop) + "px"; box.style.height = v.offsetHeight + "px";
   box.innerHTML = ovl.filter(x => x.kind !== "sfx" && t >= x.t && t < x.t + +x.d).map(x => x.kind === "text"
     ? `<div class="pt" style="${P_[x.pos]};color:${OVL_HEX[x.color] || "#fff"}">${esc(x.text || "")}</div>`
-    : `<img class="pe" style="${P_[x.pos]}" src="/emoji/${x.emoji}.png" alt="">`).join("");
+    : x.kind === "motion" ? mgBox(x) : `<img class="pe" style="${P_[x.pos]}" src="/emoji/${x.emoji}.png" alt="">`).join("");
 }
 function ovlChanged() {
   ovl.sort((a, b) => a.t - b.t); ovlView();
@@ -4220,7 +4224,7 @@ function edRender() {
   ovl.forEach((x, i) => {
     if (x.kind === "sfx") return;
     const on = edSel?.k === "ovl" && edSel.i === i;
-    h += `<button type="button" class="edIt ${x.kind}${on ? " on" : ""}" data-ov="${i}" style="left:${X(x.t)}px;width:${Math.max(30, x.d * Z)}px;height:22px">${x.kind === "text" ? esc(x.text || "(ยังไม่พิมพ์)") : `<img src="/emoji/${x.emoji}.png" alt="สติกเกอร์">`}</button>`;
+    h += `<button type="button" class="edIt ${x.kind}${on ? " on" : ""}" data-ov="${i}" style="left:${X(x.t)}px;width:${Math.max(30, x.d * Z)}px;height:22px">${x.kind === "text" ? esc(x.text || "(ยังไม่พิมพ์)") : x.kind === "motion" ? "✨ " + esc(x.a || (x.items || []).join(" · ") || "(ยังไม่พิมพ์)") : `<img src="/emoji/${x.emoji}.png" alt="สติกเกอร์">`}</button>`;
   });
   h += `</div><div class="edRow" style="top:102px;height:22px">`;
   ovl.forEach((x, i) => {
@@ -4315,7 +4319,7 @@ function edPreview() {  // ตัวอย่างของที่ยัง�
     bottom: "left:50%;bottom:20%;transform:translateX(-50%)", tl: "left:5%;top:6%", tr: "right:5%;top:6%", bl: "left:5%;bottom:20%", br: "right:5%;bottom:20%"};
   ov.innerHTML = ovl.filter(x => x.kind !== "sfx" && t >= x.t && t < x.t + +x.d).map(x => x.kind === "text"
     ? `<div class="pt" style="${P_[x.pos] || P_.mid};color:${OVL_HEX[x.color] || "#fff"}">${esc(x.text || "")}</div>`
-    : `<img class="pe" style="${P_[x.pos] || P_.tr}" src="/emoji/${x.emoji}.png" alt="">`).join("");
+    : x.kind === "motion" ? mgBox(x) : `<img class="pe" style="${P_[x.pos] || P_.tr}" src="/emoji/${x.emoji}.png" alt="">`).join("");
 }
 function edTools() {
   const s = edSel, sh = edSh(), sc = edScenes();
@@ -4332,7 +4336,7 @@ function edTools() {
     tools = [["trOpen", "เปลี่ยนแบบ", ED_I.tr], ["playTr", "ดูรอยต่อ", ED_I.play]];
   } else if (s?.k === "ovl" && ovl[s.i]) {
     const x = ovl[s.i];
-    lb = x.kind === "text" ? `ตัวหนังสือ “${x.text || ""}” · ${edT(x.t)}` : x.kind === "sticker" ? `สติกเกอร์ · ${edT(x.t)}` : `${fxAmb(x.fx) ? "เสียงฉาก" : "เสียง"} ${fxName(x.fx)} · ${edT(x.t)}${fxAmb(x.fx) ? `–${edT(x.t + x.d)} · ดัง ${Math.round((x.vol ?? .5) * 100)}%` : ""}`;
+    lb = x.kind === "text" ? `ตัวหนังสือ “${x.text || ""}” · ${edT(x.t)}` : x.kind === "sticker" ? `สติกเกอร์ · ${edT(x.t)}` : x.kind === "motion" ? `✨ ${mgName(x)} · ${edT(x.t)}` : `${fxAmb(x.fx) ? "เสียงฉาก" : "เสียง"} ${fxName(x.fx)} · ${edT(x.t)}${fxAmb(x.fx) ? `–${edT(x.t + x.d)} · ดัง ${Math.round((x.vol ?? .5) * 100)}%` : ""}`;
     tools = [["ovEdit", "แก้", ED_I.edit], ...(x.kind === "sfx" ? [["hear", "ฟัง", ED_I.hear]] : []), ["here", "ย้ายมาตรงนี้", ED_I.here], ["ovDel", "ลบ", ED_I.del]];
   } else if (s?.k === "sub") {
     const r = edSubs().find(q => q[0] === s.i);
@@ -4480,10 +4484,19 @@ function edOvSheet(i) {
     <div class="lab">สี</div><div class="edChips">${OVL_COL.map(([k, t]) => `<button type="button" class="edCol${k === x.color ? " on" : ""}" data-f="color" data-v="${k}" aria-label="${t}" style="background:${OVL_HEX[k]}"></button>`).join("")}</div>${pos}`;
   else if (x.kind === "sticker") body = `<div class="lab">สติกเกอร์</div><div class="edChips">${Object.entries(m.emoji || {}).map(([k, e]) => `<button type="button" class="edEmo${k === x.emoji ? " on" : ""}" data-f="emoji" data-v="${k}" aria-label="${e}"><img src="/emoji/${k}.png" alt=""></button>`).join("")}</div>${pos}
     <div class="hint" style="color:#b9b9c4;margin-top:8px">${esc(m.credit || "")}</div>`;
+  else if (x.kind === "motion") {
+    const two = ["versus", "flow"].includes(x.style), L = {name: ["ชื่อ", "เป็นใคร (ว่างได้)"], chapter: ["ชื่อบท", ""], key: ["คำที่จะไฮไลต์", ""], quote: ["คำพูด", "คนพูด (ว่างได้)"], versus: ["ฝั่งซ้าย", "ฝั่งขวา"], flow: ["จาก", "เป็น"], list: ["หัวข้อ (ว่างได้)", ""], stat: ["ตัวเลข เช่น 33 ตอน", "คืออะไร (ว่างได้)"]}[x.style] || ["ข้อความ", ""];
+    body = `<div class="lab">แบบ</div><div class="edChips">${Object.entries(m.motion || {}).map(([k, t]) => `<button type="button" data-f="style" data-v="${k}" class="${k === x.style ? "on" : ""}">${t}</button>`).join("")}</div>
+      <div class="lab">${L[0]}</div><input type="text" class="edMg" data-mg="a" maxlength="60" value="${esc(x.a || "")}">
+      ${L[1] ? `<div class="lab">${L[1]}</div><input type="text" class="edMg" data-mg="b" maxlength="44" value="${esc(x.b || "")}">` : ""}
+      ${x.style === "list" ? `<div class="lab">รายการ 2-4 ข้อ (คั่นด้วยเครื่องหมาย ,)</div><input type="text" class="edMg" data-mg="items" maxlength="120" value="${esc((x.items || []).join(", "))}">` : ""}
+      <div class="lab">ขึ้นนาน</div><div class="edChips">${[3, 4, 5.5, 7].map(v => `<button type="button" data-f="d" data-v="${v}" class="${+x.d === v ? "on" : ""}">${v} วิ</button>`).join("")}</div>
+      <div class="hint" style="color:#b9b9c4;margin-top:8px">ภาพเคลื่อนไหวจริงขึ้นหลังกด "ทำวิดีโอ"</div>`;
+  }
   else body = `${fxAmb(x.fx) ? `<div class="lab">ความดัง</div><div class="edChips">${[[.25, "เบามาก"], [.5, "ปกติ"], [.8, "ดังขึ้น"], [1.2, "ดังสุด"]].map(([v, t]) => `<button type="button" data-f="vol" data-v="${v}" class="${Math.abs((x.vol ?? .5) - v) < .01 ? "on" : ""}">${t}</button>`).join("")}</div>
     <div class="lab">ยาว</div><div class="edChips">${[3, 5, 8, 15, 30].map(v => `<button type="button" data-f="d" data-v="${v}" class="${+x.d === v ? "on" : ""}">${v} วิ</button>`).join("")}</div>` : ""}<div class="lab">เสียง (แตะเพื่อฟังและเลือก · ดังไม่เกินเสียงพากย์)</div><div class="edChips">${Object.entries(m.fx || {}).map(([k, t]) => `<button type="button" data-f="fx" data-v="${k}" class="${k === x.fx ? "on" : ""}">${esc(t)}</button>`).join("")}</div>
     <div class="lab">เสียงฉาก (คลอยาวเท่าฉาก · โหลดฟรีครั้งแรก 5-30 วิ)</div><div class="edChips">${(m.scene || []).map(([c, t, ref]) => `<button type="button" data-snd="${c}" class="${ref === x.fx ? "on" : ""}">${esc(t)}</button>`).join("")}${Object.entries(m.amb || {}).filter(([k]) => !/rain|waves|fire|war|night|space|wind/.test(k)).map(([k, t]) => `<button type="button" data-snd="${k}" class="${k === x.fx ? "on" : ""}">${esc(t)}</button>`).join("")}</div>`;
-  edSheet(`<div class="row" style="gap:8px"><h4>${x.kind === "text" ? "ตัวหนังสือ" : x.kind === "sticker" ? "สติกเกอร์" : "เสียงเอฟเฟกต์"} · ${edT(x.t)}</h4>${close}</div>${body}
+  edSheet(`<div class="row" style="gap:8px"><h4>${x.kind === "text" ? "ตัวหนังสือ" : x.kind === "sticker" ? "สติกเกอร์" : x.kind === "motion" ? "กราฟิกโมชั่น" : "เสียงเอฟเฟกต์"} · ${edT(x.t)}</h4>${close}</div>${body}
     <div class="edRowBtns"><button type="button" data-s="ovDel">ลบ</button><button type="button" data-s="here">ย้ายมาตรงนี้</button><button type="button" class="pri" data-s="close">เสร็จ</button></div>`);
   $("#edSheet").dataset.i = i;
   if (x.kind === "text" && !x.text) setTimeout(() => $("#edTxt")?.focus(), 60);
@@ -4750,7 +4763,7 @@ document.querySelectorAll("#ed [data-add]").forEach(b => b.onclick = () => {
     L.push(m); L.sort((x, y) => x.at - y.at);
     edSel = {k: "mu", i: L.indexOf(m)}; edlChanged(); edMuSheet(edSel.i, true); return;
   }
-  const it = k === "text" ? {kind: "text", t, d: 2.5, pos: "mid", text: "", color: "yellow"}
+  const it = k === "motion" ? {kind: "motion", t, d: 4, style: "name", a: "", b: "", snd: true} : k === "text" ? {kind: "text", t, d: 2.5, pos: "mid", text: "", color: "yellow"}
     : k === "sticker" ? {kind: "sticker", t, d: 2.5, pos: "tr", emoji: "1f631"} : {kind: "sfx", t, d: 1, fx: "pop"};
   ovl.push(it); ovl.sort((a, c) => a.t - c.t); ovlView();
   edSel = {k: "ovl", i: ovl.indexOf(it)}; edRender(); edOvSheet(edSel.i);
@@ -4841,7 +4854,7 @@ $("#edSheet").addEventListener("click", async e => {
     x[f.dataset.f] = ["d", "vol"].includes(f.dataset.f) ? +f.dataset.v : f.dataset.v;
     sh.querySelectorAll(`[data-f="${f.dataset.f}"]`).forEach(y => y.classList.toggle("on", y === f));
     if (f.dataset.f === "fx") { x.d = 1; delete x.vol; delete x.auto; fxPlay(x); }
-    edOvChanged(); return;
+    edOvChanged(); if (f.dataset.f === "style") edOvSheet(ovl.indexOf(x)); return;
   }
   if (s === "close") { edSheetClose(); ["i", "vs", "tk", "mu", "gfxk"].forEach(k => delete sh.dataset[k]); edMuAudio?.pause(); return; }
   if (s === "trOne" || s === "trAll") {
@@ -4864,8 +4877,10 @@ $("#edUp").onchange = async () => {  // Shorts: อัปโหลดภาพ/�
   edRender();
 };
 $("#edSheet").addEventListener("input", e => {
-  if (e.target.id !== "edTxt") return;
+  if (e.target.id !== "edTxt" && !e.target.dataset.mg) return;
   const x = ovl[+$("#edSheet").dataset.i]; if (!x) return;
+  const mg = e.target.dataset.mg;
+  if (mg) { x[mg] = mg === "items" ? e.target.value.split(/[,\n]/).map(v => v.trim()).filter(Boolean).slice(0, 4) : e.target.value; edPreview(); clearTimeout(ovlSaveT); ovlSaveT = setTimeout(() => { ovlChanged(); edRender(); }, 600); return; }
   x.text = e.target.value; edPreview();
   clearTimeout(ovlSaveT); ovlSaveT = setTimeout(() => { ovlChanged(); edRender(); }, 600);
 });

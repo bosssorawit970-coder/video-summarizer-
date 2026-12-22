@@ -52,11 +52,13 @@ def _same(files: list[Path]) -> list[str]:
     return out
 
 
-def ask(texts: list[str], tiles: list[dict], title: str, cap: float = 150, say=lambda m: None) -> dict | None:
+def ask(texts: list[str], tiles: list[dict], title: str, cap: float = 150, say=lambda m: None, only: set[int] | None = None) -> dict | None:
     """tiles = [{code, img}] → {"tiles": {...}, "lines": {i: [code, …]}} · ใช้ไม่ได้ = None"""
     import footage as FT
     parts = FT._sheets(tiles)
     pr = PROMPT.format(title=(title or "-")[:200], lines="\n".join(f"{i + 1}. {t[:220]}" for i, t in enumerate(texts)))
+    if only:
+        pr += "\nOnly these line ids need a picture now (use the other lines as context, do not output them): " + ", ".join(str(i + 1) for i in sorted(only))
     codes, t0 = {t["code"] for t in tiles}, time.time()
     for k in range(3):
         left = cap - (time.time() - t0)
@@ -74,7 +76,7 @@ def ask(texts: list[str], tiles: list[dict], title: str, cap: float = 150, say=l
                     continue
                 if 0 <= i < len(texts):
                     got[i] = [c for c in (str(v).strip().upper() for v in x.get("pick") or []) if c in codes][:4]
-            if len(got) >= 0.7 * len(texts) and sum(1 for v in got.values() if v) >= 0.3 * len(texts):
+            if only is not None or len(got) >= 0.7 * len(texts) and sum(1 for v in got.values() if v) >= 0.3 * len(texts):
                 return {"tiles": {str(a): str(b)[:80] for a, b in (d.get("tiles") or {}).items()}, "lines": got}
             print(f"🎯 Gemini ตอบไม่ครบ ({len(got)}/{len(texts)} ช็อต) — ลองใหม่")
         except Exception as e:

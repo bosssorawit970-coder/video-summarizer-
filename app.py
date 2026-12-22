@@ -1254,7 +1254,7 @@ def _vis_footage(jid: str, sh: list[dict], vids: list[Path], prog) -> int | None
     body = [x for x in sh if not x.get("head") and (x.get("text") or "").strip()]
     photos = [f for f in AC._pool(own) if not f.name.startswith(("foot_", AC.AUTO))]
     wk = _work(d, "work_foot")
-    sc = FT.scene_pool(vids, wk, 72, lambda p, m: prog(30 + p * 0.3, m)) if vids else []
+    sc = FT.scene_pool(vids, wk, 150, lambda p, m: prog(30 + p * 0.3, m)) if vids else []
     if not sc and len(photos) < 2:
         return None
     lens = [float(x.get("end") or 0) - float(x.get("start") or 0) for x in body]
@@ -1288,7 +1288,75 @@ def _vis_footage(jid: str, sh: list[dict], vids: list[Path], prog) -> int | None
         if made[key]:
             x["own"] = made[key]
             n += 1
+    try:
+        n += _find_missing(jid, sh, body, lens, vids, prog)
+    except Exception as e:
+        print("🔎 หาฉากที่ขาดไม่ได้:", str(e)[-150:])
     save(jid, vis=True)
+    return n
+
+
+def _find_missing(jid: str, sh: list[dict], body: list[dict], lens: list[float], vids: list[Path], prog, cap: float = 300) -> int:
+    """🔎 ช็อตที่ไม่มีภาพตรงเลย → ค้น YouTube เฉพาะฉากนั้น → Gemini เทียบกับบทก่อนใส่ · เพดานรวม ~5 นาที · ไม่ตรง = ไม่ใส่"""
+    import footage as FT
+    import visionmatch as VM
+    from collections import defaultdict
+    from concurrent.futures import ThreadPoolExecutor, wait
+    d, t0 = job_dir(jid), time.time()
+    o = jobs[jid].get("opts") or {}
+    miss = [k for k, x in enumerate(body) if x.get("doubt") and not x.get("pin")]
+    if len(miss) < 2 or not (o.get("foot_auto") or o.get("foot_urls")):
+        return 0
+    qs: dict = defaultdict(float)
+    for k in miss:
+        q = (body[k].get("search") or "").strip()
+        if q:
+            qs[q] += lens[k]
+    top = sorted(qs, key=lambda q: -qs[q])[:5]
+    prog(94, f"🔎 หาฉากที่ขาด {len(miss)} ช็อต")
+    known, urls = set(o.get("foot_urls") or []) | set(jobs[jid].get("foot_found") or []), []
+    for q in top:
+        try:
+            for r in FT._search(q, 5):
+                if 40 <= r["duration"] <= 900 and r["url"] not in known and "/shorts/" not in r["url"]:
+                    known.add(r["url"])
+                    urls.append(r["url"])
+                    break
+        except Exception as e:
+            print("🔎 ค้นไม่ได้:", q, str(e)[:100])
+        if time.time() - t0 > 60 or len(urls) >= 4:
+            break
+    if not urls:
+        return 0
+    ex = ThreadPoolExecutor(2)
+    fs = [ex.submit(FT.fetch, [u], d / "footage3" / str(k)) for k, u in enumerate(urls)]
+    wait(fs, timeout=max(20, cap * 0.45 - (time.time() - t0)))
+    ex.shutdown(wait=False, cancel_futures=True)
+    new = [v for f in fs if f.done() and not f.cancelled() and not f.exception() for v in f.result()]
+    if not new or time.time() - t0 > cap * 0.65:
+        return 0
+    sc = FT.scene_pool(new, _work(d, "work_foot3"), 90)
+    if not sc:
+        return 0
+    prog(96, f"🔎 Gemini ดู {len(sc)} ฉากใหม่")
+    tiles = [{"code": f"V{k + 1}", "img": s["img"]} for k, s in enumerate(sc)]
+    r = VM.ask([x["text"] for x in body], tiles, o.get("title") or "", max(25, cap - (time.time() - t0)), only=set(miss))
+    n = 0
+    if r:
+        want = {i: r["lines"].get(k) or [] for i, k in enumerate(miss)}
+        codes = VM.choose(want, len(miss), [lens[k] for k in miss], {f"V{k + 1}": {"key": f"V{k + 1}", "len": s["len"]} for k, s in enumerate(sc)})
+        for i, (k, c) in enumerate(zip(miss, codes)):
+            if not c or c not in want[i]:  # เอาเฉพาะที่ Gemini บอกว่าตรงกับประโยคนี้เอง
+                continue
+            p, out = sc[int(c[1:]) - 1], d / "own" / f"foot_{sh.index(body[k]):03}.mp4"
+            try:
+                FT.cut_at(p["video"], p["start"], max(1.6, min(p["len"], lens[k] + 0.8)), out)
+                body[k]["own"], body[k]["doubt"] = out.name, False
+                n += 1
+            except Exception as e:
+                print("🔎 ตัดฉากไม่ได้:", str(e)[:100])
+    shutil.rmtree(_work(d, "work_foot3"), ignore_errors=True)
+    print(f"⏱ 🔎 หาฉากที่ขาด {len(miss)} ช็อต → ได้ {n} · {time.time() - t0:.0f} วิ")
     return n
 
 
@@ -1688,6 +1756,51 @@ def _soundscape(jid: str, o: dict, tl: dict, mu) -> str:
     return " · ".join(note)
 
 
+def _motions(jid: str, o: dict) -> str:
+    """✨ กราฟิกโมชั่น: เลือกครั้งแรกที่ตัด (หรือหาใหม่ทั้งหมด) → เป็นของบนไทม์ไลน์ · บอสแก้/ลบแล้วไม่เติมกลับ · ปิดได้"""
+    import mograph as MG
+    import overlays as OV
+    d, j = job_dir(jid), jobs[jid]
+    if o.get("_editor"):
+        return ""
+    ov = list(j.get("overlays") or [])
+    if not o.get("motion", True):
+        rest = [x for x in ov if not x.get("mg")]
+        if len(rest) != len(ov):
+            save(jid, overlays=rest)
+        save(jid, mg_done=False)
+        return ""
+    if j.get("mg_done") and not o.get("fresh"):
+        return ""
+    t0 = time.time()
+    try:
+        sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+        lines, head, busy = [], "", []
+        for x in sh:
+            if x.get("head"):
+                head = str(x.get("chapter") or x.get("text") or "")
+                continue
+            if not (x.get("text") or "").strip():
+                continue
+            a, b = float(x.get("start") or 0), float(x.get("end") or 0)
+            lines.append((a, b, x["text"], head))
+            head = ""
+            if isinstance(x.get("gfx"), dict) and x["gfx"].get("kind"):
+                busy.append((a, b))
+        busy += [(float(x["t"]), float(x["t"]) + float(x["d"])) for x in ov if x["kind"] in ("text", "sticker")]
+        total = float(j.get("output_duration") or 0) or (lines[-1][1] if lines else 0)
+        got = MG.pick(lines, total, str((j.get("opts") or {}).get("title") or ""), "gemini" if os.environ.get("GEMINI_API_KEY") else "", busy=busy)
+        cuts = _edl_clean(j.get("edl_applied"))["cuts"]
+        for x in got:
+            x["t"], x["snd"] = _cut_map(cuts, x["t"]), bool(o.get("sfx", True))
+        save(jid, overlays=OV.clean([x for x in ov if not x.get("mg")] + got), mg_done=True)
+        print(f"⏱ ✨ เลือกกราฟิกโมชั่น {len(got)} จุด {time.time() - t0:.0f} วิ")
+        return f"กราฟิกโมชั่น {len(got)} จุด" if got else ""
+    except Exception as e:
+        traceback.print_exc()
+        return "ใส่กราฟิกโมชั่นไม่ได้: " + str(e)[-80:]
+
+
 def do_autocut(jid: str, o: dict) -> None:
     """🎬 ตัดต่อคลิปยาวให้เสร็จทั้งคลิป จากช็อตลิสต์ + เสียงพากย์ + รูปของบอส → final.mp4"""
     import autocut as AC
@@ -1763,6 +1876,8 @@ def do_autocut(jid: str, o: dict) -> None:
         (d / "final_base.mp4").unlink(missing_ok=True)  # ✨ ของที่บอสใส่เพิ่ม (ตัวหนังสือ/สติกเกอร์/เสียง) ใส่ใหม่ลงคลิปที่ตัดใหม่
         prog(96, "🎼 ใส่เพลงตามช่วง + เสียงในฉากวิดีโอ")
         note = _soundscape(jid, o, r["tl"], mu)
+        mo = _motions(jid, o)
+        note = " · ".join(x for x in (note, mo) if x)
         save(jid, cut={**(j.get("cut") or {}), "music": o.get("music") or "", "music_volume": o.get("music_volume", 0.2)})
         if _edl_on(j):
             prog(97, "✂️ ตัดช่วงที่ลบ + ปรับเสียง + ใส่เพลงตามหน้าตัดต่อ")
@@ -3240,7 +3355,7 @@ async def autocut_export(req: Request):
     o = {"fill": body.get("fill") if body.get("fill") in ("photos", "mixed", "web") else "reuse",
          "subtitles": _bool(body.get("subtitles"), True), "sfx": _bool(body.get("sfx"), True),
          "music": str(body.get("music") or ""), "music_volume": max(0.0, min(1.0, _num(body.get("music_volume"), 0.2))),
-         "endscreen": _bool(body.get("endscreen"), False), "fresh": _bool(body.get("fresh"), False),
+         "motion": _bool(body.get("motion"), True), "endscreen": _bool(body.get("endscreen"), False), "fresh": _bool(body.get("fresh"), False),
          "gfx_style": str(body.get("gfx_style") or "neon") if str(body.get("gfx_style") or "neon") in G2.STYLES else "neon"}
     if body.get("from_editor"):
         o["_editor"] = True
@@ -3695,6 +3810,7 @@ def do_overlays(jid: str) -> None:
 
 async def overlays_api(req: Request):
     """GET = รายการของที่ใส่เพิ่ม · POST {items, apply} = บันทึก (+ ใส่ลงคลิป)"""
+    import mograph as MG
     import overlays as OV
     import soundscape as SS
     jid = req.path_params["jid"]
@@ -3703,7 +3819,7 @@ async def overlays_api(req: Request):
         return err
     if req.method == "GET":
         return JSONResponse({"items": j.get("overlays") or [], "emoji": OV.EMOJI, "fx": G2.FX_NAMES, "credit": OV.CREDIT,
-                             "scene": [[x[0], x[1], "file:" + SS.SND_PRE + x[1].replace("/", "-") + ".m4a"] for x in SS.SOUNDS],
+                             "motion": MG.STYLES, "scene": [[x[0], x[1], "file:" + SS.SND_PRE + x[1].replace("/", "-") + ".m4a"] for x in SS.SOUNDS],
                              "amb": {"amb:" + k: SS.label("amb:" + k) for k in G2.AMB}})
     story = (j.get("opts") or {}).get("mode") == "story"
     if (j.get("status") != "done") if story else ((j.get("cut") or {}).get("status") != "done"):
