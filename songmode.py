@@ -175,7 +175,7 @@ def lyric_hook(segs: list[dict], title: str, dur: float) -> tuple[float, float] 
     end = st
     tline = next((i for i in pick if tw and (tw in L[i][2] or sim(tw, L[i][2][-len(tw):]) >= 0.7)), None)
     for i in pick:
-        if L[i][1] - st > (26 if tline is not None else HOOK[1]):
+        if L[i][1] - st > (30 if tline is not None else HOOK[1]):
             break
         end = L[i][1]
         if tline is not None and i >= tline and end - st >= HOOK[0]:
@@ -215,7 +215,7 @@ def find_hook(src: Path, dur: float, work: Path, title: str = "", model: str = "
     except Exception:
         bts = []
     a = _snap(a, bts)
-    b = max(a + HOOK[0], min(a + (26 if how == "ท่อนที่ร้องซ้ำ" else HOOK[1]), b))
+    b = max(a + HOOK[0], min(a + (30 if how == "ท่อนที่ร้องซ้ำ" else HOOK[1]), b))
     b = min(dur, _snap(b, bts, 0.4))
     print(f"⏱ 🎵 หาท่อนฮุค ({how}) {P.fmt_time(a)}-{P.fmt_time(b)} ใน {time.time() - t0:.0f} วิ")
     return a, b, how
