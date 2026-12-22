@@ -192,6 +192,8 @@ def guess(narration: str) -> dict | None:
         if not m:
             continue
         value, rest = m.group(1), m.group(2)
+        if k and merged[k - 1].endswith("ที่"):
+            continue  # ลำดับที่ (ตอนที่ 33 / ครั้งที่ 2) ไม่ใช่สถิติ
         if re.fullmatch(r"(25|19|20)\d\d", value.replace(",", "")):
             continue  # น่าจะเป็นปี
         unit = rest
@@ -203,6 +205,8 @@ def guess(narration: str) -> dict | None:
         if len(value.replace(",", "")) < 2 and not unit:
             continue
         unit = re.split(r"(?<=[ก-๙])(?=ที่|และ|ซึ่ง|แต่|ของ|เลย|เท่านั้น|เมื่อ)", unit)[0]
+        if unit in ("ของ", "ที่", "และ", "ใน", "ซึ่ง", "แต่", "จาก", "เมื่อ", "ก็", "แล้ว", "เขา", "เธอ"):
+            unit = ""
         before = [w for w in merged[max(0, k - 4):k] if w not in _SKIP and re.search(r"[ก-๙A-Za-z]", w)]
         label = "".join(before[-2:])
         if len(label) > 18:  # ตัดคำไม่ได้ (ไม่มีตัวตัดคำ) → ไม่ใส่คำอธิบาย ดีกว่าตัดกลางคำ

@@ -592,7 +592,14 @@ def _user_gfx(scenes: list[dict], sc: list[dict], sd: Path, cache: Path, progres
         try:
             bgi = sd / str(x.get("img") or "") if x.get("img") else None  # ภาพของฉาก (ถ้าเป็นภาพนิ่ง) เป็นพื้น + ตัวเลขทับ
             if not (bgi and bgi.is_file() and bgi.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")):
+                vf = bgi if bgi and bgi.is_file() else None
                 bgi = None
+                if vf and g.get("kind") in GX.PHOTO_ONLY:  # ฉากเป็นวิดีโอ → ใช้ภาพนิ่งจากวิดีโอเป็นพื้น (เดิมไม่มีพื้น = จอดำ)
+                    fr = sd / f"gfxbg_{k:03}.jpg"
+                    P.run(["ffmpeg", "-y", "-v", "error", "-ss", "0.8", "-i", str(vf), "-frames:v", "1", "-q:v", "2", str(fr)], timeout=30)
+                    if not fr.is_file():
+                        raise RuntimeError("ดึงภาพจากวิดีโอไม่ได้")
+                    bgi = fr
             def _st(nm):
                 p_ = sd / str(nm or "")
                 return p_ if nm and p_.is_file() and p_.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") else None
