@@ -294,6 +294,24 @@ def find_hook(src: Path, dur: float, work: Path, title: str = "", model: str = "
     return a, b, how
 
 
+def _skip_black(src: Path, t: float, dur: float) -> float:
+    """ภาพช่วงเริ่มที่ t ยังเป็นจอดำ/กำลังจางเข้า (MV มักเปิดจากดำ) → เลื่อนไปจุดที่เห็นภาพแล้ว · ดู 12 วิ เพดาน 15 วิ"""
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-ss", f"{t:.2f}", "-t", "12", "-i", str(src), "-an",
+                            "-vf", "scale=320:-2,blackdetect=d=0.05:pix_th=0.10:pic_th=0.95", "-f", "null", "-"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
+    except Exception:
+        return t
+    cur = 0.0
+    for a, b in re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", r.stderr or ""):
+        if float(a) <= cur + 0.6:
+            cur = float(b)
+    if cur <= 0 or t + cur + 0.6 > dur - 5:
+        return t
+    print(f"🎵 ข้ามจอดำต้นช่วง {cur:.1f} วิ")
+    return t + cur + 0.6  # เผื่อช่วงจางเข้าให้ภาพสว่างเต็ม
+
+
 def _ranges(dur: float, a: float, b: float, lens: list[float]) -> list[float]:
     """จุดเริ่มภาพ MV สำหรับแต่ละท่อนพากย์ — เรียงตามเพลง ไม่ทับช่วงฮุค กระจายทั้งเพลง"""
     free = [(0.0, max(0.0, a - 1.0)), (min(dur, b + 1.0), dur)]
@@ -385,7 +403,7 @@ def make_song_plan(segs: list[dict], provider: str, target: float, dur: float, t
         raise RuntimeError("AI เขียนบทวิเคราะห์เพลงไม่ได้ ลองใหม่อีกครั้ง")
     body = [t for t in (intro, meaning) if t]
     est = lambda t: max(3.0, len(re.sub(r"\s", "", t)) / 11.0 + 0.8)
-    starts = _ranges(dur, a, b, [est(t) for t in body])
+    starts = [_skip_black(src, x, dur) for x in _ranges(dur, a, b, [est(t) for t in body])]
     clips = [{"start": st, "end": min(dur, st + est(t)), "narration": t, "orig_vol": UNDER, "fit": True}
              for t, st in zip(body, starts)]
     for c in clips:  # บอส: เพลงคลอตั้งแต่ต้นคลิป ต่อเนื่อง แล้วค่อยๆ ดังขึ้นจนตัดเข้าฮุค (คำนวณตอนตัดต่อ)
