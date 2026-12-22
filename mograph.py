@@ -87,6 +87,8 @@ def pick(lines: list[tuple], total: float, title: str = "", provider: str = "", 
         if not x or not 0 <= k < len(lines):
             continue
         a0, b0, text = float(lines[k][0]), float(lines[k][1]), lines[k][2]
+        if not r.get("sure") and ("waitwhat" in _n(x["a"]) or (x["style"] in ("key", "chapter") and k >= len(lines) - 2)):
+            continue  # ชื่อช่อง/ประโยคลาท้าย ไม่ใช่เนื้อหา
         near = _n(" ".join(q[2] for q in lines[max(0, k - 1):k + 2]))
         st = x["style"]
         if st == "chapter":
@@ -109,8 +111,6 @@ def pick(lines: list[tuple], total: float, title: str = "", provider: str = "", 
                 x["b"] = ""
             if st == "flow" and not re.search(r"กลายเป็น|เปลี่ยน|มาเป็น|กลับเป็น|จาก.{1,60}(เป็น|สู่)", text):
                 continue  # ไม่ได้พูดถึงการเปลี่ยนแปลงจริง (เคยได้ "TheBee Zecter → ปฏิเสธเขา")
-            if st == "key" and (k >= len(lines) - 2 or _n(x["a"]) in ("waitwhat",)):
-                continue
             if st == "name" and (_n(x["a"]) in names or not x["b"]):
                 continue
         # เวลา: ขึ้นตอนที่พูดถึงคำนั้น (ตามตำแหน่งคำในประโยค)
