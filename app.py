@@ -4478,6 +4478,7 @@ async def render_job(req: Request):
                           **({"orig_vol": max(0.0, min(1.0, _num(c.get("orig_vol"), 0)))} if c.get("orig_vol") is not None else {}),
                           **({"song": str(c.get("song"))[:8]} if c.get("song") else {}),
                           **({"fit": True} if c.get("fit") else {}),
+                          **({"bed": True} if c.get("bed") else {}),
                           **({"lead": {"t": _num((c.get("lead") or {}).get("t"), 0), "d": max(0.5, min(6.0, _num((c.get("lead") or {}).get("d"), 3)))}} if isinstance(c.get("lead"), dict) else {}),
                           **({"fade_out": max(0.0, min(3.0, _num(c.get("fade_out"), 0)))} if c.get("fade_out") else {}),
                           **({"src": src} if src else {})})

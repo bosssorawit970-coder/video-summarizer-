@@ -328,7 +328,8 @@ def make_song_plan(segs: list[dict], provider: str, target: float, dur: float, t
     starts = _ranges(dur, a, b, [est(t) for t in body])
     clips = [{"start": st, "end": min(dur, st + est(t)), "narration": t, "orig_vol": UNDER, "fit": True}
              for t, st in zip(body, starts)]
-    clips[-1]["lead"] = {"t": round(a, 2), "d": LEAD}  # เพลงก่อนฮุคค่อยๆ ขึ้นช่วงท้ายพากย์ → ต่อเข้าฮุคพอดี
+    for c in clips:  # บอส: เพลงคลอตั้งแต่ต้นคลิป ต่อเนื่อง แล้วค่อยๆ ดังขึ้นจนตัดเข้าฮุค (คำนวณตอนตัดต่อ)
+        c["bed"] = True
     clips.append({"start": a, "end": b, "narration": "", "keep_audio": True, "orig_vol": 1.0, "song": "hook",
                   "fade_out": 1.5})
     d["imgs"] = [str(d.get("img") or "")] * 2

@@ -2381,7 +2381,7 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
         vf.append(f"eq=brightness=0.35:enable='between(t,{mark_out:.2f},{mark_out + 0.1:.2f})'")
         vf.append(f"rgbashift=rh=-16:bh=16:enable='between(t,{mark_out:.2f},{mark_out + max(0.25, freeze):.2f})'")
     # 🎵 วิเคราะห์เพลง: ช่วงพากย์ที่มีเพลงคลอเข้าฮุค → ตัดตรงเข้าฮุค ไม่จางดำ/เสียงไม่หาย (เคยวูบดำ+เงียบแว๊บก่อนฮุค)
-    no_in, no_out = clip.get("song") == "hook", bool(clip.get("lead"))
+    no_in, no_out = clip.get("song") == "hook" or bool(clip.get("_join")), bool(clip.get("lead"))
     if fades:
         if not clip.get("_first") and not no_in:  # ช็อตแรกไม่จางจากดำ: เฟรมแรกต้องเห็นภาพเลย
             vf.append(f"fade=t=in:st=0:d={FADE}")
@@ -2489,18 +2489,26 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
         mx = "[mx]"
     ld = clip.get("lead") if clip.get("_lead_src") else None
     if ld:  # 🎵 วิเคราะห์เพลง: เพลงช่วงก่อนฮุคค่อยๆ ดังขึ้นตอนพากย์ใกล้จบ แล้วต่อเข้าฮุคพอดี (ช่วงพากย์ไม่มีเพลงคลอ)
-        ldd = min(float(ld.get("d") or 3.0), length - 0.2)
+        ldd = min(float(ld.get("d") or 3.0), length) if "v0" in ld else min(float(ld.get("d") or 3.0), length - 0.2)
         if ldd > 0.5:
             inputs += ["-ss", f"{max(0.0, float(ld['t']) - ldd):.3f}", "-t", f"{ldd:.3f}", "-i", clip["_lead_src"]]
             il = n_in; n_in += 1
             dl = int((length - ldd) * 1000)
-            # เริ่มเบามากแล้วค่อยๆ ขึ้น (curve=qua) สูงสุดแค่คลอใต้เสียงพากย์ → ตัดเข้าฮุคเสียงเต็ม (บอส: ไม่ให้เพลงโผล่มากระแทก)
-            parts.append(f"[{il}:a]{norm},afade=t=in:st=0:d={ldd:.2f}:curve=qua,volume=0.45,adelay={dl}|{dl},apad[ld]")
+            if "v0" in ld:  # เพลงคลอทั้งช่วง: ความดังไล่จาก v0 → v1 ต่อเนื่องข้ามช่วงพากย์ (เปิดคลิปเฟดเข้า 1 วิ)
+                v0, v1 = float(ld["v0"]), float(ld["v1"])
+                fin = ",afade=t=in:st=0:d=1.0" if ld.get("first") else ""
+                parts.append(f"[{il}:a]{norm}{fin},volume='{v0:.3f}+({v1 - v0:.3f})*t/{ldd:.3f}':eval=frame,"
+                             f"adelay={dl}|{dl},apad[ld]")
+            else:
+                # เริ่มเบามากแล้วค่อยๆ ขึ้น (curve=qua) สูงสุดแค่คลอใต้เสียงพากย์ → ตัดเข้าฮุคเสียงเต็ม
+                parts.append(f"[{il}:a]{norm},afade=t=in:st=0:d={ldd:.2f}:curve=qua,volume=0.45,adelay={dl}|{dl},apad[ld]")
             parts.append(f"{mx}[ld]amix=inputs=2:duration=first:dropout_transition=0,volume=2[mxl]")
             mx = "[mxl]"
     af = 0.05 if not fades else FADE  # ไม่เฟดภาพ แต่เฟดเสียงสั้นๆ กันเสียงคลิก
     afo = min(length / 2, float(clip.get("fade_out") or af))  # 🎵 ฮุคปิดคลิป: เพลงค่อยๆ เบาลงตอนจบ ไม่ตัดกึก
     afi = 0.02 if no_in else af
+    if ld and "v0" in ld and not ld.get("first"):
+        afi = 0.02
     afo = 0.02 if no_out else afo  # ต่อเพลงเข้าฮุคไม่ให้มีช่วงเงียบ (เฟดแค่ 20 มิลลิวิ กันเสียงคลิก)
     parts.append(f"{mx}apad,atrim=0:{length:.3f},afade=t=in:st=0:d={afi},"
                  f"afade=t=out:st={length - afo:.3f}:d={afo:.2f}[a]")
@@ -2847,6 +2855,36 @@ def concat(clips: list[Path], out: Path, workdir: Path, fps: int = 30) -> None:
     run(base + va + tail, cwd=workdir)
 
 
+def _song_bed(clips: list[dict], narrs: list) -> list[dict]:
+    """🎵 วิเคราะห์เพลง (บอส): เพลงคลอเบาๆ ตั้งแต่ต้นคลิป ต่อเนื่องทุกช่วงพากย์ แล้วค่อยๆ ดังขึ้นจนตัดเข้าฮุค
+    ช่วงพากย์ที่ติด "bed" ได้เพลงช่วงก่อนฮุคต่อกันพอดี (คำนวณความยาวจริงจากเสียงพากย์ที่สร้างแล้ว)"""
+    hk = next((k for k, c in enumerate(clips) if c.get("song") == "hook"), None)
+    if hk is None or not any(c.get("bed") for c in clips[:hk]):
+        return clips
+    beds = [k for k in range(hk) if clips[k].get("bed") and narrs[k]]
+    lens = {}
+    for k in beds:
+        try:
+            nd = float(probe(Path(narrs[k])).get("duration") or 0)
+        except Exception:
+            nd = 0.0
+        lens[k] = max(2.0, nd + LEAD_IN + 0.5)
+    total = sum(lens.values()) or 1.0
+    t_end, done = float(clips[hk]["start"]), 0.0
+    vol = lambda x: 0.10 + 0.40 * x * x  # คลอเบาตลอด แล้วค่อยๆ ดังขึ้นช่วงท้าย (โค้ง) → ฮุคเสียงเต็ม
+    out = [dict(c) for c in clips]
+    after = total
+    for k in beds:
+        L = lens[k]
+        after -= L
+        out[k]["lead"] = {"t": round(t_end - after, 3), "d": round(L, 3),
+                          "v0": round(vol(done / total), 3), "v1": round(vol((done + L) / total), 3),
+                          "first": k == beds[0]}
+        out[k]["_join"] = k != beds[0]  # ช่วงพากย์ต่อกันแบบตัดตรง ไม่จางดำ (เพลงไม่สะดุด)
+        done += L
+    return out
+
+
 def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
            voice: str, rate: int, orig_volume: float, subtitles: bool,
            progress: Progress, layout: str = "original", clean: bool = False,
@@ -2863,6 +2901,7 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
     n, files = len(clips), []
     texts = [clean_text(c.get("narration", "")) for c in clips]
     narrs = tts_all(texts, workdir, voice, rate, tone, progress, total=30)
+    clips = _song_bed(clips, narrs)
     for i, c in enumerate(clips):
         s_path = Path(src_resolver(c["src"])).resolve() if c.get("src") and src_resolver else src
         if s_path not in infos:
