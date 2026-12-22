@@ -1,6 +1,6 @@
 """🎯 Gemini ดูรูปของบอส + ฉากจากคลิปต้นฉบับ พร้อมบททั้งเรื่อง แล้วเลือกภาพให้ทุกช็อต
 ทำไมไม่ใช้การ์ดจอ (CLIP): CLIP ไม่รู้จักชื่อตัวละคร (เคยใส่รูปชนเผ่าใส่หน้ากากแทน KickHopper, เอาคนอื่นแทนตัวที่พูดถึง)
-⏱ จับคู่ ~20-60 วิ (เพดาน 150) + ตรวจซ้ำทุกช็อต ~20-60 วิ (เพดาน 90) · Gemini ไม่ว่าง → เรียงตามลำดับรูปที่บอสอัป (ไม่เดามั่ว)"""
+⏱ ระบุภาพ+จับคู่ ~40-90 วิ (เพดาน 150) + ตรวจซ้ำทุกช็อต ~20-60 วิ (เพดาน 90) · Gemini ไม่ว่าง → เรียงตามลำดับรูปที่บอสอัป (ไม่เดามั่ว)"""
 from __future__ import annotations
 
 import hashlib
@@ -11,25 +11,36 @@ from pathlib import Path
 import pipeline as P
 
 VID = (".mp4", ".mov", ".m4v", ".webm", ".mkv")
+BLOCK = 46  # จับคู่ทีละกี่ช็อต (ถามทีเดียวทั้งเรื่อง รุ่นเล็กตอบภาพเดิมวนๆ)
+IDENT = """You know pop culture, films, TV, sports and history very well. Contact sheets follow; every tile has a yellow code.
+P-codes = the editor's own photos (uploaded roughly in story order). V-codes = scenes cut from source footage.
+They will illustrate this Thai documentary. Title: {title}
+Full narration:
+{script}
+
+For every tile: "is" = what it really shows, max 9 words: exact character / person / form / object / place, using the names in the narration, plus the action or mood
+(e.g. "Tendou alone, confident", "TheBee with Shadow troopers"). Similar-looking characters are different characters; write "unknown man" if unsure.
+"ok" = false when its main subject is nothing the narration ever talks about (random passer-by, unrelated object, unrelated event, blur, title card).
+Reply JSON only: {{"tiles": {{"P1": {{"is": "...", "ok": true}}}}}}"""
+
 PROMPT = """You edit a Thai YouTube documentary and you know pop culture, history, sports, films and TV very well.
 Title: {title}
 
-Contact sheets follow. Every tile has a yellow code.
-P-codes = the editor's own photos, uploaded roughly in story order. V-codes = scenes from the source footage.
+Contact sheets are attached, every tile has a yellow code. Identified tiles:
+{tiles}
 
 Full narration, numbered:
 {lines}
 
-Step 1: for every tile write what it really shows (max 8 words). Identify the exact character / person / form / object / team by name when you can,
-using the names in the narration. Similar-looking characters are different characters.
-Step 2: for EVERY narration line choose up to 4 tiles, best first, that honestly show what that line talks about:
+For each line listed at the end choose up to 6 tiles, best first, that honestly show what that line talks about:
 - the line's subject must be the subject of the tile (resolve pronouns from the lines before it);
 - line about an object/weapon/device -> a tile of that object; about a fight move -> a tile of that move; about two people -> a tile with both;
-- a thoughtful line about a person -> that person (face or out of costume before in-costume);
+- a thoughtful line about a person -> that person (face or out of costume before in-costume), in a matching mood;
 - never choose a tile whose main subject is a different person/character than the line's subject;
-- vary: neighbouring lines should get different tiles whenever several fit;
+- use MANY different tiles: neighbouring lines get different tiles, do not keep repeating one favourite tile;
 - if no tile honestly fits, use [].
-Reply JSON only: {{"tiles": {{"P1": "..."}}, "lines": [{{"id": 1, "pick": ["P3", "V12"]}}]}}"""
+Reply JSON only: {{"lines": [{{"id": 1, "pick": ["P3", "V12"]}}]}}
+Line ids to answer: {ids}"""
 
 
 def _pic(f: Path) -> Path:
@@ -52,38 +63,83 @@ def _same(files: list[Path]) -> list[str]:
     return out
 
 
+def _call(pr: str, parts: list, cap: float) -> dict:
+    with P.gemini_deadline(cap):
+        d = P._parse_json(P._ask_gemini_core(pr, parts))
+    if not isinstance(d, dict):
+        raise RuntimeError("Gemini ตอบผิดรูปแบบ")
+    return d
+
+
+def _blocks(ids: list[int], fn, cap: float) -> list:
+    """ถามพร้อมกัน 3 ช่วง · fn(ช่วง, เวลาที่เหลือ) → ผล · ช่วงที่พลาดลองอีกครั้ง · ยังพลาด = None"""
+    from concurrent.futures import ThreadPoolExecutor
+    t0 = time.time()
+
+    def one(b):
+        for k in range(2):
+            left = cap - (time.time() - t0)
+            if left < 15:
+                return None
+            try:
+                return fn(b, left)
+            except Exception as e:
+                print("🎯 Gemini พลาดช่วงหนึ่ง:", str(e)[:160])
+                if not k and left > 30:
+                    time.sleep(6)
+        return None
+    bl = [ids[i:i + BLOCK] for i in range(0, len(ids), BLOCK)]
+    if len(bl) > 1 and len(bl[-1]) < 12:
+        bl[-2] += bl.pop()
+    with ThreadPoolExecutor(3) as ex:
+        return list(ex.map(one, bl))
+
+
 def ask(texts: list[str], tiles: list[dict], title: str, cap: float = 150, say=lambda m: None, only: set[int] | None = None) -> dict | None:
-    """tiles = [{code, img}] → {"tiles": {...}, "lines": {i: [code, …]}} · ใช้ไม่ได้ = None"""
+    """tiles = [{code, img}] → {"tiles": {code: คำบรรยาย}, "lines": {i: [code, …]}} · ใช้ไม่ได้ = None"""
     import footage as FT
-    parts = FT._sheets(tiles)
-    pr = PROMPT.format(title=(title or "-")[:200], lines="\n".join(f"{i + 1}. {t[:220]}" for i, t in enumerate(texts)))
-    if only:
-        pr += "\nOnly these line ids need a picture now (use the other lines as context, do not output them): " + ", ".join(str(i + 1) for i in sorted(only))
-    codes, t0 = {t["code"] for t in tiles}, time.time()
-    for k in range(3):
-        left = cap - (time.time() - t0)
-        if left < 20:
-            break
-        say(f"Gemini ดูภาพ {len(tiles)} ใบ เทียบกับบททั้งเรื่อง" + (f" (รอบ {k + 1})" if k else ""))
-        try:
-            with P.gemini_deadline(left):
-                d = P._parse_json(P._ask_gemini_core(pr, parts))
-            got: dict[int, list[str]] = {}
-            for x in d.get("lines") or []:
-                try:
-                    i = int(x.get("id")) - 1
-                except (TypeError, ValueError):
-                    continue
-                if 0 <= i < len(texts):
-                    got[i] = [c for c in (str(v).strip().upper() for v in x.get("pick") or []) if c in codes][:4]
-            if only is not None or len(got) >= 0.7 * len(texts) and sum(1 for v in got.values() if v) >= 0.3 * len(texts):
-                return {"tiles": {str(a): str(b)[:80] for a, b in (d.get("tiles") or {}).items()}, "lines": got}
-            print(f"🎯 Gemini ตอบไม่ครบ ({len(got)}/{len(texts)} ช็อต) — ลองใหม่")
-        except Exception as e:
-            print("🎯 Gemini จับคู่ภาพไม่ได้:", str(e)[:200])
-        if k < 2 and cap - (time.time() - t0) > 35:
-            time.sleep(8)
-    return None
+    parts, codes, t0 = FT._sheets(tiles), {t["code"] for t in tiles}, time.time()
+    say(f"Gemini ดูว่าภาพ {len(tiles)} ใบคือใคร/อะไร")
+    seen, bad = {}, set()
+    try:
+        d = _call(IDENT.format(title=(title or "-")[:200], script="\n".join(t[:220] for t in texts)[:30000]), parts, cap * 0.4)
+        for c, v in (d.get("tiles") or {}).items():
+            c = str(c).strip().upper()
+            v = v if isinstance(v, dict) else {"is": v}
+            if c in codes:
+                seen[c] = str(v.get("is") or "")[:90]
+                if v.get("ok") is False and c[0] == "V":  # รูปที่บอสให้มาไม่ทิ้ง
+                    bad.add(c)
+        if len(bad) > 0.8 * sum(c[0] == "V" for c in codes):
+            bad = set()
+    except Exception as e:
+        print("🎯 Gemini ระบุภาพไม่ได้ (จับคู่ต่อเลย):", str(e)[:160])
+    good = codes - bad
+    lines = "\n".join(f"{i + 1}. {t[:220]}" for i, t in enumerate(texts))
+    desc = "\n".join(f"{c}: {seen[c]}" for c in (t["code"] for t in tiles) if c in seen and c in good) or "-"
+    want = sorted(only) if only is not None else list(range(len(texts)))
+    say(f"Gemini จับคู่ {len(good)} ภาพ กับ {len(want)} ช็อต")
+
+    def one(b, left):
+        d = _call(PROMPT.format(title=(title or "-")[:200], tiles=desc, lines=lines, ids=", ".join(str(i + 1) for i in b)), parts, left)
+        got = {}
+        for x in d.get("lines") or []:
+            try:
+                i = int(x.get("id")) - 1
+            except (TypeError, ValueError, AttributeError):
+                continue
+            if i in b:
+                got[i] = [c for c in dict.fromkeys(str(v).strip().upper() for v in x.get("pick") or []) if c in good][:6]
+        if len(got) < 0.6 * len(b):
+            raise RuntimeError(f"ตอบไม่ครบ {len(got)}/{len(b)}")
+        return got
+    got: dict[int, list[str]] = {}
+    for g in _blocks(want, one, cap - (time.time() - t0)):
+        got.update(g or {})
+    print(f"🎯 Gemini ({P.LAST_GEMINI_MODEL[0]}) ระบุ {len(seen)} ภาพ · ทิ้งที่ไม่เกี่ยว {len(bad)} · จับคู่ {len(got)}/{len(want)} ช็อต · {time.time() - t0:.0f} วิ")
+    if only is None and (len(got) < 0.7 * len(texts) or sum(1 for v in got.values() if v) < 0.3 * len(texts)):
+        return None
+    return {"tiles": seen, "lines": got} if got else None
 
 
 VERIFY = """Final quality check of a Thai documentary edit. Title: {title}
@@ -96,7 +152,8 @@ Look at each picture again and be strict. List every line whose picture is WRONG
 or it contradicts the line (e.g. happy scene for a death, wrong fighter winning). General but correct-subject pictures are fine, do not list them.
 Also list "-" lines longer than 5 s where some tile truly fits.
 For each, give up to 3 better codes ([] if no tile honestly fits).
-Reply JSON only: {{"wrong": [{{"id": 12, "better": ["V3"]}}]}}"""
+Reply JSON only: {{"wrong": [{{"id": 12, "better": ["V3"]}}]}}
+Check only these line ids: {ids}"""
 
 
 def verify(texts: list[str], lens: list[float], codes: list[str], tiles: list[dict], seen: dict, info: dict, title: str,
@@ -105,15 +162,16 @@ def verify(texts: list[str], lens: list[float], codes: list[str], tiles: list[di
     → (codes ใหม่, ช็อตที่ไม่มั่นใจ, ตรวจสำเร็จไหม)"""
     import footage as FT
     say("Gemini ตรวจซ้ำทุกช็อตว่าภาพตรงประโยค")
-    pr = VERIFY.format(title=(title or "-")[:200], tiles="\n".join(f"{k}: {v}" for k, v in seen.items())[:9000],
-                       lines="\n".join(f"{i + 1}. [{codes[i] or '-'}] ({lens[i]:.0f}s) {t[:200]}" for i, t in enumerate(texts)))
-    try:
-        with P.gemini_deadline(cap):
-            d = P._parse_json(P._ask_gemini_core(pr, FT._sheets(tiles)))
-        wrong = d["wrong"]
-    except Exception as e:
-        print("🔍 Gemini ตรวจซ้ำไม่ได้ (ใช้ผลรอบแรก):", str(e)[:200])
+    parts = FT._sheets(tiles)
+    tl = "\n".join(f"{k}: {v}" for k, v in seen.items())[:12000]
+    ln = "\n".join(f"{i + 1}. [{codes[i] or '-'}] ({lens[i]:.0f}s) {t[:200]}" for i, t in enumerate(texts))
+    res = _blocks(list(range(len(texts))), lambda b, left: [
+        x for x in _call(VERIFY.format(title=(title or "-")[:200], tiles=tl, lines=ln, ids=f"{b[0] + 1}-{b[-1] + 1}"), parts, left)["wrong"]
+        if str(x.get("id")).isdigit() and int(x["id"]) - 1 in b], cap)
+    if all(r is None for r in res):
+        print("🔍 Gemini ตรวจซ้ำไม่ได้ (ใช้ผลรอบแรก)")
         return codes, set(), False
+    wrong = [x for r in res for x in (r or [])]
     out, doubt, n = list(codes), set(), 0
     if len(wrong) > 0.6 * len(texts):  # ตอบแบบเหมาผิดเกือบหมด = เชื่อไม่ได้
         print(f"🔍 Gemini บอกว่าผิด {len(wrong)}/{len(texts)} — ผิดปกติ ไม่เปลี่ยนตาม")
@@ -129,6 +187,7 @@ def verify(texts: list[str], lens: list[float], codes: list[str], tiles: list[di
             continue  # บอกว่าผิดแต่เสนอภาพเดิม = ภาพเดิมใช้ได้
         near = {info[out[k]]["key"] for k in (i - 1, i + 1) if 0 <= k < len(out) and out[k]}
         good = [c for c in (str(v).strip().upper() for v in x.get("better") or []) if c in info and c != out[i]]
+        good = sorted(good, key=lambda c: sum(info[q]["key"] == info[c]["key"] for q in out if q))  # ใช้น้อยก่อน
         pick = next((c for c in good if info[c]["key"] not in near and not (c in out and info[c]["len"])), None) or (good[0] if good else "")
         if pick:
             out[i] = pick
@@ -149,7 +208,7 @@ def choose(lines: dict[int, list[str]], n: int, lens: list[float], info: dict[st
     out: list[str] = []
     held = 0.0
     for i in range(n):
-        picks = [(c, 0.35 * r) for r, c in enumerate(lines.get(i) or [])]
+        picks = [(c, 0.25 * r) for r, c in enumerate(lines.get(i) or [])]
         if not picks and held + lens[i] > 7:  # ไม่มีภาพตรง และภาพเดิมจะค้างนาน → ยืมภาพของประโยคใกล้ๆ (เรื่องเดียวกัน)
             for off in (1, 2, 3):
                 for k in (i - off, i + off):
@@ -157,8 +216,8 @@ def choose(lines: dict[int, list[str]], n: int, lens: list[float], info: dict[st
         best, bc = "", 9e9
         for c, cost in picks:
             key, vl = info[c]["key"], info[c]["len"]
-            ago = next((d for d in range(1, 9) if d <= len(seq) and seq[-d] == key), 99)
-            cost += 0.3 * uses[key] + (0.9 if ago <= 2 else 0.55 if ago <= 5 else 0.25 if ago <= 8 else 0)
+            ago = next((d for d in range(1, 11) if d <= len(seq) and seq[-d] == key), 99)
+            cost += 0.45 * uses[key] + (0.9 if ago <= 2 else 0.55 if ago <= 5 else 0.3 if ago <= 10 else 0)
             if vl:
                 cost += (1.2 if uses[key] else 0) + (0.5 if vl < lens[i] - 0.6 else 0)
             if cost < bc:

@@ -235,7 +235,69 @@ def logo_zoom(imgs: list) -> float:
     return round(zoom, 3)
 
 
+_ANCH: dict[str, tuple[float, float, float]] = {}  # คลิป → (ตัดซ้าย, ตัดบน, เหลือกี่ส่วน) สำหรับโลโก้โปร่งแสงมุมจอ
+
+
+def corner_logo(imgs: list) -> tuple[float, float, float] | None:
+    """โลโก้ "โปร่งแสง" มุมจอ: สีเปลี่ยนตามฉากหลัง (logo_zoom มองไม่เห็น) แต่ขอบของมันอยู่ที่เดิมทุกภาพ
+    → ค่ากลางของเส้นขอบข้ามทุกฉาก: ฉากหลังหักล้างเหลือ 0 เหลือแต่ขอบโลโก้ · คืนกรอบที่ตัดเฉพาะด้านนั้นออก (เสียภาพน้อยกว่าซูมกลาง)"""
+    import itertools
+    from PIL import Image
+    if len(imgs) < 12:
+        return None
+    W, H, arr = 320, 180, []
+    for f in imgs:
+        try:
+            with Image.open(f) as im:
+                arr.append(np.asarray(im.convert("L").resize((W, H)), np.float32))
+        except Exception:
+            continue
+    if len(arr) < 12:
+        return None
+    A = np.stack(arr)
+    A = A[(A.std((1, 2)) > 12)]
+    if len(A) < 12:
+        return None
+    gx, gy = np.diff(A, axis=2, prepend=A[:, :, :1]), np.diff(A, axis=1, prepend=A[:, :1])
+
+    def steady(g):  # ขอบที่ทิศเดียวกันเกือบทุกฉาก
+        return (np.abs(np.median(g, 0)) > 2.5) & (np.maximum((g > 1).mean(0), (g < -1).mean(0)) > 0.72)
+    m = steady(gx) | steady(gy)
+    cw, ch, b = int(W * 0.2), int(H * 0.28), 4
+    m[:b], m[-b:], m[:, :b], m[:, -b:] = False, False, False, False  # ขอบภาพ/แถบดำ
+    cuts = []
+    for top in (True, False):
+        for left in (True, False):
+            sub = m[(slice(0, ch) if top else slice(H - ch, H)), (slice(0, cw) if left else slice(W - cw, W))]
+            if sub.sum() < 28:
+                continue
+            yy, xx = np.nonzero(sub)
+            y0, y1 = np.percentile(yy, [3, 97])
+            x0, x1 = np.percentile(xx, [3, 97])
+            if y1 - y0 < 5 or x1 - x0 < 5:
+                continue
+            fx = (x1 + 5) / W if left else (cw - x0 + 5) / W
+            fy = (y1 + 5) / H if top else (ch - y0 + 5) / H
+            cuts.append((("L" if left else "R", fx), ("T" if top else "B", fy)))
+    if not cuts:
+        return None
+    best = None
+    for combo in itertools.product(*cuts):
+        c = {k: max([v for kk, v in combo if kk == k] or [0]) for k in "LRTB"}
+        size = min(1 - c["L"] - c["R"], 1 - c["T"] - c["B"])
+        x = c["L"] if c["L"] and not c["R"] else (1 - size - c["R"] if c["R"] else (1 - size) / 2)
+        y = c["T"] if c["T"] and not c["B"] else (1 - size - c["B"] if c["B"] else (1 - size) / 2)
+        if best is None or size > best[2]:
+            best = (max(0, x), max(0, y), size)
+    return tuple(round(v, 3) for v in best) if best[2] >= 0.7 else None
+
+
 def _crop_vf(video: Path) -> str:
+    an = _ANCH.get(str(video))
+    if an:
+        x, y, s = an
+        z = _LOGO.get(str(video), 1.0)  # ถ้าซูมกลางด้วย ให้ตัดต่อจากกรอบนี้
+        return f"crop=iw*{s}:ih*{s}:iw*{x}:ih*{y}," + (f"crop=iw/{z:.3f}:ih/{z:.3f}," if 1.001 < z and s > 0.999 else "")
     z = _LOGO.get(str(video), 1.0)
     return f"crop=iw/{z:.3f}:ih/{z:.3f}," if z > 1.001 else ""
 
@@ -560,7 +622,11 @@ def _smart_frames(videos: list[Path], work: Path, progress=lambda p, m: None) ->
             _TEXTY[str(v)] = [0.0]
             continue
         _LOGO[str(v)] = max(pz, logo_zoom(mid[:: max(1, len(mid) // 30)]))
-        if _LOGO[str(v)] > 1.0:
+        an = corner_logo(mid[:: max(1, len(mid) // 80)])
+        if an:
+            _ANCH[str(v)] = an
+            print(f"🧹 คลิป {v.name}: เจอโลโก้โปร่งแสงมุมจอ → ตัดเหลือ {an[2] * 100:.0f}% ของภาพ")
+        elif _LOGO[str(v)] > 1.0:
             print(f"🧹 คลิป {v.name}: เจอโลโก้มุมจอ → ซูม {_LOGO[str(v)]:.2f} เท่าตัดออก")
         texty = _TEXTY[str(v)] = []
         prev = None

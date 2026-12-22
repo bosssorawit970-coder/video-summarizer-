@@ -3020,7 +3020,7 @@ def _env_lines() -> list[str]:
     return out
 
 
-_LOG_HOT = re.compile(r"ไม่ได้|ผิดพลาด|ล้มเหลว|Error|Exception|Traceback|🦙|🧹|ยุ่ง|โควตา|ไม่ตอบ|FAILED", re.I)
+_LOG_HOT = re.compile(r"ไม่ได้|ผิดพลาด|ล้มเหลว|Error|Exception|Traceback|🦙|🧹|🎯|🔍|🔎|🗣|✨|ยุ่ง|โควตา|ไม่ตอบ|FAILED", re.I)
 
 
 def _log_lines(j: dict, limit: int = 18) -> list[str]:
