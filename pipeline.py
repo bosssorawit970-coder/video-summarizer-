@@ -2885,9 +2885,44 @@ def _song_bed(clips: list[dict], narrs: list, tall: bool = False) -> list[dict]:
         out[k]["lead"] = {"t": round(t_end - after, 3), "d": round(L, 3),
                           "v0": round(vol(done / total), 3), "v1": round(vol((done + L) / total), 3),
                           "first": k == beds[0]}
-        out[k]["_join"] = k != beds[0]  # ช่วงพากย์ต่อกันแบบตัดตรง ไม่จางดำ (เพลงไม่สะดุด)
+        out[k]["_join"] = True  # ช่วงแรกก็ไม่จางจากดำ (เดิมวูบดำหลังภาพปก) · ช่วงพากย์ต่อกันแบบตัดตรง ไม่จางดำ (เพลงไม่สะดุด)
         done += L
     return out
+
+
+def _lufs(f: Path, a: float = 0.0, d: float | None = None) -> float | None:
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-ss", f"{a:.2f}", *(["-t", f"{d:.2f}"] if d else []), "-i", str(f),
+                            "-vn", "-af", "ebur128", "-f", "null", "-"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=60)
+        v = float(re.findall(r"I:\s+(-?[\d.]+) LUFS", r.stderr)[-1])
+        return v if v > -60 else None
+    except Exception:
+        return None
+
+
+def song_mix(video: Path, src: Path, join: float, h0: float, workdir: Path) -> None:
+    """🎵 วิเคราะห์เพลง: วางเพลงเป็น "เส้นเดียว" ต่อเนื่องทั้งคลิป (เดิมเพลงคลอกับฮุคเป็นคนละไฟล์มาต่อกัน → กระตุก/เสียงหายตรงรอยต่อ)
+    คลอเบา → ค่อยๆ ดังแบบโค้งนุ่ม 3 วิคร่อมจุดเข้าฮุค → เต็มเสียง (เบากว่าเสียงพากย์นิดเดียว ไม่กระแทก) · เสียงอย่างเดียว ภาพไม่แปลงใหม่"""
+    T = float(probe(video)["duration"])
+    lv, lh = _lufs(video, 0, join), _lufs(src, h0, T - join)
+    gv = min(4.0, max(0.25, 10 ** ((-14.5 - lv) / 20))) if lv is not None else 1.0
+    gh = min(4.0, max(0.1, 10 ** ((-16.0 - lh) / 20))) if lh is not None else 0.6
+    s0 = h0 - join  # เวลาในเพลงที่ตรงกับวินาทีที่ 0 ของคลิป → ถึงจุดเข้าฮุคพอดีโดยไม่มีรอยต่อ
+    dl = int(round(max(0.0, -s0) * 1000))
+    r0, r1 = max(0.5, join - 2.2), join + 0.8
+    x = f"clip((t-{r0:.3f})/{r1 - r0:.3f},0,1)"
+    db = f"(-17+4*clip(t/{r0:.3f},0,1)+13*({x})*({x})*(3-2*({x})))"
+    norm = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
+    tmp = workdir / "song_mix.mp4"
+    fc = (f"[0:a]{norm},volume={gv:.3f},apad,atrim=0:{T:.3f}[v];"
+          f"[1:a]{norm},adelay={dl}|{dl},volume='{gh:.4f}*pow(10,{db}/20)':eval=frame,apad,atrim=0:{T:.3f},"
+          f"afade=t=in:st=0:d=1,afade=t=out:st={max(0.0, T - 1.8):.3f}:d=1.7[m];"
+          f"[v][m]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.84:level=disabled[a]")
+    run(["ffmpeg", "-y", "-hide_banner", "-i", str(video), "-ss", f"{max(0.0, s0):.4f}", "-t", f"{T + 1:.2f}", "-i", str(src),
+         "-filter_complex", fc, "-map", "0:v", "-map", "[a]", "-c:v", "copy", *FINAL_AUDIO,
+         "-movflags", "+faststart", str(tmp)], timeout=120)
+    tmp.replace(video)
 
 
 def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
@@ -2909,6 +2944,8 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
     _i0 = infos.get(src) or probe(src)
     clips = _song_bed(clips, narrs, layout.startswith("vertical") or
                       (layout == "original" and int(_i0.get("height") or 0) >= int(_i0.get("width") or 1)))
+    hk = next((k for k, c in enumerate(clips) if c.get("song") == "hook"), None)
+    one_song = not clean and orig_mode != "none" and hk is not None and any(c.get("lead") for c in clips[:hk])
     for i, c in enumerate(clips):
         s_path = Path(src_resolver(c["src"])).resolve() if c.get("src") and src_resolver else src
         if s_path not in infos:
@@ -2920,8 +2957,10 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
         vol = (1.0 if keeps_original(c) else 0.0) if orig_mode == "key" else (0.0 if orig_mode == "none" else orig_volume)
         if c.get("orig_vol") is not None and orig_mode != "none":  # 🎵 วิเคราะห์เพลง: ฮุคดังเต็ม · ใต้เสียงพากย์เบาๆ
             vol = float(c["orig_vol"])
+        if one_song and c.get("song") == "hook":
+            vol = 0.0  # เพลงวางทีเดียวทั้งคลิปตอนท้าย (song_mix)
         render_clip(s_path, infos[s_path], {**c, "narration": text, "_fps": fps, "_first": i == 0 and not (cover and not clean),
-                                            **({"_lead_src": str(src)} if c.get("lead") else {})}, narr, f,
+                                            **({"_lead_src": str(src)} if c.get("lead") and not one_song else {})}, narr, f,
                     vol, (subtitles if not clean else False), workdir, layout=layout,
                     extras=not clean, fades=not clean, fx=fx and not clean,
                     brand=None if clean else brand)
@@ -2936,6 +2975,9 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
         except RuntimeError as e:
             print("ใส่ภาพปกต้นคลิปไม่ได้:", e)
     concat(seq, out, workdir, fps=fps)
+    if one_song:
+        before = seq[:seq.index(files[hk])]
+        song_mix(out, src, sum(float(probe(x)["duration"]) for x in before), float(clips[hk]["start"]), workdir)
     return files
 
 
