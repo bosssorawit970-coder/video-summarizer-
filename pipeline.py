@@ -2491,7 +2491,8 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
             inputs += ["-ss", f"{max(0.0, float(ld['t']) - ldd):.3f}", "-t", f"{ldd:.3f}", "-i", clip["_lead_src"]]
             il = n_in; n_in += 1
             dl = int((length - ldd) * 1000)
-            parts.append(f"[{il}:a]{norm},afade=t=in:st=0:d={ldd * 0.85:.2f},volume=0.9,adelay={dl}|{dl},apad[ld]")
+            # เริ่มเบามากแล้วค่อยๆ ขึ้น (curve=qua) สูงสุดแค่คลอใต้เสียงพากย์ → ตัดเข้าฮุคเสียงเต็ม (บอส: ไม่ให้เพลงโผล่มากระแทก)
+            parts.append(f"[{il}:a]{norm},afade=t=in:st=0:d={ldd:.2f}:curve=qua,volume=0.45,adelay={dl}|{dl},apad[ld]")
             parts.append(f"{mx}[ld]amix=inputs=2:duration=first:dropout_transition=0,volume=2[mxl]")
             mx = "[mxl]"
     af = 0.05 if not fades else FADE  # ไม่เฟดภาพ แต่เฟดเสียงสั้นๆ กันเสียงคลิก

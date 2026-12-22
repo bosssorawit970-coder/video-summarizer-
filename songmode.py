@@ -17,7 +17,7 @@ import pipeline as P
 
 HOOK = (12.0, 20.0)  # ฮุคปิดคลิป (วิ) — บอส: เกริ่น → ความหมายสั้นๆ → เข้าฮุคแล้วจบ
 UNDER = 0.0          # ช่วงพากย์ไม่มีเพลงคลอ (บอส) — เพลงค่อยๆ ขึ้นช่วงท้ายพากย์แล้วต่อเข้าฮุค
-LEAD = 3.0           # เพลงช่วงก่อนฮุคเริ่มดังขึ้นก่อนพากย์จบ (วิ)
+LEAD = 8.0           # เพลงก่อนฮุคเริ่มคลอเบาๆ ค่อยๆ ดังขึ้นช่วงท้ายพากย์ แล้วตัดเข้าฮุค (วิ)
 
 HOOK_PROMPT = """ฟังเพลงนี้ทั้งเพลง แล้วบอกช่วงเวลา "ท่อนฮุค" (ท่อนที่ติดหูที่สุด มักเป็นคอรัสที่วนซ้ำ ดังและพีคที่สุด)
 เลือกครั้งที่ฮุคมาเต็มที่และชัดที่สุด ยาว 12-20 วินาที เริ่มตรงต้นประโยคของท่อนนั้น จบตรงท้ายประโยค
@@ -171,15 +171,28 @@ def lyric_hook(segs: list[dict], title: str, dur: float) -> tuple[float, float] 
     big = max(len(b) for b in blocks)
     good = [b for b in blocks if len(b) >= max(2, big // 2)]
     pick = good[1] if len(good) >= 2 else good[0]  # คอรัสรอบ 2
-    st = L[pick[0]][0]
-    end = st
-    tline = next((i for i in pick if tw and (tw in L[i][2] or sim(tw, L[i][2][-len(tw):]) >= 0.7)), None)
-    for i in pick:
-        if L[i][1] - st > (30 if tline is not None else HOOK[1]):
-            break
-        end = L[i][1]
-        if tline is not None and i >= tline and end - st >= HOOK[0]:
-            break
+    is_t = lambda i: bool(tw) and (tw in L[i][2] or sim(tw, L[i][2][-len(tw):]) >= 0.7)
+    tline = next((i for i in pick if is_t(i)), None)
+    if tline is not None:
+        # 🎯 บอส: ฮุคเริ่มที่ประโยคก่อนชื่อเพลง ("ต่อให้โลกจะหมุน… เหมือนเคย") แล้วร้องต่อจนจบประโยคชื่อเพลงรอบถัดไป
+        si = tline - 1 if tline - 1 in pick and L[tline][0] - L[tline - 1][1] <= 3.0 else tline
+        st = L[si][0]
+        end, last_t = st, None
+        for i in range(si, n):  # ร้องต่อเนื่องจากต้นฮุค (ทุกประโยค ไม่ใช่แค่ประโยคที่ถอดได้ว่าซ้ำ)
+            if L[i][1] - st > 36 or (i > si and L[i][0] - L[i - 1][1] > 3.0):
+                break
+            if L[i][1] - st <= 22:
+                end = L[i][1]
+            if is_t(i) and L[i][1] - st >= HOOK[0]:
+                last_t = L[i][1]
+        end = max(end, last_t or 0)
+    else:
+        st = L[pick[0]][0]
+        end = st
+        for i in pick:
+            if L[i][1] - st > HOOK[1]:
+                break
+            end = L[i][1]
     if end - st < HOOK[0]:
         end = min(dur, st + HOOK[0])
     print(f"🎵 คอรัสจากเนื้อร้อง: {len(good)} รอบ · ใช้รอบ {2 if len(good) >= 2 else 1}" + (" · จบที่ประโยคชื่อเพลง" if has_t(pick) else ""))
@@ -215,7 +228,7 @@ def find_hook(src: Path, dur: float, work: Path, title: str = "", model: str = "
     except Exception:
         bts = []
     a = _snap(a, bts)
-    b = max(a + HOOK[0], min(a + (30 if how == "ท่อนที่ร้องซ้ำ" else HOOK[1]), b))
+    b = max(a + HOOK[0], min(a + (36 if how == "ท่อนที่ร้องซ้ำ" else HOOK[1]), b))
     b = min(dur, _snap(b, bts, 0.4))
     print(f"⏱ 🎵 หาท่อนฮุค ({how}) {P.fmt_time(a)}-{P.fmt_time(b)} ใน {time.time() - t0:.0f} วิ")
     return a, b, how
