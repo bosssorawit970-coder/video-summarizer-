@@ -137,9 +137,25 @@ def _free_local(music_dir: Path) -> list[Path]:
 LOUD = re.compile(r"drum ?(and|n|&) ?bass|dnb|hardcore|dubstep|techno|trance|house|edm|metal|punk|rap|hip ?hop|remix|vocal|song|lyric", re.I)
 
 
+def hissy(f: Path) -> bool:
+    """เพลงมีเสียงจี่/ซ่าค้างตลอด (เคยได้เพลงที่ช่วงเบามีแต่เสียงแหลมแถว 10 kHz น่ารำคาญ) → ดูว่ามีช่วงที่ย่านแหลมเด่นนานเกินไหม · ~0.5 วิ/เพลง"""
+    import subprocess
+    try:
+        r = subprocess.run(["ffmpeg", "-v", "error", "-t", "90", "-i", str(f), "-ac", "1", "-ar", "32000", "-f", "f32le", "-"], capture_output=True, timeout=20)
+        x = np.frombuffer(r.stdout, np.float32)
+        n = len(x) // 4096
+        if n < 40:
+            return False
+        P = np.abs(np.fft.rfft(x[:n * 4096].reshape(n, 4096) * np.hanning(4096), axis=1)) ** 2
+        hi = P[:, 512:].sum(1) / (P.sum(1) + 1e-12)  # ช่อง 512 = 4 kHz · เพลงปกติ ≤3% ของเวลา เพลงที่จี่ 70%
+        return float((hi > 0.15).mean()) > 0.3
+    except Exception:
+        return False
+
+
 def _rank(files: list[Path], text: str) -> list[Path]:
     """การ์ดจอฟังเพลง เทียบกับอารมณ์ · หักเพลงที่มีเสียงร้อง (ชนกับเสียงพากย์)"""
-    files = [f for f in files if not LOUD.search(f.stem)]  # แนวตื๊ด/มีเสียงร้อง ชนเสียงพากย์
+    files = [f for f in files if not LOUD.search(f.stem) and not hissy(f)]  # แนวตื๊ด/มีเสียงร้อง ชนเสียงพากย์
     try:
         import smart as SM
         if not files or not SM.ready():
