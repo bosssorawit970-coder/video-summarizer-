@@ -140,6 +140,7 @@ LOUD = re.compile(r"drum ?(and|n|&) ?bass|dnb|hardcore|dubstep|techno|trance|hou
 def hissy(f: Path) -> bool:
     """เพลงมีเสียงจี่/ซ่าค้างตลอด (เคยได้เพลงที่ช่วงเบามีแต่เสียงแหลมแถว 10 kHz น่ารำคาญ) → ดูว่ามีช่วงที่ย่านแหลมเด่นนานเกินไหม · ~0.5 วิ/เพลง"""
     import subprocess
+    import numpy as np
     try:
         r = subprocess.run(["ffmpeg", "-v", "error", "-t", "90", "-i", str(f), "-ac", "1", "-ar", "32000", "-f", "f32le", "-"], capture_output=True, timeout=20)
         x = np.frombuffer(r.stdout, np.float32)
