@@ -903,12 +903,21 @@ def speakable(text: str, known: dict | None = None, legacy: bool = False) -> str
     # ชื่ออังกฤษหลายคำ (Ben White, Manchester United) → คำอ่านไทยติดกัน (เสียง AI/Paxa หยุดตรงช่องว่างกลางชื่อ)
     for _ in range(0 if legacy else 2):  # รอบสอง: ชื่อ 3 คำขึ้นไป
         text = re.sub(r"(?<![A-Za-z])([A-Z][a-z]+)[ \t]+(?=[A-Z][a-z])", r"\1" + NAMEJ, text)
+    keep = []  # คำที่บอสล็อก → พักเป็นสัญลักษณ์ไว้ก่อน ไม่ให้ขั้นถัดไปแปลงซ้ำ (เคย: Sec → เซค)
+
+    def lock(v):
+        if legacy:
+            return v
+        keep.append(v)
+        return chr(0xE000 + len(keep) - 1)
     for k in sorted(mine, key=len, reverse=True):  # คำของบอสก่อน (คำยาวก่อน ไม่ให้คำสั้นไปตัดคำยาว)
         if re.search(r"[A-Za-z]", k):
-            text = re.sub(r"(?<![A-Za-z])" + re.escape(k).replace(r"\ ", "[ \t\x01]+") + r"(?![A-Za-z])",
-                          PAD + mine[k] + PAD, text, flags=re.I)
-        else:
-            text = text.replace(k, mine[k])
+            pat = r"(?<![A-Za-z])" + re.escape(k).replace(r"\ ", "[ \t\x01]+") + r"(?![A-Za-z])"
+            if re.search(pat, text, flags=re.I):
+                v = PAD + lock(mine[k]) + PAD
+                text = re.sub(pat, lambda m, v=v: v, text, flags=re.I)
+        elif k in text:
+            text = text.replace(k, lock(mine[k]))
 
     def rep(m):
         w = m.group(0)
@@ -924,6 +933,8 @@ def speakable(text: str, known: dict | None = None, legacy: bool = False) -> str
         if k not in mine and k in out:
             out = out.replace(k, PAD + th[k] + PAD)
     out = _WORD.sub(rep, out)
+    for n, v in enumerate(keep):
+        out = out.replace(chr(0xE000 + n), v)
     out = out.replace(PAD, " ") if legacy else _unpad(out)  # legacy = แบบเดิม (คีย์แคชเสียงเก่า ไม่พากย์ซ้ำเปลืองเครดิต)
     for pat, fix in TH_FIX:
         out = re.sub(pat, fix, out)
