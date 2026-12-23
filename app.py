@@ -1976,7 +1976,7 @@ def do_retime(jid: str) -> None:
         prog(92, "ตรวจเวลาแต่ละประโยคกับจังหวะพูด")
         after = AC.time_lines(sh, d / j["source"])[2]
         (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
-        save(jid, shots=_shots_public(sh),
+        save(jid, shots=_shots_public(sh), output_duration=round(float(P.probe(d / j["source"])["duration"]), 3),  # เสียงถูกแก้ให้ยาวขึ้น/สั้นลง → ความยาวคลิปตามเสียงจริง
              retime={"status": "done", "progress": 100, "before": before, "after": after, "message": "เสร็จแล้ว"})
     except Exception as e:
         traceback.print_exc()
