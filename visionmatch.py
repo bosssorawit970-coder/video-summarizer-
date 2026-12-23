@@ -1,6 +1,7 @@
 """🎯 Gemini ดูรูปของบอส + ฉากจากคลิปต้นฉบับ พร้อมบททั้งเรื่อง แล้วเลือกภาพให้ทุกช็อต
 ทำไมไม่ใช้การ์ดจอ (CLIP): CLIP ไม่รู้จักชื่อตัวละคร (เคยใส่รูปชนเผ่าใส่หน้ากากแทน KickHopper, เอาคนอื่นแทนตัวที่พูดถึง)
-⏱ ระบุภาพ+จับคู่ ~40-90 วิ (เพดาน 150) + ตรวจซ้ำทุกช็อต ~20-60 วิ (เพดาน 90) · Gemini ไม่ว่าง → เรียงตามลำดับรูปที่บอสอัป (ไม่เดามั่ว)"""
+⏱ ระบุภาพ+จับคู่ ~40-90 วิ (เพดาน 150) + ตรวจซ้ำทุกช็อต ~20-60 วิ (เพดาน 90) 
++ 🏷 อ่านป้ายชื่อ/ซับว่าใครเป็นใคร (เพดาน 45) + 🔍 ระบุตัวซ้ำในภาพที่ใช้จริง (เพดาน 60) · Gemini ไม่ว่าง → เรียงตามลำดับรูปที่บอสอัป (ไม่เดามั่ว)"""
 from __future__ import annotations
 
 import hashlib
@@ -35,6 +36,28 @@ Be strict: a dark-haired man in a suit is not automatically the main character. 
 "text" = true if burned-in subtitles, credits, a title card or a channel logo is visible.
 Reply JSON only: {{"tiles": {{"P1": {{"is": "...", "who": ["C1"], "text": false}}}}}}"""
 
+NAMES = """You identify who is who in source footage by EVIDENCE, not by guessing from looks. Documentary title: {title}
+Cast:
+{cast}
+{titles}
+Every tile (yellow code) is a frame where text is on screen: subtitles in any language, name labels, transformation/move calls, episode titles.
+1) Read the text. It can prove identity: a label next to a person, a transformation or move call of a known form, a caption that describes the picture.
+   Careful: a name spoken in a subtitle is usually the person being talked TO or ABOUT, not the speaker. Use the conversation around it.
+2) "proof": tiles where you are sure who a visible person/character is, because of text + picture.
+   "who" = cast id, "solo" = true only when that one is clearly the only main subject, "why" = the text that proves it (max 12 words).
+3) "looks": for each proven cast id, how to recognise that one in this footage (max 22 words: face, hair, glasses, clothes, colours, jewellery).
+   When two people are easily mixed up, say what tells them apart.
+Leave out everything you are not sure about. Empty lists are fine.
+Reply JSON only: {{"proof": [{{"tile": "L3", "who": "C2", "solo": true, "why": "..."}}], "looks": {{"C2": "..."}}}}"""
+
+CONFIRM = """Independent identity check. Pictures from a finished edit follow, every tile has a yellow code T1, T2, ...
+R tiles are proven references: {refs}
+Cast:
+{cast}
+For every T tile list "who": cast ids clearly visible as main subject. Compare face, hair, glasses, clothes and armour colours with the references and the descriptions.
+Similar looking people are different people. [] = none of the cast. Use ["?"] when you cannot tell.
+Reply JSON only: {{"tiles": {{"T1": ["C1"], "T2": ["?"]}}}}"""
+
 TEXTCHK = """Every tile is one frame of a video clip, with a yellow code. List the codes of tiles where text was burned into the video:
 subtitles in any language, credits, titles, channel names or logos. Text that is part of the filmed scene (signs, screens, clothes) does not count.
 Reply JSON only: {{"text": ["T3"]}}"""
@@ -57,6 +80,110 @@ For each line listed at the end choose up to 6 tiles, best first, that honestly 
 - if no tile honestly fits, use [].
 Reply JSON only: {{"lines": [{{"id": 1, "pick": ["P3", "V12"]}}]}}
 Line ids to answer: {ids}"""
+
+
+def fits(h: set, w: list, cast: dict, mine: bool = False) -> int:
+    """ภาพที่มี h ใช้กับประโยคที่พูดถึง w ได้ไหม: 0 = ตัวเดียวกัน · 1 = คนเดียวกันอีกร่าง/ตัวรองของประโยค · 9 = คนละตัว"""
+    if not cast or not w or w[0] in h:
+        return 0
+    if not h:
+        return 1 if mine else 9  # รูปของบอสที่ระบุไม่ได้ → เชื่อ Gemini ได้ถ้าเลือกเอง
+    return 1 if h & (cast[w[0]]["same"] | set(w[1:])) else 9
+
+
+def _castlist(cast: dict) -> str:
+    return "\n".join(f"{c}: {v['name']} — {v['look']}" + (f" · PROVEN in this footage: {v['proof']}" if v.get("proof") else "") for c, v in cast.items()) or "-"
+
+
+def names(cast: dict, title: str, videos: list[Path], work: Path, cap: float = 45, say=lambda m: None) -> list[dict]:
+    """🏷 อ่านป้ายชื่อ/ซับ/ชื่อท่าบนจอ → รู้ว่าใครเป็นใครจากหลักฐาน (เติมลง cast[..]["proof"]) + ภาพอ้างอิงที่ยืนยันแล้ว [{code, img, who}]
+    เคยเอาคาเงยามะกับยากุรุมะสลับกันทั้งเรื่อง ทั้งที่ในคลิปมีป้าย PUNCH/KICK บอกอยู่ · เพดาน 45 วิ · อ่านไม่ได้ = ทำต่อแบบเดิม"""
+    import footage as FT
+    from concurrent.futures import ThreadPoolExecutor
+    t0 = time.time()
+    fr = FT.label_frames(videos, 48)
+    if not cast or not fr:
+        return []
+    say(f"อ่านป้ายชื่อ/ซับในคลิป {len(fr)} จังหวะ ว่าใครเป็นใคร")
+    work.mkdir(parents=True, exist_ok=True)
+
+    def grab(x):
+        k, (v, s) = x
+        g = work / f"L{k + 1}.jpg"
+        try:
+            P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{s:.2f}", "-i", str(v), "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", str(g)], timeout=15)
+        except Exception:
+            return None
+        return {"code": f"L{k + 1}", "img": g} if g.is_file() else None
+    try:
+        with ThreadPoolExecutor(4) as ex:
+            tiles = [x for x in ex.map(grab, enumerate(fr)) if x]
+        ti = FT.titles(videos)
+        tt = "\n".join(f"Tiles {', '.join('L' + str(k + 1) for k, (v, _) in enumerate(fr) if v == q)} come from a video titled: {n}" for q, n in ti.items())
+        d = _call(NAMES.format(title=(title or "-")[:200], cast=_castlist(cast), titles=tt), FT._sheets(tiles, 3, 480), max(15, cap - (time.time() - t0)))
+    except Exception as e:
+        print("🏷 อ่านชื่อจากคลิปไม่ได้ (ทำต่อแบบเดิม):", str(e)[:140])
+        return []
+    im, refs = {x["code"]: x["img"] for x in tiles}, []
+    seen: Counter = Counter()
+    proven = set()
+    for x in d.get("proof") or []:
+        if not isinstance(x, dict):
+            continue
+        c, w = str(x.get("tile") or "").strip().upper(), str(x.get("who") or "").strip().upper()
+        if c not in im or w not in cast:
+            continue
+        proven.add(w)
+        if x.get("solo") is True and seen[w] < 2 and len(refs) < 12 and all(r["img"] != im[c] for r in refs):
+            seen[w] += 1
+            refs.append({"code": f"R{len(refs) + 1}", "img": im[c], "who": w})
+    lk = d.get("looks") if isinstance(d.get("looks"), dict) else {}
+    for w, s in lk.items():
+        w = str(w).strip().upper()
+        if w in proven and str(s).strip():  # ต้องมีหลักฐานเป็นภาพด้วย ไม่ใช่คำบรรยายลอยๆ
+            cast[w]["proof"] = str(s).strip()[:180]
+    print(f"🏷 อ่านป้าย/ซับ {len(tiles)} จังหวะ → ยืนยันตัวได้ {len(proven)}: {', '.join(cast[w]['name'] for w in sorted(proven)) or '-'} · ภาพอ้างอิง {len(refs)} · {time.time() - t0:.0f} วิ")
+    return refs
+
+
+def confirm(files: list[Path], r: dict, work: Path, cap: float = 60) -> dict[str, set]:
+    """🔍 ด่านสุดท้าย: ให้ Gemini ระบุตัวในภาพที่จะขึ้นคลิปจริงใหม่อีกรอบ โดยไม่บอกคำตอบรอบแรก (กันมันเชื่อคำตอบตัวเอง)
+    → {ชื่อไฟล์: {id ตัวละคร}} เฉพาะภาพที่มันแน่ใจ"""
+    import footage as FT
+    cast, refs = r.get("cast") or {}, r.get("refs") or []
+    if not cast or not files:
+        return {}
+    work.mkdir(parents=True, exist_ok=True)
+    tiles, own = [], {}
+    for f in files:
+        try:
+            if f.suffix.lower() in VID:
+                d = float(P.probe(f)["duration"])
+                g = work / f"c_{f.stem}.jpg"
+                P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{d * 0.4:.2f}", "-i", str(f), "-frames:v", "1", "-vf", "scale=480:-2", str(g)], timeout=20)
+            else:
+                g = f
+        except Exception:
+            continue
+        if g.is_file():
+            tiles.append({"code": f"T{len(tiles) + 1}", "img": g})
+            own[tiles[-1]["code"]] = f.name
+    if not tiles:
+        return {}
+    try:
+        d = _call(CONFIRM.format(refs=", ".join(f"{x['code']} = {x['who']} {cast[x['who']]['name']}" for x in refs) or "none", cast=_castlist(cast)),
+                  FT._sheets(refs + tiles, 3, 480), cap)
+        out = {}
+        for c, w in (d.get("tiles") or {}).items():
+            c = str(c).strip().upper()
+            w = [str(q).strip().upper() for q in (w if isinstance(w, list) else [w])]
+            if c in own and w and "?" not in w:
+                out[own[c]] = {q for q in w if q in cast}
+    except Exception as e:
+        print("🔍 ระบุตัวซ้ำไม่ได้ (ใช้ผลรอบแรก):", str(e)[:140])
+        return {}
+    print(f"🔍 ระบุตัวซ้ำแบบไม่บอกคำตอบ {len(out)}/{len(tiles)} ภาพ")
+    return out
 
 
 def _pic(f: Path) -> Path:
@@ -111,15 +238,20 @@ def _blocks(ids: list[int], fn, cap: float) -> list:
         return list(ex.map(one, bl))
 
 
-def ask(texts: list[str], tiles: list[dict], title: str, cap: float = 150, say=lambda m: None, only: set[int] | None = None) -> dict | None:
+def ask(texts: list[str], tiles: list[dict], title: str, cap: float = 150, say=lambda m: None, only: set[int] | None = None,
+        videos: list[Path] | None = None, work: Path | None = None, known: dict | None = None) -> dict | None:
     """tiles = [{code, img}] → {"tiles": {code: คำบรรยาย}, "lines": {i: [code, …]}, "soft": {i: [code, …]}} · ใช้ไม่ได้ = None
     lines = Gemini เลือก และผ่านด่าน "ภาพต้องมีตัวละคร/ของเดียวกับที่ประโยคพูดถึง" (ตรวจด้วยโค้ด) · soft = ตัวเดียวกันแต่ Gemini ไม่ได้เลือก"""
     import footage as FT
     parts, codes, t0 = FT._sheets(tiles), {t["code"] for t in tiles}, time.time()
     order = [t["code"] for t in tiles]
     say("Gemini ทำรายชื่อตัวละครในเรื่อง")
-    cast, who, main = {}, {}, ""
+    cast, who, main, refs = {}, {}, "", []
+    if known and known.get("cast"):  # รอบหาเพิ่ม: ใช้รายชื่อ+หลักฐานชุดเดิม
+        cast, who, main, refs = known["cast"], dict(known["who"]), known["main"], known["refs"]
     try:
+        if cast:
+            raise StopIteration
         d = _call(CAST.format(title=(title or "-")[:200], lines="\n".join(f"{i + 1}. {t[:220]}" for i, t in enumerate(texts))), [], cap * 0.3)
         for x in (d.get("cast") or [])[:24]:
             cast[str(x.get("id")).upper()] = {"name": str(x.get("name") or "")[:50], "look": str(x.get("look") or "")[:120],
@@ -132,16 +264,24 @@ def ask(texts: list[str], tiles: list[dict], title: str, cap: float = 150, say=l
         main = str(d.get("main") or "").upper()
         for x in d.get("lines") or []:
             who[int(x.get("id")) - 1] = [c for c in (str(v).upper() for v in x.get("who") or []) if c in cast][:3]
+    except StopIteration:
+        pass
     except Exception as e:
         print("🎯 ทำรายชื่อตัวละครไม่ได้ (จับคู่แบบไม่มีด่าน):", str(e)[:160])
         cast, who = {}, {}
     if len(who) < 0.6 * len(texts):
         cast, who = {}, {}
+    if cast and videos and work and not refs:
+        tn = time.time()
+        refs = names(cast, title, videos, work, 45, say)
+        t0 += time.time() - tn  # เวลาอ่านป้ายแยกเพดานของตัวเอง ไม่กินเวลาจับคู่
+    refs = refs if cast else []
     say(f"Gemini ดูว่าภาพ {len(tiles)} ใบคือใคร/อะไร")
     seen, has, bad = {}, {}, set()
     try:
-        d = _call(IDENT.format(title=(title or "-")[:200], cast="\n".join(f"{c}: {v['name']} — {v['look']}" for c, v in cast.items()) or "-"),
-                  parts, max(20, cap * 0.5 - (time.time() - t0)))
+        d = _call(IDENT.format(title=(title or "-")[:200], cast=_castlist(cast)) + ("\nThe first sheet holds PROVEN references, trust them over your own memory (do not report R tiles): "
+                  + ", ".join(f"{x['code']} = {x['who']} {cast[x['who']]['name']}" for x in refs) if refs else ""),
+                  FT._sheets(refs) + parts, max(20, cap * 0.5 - (time.time() - t0)))
         for c, v in (d.get("tiles") or {}).items():
             c = str(c).strip().upper()
             v = v if isinstance(v, dict) else {"is": v}
@@ -158,17 +298,11 @@ def ask(texts: list[str], tiles: list[dict], title: str, cap: float = 150, say=l
     good = codes - bad
     nm = lambda c: ", ".join(cast[q]["name"] for q in sorted(has.get(c) or ()) if q in cast)
 
+    def need(i: int) -> list:
+        return who.get(i) or ([main] if main in cast else [])
+
     def fit(c: str, i: int) -> int:
-        """0 = ตัวเดียวกัน · 1 = คนเดียวกันอีกร่าง/ตัวรองของประโยค · 9 = คนละตัว"""
-        if not cast:
-            return 0
-        w = who.get(i) or ([main] if main in cast else [])
-        h = has.get(c) or set()
-        if not w or w[0] in h:
-            return 0
-        if not h:
-            return 1 if c[0] == "P" else 9  # รูปของบอสที่ระบุไม่ได้ → เชื่อ Gemini ได้ถ้าเลือกเอง
-        return 1 if h & (cast[w[0]]["same"] | set(w[1:])) else 9
+        return fits(has.get(c) or set(), need(i), cast, c[0] == "P")
     lines = "\n".join(f"{i + 1}. {t[:220]}" for i, t in enumerate(texts))
     desc = "\n".join(f"{c}: {seen[c]}" + (f" [{nm(c)}]" if has.get(c) else "") for c in order if c in seen and c in good) or "-"
     want = sorted(only) if only is not None else list(range(len(texts)))
@@ -199,7 +333,7 @@ def ask(texts: list[str], tiles: list[dict], title: str, cap: float = 150, say=l
         for i in want:
             soft[i] = [c for c in sorted((c for c in order if c in good and has.get(c) and c not in got.get(i, [])), key=lambda c: (fit(c, i), c[0] == "V")) if fit(c, i) < 9]
     return {"tiles": {c: v + (f" [{nm(c)}]" if has.get(c) else "") for c, v in seen.items() if c in good}, "lines": got, "soft": soft,
-            "fit": fit, "good": good} if got else None
+            "fit": fit, "good": good, "cast": cast, "who": who, "main": main, "refs": refs, "need": need} if got else None
 
 
 def text_check(files: list[Path], work: Path, cap: float = 45) -> set[Path]:
@@ -335,7 +469,7 @@ def by_order(n: int, codes: list[str]) -> list[str]:
 
 
 def assign(texts: list[str], lens: list[float], photos: list[Path], scenes: list[dict], title: str = "",
-           say=lambda m: None, cap: float = 150) -> dict:
+           say=lambda m: None, cap: float = 150, videos: list[Path] | None = None, work: Path | None = None) -> dict:
     """photos = รูป/คลิปของบอส (ตามลำดับที่อัป) · scenes = [{video, start, len, img}] จาก footage.scene_pool
     → {"pick": [Path | scene | None ต่อช็อต], "seen": {ชื่อไฟล์: คำบรรยาย}, "how": "gemini"|"order"}"""
     tiles, src, info = [], {}, {}
@@ -359,7 +493,7 @@ def assign(texts: list[str], lens: list[float], photos: list[Path], scenes: list
         return {"pick": [None] * len(texts), "seen": {}, "how": "none", "doubt": set()}
     import story as ST
     t0 = time.time()
-    r = ask(texts, tiles, title, cap, say) if ST.vision_ready() else None
+    r = ask(texts, tiles, title, cap, say, videos=videos, work=work) if ST.vision_ready() else None
     codes = choose(r["lines"], len(texts), lens, info, r["soft"]) if r else by_order(len(texts), [t["code"] for t in tiles if t["code"][0] == "P"])
     doubt: set[int] = set()
     if r:
@@ -368,5 +502,5 @@ def assign(texts: list[str], lens: list[float], photos: list[Path], scenes: list
     print(f"⏱ 🎯 จับคู่ภาพทั้งเรื่อง ({'Gemini ดูภาพ' if r else 'ตามลำดับรูปที่อัป'}) {len(tiles)} ภาพ {len(texts)} ช็อต "
           f"· ใช้ {len(set(c for c in codes if c))} ภาพ · {time.time() - t0:.0f} วิ")
     rank = {i: [src[c] for c in (r["lines"].get(i) or []) + (r["soft"].get(i) or [])[:12]] for i in range(len(texts))} if r else {}
-    return {"rank": rank, "pick": [src.get(c) for c in codes], "how": "gemini" if r else "order", "doubt": doubt,
+    return {"rank": rank, "pick": [src.get(c) for c in codes], "how": "gemini" if r else "order", "doubt": doubt, "r": r or {},
             "seen": {(src[c].name if isinstance(src[c], Path) else c): v for c, v in (r or {}).get("tiles", {}).items() if c in src}}

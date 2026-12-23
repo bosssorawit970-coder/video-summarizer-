@@ -292,7 +292,100 @@ def corner_logo(imgs: list) -> tuple[float, float, float] | None:
     return tuple(round(v, 3) for v in best) if best[2] >= 0.7 else None
 
 
+_SUBC: dict[str, tuple[float, float, float]] = {}   # คลิป → กรอบที่ตัดแถบซับ/ป้ายออก (ซ้าย, บน, เหลือกี่ส่วน) — ตัดก่อนโลโก้
+_LABEL: dict[str, list[float]] = {}                 # คลิป → เวลาที่มีตัวหนังสือบนจอ (หลักฐานว่าใครเป็นใคร)
+SUB_KEEP = 0.66                                     # ครอปแล้วต้องเหลือภาพอย่างน้อยเท่านี้ ไม่งั้นภาพแตก
+
+
+def sub_crop(files: list) -> tuple[tuple[float, float, float] | None, list[int]]:
+    """✂️ ซับ/ป้ายฝังอยู่แถวเดิมตลอดคลิป (ล่างหรือบนจอ) → กรอบที่ครอปทิ้งแค่แถบนั้น แทนการทิ้งทั้งคลิป
+    ดูจากเส้นตัวอักษรที่อยู่พิกเซลเดิม 2 เฟรมติดกันทั้งที่ภาพขยับ แล้วเทียบว่าแถวไหนมีบ่อยผิดปกติ
+    → (กรอบ | None, ลำดับเฟรมที่มีตัวหนังสือในแถบนั้น)"""
+    from PIL import Image, ImageFilter
+    W, H = 320, 180
+    pairs = range(1, len(files), max(1, len(files) // 360))
+    rows, idx = [], []
+
+    def load(f):
+        with Image.open(f) as im:
+            g = im.convert("L").resize((W, H))
+        a = np.asarray(g, np.int16)
+        return (a > 175) & (a - np.asarray(g.filter(ImageFilter.MinFilter(5)), np.int16) > 75), a
+    for k in pairs:
+        try:
+            (m0, a0), (m1, a1) = load(files[k - 1]), load(files[k])
+        except Exception:
+            continue
+        df = np.abs(a1 - a0)
+        if (df < 6).mean() >= 0.8:  # ภาพนิ่ง บอกไม่ได้ว่าอันไหนตัวหนังสือ
+            continue
+        q = m0 & m1 & (df < 14)
+        tr = (q[:, 1:] & ~q[:, :-1]).sum(1).astype(np.float32)
+        rows.append(np.convolve(tr, np.ones(5) / 5, "same") >= 5)
+        idx.append(k)
+    if len(rows) < 40:
+        return None, []
+    R = np.array(rows)
+    f = R.mean(0) * 100
+    thr = max(12.0, 1.7 * float(np.median(f[int(H * 0.35):int(H * 0.7)])) + 1)
+    hot = f >= thr
+    top, bot = 0, H
+    lo = np.nonzero(hot[int(H * 0.74):])[0]
+    hi = np.nonzero(hot[:int(H * 0.22)])[0]
+    if len(lo) >= 5:
+        bot = int(H * 0.74) + int(lo[0]) - 1
+    if len(hi) >= 5:
+        top = int(hi[-1]) + 2
+    if not top and bot == H:
+        return None, []
+    band = np.zeros(H, bool)
+    band[:top], band[bot:] = True, True
+    seen = [k for k, r in zip(idx, R) if (r & band).any()]
+    s = (bot - top) / H
+    if s < SUB_KEEP:
+        return None, seen
+    return (round((1 - s) / 2, 3), round(top / H, 3), round(s, 3)), seen
+
+
+def titles(videos: list[Path]) -> dict[Path, str]:
+    """ชื่อคลิปต้นทาง (จดไว้ตอนโหลด)"""
+    out = {}
+    for v in videos:
+        try:
+            s = Path(v).with_suffix(".txt").read_text(encoding="utf-8").strip()
+        except Exception:
+            continue
+        if s:
+            out[v] = s
+    return out
+
+
+def label_frames(videos: list[Path], n: int = 48) -> list[tuple[Path, float]]:
+    """🏷 จังหวะที่มีตัวหนังสือบนจอ (ป้ายชื่อ/ซับที่เรียกชื่อ/ชื่อท่า) กระจายทุกคลิป → [(คลิป, เวลา)]"""
+    per = {}
+    for v in videos:
+        ts = []
+        for t in sorted(_LABEL.get(str(v)) or []):
+            if not ts or t - ts[-1] >= 1.5:
+                ts.append(t)
+        if ts:
+            per[v] = ts
+    out, left = [], n
+    for i, (v, ts) in enumerate(sorted(per.items(), key=lambda x: len(x[1]))):
+        k = min(len(ts), max(1, left // (len(per) - i)))
+        out += [(v, ts[int(j * len(ts) / k)]) for j in range(k)]
+        left -= k
+    return sorted(out, key=lambda x: (str(x[0]), x[1]))
+
+
 def _crop_vf(video: Path) -> str:
+    sc = _SUBC.get(str(video))
+    if sc:
+        return f"crop=iw*{sc[2]}:ih*{sc[2]}:iw*{sc[0]}:ih*{sc[1]}," + _logo_vf(video)
+    return _logo_vf(video)
+
+
+def _logo_vf(video: Path) -> str:
     an = _ANCH.get(str(video))
     if an:
         x, y, s = an
@@ -327,9 +420,10 @@ def fetch(urls: list[str], outdir: Path, progress=lambda p, m: None) -> list[Pat
         shutil.rmtree(tmp, ignore_errors=True)
         tmp.mkdir()
         try:
-            f, _title = P.download_url(u, tmp, lambda p, m, k=k: progress((k - 1 + p / 100) / len(urls) * 100,
+            f, title = P.download_url(u, tmp, lambda p, m, k=k: progress((k - 1 + p / 100) / len(urls) * 100,
                                                                           f"โหลดคลิปที่ {k}/{len(urls)}: {m}"))
             shutil.move(str(f), dst)
+            dst.with_suffix(".txt").write_text(str(title or "")[:200], encoding="utf-8")  # ชื่อคลิป = หลักฐานว่าใครอยู่ในคลิป
             got.append(dst)
         except Exception as e:
             print(f"โหลดลิงก์ที่ {k} ไม่ได้:", str(e)[:200])
@@ -362,6 +456,7 @@ def _frames(videos: list[Path], work: Path) -> list[dict]:
             print(f"🧹 คลิป {v.name}: มีโลโก้ช่องอื่นที่ตัดออกไม่ได้ — ข้ามคลิปนี้")
             continue
         _LOGO[str(v)] = max(pz, logo_zoom(mid[:: max(1, len(mid) // 30)]))
+        _SUBC.pop(str(v), None)  # ทางนี้ดูภาพเต็มจอ (ไม่ครอปซับ)
         texty = _TEXTY[str(v)] = []
         for k, f in enumerate(files):
             t = min(dur - 0.5, (k + 0.5) * step)
@@ -385,7 +480,7 @@ def _frames(videos: list[Path], work: Path) -> list[dict]:
     return out
 
 
-def _sheets(frames: list[dict]) -> list[dict]:
+def _sheets(frames: list[dict], cols: int = 0, tw: int = 0) -> list[dict]:
     """แผ่นรวมภาพ 4×3 พร้อมรหัสตัวใหญ่ทุกช่อง → inline_data ส่งให้ Gemini"""
     from PIL import Image, ImageDraw, ImageFont
     try:
@@ -393,21 +488,22 @@ def _sheets(frames: list[dict]) -> list[dict]:
     except Exception:
         font = ImageFont.load_default()
     parts = []
-    per = COLS * ROWS
+    cols, tw = cols or COLS, tw or TILE_W
+    per = cols * ROWS
     for g in range(0, len(frames), per):
         grp = frames[g:g + per]
-        th = 180
-        sheet = Image.new("RGB", (COLS * TILE_W, ROWS * th), "black")
+        th = tw * 9 // 16
+        sheet = Image.new("RGB", (cols * tw, ROWS * th), "black")
         dr = ImageDraw.Draw(sheet)
         for k, fr in enumerate(grp):
             with Image.open(fr["img"]) as im:
                 im = im.convert("RGB")
-                im.thumbnail((TILE_W, th))
-                x, y = (k % COLS) * TILE_W, (k // COLS) * th
-                sheet.paste(im, (x + (TILE_W - im.width) // 2, y + (th - im.height) // 2))
+                im.thumbnail((tw, th))
+                x, y = (k % cols) * tw, (k // cols) * th
+                sheet.paste(im, (x + (tw - im.width) // 2, y + (th - im.height) // 2))
             dr.rectangle((x, y, x + 74, y + 34), fill=(255, 230, 0))
             dr.text((x + 6, y + 3), fr["code"], fill="black", font=font)
-            dr.rectangle((x, y, x + TILE_W - 1, y + th - 1), outline=(60, 60, 60))
+            dr.rectangle((x, y, x + tw - 1, y + th - 1), outline=(60, 60, 60))
         buf = io.BytesIO()
         sheet.save(buf, "JPEG", quality=72)
         parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(buf.getvalue()).decode()}})
@@ -613,6 +709,20 @@ def _smart_frames(videos: list[Path], work: Path, progress=lambda p, m: None) ->
                str(d / "f_%05d.jpg")])
         t0, t1 = usable_span(dur)
         files = sorted(d.glob("f_*.jpg"))
+        _SUBC.pop(str(v), None)
+        _ANCH.pop(str(v), None)
+        box, lab = (None, []) if LOOSE[0] else sub_crop(files)
+        _LABEL[str(v)] = [k / FPS_SMART for k in lab]
+        if box:  # ✂️ จากตรงนี้ไปทุกขั้นดูเฉพาะภาพที่ครอปแล้ว = ภาพที่จะขึ้นคลิปจริง
+            _SUBC[str(v)] = box
+            print(f"✂️ คลิป {v.name}: มีซับ/ป้ายฝัง → ครอปออก เหลือ {box[2] * 100:.0f}% ของภาพ")
+            for f in files:
+                try:
+                    with Image.open(f) as im:
+                        w, h = im.size
+                        im.crop((int(w * box[0]), int(h * box[1]), int(w * (box[0] + box[2])), int(h * (box[1] + box[2])))).resize((w, h)).save(f, quality=88)
+                except Exception:
+                    continue
         mid = [f for k, f in enumerate(files) if t0 <= k / FPS_SMART <= t1]
         pers, pz = persist_scan(files, [t0 <= k / FPS_SMART <= t1 for k in range(len(files))])
         if pz == 0.0 and LOOSE[0]:
@@ -655,8 +765,10 @@ def _smart_frames(videos: list[Path], work: Path, progress=lambda p, m: None) ->
             if a["texty"] and c["texty"] and not b["texty"]:
                 b["texty"] = True
                 texty.append(b["t"])
+        if not box:
+            _LABEL[str(v)] = sorted(set(_LABEL[str(v)]) | set(texty))
         body = [x for x in mine if not x["edge"]]
-        if body and sum(x["texty"] for x in body) >= 0.35 * len(body) and not LOOSE[0]:
+        if body and sum(x["texty"] for x in body) >= (0.6 if box else 0.35) * len(body) and not LOOSE[0]:
             # 🧹 ซับฝังเกือบทั้งคลิป (ช่องรวมคลิป/รีโพสต์ใส่ซับ) → ช่วงที่ "ดูเหมือนไม่มีซับ" ก็มักมี แค่ตรวจไม่ติด → ไม่ใช้ทั้งคลิป
             print(f"🧹 คลิป {v.name}: มีซับฝัง {100 * sum(x['texty'] for x in body) // len(body)}% ของคลิป — ข้ามคลิปนี้")
             out = [x for x in out if x["vi"] != vi]
@@ -787,9 +899,18 @@ def scene_pool(videos: list[Path], work: Path, n: int = 72, progress=lambda p, m
             runs.append(cur)
     out = [{"video": r[0]["video"], "start": r[0]["t"] + 0.1, "len": r[-1]["t"] - r[0]["t"] + 0.4, "img": r[len(r) // 2]["img"]}
            for r in runs if len(r) >= 4]
-    if len(out) > n:  # กระจายเท่าๆ กันทั้งเรื่อง ช่วงใกล้กันเอาฉากที่ยาวกว่า
-        k = len(out) / n
-        out = [max(out[int(i * k):max(int(i * k) + 1, int((i + 1) * k))], key=lambda s: min(s["len"], 5)) for i in range(n)]
+    if len(out) > n:  # กระจายเท่าๆ กันทั้งเรื่อง ช่วงใกล้กันเอาฉากที่ยาวกว่า · แบ่งโควตาตามคลิป (คลิปยาวไม่กินที่คลิปสั้นที่ตรงเรื่อง)
+        per: dict = {}
+        for s in out:
+            per.setdefault(str(s["video"]), []).append(s)
+        out, left = [], n
+        for j, g in enumerate(sorted(per.values(), key=len)):
+            m = min(len(g), max(1, left // (len(per) - j)))
+            left -= m
+            k = len(g) / m
+            out += [max(g[int(i * k):max(int(i * k) + 1, int((i + 1) * k))], key=lambda s: min(s["len"], 5)) for i in range(m)]
+        order = {str(v): i for i, v in enumerate(videos)}
+        out.sort(key=lambda s: (order.get(str(s["video"]), 99), s["start"]))
     return out
 
 

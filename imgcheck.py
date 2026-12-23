@@ -65,6 +65,20 @@ def subs_in(own: Path, names: list[str], cap: float = 40) -> set[str]:
     return {n for n in key if mem.get(key[n])}
 
 
+def subs_ok(own: Path, names: list[str]) -> None:
+    """ฉากที่ Gemini ดูแล้วว่าไม่มีซับ/โลโก้ → จำไว้ ไม่เตือนบอสซ้ำ (ตัวตรวจด้วยลายเส้นเตือนผิดบ่อยกับฉากป่า/ลายเยอะ)"""
+    cf = own / "_subs.json"
+    try:
+        mem = json.loads(cf.read_text(encoding="utf-8"))
+    except Exception:
+        mem = {}
+    mem.update({f"{n}:{(own / n).stat().st_size}": False for n in names if (own / n).is_file()})
+    try:
+        cf.write_text(json.dumps(mem, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def check(shots: list[dict], own: Path, *, fetch=None, progress=lambda p, m: None, cap: float = 110, emb=None, trust: bool = False) -> dict:
     """คืน {"swap": {i: ชื่อใหม่}, "items": [...ให้บอสดู...], "changed": [...], "scored": bool}
     trust = Gemini จับคู่ทั้งเรื่องแล้ว → ไม่ให้คะแนนด้วยการ์ดจอ (ไม่รู้จักชื่อตัวละคร) และไม่สลับภาพเอง แจ้งอย่างเดียว

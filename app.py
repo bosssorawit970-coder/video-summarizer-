@@ -1259,7 +1259,7 @@ def _vis_footage(jid: str, sh: list[dict], vids: list[Path], prog) -> int | None
         return None
     lens = [float(x.get("end") or 0) - float(x.get("start") or 0) for x in body]
     r = VM.assign([x["text"] for x in body], lens, photos, sc, (jobs[jid].get("opts") or {}).get("title") or "",
-                  say=lambda m: prog(62, "🎯 " + m))
+                  say=lambda m: prog(62, "🎯 " + m), videos=vids, work=wk / "names")
     if r["how"] != "gemini":
         return None
     n, made = 0, {}
@@ -1289,31 +1289,54 @@ def _vis_footage(jid: str, sh: list[dict], vids: list[Path], prog) -> int | None
             x["own"] = made[key]
             n += 1
     clips = {own / v for v in made.values() if v}
-    prog(93, "🧹 ตรวจซับ/โลโก้ในฉากที่ตัดมา")
-    nogo = {f.name for f in VM.text_check(sorted(clips), wk / "txt")} if clips else set()
-    if nogo:  # ฉากที่มีตัวหนังสือฝัง → ภาพตัวเลือกถัดไป (รูปของบอส หรือฉากที่ผ่านแล้ว) ที่เป็นตัวละครเดียวกัน
-        for k, x in enumerate(body):
-            if x.get("pin") or x.get("own") not in nogo:
-                continue
-            near = {body[q].get("own") for q in (k - 1, k + 1) if 0 <= q < len(body)}
-            opts = [p.name if isinstance(p, Path) else made.get((str(p["video"]), p["start"]), "") for p in r["rank"].get(k) or []]
-            opts = [m for m in opts if m and m not in nogo]
-            nx = next((m for m in opts if m not in near), "")
-            if nx:
-                x["own"] = nx
-            else:
-                x.pop("own", None)
-                x["doubt"] = True
-                n -= 1
+    prog(93, "🔍 ตรวจซ้ำว่าภาพถูกตัวไหม + ตรวจซับ/โลโก้ในฉากที่ตัดมา")
+    ri = r.get("r") or {}
+    cast, need = ri.get("cast") or {}, ri.get("need") or (lambda i: [])
+    used = sorted({own / x["own"] for x in body if x.get("own") and not x.get("pin")})
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(2) as ex:  # ถามพร้อมกัน ไม่บวกเวลากัน
+        f1 = ex.submit(VM.text_check, sorted(clips), wk / "txt") if clips else None
+        f2 = ex.submit(VM.confirm, used, ri, wk / "who")
+        nogo, sure = ({f.name for f in f1.result()} if f1 else set()), f2.result()
+    if clips:
+        import imgcheck as IC
+        IC.subs_ok(own, [c.name for c in clips if c.name not in nogo])  # Gemini ดูแล้วว่าสะอาด → ไม่ต้องเตือนบอสซ้ำ
+
+    def clash(m: str, k: int) -> bool:
+        """สองรอบเห็นไม่ตรงกัน: รอบหลังแน่ใจว่าเป็นคนละตัวกับที่ประโยคพูดถึง"""
+        return bool(sure.get(m)) and VM.fits(sure[m], need(k), cast) == 9
+    todo = [k for k, x in enumerate(body) if x.get("own") and not x.get("pin") and (x["own"] in nogo or clash(x["own"], k))]
+    ncl = sum(clash(body[k]["own"], k) for k in todo)
+    if ncl > 0.5 * max(1, len(body)):  # ขัดกันเกินครึ่ง = รอบไหนผิดก็ไม่รู้ → ไม่สลับมั่ว แจ้งบอส
+        print(f"🔍 สองรอบเห็นไม่ตรงกัน {ncl}/{len(body)} ช็อต — ไม่สลับเอง แจ้งให้ดู")
+        for k in todo:
+            body[k]["doubt"] = body[k].get("doubt") or clash(body[k]["own"], k)
+        todo, sure = [k for k in todo if body[k]["own"] in nogo], {}
+    sw = 0
+    for k in todo:  # ผิดตัว/มีตัวหนังสือฝัง → ภาพตัวเลือกถัดไปที่เป็นตัวละครเดียวกันและผ่านการตรวจ
+        x = body[k]
+        near = {body[q].get("own") for q in (k - 1, k + 1) if 0 <= q < len(body)}
+        opts = [p.name if isinstance(p, Path) else made.get((str(p["video"]), p["start"]), "") for p in r["rank"].get(k) or []]
+        opts = [m for m in opts if m and m not in nogo and not clash(m, k)]
+        nx = next((m for m in opts if m not in near), "")
+        if nx:
+            x["own"] = nx
+            sw += 1
+        else:
+            x.pop("own", None)
+            x["doubt"] = True
+            n -= 1
+    print(f"🔍 ภาพผิดตัว {ncl} · มีตัวหนังสือฝัง {len(todo) - ncl if ncl <= len(todo) else 0} → เปลี่ยนให้ {sw} · ไม่มีภาพที่ตรง {len(todo) - sw}")
     try:
-        n += _find_missing(jid, sh, body, lens, vids, prog)
+        n += _find_missing(jid, sh, body, lens, vids, prog, who=ri)
     except Exception as e:
         print("🔎 หาฉากที่ขาดไม่ได้:", str(e)[-150:])
     save(jid, vis=True)
     return n
 
 
-def _find_missing(jid: str, sh: list[dict], body: list[dict], lens: list[float], vids: list[Path], prog, cap: float = 300) -> int:
+def _find_missing(jid: str, sh: list[dict], body: list[dict], lens: list[float], vids: list[Path], prog, cap: float = 300,
+                  who: dict | None = None) -> int:
     """🔎 ช็อตที่ไม่มีภาพตรงเลย → ค้น YouTube เฉพาะฉากนั้น → Gemini เทียบกับบทก่อนใส่ · เพดานรวม ~5 นาที · ไม่ตรง = ไม่ใส่"""
     import footage as FT
     import visionmatch as VM
@@ -1357,7 +1380,7 @@ def _find_missing(jid: str, sh: list[dict], body: list[dict], lens: list[float],
         return 0
     prog(96, f"🔎 Gemini ดู {len(sc)} ฉากใหม่")
     tiles = [{"code": f"V{k + 1}", "img": s["img"]} for k, s in enumerate(sc)]
-    r = VM.ask([x["text"] for x in body], tiles, o.get("title") or "", max(25, cap - (time.time() - t0)), only=set(miss))
+    r = VM.ask([x["text"] for x in body], tiles, o.get("title") or "", max(25, cap - (time.time() - t0)), only=set(miss), known=who)
     n = 0
     if r:
         want = {i: r["lines"].get(k) or [] for i, k in enumerate(miss)}
@@ -1916,6 +1939,16 @@ def do_autocut(jid: str, o: dict) -> None:
         prog(99, "🩺 ตรวจคลิปก่อนส่ง (จอดำ/ภาพค้าง/เสียงหาย)")
         t_q = time.time()
         q = _run_qc("", d / "final.mp4")
+        try:  # 🔍 ช็อตที่ไม่มั่นใจว่าภาพถูกตัว → บอกตรงๆ ในผลตรวจ (เดิมบอก "ผ่าน" ทั้งที่ภาพผิดตัว)
+            sh_ = [x for x in json.loads((d / "shots.json").read_text(encoding="utf-8")) if not x.get("head")]
+            dn = [(k + 1, float(x.get("start") or 0)) for k, x in enumerate(sh_) if x.get("doubt") and not x.get("pin")]
+            if q and dn:
+                q.pop("skipped", None)
+                q["issues"] = (list(q.get("issues") or []) + [{"t": s_, "kind": "doubt", "msg": f"ช็อต {k_}: ไม่มั่นใจว่าภาพตรงกับที่พูด"} for k_, s_ in dn[:15]]
+                               + ([{"t": dn[15][1], "kind": "doubt", "msg": f"และอีก {len(dn) - 15} ช็อตที่ไม่มั่นใจ"}] if len(dn) > 15 else []))
+                q["ok"] = False
+        except Exception as e:
+            print("สรุปช็อตที่ไม่มั่นใจไม่ได้:", str(e)[:100])
         print(f"⏱ 🩺 ตรวจคลิป {time.time() - t_q:.1f} วิ")
         save(jid, cut={"status": "done", "progress": 100, "message": "เสร็จแล้ว", **r, "qc": q, "note": note,
                        "music": o.get("music") or "", "music_volume": o.get("music_volume", 0.2)})
