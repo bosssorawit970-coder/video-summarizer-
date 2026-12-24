@@ -3754,7 +3754,7 @@ function ckView() {  // 🖼 ช็อตที่ตัวตรวจภาพ
   if (c.status === "error") { box.innerHTML = `<span class="hint">ตรวจภาพไม่ได้รอบนี้: ${esc(c.message || "")} (ตัดต่อได้ตามปกติ)</span>`; return; }
   const ch = (c.changed || []).length, all = box.dataset.all === "1", show = all ? it : it.slice(0, 5);
   box.innerHTML = `<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><b>${it.length ? `ภาพที่ควรดู ${it.length} ช็อต` : "✅ ภาพผ่านทุกช็อต"}</b>${ch ? `<span class="hint">เปลี่ยนให้แล้ว ${ch} ช็อต</span>` : ""}${it.length ? '<span class="spacer"></span><button type="button" data-ck="all">ใช้ภาพเดิมทั้งหมด</button>' : ""}</div>
-    ${c.scored ? "" : '<div class="hint">การ์ดจอไม่พร้อม รอบนี้ตรวจได้แค่ภาพซ้ำ ภาพค้าง และซับฝัง</div>'}
+    ${c.scored || c.trust ? "" : '<div class="hint">การ์ดจอไม่พร้อม รอบนี้ตรวจได้แค่ภาพซ้ำ ภาพค้าง และซับฝัง</div>'}
     ${show.map(x => `<div class="ckRow" data-i="${x.i}"><img loading="lazy" src="${src(x.img)}" alt=""><div style="min-width:0"><div style="font-size:14px">“${esc(job.shots?.[x.i]?.text || "")}”</div><div class="hint">${esc(x.why)}</div>
       <div class="ckAlt">${x.alts.map(a => `<button type="button" class="pic" data-ck="use" data-n="${esc(a)}" aria-label="ใช้ภาพนี้แทน"><img loading="lazy" src="${src(a)}" alt=""></button>`).join("")}<button type="button" data-ck="more">เลือก/อัปโหลด</button><button type="button" data-ck="ok">ใช้ภาพเดิม</button></div></div></div>`).join("")}
     ${!all && it.length > 5 ? `<button type="button" data-ck="show">ดูอีก ${it.length - 5} ช็อต</button>` : ""}`;

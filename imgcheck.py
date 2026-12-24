@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import shutil
 import time
 from collections import Counter
@@ -77,6 +78,24 @@ def subs_ok(own: Path, names: list[str]) -> None:
         cf.write_text(json.dumps(mem, ensure_ascii=False), encoding="utf-8")
     except Exception:
         pass
+
+
+CTA = re.compile(r"(ฝาก(?:กด)?ติดตาม|กดติดตาม|อย่าลืม(?:กด)?ติดตาม|กดไลก์|กดกระดิ่ง)")
+
+
+def _nearest(shots: list[dict], own: Path, idx: list[int], pool: list[str]) -> dict[int, list[str]]:
+    """ภาพในคลังที่ใกล้ประโยคที่สุด (การ์ดจอ) → {ช็อต: [ชื่อไฟล์]} · ไม่พร้อม/ช้า = ว่าง"""
+    try:
+        import pipeline as P
+        import smart as SM
+        if not (pool and SM.ready()):
+            return {}
+        S = P.run_cap(15, SM.fit_matrix, [{"image": shots[i].get("search"), "narration": shots[i].get("text")} for i in idx],
+                      [pic(own, n) for n in pool])
+        return {i: [pool[int(c)] for c in (-S[k]).argsort()[:4]] for k, i in enumerate(idx)}
+    except Exception as e:
+        print("🖼 หาภาพใกล้เคียงไม่ได้:", str(e)[-120:])
+        return {}
 
 
 def check(shots: list[dict], own: Path, *, fetch=None, progress=lambda p, m: None, cap: float = 110, emb=None, trust: bool = False) -> dict:
@@ -173,9 +192,12 @@ def check(shots: list[dict], own: Path, *, fetch=None, progress=lambda p, m: Non
             changed.append({"i": i, "from": old, "to": new, "why": why})
         else:
             items.append({"i": i, "img": old, "why": why, "alts": c})
-    for i in sorted(doubt - set(lead)):  # ไม่มีภาพที่ตรงเลย (ใช้ภาพก่อนหน้าต่อ) → บอกบอสให้หามาใส่
-        items.append({"i": i, "img": img.get(i, ""), "why": "ไม่มีภาพที่ตรงประโยคนี้ — ใช้ภาพก่อนหน้าต่ออยู่", "alts": []})
+    left = [i for i in sorted(doubt - set(lead)) if not CTA.search(shots[i].get("text") or "")]  # "ฝากติดตาม…" ใช้ภาพไหนก็ได้ ไม่ต้องถาม
+    near3 = _nearest(shots, own, left, [n for n in pool if n not in bad_sub]) if left and trust else {}
+    for i in left:  # ไม่มีภาพที่ตรงเลย (ใช้ภาพก่อนหน้าต่อ) → เสนอภาพที่ใกล้ที่สุดในคลังให้แตะเลือก
+        items.append({"i": i, "img": img.get(i, ""), "why": "ไม่มีภาพที่ตรงประโยคนี้ — ใช้ภาพก่อนหน้าต่ออยู่",
+                      "alts": [n for n in near3.get(i, []) if n != img.get(i, "")][:3]})
     items.sort(key=lambda x: x["i"])
     print(f"⏱ 🖼 ตรวจภาพ {len(lead)} ภาพ · เปลี่ยนเอง {len(changed)} · ให้บอสดู {len(items)} · {time.time() - t0:.1f} วิ")
-    return {"swap": swap, "items": items[:60], "changed": changed, "scored": S is not None, "total": len(body),
+    return {"swap": swap, "items": items[:60], "changed": changed, "scored": S is not None, "trust": bool(trust), "total": len(body),
             "videos": len({i for i in lead if is_vid(cur(shots[i]))})}

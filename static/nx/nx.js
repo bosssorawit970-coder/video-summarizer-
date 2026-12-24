@@ -311,7 +311,8 @@ function jobState(j) {
 }
 const when = t => { if (!t) return ""; const d = new Date(t * 1000), n = new Date(), same = d.toDateString() === n.toDateString(), y = new Date(n - 864e5).toDateString() === d.toDateString();
   return (same ? "วันนี้" : y ? "เมื่อวาน" : d.toLocaleDateString("th-TH", {day: "numeric", month: "short"})) + " " + d.toLocaleTimeString("th-TH", {hour: "2-digit", minute: "2-digit"}); };
-const cleanName = j => (j.title || j.name || "งาน").replace(/^[^\wก-๙“"]+/u, "").replace(/\.(mp3|wav|m4a|opus|mp4|mov)$/i, "");
+const noTail = t => t.length === 40 && t.lastIndexOf(" ") > 20 ? t.slice(0, t.lastIndexOf(" ")) : t;  // ชื่อเก่าที่ถูกตัดกลางคำ
+const cleanName = j => noTail(j.title || j.name || "งาน").replace(/^[^\wก-๙“"]+/u, "").replace(/\.(mp3|wav|m4a|opus|mp4|mov)$/i, "");
 function jobCard(j, small) {
   const [c, s] = jobState(j);
   return `<button type="button" class="nxJob" data-id="${j.id}">${j.thumb ? `<img class="th" loading="lazy" alt="" src="/api/jobs/${j.id}/thumb.jpg">` : `<span class="th">${j.mode === "shots" ? "ยาว" : "คลิป"}</span>`}
@@ -515,7 +516,7 @@ function onLong() {
     return true;
   }
   const done = c.status === "done", n = (job.imgchk?.items || []).length;
-  q("#shDoneTitle").textContent = job.opts?.title || "คลิปยาว"; q("#nxLongT").textContent = job.output_duration ? `${mm(job.output_duration)} นาที` : "";
+  q("#shDoneTitle").textContent = noTail(job.opts?.title || "คลิปยาว"); q("#nxLongT").textContent = job.output_duration ? `${mm(job.output_duration)} นาที` : "";
   q("#nxLongW").innerHTML = c.status === "error" ? `<div class="nxNote">ตัดต่อไม่สำเร็จ: ${h(c.message)}</div>` : done && n ? `<div class="nxNote">มี ${n} ช็อตที่ไม่แน่ใจว่าภาพตรงกับประโยค<button type="button" id="nxLFix">เลือกภาพให้ช็อตพวกนี้</button></div>` : done ? `<div class="nxGood">ภาพผ่านการตรวจทุกช็อต</div>` : "";
   q("#nxLFix") && (q("#nxLFix").onclick = () => { sheet(`<h2>ภาพที่ควรดู</h2><div id="nxCk"></div><button type="button" class="nxMain" id="nxCkGo" style="margin-top:12px">เสร็จแล้ว ตัดต่อใหม่เฉพาะที่แก้</button><button type="button" class="nxLine" id="nxCkX" style="margin-top:8px">ปิด</button>`);
     const box = q("#ckBox"), home = box.parentElement, mark = document.createComment("ck"); home.insertBefore(mark, box); q("#nxCk").append(box); box.classList.remove("hidden"); ckView();

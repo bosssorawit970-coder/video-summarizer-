@@ -3364,6 +3364,15 @@ async def prefs_api(req: Request):
                          "last": {**_last_used(), **(p.get("last") or {})}})
 
 
+def _short(t: str, n: int = 40) -> str:
+    """ชื่องานจากบทบรรทัดแรก: ตัดที่ช่องว่าง ไม่ให้ค้างกลางคำ"""
+    t = re.sub(r"\s+", " ", t).strip()
+    if len(t) <= n:
+        return t
+    k = t.rfind(" ", n // 2, n + 1)
+    return t[:k if k > 0 else n].strip()
+
+
 def _last_used() -> dict:
     """ยังไม่เคยใช้หน้าใหม่ → เอาค่าจากงานล่าสุดที่ทำเสร็จของแต่ละแบบมาตั้งให้"""
     out: dict = {}
@@ -4850,7 +4859,7 @@ async def create_job(req: Request):
         if len(text) < 20 or (part is None and not lv):
             return JSONResponse({"error": "ใส่บทพูด แล้วเลือกเสียงพากย์ หรือไฟล์เสียงของบทนั้น"}, status_code=400)
         ext = Path(str(form.get("filename") or "voice.mp3")).suffix.lower()[:6] or ".mp3"
-        title = str(form.get("title") or "").strip()[:80] or re.sub(r"\s+", " ", re.sub(r"^#+\s*", "", text))[:40]
+        title = str(form.get("title") or "").strip()[:80] or _short(re.sub(r"^#+\s*", "", text))
         opts = {"mode": "shots", "text": text, "title": title,
                 "provider": str(form.get("provider") or "gemini") if form.get("provider") in ("gemini", "claude", "ollama", "none") else "gemini"}
         if lv:  # 🗣 พากย์ในโปรแกรม
@@ -4889,7 +4898,7 @@ async def create_job(req: Request):
             return JSONResponse({"id": new_job("🔎 " + topics[0].partition(" | ")[0][:58], "", None, o)})
         if len(text) < 10:
             return JSONResponse({"error": "ใส่ข้อความอย่างน้อย 1-2 ประโยค"}, status_code=400)
-        name = re.sub(r"\s+", " ", text)[:40] + ("…" if len(text) > 40 else "")
+        name = _short(text) + ("…" if len(text) > 40 else "")
         opts = job_opts(form)
         if opts.get("source_url"):
             name = "🔗 " + urllib.parse.urlparse(opts["source_url"]).netloc.replace("www.", "")
