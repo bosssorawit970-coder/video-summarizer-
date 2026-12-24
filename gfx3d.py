@@ -359,9 +359,7 @@ def locate(img, name: str) -> list[float] | None:
         part = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(buf.getvalue()).decode()}}
         prompt = (f'ในภาพนี้ "{name}" อยู่ตรงไหน ตอบ JSON อย่างเดียว: {{"found":true,"box_2d":[ymin,xmin,ymax,xmax]}} '
                   '(ค่า 0-1000 ตามขนาดภาพ) · ไม่เห็นในภาพ/ไม่แน่ใจ ตอบ {"found":false}')
-        import concurrent.futures as cf
-        with cf.ThreadPoolExecutor(1) as ex:
-            txt = ex.submit(P._ask_gemini_core, prompt, [part], True).result(timeout=25)
+        txt = P.run_cap(25, P._ask_gemini_core, prompt, [part], True)
         d = P._parse_json(txt)
         b = d.get("box_2d") if d.get("found") else None
         if not (isinstance(b, list) and len(b) == 4):
@@ -436,9 +434,7 @@ def auto_pick(texts: list[str], provider: str = "", max_n: int = 4, skip_first: 
                   '{"i":19,"kind":"split","left":{"title":"คืนเงิน","sub":"…"},"right":{"title":"แจกเกมฟรี","sub":"…"}},'
                   '{"i":21,"kind":"photo","caption":"…","tag":"…"}]}')
         try:
-            import concurrent.futures as cf
-            with cf.ThreadPoolExecutor(1) as ex:
-                txt = ex.submit(P.ask_ai, provider, prompt).result(timeout=40)
+            txt = P.run_cap(40, P.ask_ai, provider, prompt)
             for p_ in (P._parse_json(txt).get("picks") or []):
                 try:
                     i = int(p_.get("i"))

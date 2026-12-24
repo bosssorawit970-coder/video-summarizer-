@@ -3225,6 +3225,8 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
         progress(30 + (k + 0.5) / n * 65, f"ทำแอนิเมชันฉากที่ {k + 1}/{n} ({MOODS.get(s.get('mood'), '')})")
         f = workdir / f"scene_{k:03}.mp4"
         sc = {**s, "narration": text, **edit["over"][k]}
+        if sc.get("_fast"):
+            sc["quote"] = ""  # ⚡ คำคมลอยกลางจอบังตัวเอก/ชนตัวเลขเด้ง
         if not heavy[k]:
             sc["_noheavy"] = True
         if k == len(scenes) - 1:

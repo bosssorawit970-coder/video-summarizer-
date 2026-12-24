@@ -17,7 +17,7 @@ UP_MAX = 3.2      # ขยายภาพได้ไม่เกินกี่
 CTA = re.compile(r"(ถ้า(?:ใคร)?(?:อยาก|ชอบ)|ฝาก(?:กด)?ติดตาม|กดติดตาม|อย่าลืม|ติดตาม)")
 
 LOOK_PROMPT = """You edit a Thai vertical short video (9:16). Below are its scenes (Thai narration) and its photos (name before each photo).
-1) For EVERY photo: "box" = tight box [x0,y0,x1,y1] in 0-1000 (x = left to right, y = top to bottom) around the KEY PART that must stay visible
+1) For EVERY photo: "box_2d" = tight box [ymin,xmin,ymax,xmax] in 0-1000 around the KEY PART that must stay visible
    (the faces / the action the story is about - not the whole body or background);
    "info" = true only if it is a map, chart, document, logo or screenshot that is unreadable when cropped.
 2) "hook": the ONE photo most likely to stop a scrolling viewer and that shows the core of the story (never a map/chart/text),
@@ -27,7 +27,7 @@ LOOK_PROMPT = """You edit a Thai vertical short video (9:16). Below are its scen
 3) "names": every foreign or special name/term written in THAI letters in the narration that a word splitter may break
    (people, species, places, brands), copied exactly as written, without spaces.
 4) "spare": for each photo marked SPARE, the scene number it illustrates best, or 0 if none.
-Reply JSON only: {{"photos": {{"<name>": {{"box": [0,0,1000,1000], "info": false}}}}, "hook": {{"photo": "<name>", "photo2": "<name>", "l1": "", "l2": "", "hi": ""}}, "names": [], "spare": {{"<name>": 0}}}}
+Reply JSON only: {{"photos": {{"<name>": {{"box_2d": [0,0,1000,1000], "info": false}}}}, "hook": {{"photo": "<name>", "photo2": "<name>", "l1": "", "l2": "", "hi": ""}}, "names": [], "spare": {{"<name>": 0}}}}
 
 Scenes:
 {scenes}"""
@@ -60,7 +60,7 @@ def look(plan: dict, scene_dir: Path, spare: list[str], ai: bool = True) -> dict
     import story as ST
     scenes = plan["scenes"]
     names = list(dict.fromkeys([s["img"] for s in scenes if _still(scene_dir, s.get("img") or "")] + spare))[:20]
-    sig = ST._sha([(n, ST._file_sig(scene_dir / n)) for n in names], [s.get("narration") for s in scenes])
+    sig = ST._sha("v2", [(n, ST._file_sig(scene_dir / n)) for n in names], [s.get("narration") for s in scenes])
     old = plan.get("look") or {}
     if old.get("sig") == sig and (old.get("ai") or not (ai and ST.vision_ready())):
         return old
@@ -70,18 +70,13 @@ def look(plan: dict, scene_dir: Path, spare: list[str], ai: bool = True) -> dict
     if ai and ST.vision_ready() and names:
         t = time.time()
         try:
-            import concurrent.futures as cf
             parts = []
             for n in names:
                 im = ST._thumb_part(scene_dir / n)
                 if im:
                     parts += [{"text": f"{'SPARE ' if n in spare else ''}photo {n}:"}, im]
             body = "\n".join(f"{k + 1}. {s.get('narration', '')}" for k, s in enumerate(scenes))
-            ex = cf.ThreadPoolExecutor(1)
-            try:
-                d = P._parse_json(ex.submit(P._ask_gemini_core, LOOK_PROMPT.format(scenes=body), parts, True).result(timeout=LOOK_CAP))
-            finally:
-                ex.shutdown(wait=False)
+            d = P._parse_json(P.run_cap(LOOK_CAP, P._ask_gemini_core, LOOK_PROMPT.format(scenes=body), parts, True))
             _merge(res, d, names, spare, len(scenes), " ".join(s.get("narration") or "" for s in scenes))
             res["ai"] = True
         except Exception as e:
@@ -100,13 +95,28 @@ def look(plan: dict, scene_dir: Path, spare: list[str], ai: bool = True) -> dict
 def _two_lines(t: str) -> tuple[str, str]:
     """หัวข้อสั้น → 2 บรรทัด ไม่ตัดกลางคำ"""
     t = P.clean_text(t).strip()
-    if len(t) <= 14 or len(t) > 40:
-        return (t, "") if len(t) <= 14 else ("", "")
+    if _vis(t) <= 14 or _vis(t) > 34:
+        return (t, "") if _vis(t) <= 14 else ("", "")
     ws = [x for w in P._words(t) for x in ((" " + w).split("\u200b"))]
-    a = ""
-    while ws and len((a + ws[0]).strip()) <= max(8, len(t) * 0.55):
-        a += ws.pop(0)
-    return a.strip(), "".join(ws).strip()
+    best, cut = 1e9, 1
+    for k in range(1, len(ws)):
+        a, b = "".join(ws[:k]).strip(), "".join(ws[k:])
+        cost = abs(_vis(a) - _vis(b.strip())) - (4 if b.startswith(" ") else 0) + (20 if a[-1:].isdigit() else 0)
+        if cost < best:
+            best, cut = cost, k
+    return "".join(ws[:cut]).strip(), "".join(ws[cut:]).strip()
+
+
+def _vis(t: str) -> int:
+    """จำนวนตัวอักษรที่กินที่จริง (ไม่นับสระบน/ล่าง วรรณยุกต์)"""
+    return len(re.sub(r"[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]", "", t))
+
+
+def _hook_lines(l1: str, l2: str) -> tuple[str, str]:
+    """ฮุกยาวเกิน → แบ่งบรรทัดแรกเป็น 2 บรรทัด/ทิ้งบรรทัดที่สอง — ไม่ตัดกลางคำ"""
+    if _vis(l1) > 14:
+        return _two_lines(l1)
+    return l1, (l2 if _vis(l2) <= 18 else "")
 
 
 def _merge(res: dict, d: dict, names: list[str], spare: list[str], n: int, text: str) -> None:
@@ -114,7 +124,9 @@ def _merge(res: dict, d: dict, names: list[str], spare: list[str], n: int, text:
         if nm not in res["imgs"] or not isinstance(v, dict):
             continue
         try:
-            b = [min(1.0, max(0.0, float(x) / 1000)) for x in v.get("box") or []]
+            b = [min(1.0, max(0.0, float(x) / 1000)) for x in v.get("box_2d") or []]
+            if len(b) == 4:
+                b = [b[1], b[0], b[3], b[2]]  # Gemini ตอบแกนตั้งก่อนเสมอ (ymin,xmin,ymax,xmax) → x0,y0,x1,y1
             if len(b) == 4 and b[2] - b[0] > 0.04 and b[3] - b[1] > 0.04:
                 res["imgs"][nm]["box"] = [round(x, 3) for x in b]
         except (TypeError, ValueError):
@@ -122,7 +134,7 @@ def _merge(res: dict, d: dict, names: list[str], spare: list[str], n: int, text:
         res["imgs"][nm]["info"] = bool(v.get("info"))
     h = d.get("hook") or {}
     if h.get("photo") in res["imgs"] and not res["imgs"][h["photo"]]["info"]:
-        l1, l2 = (P.clean_text(str(h.get(k) or ""))[:20] for k in ("l1", "l2"))
+        l1, l2 = _hook_lines(*(P.clean_text(str(h.get(k) or "")).strip() for k in ("l1", "l2")))
         hi = str(h.get("hi") or "")
         res["hook"] = {"img": h["photo"], "l1": l1, "l2": l2, "hi": hi if hi and (hi in l1 or hi in l2) else ""}
         p2 = h.get("photo2")

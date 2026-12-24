@@ -740,9 +740,7 @@ def learn_pron(words: list[str], context: str = "") -> dict:
                           "ALL-CAPS words are acronyms: write how Thai people say them (WHO → ดับเบิลยูเอชโอ, NASA → นาซ่า, FIFA → ฟีฟ่า, UFC → ยูเอฟซี). "
                           "Words:\n" + "\n".join(want[:200]))
                 # Gemini เท่านั้น (เดิม lite_first → ไปถาม Ollama 4B ในเครื่องก่อน เขียนคำอ่านเพี้ยนแล้วจำไว้ถาวร)
-                import concurrent.futures as cf
-                with cf.ThreadPoolExecutor(1) as ex:
-                    data = P._parse_json(ex.submit(P._ask_gemini_core, prompt, None, True).result(timeout=TH_RISK_CAP))
+                data = P._parse_json(P.run_cap(TH_RISK_CAP, P._ask_gemini_core, prompt, None, True))
                 if isinstance(data, dict):
                     got = {_wkey(str(k)): str(v).strip() for k, v in data.items()
                            if v and re.search(r"[ก-๙]", str(v)) and not re.search(r"[A-Za-z]", str(v)) and not _BAD_TH.search(str(v))}
@@ -775,7 +773,6 @@ def pron_th() -> dict:
 
 def learn_th(texts: list[str]) -> dict:
     import hashlib
-    import concurrent.futures as cf
     import pipeline as P
     body = "\n".join(t for t in texts if t).strip()
     have = pron_th()
@@ -798,8 +795,7 @@ def learn_th(texts: list[str]) -> dict:
               "ห้ามใส่คำไทยธรรมดา ห้ามใส่ตัวเลขล้วน ห้ามใส่ภาษาอังกฤษ · คำต้องตรงตัวตามที่อยู่ในบท\n"
               'ตอบ JSON อย่างเดียว: {"words":[{"w":"ค.ศ.","say":"คริสต์ศักราช"}]} ไม่มีก็ {"words":[]}\n\nบท:\n' + body[:6000])
     try:
-        with cf.ThreadPoolExecutor(1) as ex:
-            data = P._parse_json(ex.submit(P._ask_gemini_core, prompt, None, True).result(timeout=TH_RISK_CAP))  # Gemini เท่านั้น (Ollama 4B แยกคำไทยไม่แม่น)
+        data = P._parse_json(P.run_cap(TH_RISK_CAP, P._ask_gemini_core, prompt, None, True))  # Gemini เท่านั้น (Ollama 4B แยกคำไทยไม่แม่น)
     except Exception as e:
         print("เช็กคำเสี่ยงก่อนพากย์ไม่ได้ (ข้ามไป):", str(e)[-150:])
         return have

@@ -650,6 +650,26 @@ def gemini_quick():
         _GQ.on = old
 
 
+def run_cap(seconds: float, fn, *a):
+    """⏱ เรียก fn โดยไม่รอเกินเพดานจริงๆ (with ThreadPoolExecutor จะรอจนงานจบแม้หมดเวลา — เคยค้าง 6 นาทีตอน Gemini ล่ม)"""
+    import threading
+    box: dict = {}
+
+    def go():
+        try:
+            box["v"] = fn(*a)
+        except BaseException as e:
+            box["e"] = e
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    t.join(seconds)
+    if t.is_alive():
+        raise TimeoutError(f"เกินเพดาน {seconds:.0f} วิ")
+    if "e" in box:
+        raise box["e"]
+    return box["v"]
+
+
 def _quick() -> bool:
     return bool(getattr(_GQ, "on", False))
 
