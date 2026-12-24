@@ -514,7 +514,7 @@ def _keep_auto(scenes: list[dict], sc: list[dict], sd: Path, own_dir: Path) -> d
 def _cache_key(x: dict, k: int, s: dict, sd: Path, voice: Path, *opts) -> str:
     """กุญแจแคชฉาก: เนื้อหาฉาก + ไฟล์ภาพ + ช่วงเสียง (ไม่ใช้ไฟล์เสียงชั่วคราวที่ตัดใหม่ทุกครั้ง)"""
     import hashlib
-    keep = {kk: v for kk, v in x.items() if kk not in ("options", "fit", "_gfx_file", "opt_match", "_auto")}
+    keep = {kk: v for kk, v in x.items() if kk not in ("options", "fit", "_gfx_file", "opt_match", "_auto", "checked", "unsure", "why", "fit10")}
     imgs = [x.get("img") or ""] + [nm for nm, _ in (x.get("_shots") or [])]
     sig = []
     for nm in imgs:

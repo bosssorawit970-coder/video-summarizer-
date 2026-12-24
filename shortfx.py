@@ -54,6 +54,11 @@ def is_info(img: Path) -> bool:
         return False
 
 
+def _sig(p: Path) -> str:
+    import story as ST
+    return ST._file_sig(p)
+
+
 def look(plan: dict, scene_dir: Path, spare: list[str], ai: bool = True) -> dict:
     """ดูภาพทั้งคลิปครั้งเดียว: กรอบตัวเอก · ภาพเปิด+ประโยคฮุก · ชื่อเฉพาะ (ซับไม่ตัดกลางชื่อ) · รูปที่เหลือควรอยู่ฉากไหน
     จำผลไว้ใน plan["look"] (ภาพ/บทไม่เปลี่ยน = ไม่ถามซ้ำ) · ถาม AI ไม่ได้ → ใช้การวิเคราะห์ภาพในเครื่อง"""
@@ -64,9 +69,36 @@ def look(plan: dict, scene_dir: Path, spare: list[str], ai: bool = True) -> dict
     old = plan.get("look") or {}
     if old.get("sig") == sig and (old.get("ai") or not (ai and ST.vision_ready())):
         return old
-    res: dict = {"sig": sig, "imgs": {}, "names": [], "spare": {}, "hook": {}, "ai": False}
+    sigs = {n: ST._file_sig(scene_dir / n) for n in names}
+    tsig = ST._sha([s.get("narration") for s in scenes])
+    res: dict = {"sig": sig, "sigs": sigs, "tsig": tsig, "imgs": {}, "names": [], "spare": {}, "hook": {}, "ai": False}
     for n in names:
         res["imgs"][n] = {"box": None, "info": is_info(scene_dir / n)}
+    # บอสเปลี่ยนแค่บางภาพ → ภาพเดิมใช้ผลเดิม (ฉากอื่นไม่ต้องทำใหม่) · ภาพที่เคยดูแล้วทั้งหมด → ไม่ต้องถาม AI ซ้ำ
+    seen = {}
+    if old.get("ai"):
+        seen = {h: old["imgs"][n] for n, h in (old.get("sigs") or {}).items() if n in (old.get("imgs") or {})}
+        seen.update(old.get("seen") or {})
+    known = {n: seen[h] for n, h in sigs.items() if h in seen}
+    keep = None
+    if known and old.get("tsig") == tsig:
+        back = {}
+        for n, h in sigs.items():
+            back.setdefault(h, n)
+        now = lambda n: n if n in sigs and sigs[n] == old["sigs"].get(n) else back.get(old["sigs"].get(n) or "-")
+        hk = dict(old.get("hook") or {})
+        if hk.get("img") and now(hk["img"]):
+            hk["img"] = now(hk["img"])
+            if hk.get("img2") and not (now(hk["img2"]) and now(hk["img2"]) != hk["img"]):
+                hk.pop("img2")
+            elif hk.get("img2"):
+                hk["img2"] = now(hk["img2"])
+            keep = {"hook": hk, "names": old.get("names") or []}
+            if len(known) == len(names):
+                osp = {old["sigs"].get(n): k for n, k in (old.get("spare") or {}).items()}
+                res.update(keep, imgs=known, spare={n: osp[sigs[n]] for n in spare if sigs.get(n) in osp}, ai=True, seen=seen)
+                plan["look"] = res
+                return res
     if ai and ST.vision_ready() and names:
         t = time.time()
         try:
@@ -79,6 +111,9 @@ def look(plan: dict, scene_dir: Path, spare: list[str], ai: bool = True) -> dict
             d = P._parse_json(P.run_cap(LOOK_CAP, P._ask_gemini_core, LOOK_PROMPT.format(scenes=body), parts, True))
             _merge(res, d, names, spare, len(scenes), " ".join(s.get("narration") or "" for s in scenes))
             res["ai"] = True
+            res["imgs"].update(known)
+            if keep:
+                res.update(keep)
         except Exception as e:
             print("⚡ AI ดูภาพทั้งคลิปไม่ได้ ใช้การวิเคราะห์ในเครื่อง:", (str(e) or type(e).__name__)[-160:])
         print(f"⏱ ⚡ ดูภาพทั้งคลิป {time.time() - t:.1f} วิ ({'AI' if res['ai'] else 'ในเครื่อง'})")
@@ -88,6 +123,10 @@ def look(plan: dict, scene_dir: Path, spare: list[str], ai: bool = True) -> dict
             best = scenes[0] if scenes[0] in good else max(good, key=lambda s: float((s.get("opt_match") or {}).get(s["img"]) or 0))
             l1, l2 = _two_lines(scenes[0].get("headline") or "")
             res["hook"] = {"img": best["img"], "l1": l1, "l2": l2, "hi": ""}
+    if not res["ai"]:
+        res["imgs"].update(known)
+    if seen:
+        res["seen"] = seen
     plan["look"] = res
     return res
 
@@ -171,7 +210,7 @@ def _trim(im):
 
 
 def compose(src: Path, out: Path, W: int, H: int, kind: str, box, info: bool) -> Path:
-    """kind: full = เต็มจอทั้งความสูง · close = เข้าใกล้ตัวเอก (ตัวเอกกว้างกว่าจอ → left/right = เต็มจอทีละฝั่ง) · info = เห็นทั้งภาพบนพื้นเบลอ"""
+    """kind: full = เต็มจอทั้งความสูง · close = เข้าใกล้ตัวเอก (ตัวเอกกว้างกว่าจอ → left/right = เต็มจอทีละฝั่ง) · info = เห็นทั้งภาพบนพื้นเบลอ (part1/part2 = ขยายทีละฝั่ง)"""
     from PIL import Image, ImageEnhance, ImageFilter
     import story as ST
     with Image.open(src) as im0:
@@ -205,6 +244,13 @@ def compose(src: Path, out: Path, W: int, H: int, kind: str, box, info: bool) ->
         cw, ch, kind = need, float(h), "tall"
     if wide:
         cw, ch, cx, cy = float(w), float(h), w / 2, h / 2
+        if kind in ("part1", "part2"):  # แผนภาพ/แผนที่โชว์นาน: ขยายให้เห็นชัดทีละฝั่ง (ภาพกว้าง) หรือเข้าใกล้ (ภาพจัตุรัส/สูง)
+            if w > h * 1.15:
+                cw = min(w * 0.62, max(w * 0.5, h * 0.9))
+                cx = cw / 2 if kind == "part1" else w - cw / 2
+            else:
+                cw, ch = w / 1.3, h / 1.3
+                cy = ch / 2 if kind == "part1" else h - ch / 2
     L = min(max(cx - cw / 2, 0), w - cw)
     T = min(max(cy - ch / 2, 0), h - ch)
     crop = im.crop((round(L), round(T), round(L + cw), round(T + ch)))
@@ -308,6 +354,7 @@ def plan_shots(plan: dict, texts: list[str], nds: list[float], Ds: list[float], 
     for n, k in lk["spare"].items():
         extra.setdefault(k, []).append(n)
     info = lambda n: lk["imgs"].get(n) or {"box": None, "info": is_info(scene_dir / n)}
+    sg = lambda n: (lk.get("sigs") or {}).get(n) or _sig(scene_dir / n)
     cams = ("zoom_in", "zoom_out", "pan_right", "pan_left")
     total, c = 0, 0
     last = len(scenes) - 1
@@ -338,7 +385,11 @@ def plan_shots(plan: dict, texts: list[str], nds: list[float], Ds: list[float], 
             cs = cuts(D, mt, first)
         edges = [0.0] + cs + [D]
         alts = [x[0] for x in (over[k].get("_shots") or [])[1:] if x[0] != main] + extra.get(k, [])
-        pool = [main] + [a for a in dict.fromkeys(alts) if a != main and _still(scene_dir, a)]
+        pool, had = [main], {sg(main)}
+        for a in dict.fromkeys(alts):  # ภาพเดียวกันคนละชื่อไฟล์ = ภาพซ้ำ ไม่นับเป็นภาพใหม่
+            if a != main and _still(scene_dir, a) and sg(a) not in had:
+                pool.append(a)
+                had.add(sg(a))
         seen: dict[str, int] = {}
         shots = []
         for q, (a, b) in enumerate(zip(edges, edges[1:])):
@@ -352,7 +403,7 @@ def plan_shots(plan: dict, texts: list[str], nds: list[float], Ds: list[float], 
             v = info(im)
             n = seen.get(im, 0)
             seen[im] = n + 1
-            kind = "wide" if v["info"] else ("full", "close", "right" if _broad(scene_dir / im, v["box"]) else "full")[n % 3]
+            kind = ("wide", "part1", "part2")[n % 3] if v["info"] else ("full", "close", "right" if _broad(scene_dir / im, v["box"]) else "full")[n % 3]
             if k > last:
                 kind = "full"
             shots.append({"img": im, "dur": round(b - a, 3), "kind": kind, "box": v["box"], "info": v["info"],

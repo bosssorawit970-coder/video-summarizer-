@@ -3032,7 +3032,7 @@ def _file_sig(f) -> str:
 
 
 def _scene_key(sc, i, src, narr, *opts) -> str:
-    keep = {k: v for k, v in sc.items() if k not in ("t", "options", "fit", "img_locked", "tr", "trd")}  # รอยต่อเปลี่ยน ≠ ทำฉากใหม่
+    keep = {k: v for k, v in sc.items() if k not in ("t", "options", "fit", "img_locked", "tr", "trd", "opt_match", "checked", "unsure", "why", "fit10")}  # รอยต่อเปลี่ยน ≠ ทำฉากใหม่
     return _sha(keep, i, _file_sig(src), _file_sig(narr) if narr else "", opts, RENDER_VERSION)
 
 
