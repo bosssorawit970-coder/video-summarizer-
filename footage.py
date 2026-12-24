@@ -1024,7 +1024,14 @@ def blur_captions(video: Path, out: Path, dur: float) -> Path | None:
     if not cb:
         return None
     y0, y1, spans = cb
-    whole = sum(e - s for s, e in spans) >= 0.45 * dur or len(spans) > 40
+    glue: list[list[float]] = []  # ซับหายแป๊บเดียวระหว่างประโยค = ช่วงเดียวกัน (ไม่กะพริบ) · ช่วงที่ไม่มีซับจริงๆ ไม่เบลอ ภาพไม่เสีย
+    for s, e in spans:
+        if glue and s - glue[-1][1] <= 2.5:
+            glue[-1][1] = max(e, glue[-1][1])
+        else:
+            glue.append([s, e])
+    spans = [(s, e) for s, e in glue]
+    whole = sum(e - s for s, e in spans) >= 0.7 * dur or len(spans) > 40
     en = "" if whole else ":enable='" + "+".join(f"between(t,{s:.2f},{e:.2f})" for s, e in spans) + "'"
     fc = (f"[0:v]split[a][b];[b]crop=iw:trunc(ih*{y1 - y0:.4f}/2)*2:0:trunc(ih*{y0:.4f}/2)*2,"
           f"boxblur=luma_radius=min(h\\,w)/4:luma_power=3,eq=brightness=-0.06[bl];"

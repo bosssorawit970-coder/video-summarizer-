@@ -74,6 +74,7 @@ import product as PR  # noqa: E402
 import motion as MO  # noqa: E402
 import cover as CV  # noqa: E402
 import mascot as MS  # noqa: E402
+import showmatch as SH  # noqa: E402
 
 JOBS_DIR = Path(os.environ.get("JOBS_DIR", BASE / "jobs")).resolve()
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
@@ -755,9 +756,13 @@ def analyze_talk(jid: str, src: Path, info: dict) -> dict:
     if video:
         save(jid, message="🎬 AI กำลังดูทั้งคลิปแล้วเขียนบท (ไม่เกิน 1 นาทีครึ่ง)")
     try:
-        return P.make_plan(segs, j["opts"]["provider"], j["opts"]["target_seconds"],
+        plan = P.make_plan(segs, j["opts"]["provider"], j["opts"]["target_seconds"],
                            info["duration"], title=j.get("name") or "", frames=frames, video=video,
                            want=str(j["opts"].get("note") or ""))
+        if has_v:
+            save(jid, progress=92, message="🎬 เลือกภาพในคลิปให้ตรงบท (ไม่เกิน 45 วิ)")
+            SH.match(plan, src, info["duration"], d / "_show")
+        return plan
     finally:
         for f in frames + ([video] if video else []):
             f.unlink(missing_ok=True)
@@ -859,7 +864,7 @@ def do_render(jid: str) -> None:
             frames = []
             for k, c in enumerate(_spread(clips, 3, best)):  # เฟรมจังหวะเด็ด + ช่วงอื่นๆ
                 csrc = _resolve(c["src"]) if c.get("src") else src
-                t_ = float(c.get("mark") or (float(c["start"]) + float(c["end"])) / 2)
+                t_ = float(c.get("mark") or SH.middle(c))
                 frames.append(CV.grab_frame(csrc, t_, work / f"cframe_{k}.png"))
             tag = CV.tag_from_top(brand.get("top", "")) or (best.get("label") or "").title()
             lay = r.get("layout", "original")
@@ -871,7 +876,7 @@ def do_render(jid: str) -> None:
             try:
                 best = _best_clip(clips)
                 bsrc = _resolve(best["src"]) if best.get("src") else src
-                t_ = float(best.get("mark") or (float(best["start"]) + float(best["end"])) / 2)
+                t_ = float(best.get("mark") or SH.middle(best))
                 P.make_thumbnail(bsrc, t_, r.get("layout", "original"),
                                  j["plan"].get("title") or Path(j.get("name", "")).stem,
                                  best.get("label") or "", thumb, work, brand)
@@ -5281,6 +5286,8 @@ async def render_job(req: Request):
                           **({"bed": True} if c.get("bed") else {}),
                           **({"lead": {"t": _num((c.get("lead") or {}).get("t"), 0), "d": max(0.5, min(6.0, _num((c.get("lead") or {}).get("d"), 3)))}} if isinstance(c.get("lead"), dict) else {}),
                           **({"fade_out": max(0.0, min(3.0, _num(c.get("fade_out"), 0)))} if c.get("fade_out") else {}),
+                          **({"see": str(c.get("see"))[:120]} if c.get("see") else {}),
+                          **({"show": sw} if (sw := SH.valid(c.get("show"), dur) if c.get("show") else None) else {}),  # 🎬 ภาพจากจุดอื่นของต้นฉบับ
                           **({"src": src} if src else {})})
     if not clips:
         return JSONResponse({"error": "ต้องมีอย่างน้อย 1 ช่วงที่ยาวกว่า 0.5 วินาที"},

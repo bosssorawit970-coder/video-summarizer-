@@ -2961,6 +2961,7 @@ function drawClips() {
         <span class="len">${len.toFixed(1)}s</span>${job?.multi ? "" : `<button data-a="play">▶ ดู</button>`}<span class="spacer"></span>
         <button class="ghost" data-a="up" title="เลื่อนขึ้น">↑</button><button class="ghost" data-a="del" title="ลบ">ลบ</button></div>
       ${job?.multi ? "" : `<div class="row" style="margin-bottom:6px"><button class="tset" data-a="setStart">⏱ เริ่ม = ตำแหน่งวิดีโอ</button><button class="tset" data-a="setEnd">⏱ จบ = ตำแหน่งวิดีโอ</button>${isGame() ? `<button class="tset" data-a="setMark">⭐ จังหวะเด็ด = ตำแหน่งวิดีโอ${c.mark != null ? ` (${fmt(c.mark)})` : ""}</button>` : ""}</div>`}
+      ${c.show ? `<div class="hint" style="margin:0 0 6px">ภาพช่วงนี้มาจากนาที ${c.show.map(p => fmt(p[0]) + "–" + fmt(p[1])).join(", ")} ของคลิปต้นฉบับ (ตรงบทกว่า) <button type="button" class="tset" data-a="noShow">ใช้ภาพช่วงเดิม</button></div>` : ""}
       ${c.desc ? `<p class="hint">🤖 AI เห็นในภาพ: ${esc(c.desc)}</p>` : ""}
       ${isGame() ? "" : `<label class="hint" style="display:flex;gap:6px;align-items:center;margin:0 0 4px"><input type="checkbox" data-keep ${c.keep_audio ? "checked" : ""}> 🔊 ฉากสำคัญ: เปิดเสียงต้นฉบับเต็มๆ (ไม่พากย์ทับ)</label>`}
       <textarea data-k="narration" rows="3" placeholder="บทพากย์ช่วงนี้ (เว้นว่าง = ใช้เสียงต้นฉบับ)" ${c.keep_audio ? 'style="opacity:.45"' : ""}>${esc(c.narration)}</textarea>
@@ -2992,7 +2993,7 @@ $("#clips").addEventListener("change", e => {
     if (!c.narration.trim() || Object.values(GAME_LINES).flat().includes(c.narration)) c.narration = gameLine(c.label);
     return drawClips(); }
   clips[i][k] = k === "narration" ? el.value : parseT(el.value);
-  if (k !== "narration") { const c = clips[i]; if (c.end < c.start) [c.start, c.end] = [c.end, c.start]; if (!job?.multi) clips.sort((a, b) => a.start - b.start); }
+  if (k !== "narration") { const c = clips[i]; delete c.show; if (c.end < c.start) [c.start, c.end] = [c.end, c.start]; if (!job?.multi) clips.sort((a, b) => a.start - b.start); }
   drawClips();
 });
 $("#clips").addEventListener("input", e => {
@@ -3007,6 +3008,7 @@ $("#clips").addEventListener("click", async e => {
   }
   if (e.target.dataset.jump != null) { const el = document.querySelector(`#clips .scene[data-i="${e.target.dataset.jump}"]`); el?.scrollIntoView({behavior: "smooth", block: "start"}); return; }
   const a = e.target.dataset.a, i = +e.target.closest(isStory() ? ".scene" : ".clip")?.dataset.i; if (!a) return;
+  if (a === "noShow") { delete clips[i].show; return drawClips(); }
   if (isStory() && a === "nextMatch") { const n = nextMatch(clips[i]); if (n) { clips[i].img = n; clips[i].weak = clips[i].weak_photo = false; drawScenes();
     document.querySelector(`#clips .scene[data-i="${i}"]`)?.scrollIntoView({block: "nearest"}); } return; }
   if (isStory() && (a === "regen" || a === "photo" || a === "video")) {
@@ -3081,7 +3083,7 @@ $("#clips").addEventListener("click", async e => {
   if (a === "del") { clips.splice(i, 1); return drawClips(); }
   if (a === "setStart" || a === "setEnd") {
     const t = $("#srcVid").currentTime || 0, c = clips[i];
-    if (a === "setStart") c.start = t; else c.end = t;
+    if (a === "setStart") c.start = t; else c.end = t; delete c.show;
     if (c.end < c.start) [c.start, c.end] = [c.end, c.start];
     clips.sort((x, y) => x.start - y.start); drawClips();
   }

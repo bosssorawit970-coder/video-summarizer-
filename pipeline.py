@@ -495,8 +495,9 @@ PLAN_PROMPT = """คุณเป็นบรรณาธิการวิดี
    ความเห็นต้องเป็นน้ำเสียงผู้เล่าที่เป็นกันเอง ไม่ใช้คำว่า ผม/ฉัน/ดิฉัน (ใช้ "เรา" แทน) และห้ามแต่งข้อเท็จจริงที่ไม่แน่ใจ
 
 ตอบเป็น JSON อย่างเดียว ไม่ต้องมีคำอธิบายอื่น ตามรูปแบบ:
-{{"title": "...", "summary": "...", "clips": [{{"start_seg": 3, "end_seg": 5, "narration": "..."}}, {{"start_seg": 6, "end_seg": 6, "narration": "", "keep_audio": true}}]}}
+{{"title": "...", "summary": "...", "clips": [{{"start_seg": 3, "end_seg": 5, "narration": "...", "see": "..."}}, {{"start_seg": 6, "end_seg": 6, "narration": "", "keep_audio": true}}]}}
 start_seg และ end_seg คือหมายเลขท่อนแรกและท่อนสุดท้ายของช่วงนั้น (รวมทั้งสองท่อน)
+see = ภาพที่คนดูควรเห็นตอนพากย์ช่วงนั้น เป็นภาษาอังกฤษไม่เกิน 12 คำ บอกสิ่งที่เห็นได้จริงในคลิป (ใคร/ตัวอะไร กำลังทำอะไร ที่ไหน) ไม่ใช่คนนั่งพูดหน้ากล้อง ยกเว้นคลิปนั้นมีแต่คนพูด
 
 คำถอดเสียง:
 {transcript}"""
@@ -1268,6 +1269,62 @@ def check_relevant(plan: dict, title: str, provider: str) -> str:
         ex.shutdown(wait=False)
 
 
+OPINION_PROMPT = """บทพากย์คลิปสรุปด้านล่างยังไม่มีความเห็นของเจ้าของช่อง
+ความเห็น: {want}
+
+เลือก 1 ช่วงที่เนื้อหาเข้ากับความเห็นนี้ที่สุด แล้วเขียนบทช่วงนั้นใหม่ให้มีความเห็นนี้อยู่ด้วย พูดเป็นธรรมชาติ ใช้คำว่า "เรา" (ห้ามใช้ ผม/ฉัน/บอส)
+เก็บข้อเท็จจริงเดิมของช่วงไว้ ยาวกว่าเดิมได้ไม่เกิน 60 ตัวอักษร ห้ามอีโมจิ
+ถ้าสิ่งที่ฝากมาเป็นคำสั่ง (เช่น ทำให้ตลก/สั้นลง) ไม่ใช่ความเห็น ให้ตอบ k เป็น 0
+
+{clips}
+
+ตอบ JSON อย่างเดียว: {{"k": 2, "narration": "..."}}"""
+
+
+def _key_words(t: str) -> set[str]:
+    """คำสำคัญในประโยค (ไว้เทียบว่าพูดเรื่องเดียวกันไหม)"""
+    skip = {"คิดว่า", "มองว่า", "เห็นว่า", "บอส", "พวกนี้", "เพราะ", "แค่", "ไม่ได้", "ไม่มี", "น่าจะ", "ความเห็น", "ส่วนตัว", "แบบนี้", "มากกว่า"}
+    try:
+        from pythainlp.corpus import thai_stopwords
+        from pythainlp.tokenize import word_tokenize
+        w = word_tokenize(t, keep_whitespace=False)
+        skip |= set(thai_stopwords()) | {"คิด", "ว่า", "พวก", "ได้", "ไม่"}
+    except Exception:
+        w = re.findall(r"[A-Za-z0-9]+|[ก-๙]{3,}", t)
+    return {x for x in w if len(x) >= 3 and x not in skip and re.search(r"[A-Za-z0-9ก-๙]", x)}
+
+
+def has_opinion(clips: list[dict], want: str) -> bool:
+    w = _key_words(want)
+    said = re.sub(r"\s+", "", " ".join(c.get("narration") or "" for c in clips))
+    return not w or sum(x in said for x in w) >= max(1, 0.5 * len(w))
+
+
+def put_opinion(clips: list[dict], want: str, provider: str) -> bool:
+    """✍️ ความเห็นที่บอสพิมพ์มากับลิงก์ต้องอยู่ในเสียงพากย์จริง (AI ชอบเอาไปใส่แค่ในสรุป) · ขาด → เขียนช่วงหนึ่งใหม่ (เพดาน 30 วิ) · ไม่ได้ → ต่อประโยคของบอสเข้าไปตรงๆ"""
+    talk = [c for c in clips if not c.get("keep_audio") and (c.get("narration") or "").strip()]
+    if not talk or has_opinion(talk, want):
+        return False
+    try:
+        d = _parse_json(run_cap(30, ask_ai, provider, OPINION_PROMPT.format(
+            want=want.strip()[:400], clips="\n".join(f"ช่วงที่ {k}: {c['narration']}" for k, c in enumerate(talk, 1)))))
+        k, t = int(d.get("k") or 0), clean_text(str(d.get("narration") or ""))
+        if k == 0:
+            return False
+        if 1 <= k <= len(talk) and len(t) >= 0.6 * len(talk[k - 1]["narration"]) and has_opinion([{"narration": t}], want):
+            talk[k - 1]["narration"] = t
+            print(f"✍️ ใส่ความเห็นของบอสในบทช่วงที่ {k}")
+            return True
+    except Exception as e:
+        print("✍️ ให้ AI ใส่ความเห็นไม่ได้:", str(e)[-120:] or type(e).__name__)
+    m = re.match(r"^\s*(?:บอส|ผม|เรา|ฉัน|ส่วนตัว)*\s*(?:คิด|มอง|เห็น|รู้สึก)?\s*ว่า\s*(.{8,240})", want.strip(), re.S)
+    if m:  # เป็นความเห็นชัดๆ → พูดตามที่บอสพิมพ์ ก่อนประโยคปิดท้าย
+        talk[-1]["narration"] = "ส่วนตัวเรามองว่า " + clean_text(m.group(1)).strip() + " " + talk[-1]["narration"]
+        print("✍️ ใส่ความเห็นของบอสตามที่พิมพ์ ในช่วงสุดท้าย")
+        return True
+    return False
+
+
 def make_plan(segs: list[dict], provider: str, target: float,
               video_duration: float, title: str = "", frames: list[Path] | None = None,
               video: Path | None = None, want: str = "") -> dict:
@@ -1283,8 +1340,8 @@ def make_plan(segs: list[dict], provider: str, target: float,
         seen = "- แนบภาพจากคลิปเรียงตามเวลามาด้วย ใช้ดูว่าในคลิปเกิดอะไรขึ้นจริง\n" if frames and provider == "gemini" else ""
         prompt = PLAN_CONTEXT.format(title=title[:300] or "-", seen=seen) + prompt
     if want.strip():  # ✍️ ความเห็น/คำสั่งที่บอสพิมพ์มาพร้อมลิงก์
-        prompt = ("เจ้าของช่องฝากไว้ (ใส่ความเห็นนี้ในบทด้วยคำพูดที่เป็นธรรมชาติ และทำตามคำสั่ง ยกเว้นขัดกับสิ่งที่เกิดขึ้นจริงในคลิป): "
-                  + want.strip()[:600] + "\n\n" + prompt)
+        prompt = ("เจ้าของช่องฝากไว้ (ถ้าเป็นความเห็น ต้องมีอยู่ในช่อง narration จริงๆ 1 ช่วง พูดเป็นธรรมชาติ ใช้คำว่า เรา ไม่ใช่ใส่แค่ใน summary · ถ้าเป็นคำสั่งให้ทำตาม "
+                  "ยกเว้นขัดกับสิ่งที่เกิดขึ้นจริงในคลิป): " + want.strip()[:600] + "\n\n" + prompt)
     raw = None
     if video and provider == "gemini":  # 🎬 ให้ Gemini ดูทั้งคลิป (เพดาน 90 วิ ไม่ทัน/ไม่ได้ → ภาพนิ่งแบบเดิม)
         import base64
@@ -1345,6 +1402,7 @@ def make_plan(segs: list[dict], provider: str, target: float,
                       "end": min(segs[b]["end"] + 0.3, video_duration),
                       "narration": "" if keep else clean_text(str(c.get("narration", ""))),
                       "_src": " ".join(sg["text"] for sg in segs[a:b + 1])[:600],
+                      **({"see": str(c.get("see"))[:120]} if c.get("see") and not keep else {}),
                       **({"keep_audio": True} if keep else {})})
     clips.sort(key=lambda c: c["start"])
     # กันช่วงทับกัน
@@ -1364,6 +1422,8 @@ def make_plan(segs: list[dict], provider: str, target: float,
         expand_narration(clips, provider, data.get("title", ""))
     except Exception as e:
         print("ขยายบทพากย์ไม่ได้:", e)
+    if want.strip():
+        put_opinion(clips, want, provider)
     fit_clips_to_narration(clips)
     for c in clips:
         c.pop("_src", None)
@@ -3050,7 +3110,16 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
             vol = float(c["orig_vol"])
         if one_song and c.get("song") == "hook":
             vol = 0.0  # เพลงวางทีเดียวทั้งคลิปตอนท้าย (song_mix)
-        render_clip(s_path, infos[s_path], {**c, "narration": text, "_fps": fps, "_first": i == 0 and not (cover and not clean),
+        info_ = infos[s_path]
+        if c.get("show") and narr and vol <= 0 and not c.get("song"):  # 🎬 ภาพของช่วงนี้มาจากจุดอื่นของต้นฉบับ (ตรงบทกว่า/ไม่ใช่คนนั่งพูด)
+            try:
+                import showmatch as SH
+                sf = SH.build(s_path, c["show"], workdir / f"show_{i:03}.mp4", probe(narr)["duration"] + LEAD_IN + 0.5, fps)
+                info_ = probe(sf)
+                c, s_path = {**c, "start": 0.0, "end": float(info_["duration"]), "mark": None}, sf
+            except Exception as e:
+                print("🎬 ต่อภาพของช่วงไม่ได้ ใช้ช่วงเดิม:", str(e)[-160:])
+        render_clip(s_path, info_, {**c, "narration": text, "_fps": fps, "_first": i == 0 and not (cover and not clean),
                                             **({"_lead_src": str(src)} if c.get("lead") and not one_song else {})}, narr, f,
                     vol, (subtitles if not clean else False), workdir, layout=layout,
                     extras=not clean, fades=not clean, fx=fx and not clean,
