@@ -16,6 +16,11 @@ CAP = 45.0        # เพดานเวลาทั้งขั้น (วิ)
 MAX_F = 240       # ดูไม่เกินกี่เฟรม
 GAIN = 0.045      # ภาพอื่นต้องตรงบทกว่าเท่านี้ ถึงเปลี่ยนช่วงที่ภาพเดิมใช้ได้อยู่แล้ว
 HEAD = 0.7        # ต้นฉบับเป็นคนพูดหน้ากล้องเกินสัดส่วนนี้ = คนคือเนื้อหา (สตรีมเมอร์/วล็อก) → ไม่ถือว่าเป็นภาพเสีย
+FACE = re.compile(r"\b(talk|speak|interview|presenter|to the camera)", re.I)  # AI บอกให้โชว์คนพูด = ไม่ใช้เป็นคำค้นภาพ
+# ไม่ใช่ "คนนั่งพูด": มือถือของ/สาธิต/สัตว์/สถานที่/เกม (วัดจริง 3 คลิป: คนพูด +4 ถึง +8 · คนสาธิตทำของ -1 ถึง -8 · สตรีมเมอร์ ~0)
+OTHER = ("hands holding a bottle or an object, close-up", "a person demonstrating how to make something", "food or drink close-up",
+         "an animal in nature", "a landscape or a place", "a machine or a tool", "people doing an activity together",
+         "a computer screen or a video game")
 PART = 1.6        # ท่อนภาพสั้นสุด (วิ)
 
 
@@ -54,7 +59,7 @@ def need_of(c: dict) -> float:
     return max(2.5, n / 14.0 + 0.9)
 
 
-def pick(clips: list[dict], S, sh: list[dict], step: float, talk_ok: bool) -> list[list[list[float]] | None]:
+def pick(clips: list[dict], S, sh: list[dict], step: float, gain: float = GAIN) -> list[list[list[float]] | None]:
     """เลือกภาพให้แต่ละช่วงตามลำดับบท
     · ภาพที่ใช้ไปแล้วไม่ใช้ซ้ำถ้ายังมีภาพอื่น · เว้นภาพในช่วงของบทอื่นไว้ให้เจ้าของก่อน
     · ภาพดีหมด → ใช้ภาพเดิมซ้ำได้อีกครั้งแบบซูมเข้า (ดีกว่าหน้าคนพูด) · ไม่พออีก → ช่วงเดิมของมัน"""
@@ -62,7 +67,7 @@ def pick(clips: list[dict], S, sh: list[dict], step: float, talk_ok: bool) -> li
     used: list[tuple[float, float]] = [(c["start"], c["end"]) for c in clips if not spoken(c)]
     twice: list[tuple[float, float]] = []
     n = S.shape[1]
-    good = [s for s in sh if talk_ok or not s["bad"]]
+    good = [s for s in sh if not s["bad"]]
     span = lambda c: (float(c["start"]), min(max(float(c["end"]), float(c["start"]) + need_of(c)), sh[-1]["b"]))  # ช่วงที่จะขึ้นจอจริง (บทยาวกว่า = ภาพเดินต่อ)
     lap = lambda a, b, x, y: max(0.0, min(b, y) - max(a, x))
 
@@ -110,13 +115,12 @@ def pick(clips: list[dict], S, sh: list[dict], step: float, talk_ok: bool) -> li
         need = need_of(c)
         a0, b0 = span(c)
         others = [span(x) for k, x in enumerate(clips) if k > ci and spoken(x)]
-        head = not talk_ok and sum(lap(a0, b0, s["a"], s["b"]) for s in sh if s["bad"]) / max(0.1, b0 - a0) >= 0.35
-        clash = sum(lap(a0, b0, ua, ub) for ua, ub in used) / max(0.1, b0 - a0)
+        head = sum(lap(a0, b0, s["a"], s["b"]) for s in sh if s["bad"]) / max(0.1, b0 - a0) >= 0.18
         cand = [[score(row, a, b) + (0.015 if lap(a, b, a0, b0) > 0 else 0.0)
                  - (0.03 if any(lap(a, b, x, y) > 0.5 * (b - a) for x, y in others) else 0.0), a, b]
                 for s in good for a, b in free(s, used)]
         base = score(row, a0, b0)
-        if not (head or clash > 0.4 or (cand and max(x[0] for x in cand) >= base + GAIN)):
+        if not (head or (cand and max(x[0] for x in cand) >= base + gain)):  # ช่วงเดิมใช้ได้ → ไม่แตะ (คลิปสาธิตเป็นขั้นตอน สลับแล้วเพี้ยน)
             used.append((a0, b0))
             out.append(None)
             continue
@@ -138,7 +142,7 @@ def pick(clips: list[dict], S, sh: list[dict], step: float, talk_ok: bool) -> li
     return out
 
 
-def match(plan: dict, src: Path, dur: float, work: Path, talk_ok: bool = False) -> int:
+def match(plan: dict, src: Path, dur: float, work: Path) -> int:
     """ใส่ c["show"] ให้ช่วงที่ควรเปลี่ยนภาพ → จำนวนช่วงที่เปลี่ยน"""
     import footage as FT
     import smart as SM
@@ -151,7 +155,7 @@ def match(plan: dict, src: Path, dur: float, work: Path, talk_ok: bool = False) 
         fs, step, cuts = frames(src, dur, work)
         if len(fs) < 8:
             return 0
-        S = SM.fit_matrix([{"image": c.get("see") or "", "narration": c["narration"]} for c in talk], fs)
+        S = SM.fit_matrix([{"image": "" if FACE.search(c.get("see") or "") else c.get("see") or "", "narration": c["narration"]} for c in talk], fs)
         if S is None or time.time() - t0 > CAP:
             return 0
         try:  # ช่วงที่ต้นฉบับมีซับ/แถบหัวข้อฝัง (จะโดนเบลอ) → เลือกทีหลัง
@@ -161,14 +165,15 @@ def match(plan: dict, src: Path, dur: float, work: Path, talk_ok: bool = False) 
         except Exception:
             cb = None
         E = SM.image_emb(fs)
-        q = [c.get("see") or "a photo" for c in talk] + ["a photo of an animal", "a photo of a place", "an object close-up", "people doing something"]
-        bad = (E @ SM.text_emb(list(FT.TALK_PROMPTS)).T).max(1) - (E @ SM.text_emb(q).T).max(1) > FT.TALK_T
+        bad = (E @ SM.text_emb(list(FT.TALK_PROMPTS)).T).max(1) - (E @ SM.text_emb(list(OTHER)).T).max(1) > 0.02
         frac = float(bad.mean())
-        ok = talk_ok or frac > HEAD
+        if frac > HEAD:
+            print(f"🎬 ต้นฉบับเป็นคนหน้ากล้อง {frac * 100:.0f}% (คนคือเนื้อหา) → ใช้ภาพตามช่วงเดิม")
+            return 0
         sh = shots(len(fs), step, dur, cuts, E, bad)
         if len(sh) < 2:
             return 0
-        res = pick(clips, S, sh, step, ok)
+        res = pick(clips, S, sh, step, GAIN if frac >= 0.15 else 0.07)
         n = 0
         for c, p in zip(clips, res):
             c.pop("show", None)
@@ -176,7 +181,7 @@ def match(plan: dict, src: Path, dur: float, work: Path, talk_ok: bool = False) 
                 c["show"] = dodge(p, cb)
                 n += 1
         print(f"⏱ 🎬 ภาพตรงบท: เปลี่ยนภาพ {n}/{len(talk)} ช่วง · ต้นฉบับ {len(sh)} ช็อต · คนพูดหน้ากล้อง {frac * 100:.0f}%"
-              f"{' (เป็นเนื้อหาหลัก ไม่ตัดออก)' if ok else ''} · {time.time() - t0:.1f} วิ")
+              f" · {time.time() - t0:.1f} วิ")
         return n
     except Exception as e:
         print("🎬 เลือกภาพให้ตรงบทไม่ได้ (ใช้ช่วงเดิม):", str(e)[-160:] or type(e).__name__)

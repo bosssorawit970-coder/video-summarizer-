@@ -1294,6 +1294,11 @@ def _key_words(t: str) -> set[str]:
     return {x for x in w if len(x) >= 3 and x not in skip and re.search(r"[A-Za-z0-9ก-๙]", x)}
 
 
+def _as_channel(t: str) -> str:
+    """บอสพิมพ์ "บอสคิดว่า…" → คนดูต้องได้ยิน "เราคิดว่า…" (คนดูไม่รู้จัก "บอส")"""
+    return re.sub(r"(?<![ก-๙])(?:บอส|ผม)(?=\s*(?:ก็|ว่า|คิด|มอง|เห็น|รู้สึก|ชอบ|ไม่ชอบ|อยาก|เชื่อ|เดา|สงสัย|งง))", "เรา", t or "")
+
+
 def has_opinion(clips: list[dict], want: str) -> bool:
     w = _key_words(want)
     said = re.sub(r"\s+", "", " ".join(c.get("narration") or "" for c in clips))
@@ -1333,6 +1338,7 @@ def make_plan(segs: list[dict], provider: str, target: float,
     if provider == "none":
         return _plan_without_ai(segs, target)
 
+    want = _as_channel(want)
     segs = merge_segments(segs, 350)
     prompt = PLAN_PROMPT.format(target=int(target), transcript=_transcript_block(segs))
     frames, seen = frames or [], ""
@@ -1424,6 +1430,8 @@ def make_plan(segs: list[dict], provider: str, target: float,
         print("ขยายบทพากย์ไม่ได้:", e)
     if want.strip():
         put_opinion(clips, want, provider)
+        for c in clips:
+            c["narration"] = _as_channel(c.get("narration") or "")
     fit_clips_to_narration(clips)
     for c in clips:
         c.pop("_src", None)
