@@ -198,7 +198,7 @@ def download_url(url: str, outdir: Path, progress: Progress) -> tuple[Path, str]
             raise RuntimeError(_explain_download_error(msg)) from e
         if not _needs_login(msg) or opts.get("cookiefile"):
             raise RuntimeError(_explain_download_error(msg)) from e
-        # 🔑 เว็บบังคับล็อกอิน (Reddit/คลิปจำกัดอายุ) → ลองใช้การล็อกอินในเบราว์เซอร์บนคอม (Brave ก่อน) · ไม่แตะรหัสผ่าน
+        # 🔑 เว็บบังคับล็อกอิน (Reddit/คลิปจำกัดอายุ) → ลองใช้การล็อกอินในเบราว์เซอร์บนคอม (Firefox ก่อน) · ไม่แตะรหัสผ่าน
         info, notes = None, []
         for br in BROWSERS:
             progress(0, f"🔑 ลิงก์นี้ต้องล็อกอิน — ลองใช้การล็อกอินใน {br.title()}")
@@ -213,13 +213,13 @@ def download_url(url: str, outdir: Path, progress: Progress) -> tuple[Path, str]
                 notes.append(f"{br}: {t[:160]}")
                 print(f"🔑 ใช้การล็อกอินใน {br.title()} ไม่ได้:", t[:200])
         if info is None:
-            locked = any("could not copy" in n.lower() or "permission" in n.lower() or "decrypt" in n.lower() for n in notes)
+            # ล็อกอินผ่านแล้วแต่เว็บไม่ให้ไฟล์ (คนละเรื่องกับยังไม่ล็อกอิน) → บอกให้ตรง
+            passed = [n for n in notes if "format is not available" in n.lower() or "403" in n]
             raise RuntimeError(
-                "คลิปนี้ต้องล็อกอินก่อนดู — "
-                + ("ปิด Brave บนคอมก่อนแล้วกดลองใหม่ (เปิด Brave ค้างไว้ โปรแกรมอ่านการล็อกอินไม่ได้) "
-                   if locked else "ล็อกอินเว็บนี้ใน Brave บนคอมไว้ครั้งเดียว แล้วกดลองใหม่ ")
+                ("ล็อกอินผ่านแล้ว แต่ YouTube ยังไม่ให้ไฟล์วิดีโอของคลิปนี้ — ลองใหม่อีกครั้ง " if passed else
+                 "คลิปนี้ต้องล็อกอินก่อนดู — ล็อกอินเว็บนี้ใน Firefox บนคอมไว้ครั้งเดียว แล้วกดลองใหม่ ")
                 + "หรือดาวน์โหลดคลิปลงมือถือแล้วอัปโหลดไฟล์แทน"
-                + f"\n(รายละเอียด: {msg[:200]})") from e
+                + "\n(รายละเอียด: " + re.sub(r"\x1b\[[0-9;]*m", "", passed[0] if passed else msg)[:200] + ")") from e
     files = sorted(outdir.glob("source.*"), key=lambda f: f.stat().st_size, reverse=True)
     files = [f for f in files if f.suffix not in (".part", ".ytdl", ".json")]
     if not files:
@@ -228,7 +228,7 @@ def download_url(url: str, outdir: Path, progress: Progress) -> tuple[Path, str]
 
 
 MAX_SECONDS = int(os.environ.get("MAX_SECONDS") or 3 * 3600)
-BROWSERS = ("brave", "chrome", "edge", "firefox")  # 🔑 เบราว์เซอร์ที่ลองใช้การล็อกอิน (บอสใช้ Brave)
+BROWSERS = ("firefox", "brave", "chrome", "edge")  # 🔑 เบราว์เซอร์ที่ลองใช้การล็อกอิน (Firefox ก่อน: อ่านได้แม้เปิดค้างไว้)
 
 
 def _ytdlp_fresh(url: str, outdir: Path, progress) -> tuple[Path, str] | None:
@@ -237,7 +237,7 @@ def _ytdlp_fresh(url: str, outdir: Path, progress) -> tuple[Path, str] | None:
     t0 = _t.time()
     progress(0, "🔄 YouTube ไม่ให้โหลด (403) — กำลังอัปเดตตัวโหลดคลิปแล้วลองใหม่")
     try:
-        p = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--upgrade", "yt-dlp[default]"],
+        p = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--upgrade", "yt-dlp[default]", "deno"],
                            capture_output=True, text=True, timeout=90)
         print("🔄 อัปเดต yt-dlp:", "สำเร็จ" if p.returncode == 0 else (p.stderr or "")[-200:])
         try:
