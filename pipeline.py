@@ -1256,7 +1256,7 @@ def check_relevant(plan: dict, title: str, provider: str) -> str:
 
 def make_plan(segs: list[dict], provider: str, target: float,
               video_duration: float, title: str = "", frames: list[Path] | None = None,
-              video: Path | None = None) -> dict:
+              video: Path | None = None, want: str = "") -> dict:
     if not segs:
         raise RuntimeError("ไม่พบเสียงพูดในคลิป จึงสรุปไม่ได้")
     if provider == "none":
@@ -1268,6 +1268,9 @@ def make_plan(segs: list[dict], provider: str, target: float,
     if title or frames:
         seen = "- แนบภาพจากคลิปเรียงตามเวลามาด้วย ใช้ดูว่าในคลิปเกิดอะไรขึ้นจริง\n" if frames and provider == "gemini" else ""
         prompt = PLAN_CONTEXT.format(title=title[:300] or "-", seen=seen) + prompt
+    if want.strip():  # ✍️ ความเห็น/คำสั่งที่บอสพิมพ์มาพร้อมลิงก์
+        prompt = ("เจ้าของช่องฝากไว้ (ใส่ความเห็นนี้ในบทด้วยคำพูดที่เป็นธรรมชาติ และทำตามคำสั่ง ยกเว้นขัดกับสิ่งที่เกิดขึ้นจริงในคลิป): "
+                  + want.strip()[:600] + "\n\n" + prompt)
     raw = None
     if video and provider == "gemini":  # 🎬 ให้ Gemini ดูทั้งคลิป (เพดาน 90 วิ ไม่ทัน/ไม่ได้ → ภาพนิ่งแบบเดิม)
         import base64
@@ -1302,7 +1305,16 @@ def make_plan(segs: list[dict], provider: str, target: float,
             if not ollama_model():
                 raise
             print("🦙 Gemini ดูภาพเขียนบทไม่ได้ → Ollama เขียนจากคำถอดเสียง+ชื่อคลิป:", str(e)[:150])
-            raw = _ask_ollama(prompt.replace(seen, ""), timeout=600)
+            looked = ""
+            try:  # 👀 ตาสำรองในคอมดูภาพแทน แล้วเล่าให้ตัวเขียนบทฟัง (เพดาน 45 วิ)
+                import matcher as MT
+                pick = frames[::max(1, -(-len(frames) // 12))]
+                caps = MT.captions(pick, title, 45)
+                looked = "\n".join(f"- วินาทีที่ {video_duration * (frames.index(f) + 0.5) / len(frames):.0f}: {c}" for f, c in zip(pick, caps) if c)
+            except Exception as e2:
+                print("👀 ตาสำรองดูคลิปไม่ได้:", str(e2)[:120])
+            raw = _ask_ollama((f"สิ่งที่เห็นในคลิปจริง เรียงตามเวลา (ใช้ให้ตรง ห้ามเล่าขัดกับภาพ):\n{looked}\n\n" if looked else "")
+                              + prompt.replace(seen, ""), timeout=600)
     else:
         raw = ask_ai(provider, prompt)
     data = _parse_json(raw)

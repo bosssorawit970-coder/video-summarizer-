@@ -1,0 +1,588 @@
+// หน้าจอแบบใหม่ (ธ.ค. 2026): ช่องเดียว → ทำคลิปเลย → ดูเฉพาะช็อตที่ไม่แน่ใจ → โหลด
+// ใช้ฟอร์ม/คำสั่งเดิมของโปรแกรมอยู่เบื้องหลังทั้งหมด (ไม่ได้ทำระบบซ้ำ) · ปิดได้ที่ ตั้งค่า → ใช้หน้าจอแบบเดิม
+(() => {
+const q = (s, r = document) => r.querySelector(s), qa = (s, r = document) => [...r.querySelectorAll(s)];
+const B = document.body;
+const h = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const jpost = (u, b) => api(u, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(b)});
+const VIEWS = ["nxHome", "nxWork", "nxTools", "nxSet", "nxFix", "nxEdit"];
+const MAIN = ["s-upload", "s-progress", "s-review", "s-done", "s-batch", "s-shots"];
+const isV = n => /\.(mp4|mov|m4v|webm|mkv)$/i.test(n || "");
+const mm = t => `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, "0")}`;
+const busy = j => ["queued", "analyzing", "rendering"].includes(j.status) || j.cut === "working";
+let prefs = {last: {}}, on = true, form = false, view = "nxHome", list = [], listT = null, formT = "";
+
+// ───────── โครงหน้า ─────────
+const el = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+const ICO = {
+  plus: '<path d="M12 5v14M5 12h14"/>', work: '<path d="M4 5h16v14H4zM10 9l5 3-5 3z"/>',
+  tools: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',
+  set: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>', back: '<path d="M15 5l-7 7 7 7"/>'};
+const svg = (k, s = 24) => `<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICO[k]}</svg>`;
+
+function build() {
+  const w = q(".wrap");
+  w.prepend(el(`<section id="nxHome" class="nxv">
+    <div class="nxTop"><span class="nxLogo">สรุป<i>คลิป</i></span><button type="button" class="nxPc" id="nxPc"><i></i><span>คอมพร้อมทำงาน</span></button></div>
+    <h1>วางมาเลย เดี๋ยวทำคลิปให้</h1>
+    <div class="nxCard">
+      <div><label class="nxL" for="nxText">บท ลิงก์คลิป หรือแค่หัวข้อ</label>
+      <textarea id="nxText" rows="5" maxlength="60000" placeholder="แตะแล้ววางได้เลย"></textarea></div>
+      <div class="nxFiles" id="nxFiles" hidden></div>
+      <div class="nx2"><button type="button" class="nxLine" id="nxAddPic">+ รูป / คลิป</button><button type="button" class="nxLine" id="nxAddAud">+ ไฟล์เสียง</button></div>
+      <input type="file" id="nxPicIn" accept="image/*,video/*" multiple hidden><input type="file" id="nxAudIn" accept="audio/*,.wav,.mp3,.m4a,.opus" hidden>
+      <div class="nxSay" id="nxSay" aria-live="polite" hidden></div>
+    </div>
+    <div class="nxSeg" id="nxLen"><button type="button" data-l="short" aria-pressed="true">คลิปสั้น<span>แนวตั้ง ราว 1 นาที</span></button><button type="button" data-l="long" aria-pressed="false">คลิปยาว<span>แนวนอน 3 นาทีขึ้นไป</span></button></div>
+    <div class="nxLastRow"><span id="nxLast"></span><button type="button" class="nxLink" id="nxChange">เปลี่ยน</button></div>
+    <button type="button" class="nxMain" id="nxGo" disabled>ทำคลิปเลย</button>
+    <div id="nxRecent" style="margin-top:14px"></div>
+  </section>`));
+  const mk = (id, inner) => w.insertBefore(el(`<section id="${id}" class="nxv hidden">${inner}</section>`), q("#s-upload"));
+  mk("nxWork", `<h1>งานของฉัน</h1><div id="nxList"></div><button type="button" class="nxLink" id="nxEditList">ลบงาน</button>`);
+  mk("nxTools", `<h1>เครื่องมือ</h1><div class="nxTools" id="nxToolGrid"></div>
+    <h2>แบบกำหนดเองทุกช่อง</h2><div class="nxRows"><button type="button" class="nxRow" data-full="story"><span>บทเป็นคลิปสั้น</span><small>เลือกทุกอย่างเอง</small></button>
+    <button type="button" class="nxRow" data-full="shots"><span>คลิปยาว</span><small>เสียงของฉัน + รูป</small></button><button type="button" class="nxRow" data-full="talk"><span>สรุปจากลิงก์</span><small>เลือกทุกอย่างเอง</small></button></div>
+    <h2>ช่วยเหลือ</h2><div class="nxRows"><button type="button" class="nxRow" id="nxRep"><span>ส่งรายงานให้ Claude</span><small>ก๊อปของงานล่าสุด</small></button>
+    <button type="button" class="nxRow" id="nxTest"><span>ทดสอบโปรแกรม</span><small>คลิปสั้น 4 ฉาก เสียงฟรี</small></button></div>`);
+  mk("nxSet", `<h1>ตั้งค่า</h1><div class="nxRows" id="nxState"></div><div class="nxRows" id="nxActs"></div><div class="nxRows"><label class="nxRow"><span>แจ้งเตือนเข้ามือถือเมื่อคลิปเสร็จ</span><input type="checkbox" id="nxNotify" checked></label>
+    <button type="button" class="nxRow" id="nxOld"><span>ใช้หน้าจอแบบเดิม</span><small>สลับกลับมาได้ทุกเมื่อ</small></button></div>
+    <div id="nxStore"></div>`);
+  mk("nxFix", `<button type="button" class="nxBack" data-back>${svg("back", 20)}กลับ</button><div class="nxFixTop"><b id="nxFixOk"></b><span id="nxFixN"></span></div><h1 id="nxFixT"></h1><div class="nxHint" id="nxFixWhy"></div>
+    <div class="nxPics" id="nxFixP"></div><div class="nx2"><button type="button" class="nxLine" data-find>หาภาพเพิ่ม</button><button type="button" class="nxLine" data-mine>ใช้รูปของฉัน</button></div>
+    <div class="nxHint" id="nxFixMsg" style="margin-top:10px;min-height:21px" aria-live="polite"></div><div class="nxStick"><button type="button" class="nxMain" id="nxFixGo">ใช้ภาพนี้</button></div>`);
+  mk("nxEdit", `<button type="button" class="nxBack" data-back>${svg("back", 20)}กลับ</button><h1 style="margin-top:2px">แก้คลิป</h1>
+    <div class="nxTabs" role="tablist">${[["pic", "ภาพ"], ["text", "บท"], ["voice", "เสียง"], ["music", "เพลง"]].map(([k, t]) => `<button type="button" class="nxTab" role="tab" data-tab="${k}">${t}</button>`).join("")}</div>
+    <div id="nxEditB"></div><div class="nxStick"><button type="button" class="nxMain" id="nxSave" disabled>ยังไม่ได้แก้อะไร</button></div>`);
+  B.append(el(`<nav id="nxNav" aria-label="เมนูหลัก">${[["nxHome", "plus", "สร้าง"], ["nxWork", "work", "งานของฉัน"], ["nxTools", "tools", "เครื่องมือ"], ["nxSet", "set", "ตั้งค่า"]]
+    .map(([v, i, t]) => `<button type="button" data-v="${v}">${svg(i)}${t}</button>`).join("")}</nav>`));
+  B.append(el(`<div id="nxShade"><div id="nxSheet" role="dialog" aria-modal="true"></div></div>`));
+
+  q("#s-upload").prepend(el(`<div id="nxFormH"><button type="button" class="nxBack" data-back>${svg("back", 20)}กลับ</button><h1></h1></div>`));
+  // กำลังทำ
+  const pg = q("#s-progress");
+  pg.prepend(el(`<div id="nxProgHead"><button type="button" class="nxBack" data-back>${svg("back", 20)}กลับ</button><h1 id="nxProgT">กำลังเริ่ม</h1><div class="nxHint" id="nxProgS">ปิดหน้านี้ได้ คลิปเสร็จแล้วแจ้งเตือนเข้ามือถือ</div></div>`));
+  q("#cancelRow").before(el(`<div id="nxProgB"></div>`));
+
+  // เสร็จ: ปุ่มหลัก 3 ปุ่ม ที่เหลือพับไว้ "อย่างอื่น" (ย้ายกล่องเดิมมาใส่ ไม่ได้ทำใหม่)
+  const d = q("#s-done");
+  d.prepend(el(`<div id="nxDoneTop" class="nxFixTop"><button type="button" class="nxBack" data-back>${svg("back", 20)}กลับ</button><span id="nxDoneT"></span></div>`));
+  q("#outVid").setAttribute("playsinline", "");
+  q("#outVid").after(el(`<div id="nxDone"><div id="nxDoneW"></div><a class="nxMain" id="nxDl">โหลดลงมือถือ</a>
+    <div class="nx2"><button type="button" class="nxAlt" id="nxCap">ก๊อปแคปชัน</button><button type="button" class="nxAlt" id="nxEditGo">แก้คลิป</button></div>
+    <button type="button" class="nxLine" id="nxShare" style="margin-top:8px" hidden>แชร์ / บันทึกลงคลังภาพ</button><div class="nxHint" id="nxWarn" style="margin:12px 4px 0"></div><div class="nxMore" id="nxDoneM"></div></div>`));
+  more("#nxDoneM", [["เปลี่ยนเพลง", ["#mixBox"]], ["ชื่อคลิป คำอธิบาย แท็ก", ["#postBox"]], ["ภาพปก", ["#thumbBox"]], ["ตรวจคลิปก่อนอัป", ["#doneQc", "#rvBox"]],
+    ["ทำเวอร์ชัน Facebook", ["#fbBox"]], ["ส่งเข้า CapCut", ["#ccBox"]], ["แพ็กเกม + Shorts", ["#gpBox"]]]);
+  q("#nxDoneM").append(el(`<section id="nxTl"><button type="button">ตัดต่อละเอียดบนไทม์ไลน์</button></section>`), el(`<section id="nxAllSc"><button type="button">แก้ทุกอย่างรายฉาก</button></section>`),
+    el(`<section><button type="button" class="repBtn">ก๊อปรายงานส่ง Claude</button></section>`));
+  q("#nxTl button").onclick = () => edOpen();
+  q("#nxAllSc button").onclick = () => { q("#outVid").pause(); enterReview(); };
+
+  // คลิปยาว
+  const sh = q("#s-shots");
+  sh.prepend(el(`<div id="nxLongTop" class="nxFixTop"><button type="button" class="nxBack" data-back>${svg("back", 20)}กลับ</button><span id="nxLongT"></span></div>`));
+  q("#shDoneTitle").after(el(`<div id="nxLong"><div id="nxLongW"></div><div id="nxLongV"></div><a class="nxMain" id="nxLDl">โหลดลงมือถือ</a>
+    <div class="nx2"><button type="button" class="nxAlt" id="nxLEd">แก้คลิป</button><button type="button" class="nxAlt" id="nxLCh">ก๊อปคำอธิบาย</button></div>
+    <button type="button" class="nxMain" id="nxLCut" style="margin-top:8px">ตัดต่อเลย</button><div class="nxHint" id="nxLMsg" style="margin:10px 4px" aria-live="polite"></div><div class="nxMore" id="nxLongM"></div><div id="nxShots"></div></div>`));
+  more("#nxLongM", [["ภาพทุกช็อต", ["#nxShots"]], ["เปลี่ยนเพลง", ["#cutMix"]], ["ตัด Shorts จากคลิปนี้", ["#nxScut"]], ["ใส่คลิปจากลิงก์", ["#footFold"]],
+    ["ตั้งค่าตัดต่อ + ส่ง CapCut", ["#cutBox"]], ["ตารางช็อตแบบเต็ม", ["#board", "#shotTbl"]], ["ไฟล์อื่น (ซับ ตารางช็อต บท)", ["#nxFilesRow"]]]);
+}
+function more(box, rows) {
+  const m = q(box);
+  for (const [t, ids] of rows) {
+    const s = el(`<section><button type="button" aria-expanded="false">${t}</button><div></div></section>`);
+    s.dataset.for = ids[0].slice(1);
+    s._ids = ids; m.append(s);
+    s.firstElementChild.onclick = () => {
+      const o = s.classList.toggle("on"); s.firstElementChild.setAttribute("aria-expanded", o);
+      if (o) setTimeout(() => s.scrollIntoView({block: "start", behavior: "smooth"}), 30);
+    };
+  }
+}
+function adopt() {  // ย้ายกล่องเดิมมาอยู่ในหัวข้อที่พับไว้ (ทำครั้งเดียว ตอนรู้ว่าใช้หน้าจอแบบใหม่)
+  if (adopt.did) return; adopt.did = true;
+  q("#quickSet").after(q("#presetRow"));  // ชุดค่าที่บันทึกไว้: ย้ายไปใต้การตั้งค่า ไม่ขวางหัวหน้า
+  const row = q("#shDlGuide")?.parentElement; if (row) row.id = "nxFilesRow";
+  const sc = q("#scutBtn")?.closest("div[style*=dashed]"); if (sc) sc.id = "nxScut";
+  const tbl = q("#shotTbl")?.parentElement;
+  q("#nxLongV").append(q("#cutVid").parentElement);
+  qa("#nxDoneM>section, #nxLongM>section").forEach(s => (s._ids || []).forEach(id => {
+    const e = id === "#shotTbl" ? tbl : q(id); if (e) s.lastElementChild.append(e); if (e?.tagName === "DETAILS") e.open = true; }));
+}
+
+// ───────── เปลี่ยนหน้า ─────────
+function hideAll() { [...VIEWS, ...MAIN].forEach(x => q("#" + x)?.classList.add("hidden")); }
+function paintNav() {
+  B.classList.toggle("nxDeep", !["nxHome", "nxWork", "nxTools", "nxSet"].includes(view));
+  const cur = ["nxHome", "nxWork", "nxTools", "nxSet"].includes(view) ? view : form ? "nxTools" : "nxWork";
+  qa("#nxNav button").forEach(b => b.dataset.v === cur ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+}
+function go(v, keep) {
+  view = v; form = false; hideAll(); q("#" + v).classList.remove("hidden");
+  if (!keep) { clearTimeout(poll); clearTimeout(bPoll); }
+  q("#outVid")?.pause?.(); q("#cutVid")?.pause?.();
+  const hash = {nxHome: "", nxWork: "work", nxTools: "tools", nxSet: "set"}[v];
+  if (hash != null) { job = null; if (location.hash.slice(1) !== hash) history.pushState(null, "", hash ? "#" + hash : location.pathname); }
+  paintNav(); scrollTo(0, 0);
+  if (v === "nxHome" || v === "nxWork") jobsNow();
+  if (v === "nxHome") homePaint();
+  if (v === "nxSet") setPaint();
+}
+function onShow(id) {  // หน้าเดิมสั่งเปิดหน้าไหน → จัดหน้าตาแบบใหม่ให้ตรงกัน
+  if (!on) return;
+  VIEWS.forEach(x => q("#" + x).classList.add("hidden"));
+  if (id === "s-upload" && !form) return go("nxHome");
+  if (id === "s-upload") q("#nxFormH h1").textContent = formT || {story: "บทเป็นคลิปสั้น", shots: "คลิปยาว", talk: "สรุปจากลิงก์"}[mode()] || "";
+  view = id; paintNav(); scrollTo(0, 0);
+}
+function route(hs) {  // true = จัดการแล้ว
+  if (!on) return false;
+  if (NX.sent && hs) { NX.sent = false; startDone(); }
+  const v = {"": "nxHome", work: "nxWork", tools: "nxTools", set: "nxSet"}[hs];
+  if (v) { if (view !== v) go(v); return true; }
+  return false;
+}
+function back() {
+  if (view === "nxFix" || view === "nxEdit") return openJob(job.id);
+  go(form ? "nxTools" : "nxWork");
+}
+
+// ───────── หน้าแรก ─────────
+let pics = [], aud = null, len = "short", force = "", kindNow = "";
+const VID = /(youtu\.?be|tiktok\.|facebook\.|fb\.watch|instagram\.|twitter\.|\/\/(www\.)?x\.com|bilibili|vimeo|twitch\.|dailymotion)/i;
+const isVidF = f => (f.type || "").startsWith("video/") || isV(f.name);
+function read() {
+  const raw = q("#nxText").value.trim(), urls = [...new Set(raw.match(/https?:\/\/\S+/g) || [])];
+  const rest = raw.replace(/https?:\/\/\S+/g, " ").replace(/[ \t]+/g, " ").trim(), n = rest.replace(/\s+/g, "").length;
+  const vids = pics.filter(isVidF), ims = pics.filter(f => !isVidF(f)), vu = urls.filter(u => VID.test(u)), lines = rest.split("\n").map(s => s.trim()).filter(s => s.length > 1);
+  const script = n >= 160;
+  const o = {raw, urls, vu, rest, n, vids, ims, lines, ok: true};
+  if (aud) return {...o, k: "shots", ok: n >= 20, say: n >= 20 ? `เสียงของบอส + บท ${long(n)} แบ่งช็อต จับคู่ภาพ แล้วตัดต่อให้จบ` : "ได้ไฟล์เสียงแล้ว วางบทพูดของเสียงนี้ด้วย", ask: n < 20};
+  if (!raw && !pics.length) return {...o, k: "", ok: false, say: ""};
+  if (!n && !urls.length && !vids.length) return {...o, k: "", ok: false, ask: true, say: `ได้รูป ${ims.length} ใบแล้ว ใส่บทหรือหัวข้อด้วย`};
+  if (!script && (vu.length || (vids.length && !urls.length)) && force !== "topic") {
+    const c = vu.length + vids.length;
+    return {...o, k: "talk", say: `${c > 1 ? `${c} คลิป สรุปเป็นคลิปละเรื่อง` : vu.length ? "สรุปคลิปจากลิงก์" : "สรุปคลิปที่ส่งมา"} พากย์ไทย${n ? " ใส่ความเห็นของบอสไปด้วย" : ""}`};
+  }
+  if (!script && urls.length) return {...o, k: "story", sub: "link", say: "อ่านเนื้อหาจากลิงก์ แปล แล้วเล่าเป็นคลิป"};
+  const mode = force || (script ? "script" : "topic");
+  const p = ims.length || vids.length ? ` ใช้${ims.length ? `รูปของบอส ${ims.length} ใบ` : ""}${vids.length ? ` คลิป ${vids.length} ไฟล์` : ""}` : " หาภาพจริงจากเน็ตให้";
+  if (mode === "topic") {
+    const t = lines.length;
+    return {...o, k: "story", sub: "topic", say: `หัวข้อ ${t > 1 ? `${Math.min(t, 10)} เรื่อง ได้ ${Math.min(t, 10)} คลิป` : "1 เรื่อง"} AI ค้นข้อมูลแล้วเขียนบทให้${ims.length ? p : ""}`, alt: n >= 40 ? ["script", "พากย์ตามที่พิมพ์เลย"] : null};
+  }
+  if (len === "long") return {...o, k: "shots", say: `บทคลิปยาว ${long(n)}${p}${credit(n, "shVoice")}`, alt: null};
+  return {...o, k: "story", sub: mode, say: `${mode === "rewrite" ? "ให้ AI เรียบเรียงใหม่ให้กระชับ" : `บทเล่าเรื่อง ${long(n)} พากย์ตามทุกคำ`}${p}${mode === "script" ? credit(n, "voice0") : ""}`,
+    alt: mode === "rewrite" ? ["script", "พากย์ตามบทเดิมทุกคำ"] : ["rewrite", "ให้ AI เรียบเรียงใหม่"]};
+}
+const long = n => { const s = Math.round(n / 14.5); return s >= 90 ? `ราว ${Math.round(s / 60)} นาที` : `ราว ${Math.max(5, Math.round(s / 5) * 5)} วินาที`; };
+const credit = (n, id) => (q("#" + id)?.value || "").startsWith("paxa:") ? ` (Paxa ราว ${Math.ceil(n / 100)} เครดิต)` : "";
+function homePaint() {
+  const r = read(), s = q("#nxSay"), t = q("#nxText");
+  t.style.height = "auto"; t.style.height = Math.min(document.activeElement === t ? innerHeight * .4 : 118, Math.max(118, t.scrollHeight)) + "px";
+  s.hidden = !r.say; s.classList.toggle("ask", !!r.ask);
+  s.innerHTML = r.say ? `<b>${r.ask ? "อีกนิดเดียว:" : "เข้าใจแล้ว:"}</b> ${h(r.say)}${r.alt ? ` <button type="button" data-alt="${r.alt[0]}">${r.alt[1]}</button>` : ""}` : "";
+  q("#nxGo").disabled = !r.ok;
+  const nf = pics.length; q("#nxAddPic").textContent = nf ? `+ รูป / คลิป (${nf})` : "+ รูป / คลิป"; q("#nxAddAud").textContent = aud ? "เปลี่ยนไฟล์เสียง" : "+ ไฟล์เสียง";
+  qa("#nxLen button").forEach(b => b.setAttribute("aria-pressed", b.dataset.l === (r.k === "shots" ? "long" : len)));
+  const k = r.k || "story"; if (k !== kindNow) { kindNow = k; useMode(k); }
+  lastPaint();
+}
+function filesPaint() {
+  const f = q("#nxFiles"); f.hidden = !pics.length && !aud; f.innerHTML = "";
+  pics.forEach((x, i) => { const d = el(`<div class="f">${isVidF(x) ? "คลิป" : ""}<button type="button" aria-label="เอาออก">×</button></div>`);
+    if (!isVidF(x)) { const im = new Image(); im.alt = ""; im.src = URL.createObjectURL(x); im.onload = () => URL.revokeObjectURL(im.src); d.prepend(im); }
+    q("button", d).onclick = () => { pics.splice(i, 1); filesPaint(); homePaint(); }; f.append(d); });
+  if (aud) { const d = el(`<div class="f">เสียง<button type="button" aria-label="เอาออก">×</button></div>`); q("button", d).onclick = () => { aud = null; filesPaint(); homePaint(); }; f.append(d); }
+}
+
+// ── ค่าที่ใช้ครั้งก่อน (จำไว้ที่คอม) ──
+const KEEP = {v: ["voice0", "rate0", "sfx0", "music0", "mvol0", "mascot0", "mascotPos0", "channel0", "logo0", "gstyle0", "whisper", "shVoice", "nxCutMusic", "nxCutFill", "nxCutSfx", "nxLay"],
+  c: ["cover0", "end0", "graphics", "videos", "verify", "refOnly"], r: ["image_source", "clip_style", "style"]};
+const extra = {nxCutMusic: "__auto__", nxCutFill: "web", nxCutSfx: "1", nxLay: ""};
+const val = id => id in extra ? extra[id] : q("#" + id)?.value;
+function setRadio(n, v) { const e = q(`:is(#s-upload,#modeSeg) input[name="${n}"][value="${v}"]`); if (e && !e.checked) { e.checked = true; e.dispatchEvent(new Event("change", {bubbles: true})); } }
+function useMode(k) {
+  if (!cfg) return;
+  setRadio("mode", k); if (mode() !== k) return; modeChanged();
+  const L = prefs.last?.[k]; if (!L) return;
+  for (const [id, v] of Object.entries(L.v || {})) {
+    if (id in extra) { extra[id] = v; continue; }
+    const e = q("#" + id); if (!e || (e.tagName === "SELECT" && ![...e.options].some(o => o.value === String(v)))) continue;
+    e.value = v; e.dispatchEvent(new Event(e.type === "range" ? "input" : "change", {bubbles: true}));
+  }
+  for (const [id, v] of Object.entries(L.c || {})) { const e = q("#" + id); if (e && !e.disabled && e.checked !== v) { e.checked = v; e.dispatchEvent(new Event("change", {bubbles: true})); } }
+  for (const [n, v] of Object.entries(L.r || {})) setRadio(n, v);
+}
+function remember(k) {
+  const o = {v: {}, c: {}, r: {}};
+  KEEP.v.forEach(id => { const v = val(id); if (v != null) o.v[id] = v; }); KEEP.c.forEach(id => { const e = q("#" + id); if (e) o.c[id] = e.checked; });
+  KEEP.r.forEach(n => { const e = q(`#s-upload input[name=${n}]:checked`); if (e) o.r[n] = e.value; });
+  (prefs.last ||= {})[k] = o; jpost("/api/prefs", {last: {[k]: o}}).catch(() => {});
+}
+const optTxt = id => (q("#" + id)?.selectedOptions?.[0]?.textContent || "").replace(/\(.*$|—.*$/s, "").trim();
+const vName = id => { const v = q("#" + id)?.value || "", t = optTxt(id).replace(/^[^\wก-๙]+/, ""); return v.startsWith("paxa:") ? (/paxa/i.test(t) ? t : "Paxa " + t) : t; };
+function lastPaint() {
+  const k = kindNow || "story", parts = [vName(k === "shots" ? "shVoice" : "voice0") || "เสียงมาตรฐาน"];
+  if (aud) parts[0] = "เสียงของบอส";
+  if (k === "shots") parts.push(extra.nxCutMusic === "" ? "ไม่มีเพลง" : "มีเพลง");
+  else parts.push(q("#music0")?.value ? "มีเพลง" : "ไม่มีเพลง", q("#cover0")?.checked ? "มีปก" : "ไม่มีปก");
+  q("#nxLast").textContent = (prefs.last?.[k] ? "เหมือนครั้งก่อน: " : "ใช้: ") + parts.join(", ");
+}
+
+// ── แผ่น "เปลี่ยน" ──
+function sheet(html) { const s = q("#nxSheet"); s.innerHTML = html; q("#nxShade").classList.add("on"); s.scrollTop = 0; return s; }
+function sheetClose() { q("#nxShade").classList.remove("on"); q("#nxSheet").innerHTML = ""; }
+const copySel = (id) => { const e = q("#" + id); return e ? [...e.querySelectorAll("option:not([disabled])")].map(o => [o.value, o.textContent.replace(/\s+/g, " ").replace(/\s—.*$/, "").replace(/\s*\(แนะนำ\)/, "").trim(), o.selected]) : []; };
+function openSettings() {
+  const k = kindNow || "story", rows = [];
+  const sel = (t, id, opts) => rows.push(`<label class="nxRow"><span>${t}</span><select data-id="${id}">${opts.map(([v, x, s]) => `<option value="${h(v)}"${s ? " selected" : ""}>${h(x)}</option>`).join("")}</select></label>`);
+  const ex = (t, id, opts) => sel(t, id, opts.map(([v, x]) => [v, x, extra[id] === v]));
+  const chk = (t, id) => { const e = q("#" + id); if (e && !e.disabled) rows.push(`<label class="nxRow"><span>${t}</span><input type="checkbox" data-id="${id}"${e.checked ? " checked" : ""}></label>`); };
+  const rad = (t, n) => { const rs = qa(`#s-upload input[name=${n}]`).filter(r => !r.disabled); if (rs.length) sel(t, "r:" + n, rs.map(r => [r.value, r.closest("label").textContent.replace(/\(.*$|—.*$/s, "").replace(/\s+/g, " ").trim().slice(0, 34), r.checked])); };
+  if (k === "shots") {
+    if (!aud) sel("เสียงพากย์", "shVoice", copySel("shVoice"));
+    ex("ช็อตที่ไม่มีรูป", "nxCutFill", [["web", "หาภาพจริงจากเน็ต"], ["mixed", "ภาพจริง + AI วาด"], ["reuse", "ใช้รูปของบอสซ้ำ"]]);
+    ex("เพลง", "nxCutMusic", [["__auto__", "ตามช่วงเรื่อง"], ["", "ไม่ใส่เพลง"], ...(assets.music || []).map(n => [n, n])]);
+    ex("เสียงเอฟเฟกต์", "nxCutSfx", [["1", "ใส่เบาๆ"], ["0", "ไม่มีเอฟเฟกต์"]]);
+  } else {
+    sel("เสียงพากย์", "voice0", copySel("voice0")); sel("ความเร็วพูด", "rate0", copySel("rate0"));
+    if (k === "story") { rad("ภาพประกอบ", "image_source"); rad("แบบคลิป", "clip_style"); }
+    else ex("ขนาดจอ", "nxLay", [["", "ตามความยาวที่เลือก"], ...Object.entries(cfg.layouts || {})]);
+    sel("เพลง", "music0", copySel("music0")); sel("เสียงเอฟเฟกต์", "sfx0", copySel("sfx0")); chk("ใส่ภาพปกต้นคลิป", "cover0");
+    if (k === "story") { chk("รูปไม่พอ ใช้รูปของฉันซ้ำ", "refOnly"); chk("แทรกคลิปวิดีโอฟรี", "videos"); }
+    sel("มาสคอต", "mascot0", copySel("mascot0"));
+  }
+  const s = sheet(`<h2>ตั้งค่าคลิปนี้</h2><div class="nxHint" style="margin-bottom:6px">จำไว้ใช้ครั้งต่อไปด้วย</div><div class="nxRows">${rows.join("")}</div>
+    <div class="nx2" style="margin-top:12px"><button type="button" class="nxLine" id="nxHear">ฟังเสียงพากย์</button><button type="button" class="nxLine" id="nxFull">ตัวเลือกทั้งหมด</button></div>
+    <button type="button" class="nxMain" id="nxOk" style="margin-top:10px">ใช้แบบนี้</button>`);
+  s.onchange = e => { const id = e.target.dataset.id; if (!id) return;
+    if (id in extra) extra[id] = e.target.value; else if (id.startsWith("r:")) setRadio(id.slice(2), e.target.value);
+    else { const o = q("#" + id); if (o.type === "checkbox") o.checked = e.target.checked; else o.value = e.target.value; o.dispatchEvent(new Event("change", {bubbles: true})); }
+    lastPaint(); };
+  q("#nxOk").onclick = () => { remember(k); sheetClose(); homePaint(); };
+  q("#nxFull").onclick = () => { sheetClose(); fillForm(read()); full(k); };
+  q("#nxHear").onclick = async e => { const b = e.target; b.disabled = true; b.textContent = "กำลังทำเสียง";
+    try { const r = await jpost("/api/voice-preview", {voice: q(k === "shots" ? "#shVoice" : "#voice0").value, tone: "natural", rate: k === "shots" ? 0 : +q("#rate0").value, text: "สวัสดีครับ วันนี้มีเรื่องเหลือเชื่อมาเล่าให้ฟัง"}); new Audio(r.url).play().catch(() => {}); b.textContent = r.warn ? "เสียงนี้ใช้ไม่ได้ตอนนี้" : "ฟังอีกครั้ง"; }
+    catch (x) { b.textContent = "ฟังไม่ได้"; } b.disabled = false; };
+}
+function full(k) { formT = ""; if (mode() !== k) useMode(k); form = true; show("s-upload"); form = true; paintNav(); B.classList.add("detOpen"); try { refreshTabs(); } catch (e) {} }
+
+// ── เริ่มทำ: กรอกฟอร์มเดิมให้ แล้วกดปุ่มเดิม ──
+const put = (id, fs) => { const d = new DataTransfer(); fs.forEach(f => d.items.add(f)); const e = q("#" + id); e.files = d.files; e.dispatchEvent(new Event("change", {bubbles: true})); };
+const fire = (id, v) => { const e = q("#" + id); e.value = v; e.dispatchEvent(new Event("input", {bubbles: true})); e.dispatchEvent(new Event("change", {bubbles: true})); };
+const tick = (id, v) => { const e = q("#" + id); if (e && e.checked !== v) { e.checked = v; e.dispatchEvent(new Event("change", {bubbles: true})); } };
+function fillForm(r) {
+  if (!r.k) return;
+  tick("auto", true);
+  if (r.k === "talk") {
+    fire("url", r.vu.join("\n")); pick(r.vids); q("#note").value = r.rest;
+    fire("target", len === "long" ? 300 : 60);
+    q("#layout0").value = extra.nxLay || (len === "long" ? "original" : cfg.layouts?.vertical_blur ? "vertical_blur" : q("#layout0").value);
+  } else if (r.k === "story") {
+    tick("longform", len === "long"); if (len === "long") tick("quick", false);
+    fire("storyText", r.sub === "link" ? r.raw : r.rest); tick("research", r.sub === "topic");
+    setRadio("script_mode", r.sub === "rewrite" ? "rewrite" : "verbatim");
+    put("refImgs", pics); fire("footUrls", r.sub === "link" ? "" : r.urls.join("\n"));
+  } else if (r.k === "shots") {
+    fire("shText", r.rest); q("#shTitle").value = ""; q(`input[name=shSrc][value=${aud ? "file" : "voice"}]`).click();
+    put("shAudio", aud ? [aud] : []); put("shRefs", pics); fire("shFootUrls", r.urls.join("\n"));
+  }
+}
+async function start() {
+  const r = read(); if (!r.ok) return;
+  if (kindNow !== r.k) { kindNow = r.k; useMode(r.k); }
+  fillForm(r); remember(r.k); NX.autoCut = r.k === "shots" ? {...extra} : null;
+  const b = q(r.k === "shots" ? "#shGo" : "#go"); b.disabled = false;
+  NX.sent = true; b.click();
+}
+function startDone() {  // งานเข้าแล้ว → ล้างช่อง
+  q("#nxText").value = ""; pics = []; aud = null; force = ""; NX.autoCut = null; q("#note").value = ""; filesPaint();
+}
+
+// ───────── รายการงาน ─────────
+const STEP = {download: "โหลดคลิป", transcribe: "ถอดเสียง", extract: "แยกเสียง", plan: "เขียนบท", images: "หาภาพ", render: "ตัดต่อ"};
+function jobState(j) {
+  if (j.status === "done" && j.cut === "working") return ["b", "กำลังตัดต่อ"];
+  if (busy(j)) return ["b", j.status === "queued" ? "รอคิว" : `${STEP[j.step] || "กำลังทำ"} ${Math.round(j.progress || 0)}%`];
+  if (j.status === "error") return ["e", "ไม่สำเร็จ"]; if (j.status === "cancelled") return ["w", "ยกเลิก"]; if (j.status === "review") return ["w", "รอตรวจบท"];
+  if (j.mode === "shots" && j.cut !== "done") return ["w", "ยังไม่ตัดต่อ"];
+  return j.weak ? ["w", `ให้ดู ${j.weak} ฉาก`] : ["", "เสร็จแล้ว"];
+}
+const when = t => { if (!t) return ""; const d = new Date(t * 1000), n = new Date(), same = d.toDateString() === n.toDateString(), y = new Date(n - 864e5).toDateString() === d.toDateString();
+  return (same ? "วันนี้" : y ? "เมื่อวาน" : d.toLocaleDateString("th-TH", {day: "numeric", month: "short"})) + " " + d.toLocaleTimeString("th-TH", {hour: "2-digit", minute: "2-digit"}); };
+const cleanName = j => (j.title || j.name || "งาน").replace(/^[^\wก-๙“"]+/u, "").replace(/\.(mp3|wav|m4a|opus|mp4|mov)$/i, "");
+function jobCard(j, small) {
+  const [c, s] = jobState(j);
+  return `<button type="button" class="nxJob" data-id="${j.id}">${j.thumb ? `<img class="th" loading="lazy" alt="" src="/api/jobs/${j.id}/thumb.jpg">` : `<span class="th">${j.mode === "shots" ? "ยาว" : "คลิป"}</span>`}
+    <span class="t"><b>${h(cleanName(j))}</b><small>${small ? "คลิปล่าสุด" : when(j.created) + (j.dur ? ` · ${mm(j.dur)} นาที` : "")}</small></span><span class="s ${c}">${s}</span></button>`;
+}
+async function jobsNow() {
+  clearTimeout(listT);
+  if (!on || !["nxHome", "nxWork"].includes(view)) return;
+  try { list = await api("/api/jobs"); } catch (e) { return; }
+  const b = list.filter(busy), pc = q("#nxPc");
+  pc.classList.toggle("busy", !!b.length); q("span", pc).textContent = b.length ? (b.length > 1 ? `กำลังทำ ${b.length} งาน` : jobState(b[0])[1]) : "คอมพร้อมทำงาน";
+  pc.onclick = () => b[0] && openJob(b[0].id);
+  const top = b[0] || list.find(j => j.status === "done" && j.thumb);
+  q("#nxRecent").innerHTML = top ? jobCard(top, !b.length) : "";
+  if (view === "nxWork") q("#nxList").innerHTML = list.map(j => `<div class="nxJobW">${jobCard(j)}${busy(j) ? "" : `<button type="button" class="nxDel" data-del="${j.id}">ลบ</button>`}</div>`).join("") || `<div class="nxCard nxHint">ยังไม่มีงาน กด "สร้าง" เพื่อเริ่มคลิปแรก</div>`;
+  if (b.length) listT = setTimeout(jobsNow, 4000);
+}
+
+// ───────── เครื่องมือ + ตั้งค่า ─────────
+const TOOLS = [["cover", "ทำปก YouTube", "เขียน prompt แล้วใส่ตัวหนังสือ"], ["song", "วิเคราะห์เพลง", "เล่าความหมาย ตัดเข้าท่อนฮุค"], ["game", "ไฮไลต์เกม", "ตัดช่วงมันส์จากคลิปเกม"], ["product", "ป้ายยาสินค้า", "ข้อมูลสินค้าเป็นคลิปขาย"],
+  ["post", "หากระแส เขียนโพสต์", "เรื่องที่คนไทยค้นตอนนี้"], ["stats", "สถิติช่อง", "ดูว่าคลิปไหนคนดูชอบ"], ["motion", "ภาพนิ่งให้ขยับ", "ทำรูปเป็นวิดีโอสั้น"], ["pron", "คำอ่านชื่อเฉพาะ", "สอนเสียงพากย์ให้อ่านถูก"]];
+async function tool(t) {
+  if (t === "cover") return q(".thOpen").click();
+  if (t === "pron") return pronSheet();
+  form = true; formT = TOOLS.find(x => x[0] === t)[1]; setRadio("mode", t === "song" ? "talk" : t); modeChanged(); kindNow = "";
+  if (t === "song") { q("#talkStyle0").value = "song"; q("#talkStyle0").dispatchEvent(new Event("change", {bubbles: true})); }
+  show("s-upload"); paintNav();
+}
+async function pronSheet() {
+  const s = sheet(`<h2>คำอ่านชื่อเฉพาะ</h2><div class="nxHint">บรรทัดละคำ เช่น Pentakill = เพนต้าคิล</div><textarea id="nxPron" rows="10" style="margin:10px 0;width:100%"></textarea><button type="button" class="nxMain" id="nxPronS" disabled>กำลังโหลด</button><button type="button" class="nxLine" style="margin-top:8px" id="nxPronX">ปิด</button>`);
+  q("#nxPronX").onclick = sheetClose;
+  try { const r = await api("/api/pron"); q("#nxPron").value = Object.entries(r.mine || {}).map(([a, b]) => `${a} = ${b}`).join("\n"); q("#nxPronS").disabled = false; q("#nxPronS").textContent = "บันทึก"; } catch (e) { q("#nxPronS").textContent = "โหลดไม่ได้"; return; }
+  q("#nxPronS").onclick = async () => { const mine = {}; q("#nxPron").value.split("\n").forEach(l => { const i = l.indexOf("="); if (i > 0 && l.slice(i + 1).trim()) mine[l.slice(0, i).trim()] = l.slice(i + 1).trim(); });
+    try { await jpost("/api/pron", {mine}); q("#nxPronS").textContent = "บันทึกแล้ว"; setTimeout(sheetClose, 700); } catch (e) { q("#nxPronS").textContent = "บันทึกไม่ได้ ลองอีกครั้ง"; } };
+}
+async function setPaint() {
+  const row = (t, s, id) => `<${id ? "button type=button" : "div"} class="nxRow"${id ? ` id="${id}"` : ""}><span>${t}</span><small>${h(s)}</small></${id ? "button" : "div"}>`;
+  q("#nxState").innerHTML = row("AI หลัก (Gemini)", cfg?.providers?.gemini ? "พร้อม" : "ยังไม่ใส่คีย์") + row("ตาสำรองในคอม", "กำลังเช็ก") + row("สมองการ์ดจอ", "กำลังเช็ก");
+  q("#nxActs").innerHTML = row("อัปเดตโปรแกรม", "ราว 1 นาที", "nxUpd") + (q("#phoneBtn").classList.contains("hidden") ? "" : row("เปิดในมือถือ", "QR กับ PIN", "nxPhone")) + row("พื้นที่ในคอม", "ดูและลบไฟล์เก่า", "nxStoreB") + (q("#powerBtn").classList.contains("hidden") ? "" : row("ปิดคอม", "", "nxPow"));
+  q("#nxUpd").onclick = () => q("#restartBtn").click(); q("#nxPhone") && (q("#nxPhone").onclick = () => q("#phoneBtn").click()); q("#nxPow") && (q("#nxPow").onclick = () => q("#powerBtn").click());
+  q("#nxStoreB").onclick = () => { const b = q("#stBox"); q("#nxStore").append(b); b.classList.remove("hidden"); stLoad(); b.scrollIntoView({behavior: "smooth", block: "nearest"}); };
+  q("#nxNotify").checked = prefs.notify !== false;
+  const [ey, sm] = await Promise.all([api("/api/eyes").catch(() => null), api("/api/smart").catch(() => null)]);
+  if (view !== "nxSet") return;
+  const ins = ey?.install?.status === "working", eT = !ey ? "เช็กไม่ได้" : ins ? `กำลังโหลด ${ey.install.log || ""}` : ey.ready ? `พร้อม (${ey.model})` : ey.ollama ? "แตะเพื่อติดตั้ง 3–7 GB" : "ต้องเปิด Ollama ก่อน";
+  q("#nxState").innerHTML = row("AI หลัก (Gemini)", cfg?.providers?.gemini ? "พร้อม" : "ยังไม่ใส่คีย์") + row("ตาสำรองในคอม", eT, ey && !ey.ready && !ins && ey.ollama ? "nxEyes" : "") + row("สมองการ์ดจอ", sm?.ready ? "พร้อม" : "ยังไม่พร้อม");
+  q("#nxEyes") && (q("#nxEyes").onclick = async () => { await jpost("/api/eyes", {action: "install"}).catch(() => {}); setPaint(); });
+  if (ins) setTimeout(() => view === "nxSet" && setPaint(), 4000);
+}
+
+// ───────── กำลังทำ ─────────
+const FLOW = {story: [["plan", "อ่านบทและแบ่งฉาก"], ["images", "ดูภาพแล้วจับคู่กับประโยค"], ["render", "พากย์เสียงและตัดต่อ"]],
+  shots: [["transcribe", "พากย์และจับเวลาแต่ละประโยค"], ["plan", "ดูภาพแล้วจับคู่กับประโยค"], ["cut", "ตัดต่อ ใส่ซับและเพลง"]],
+  talk: [["download", "โหลดคลิป"], ["transcribe", "ฟังว่าในคลิปพูดอะไร"], ["plan", "ดูคลิปแล้วเขียนบท"], ["render", "พากย์เสียงและตัดต่อ"]]};
+function onProgress(cut) {
+  if (!on) return;
+  const st = job.status, m = job.opts?.mode === "story" ? "story" : job.opts?.mode === "shots" ? "shots" : "talk", f = FLOW[m].filter(x => x[0] !== "download" || job.url);
+  const step = cut ? "cut" : st === "rendering" ? "render" : job.step === "extract" ? "transcribe" : m === "story" && job.step === "queued" ? "plan" : job.step;
+  let i = f.findIndex(x => x[0] === step); if (i < 0) i = 0;
+  if (m === "shots" && !cut) i = (job.progress || 0) >= 90 ? 1 : 0;
+  const tm = (job.timing || []).map(x => x[1]), pct = Math.round((cut ? cut.progress : job.progress) || 0);
+  q("#nxProgT").textContent = st === "queued" ? "รอคิวอยู่" : f[i][1].replace(/^/, "กำลัง");
+  q("#nxProgS").textContent = "ปิดหน้านี้ได้ คลิปเสร็จแล้วแจ้งเตือนเข้ามือถือ";
+  const ims = [...new Set((job.plan?.scenes || []).map(s => s.img).filter(n => n && !isV(n)))].slice(-4);
+  q("#nxProgB").innerHTML = `<div class="nxSteps">${f.map((x, k) => `<div class="${k < i ? "d" : k === i ? "n" : ""}">${x[1]}<span>${k < i ? "เสร็จ" : k === i ? pct + "%" : "รอ"}</span></div>`).join("")}</div>`
+    + (ims.length ? `<div class="nxStrip">${ims.map(n => `<img alt="" src="/api/jobs/${job.id}/scenes/${n}">`).join("")}</div>` : "");
+  if (cut) { q("#bar").style.width = pct + "%"; q("#msg").textContent = cut.message || ""; q("#cancelRow").classList.add("hidden"); q("#errRow").classList.add("hidden"); }
+}
+
+function onFail(m) {
+  if (!on) return; const c = /ยกเลิก/.test(m || "");
+  q("#nxProgT").textContent = c ? "ยกเลิกแล้ว" : "ทำไม่สำเร็จ"; q("#nxProgS").textContent = c ? "" : "ไม่ต้องเริ่มใหม่ทั้งหมด กดลองใหม่หรือส่งรายงานให้ Claude ได้"; q("#nxProgB").innerHTML = "";
+}
+// ───────── เสร็จ ─────────
+function onDone() {
+  if (!on) return;
+  const t = (job.timing || []).reduce((a, x) => a + x[1], 0), D = job.output_duration, st = job.opts?.mode === "story";
+  q("#nxDoneT").textContent = [D ? `${mm(D)} นาที` : "", t ? `ใช้เวลาทำ ${mm(t)}` : ""].filter(Boolean).join(", ");
+  const wk = job.weak || [], w = q("#nxDoneW");
+  w.innerHTML = wk.length ? `<div class="nxNote">มี ${wk.length} ฉากที่ไม่แน่ใจว่าภาพตรงกับประโยค<button type="button" id="nxFixOpen">เลือกภาพให้ ${wk.length} ฉากนี้</button></div>`
+    : st && (job.plan?.scenes || []).length ? `<div class="nxGood">ภาพผ่านการตรวจครบทุกฉาก</div>` : "";
+  if (job.qc && !job.qc.ok && !job.qc.skipped) w.append(el(`<div class="nxNote">ตรวจคลิปเจอ ${job.qc.issues.length} จุด: ${h(job.qc.issues.slice(0, 2).map(x => x.msg).join(" · "))}</div>`));
+  q("#nxWarn").textContent = job.warn || "";
+  q("#nxFixOpen") && (q("#nxFixOpen").onclick = fixOpen);
+  q("#nxDl").href = `/api/jobs/${job.id}/output?download=1`;
+  q("#nxShare").hidden = q("#shareBtn").classList.contains("hidden"); q("#nxCap").textContent = "ก๊อปแคปชัน"; q("#nxCap").disabled = !job.post;
+  qa("#nxDoneM>section").forEach(s => { s.classList.remove("on"); if (s._ids) s.hidden = !s._ids.some(id => q(id) && !q(id).classList.contains("hidden")); });
+  q("#nxTl").hidden = !st; q("#nxAllSc").hidden = !st;
+}
+async function capCopy() {
+  const t = q("#postText").value, b = q("#nxCap");
+  try { await navigator.clipboard.writeText(t); } catch (e) { const x = document.createElement("textarea"); x.value = t; document.body.append(x); x.select(); document.execCommand("copy"); x.remove(); }
+  b.textContent = "ก๊อปแล้ว"; setTimeout(() => b.textContent = "ก๊อปแคปชัน", 1800);
+}
+
+// ───────── เลือกภาพที่ไม่แน่ใจ ─────────
+let sc = [], base = [], fixL = [], fixI = 0, pickN = "";
+const srcOf = n => `/api/jobs/${job.id}/scenes/${isV(n) ? n.replace(/\.\w+$/, ".png") : n}`;
+const wide = () => (job.render_opts?.layout || job.opts?.render?.layout) === "original";
+const load = () => { sc = (job.plan?.scenes || []).map(s => ({...s})); base = sc.map(s => JSON.stringify([s.img, s.narration])); edOpt = {}; };
+const cands = s => { const m = s.opt_match || {}; const o = [...new Set([s.img, ...(s.options || [])])].filter(Boolean); return [o[0], ...o.slice(1).sort((a, b) => (m[b] || 0) - (m[a] || 0))]; };
+const picBtn = (n, onP, cap = "") => `<button type="button" class="nxPic${wide() ? " w169" : ""}" data-n="${h(n)}" aria-pressed="${onP}"><img alt="" src="${srcOf(n)}">${cap ? `<span class="c">${cap}</span>` : ""}</button>`;
+function fixOpen() { load(); fixL = (job.weak || []).filter(x => sc[x.i]); fixI = 0; if (!fixL.length) return; view = "nxFix"; hideAll(); q("#nxFix").classList.remove("hidden"); paintNav(); q("#outVid").pause(); fixPaint(); }
+function fixPaint() {
+  const x = fixL[fixI], s = sc[x.i]; pickN = s.img;
+  q("#nxFixOk").textContent = `มั่นใจแล้ว ${sc.length - fixL.length} ฉาก`; q("#nxFixN").textContent = `ให้บอสดู ${fixI + 1} จาก ${fixL.length}`;
+  q("#nxFixT").textContent = `“${(s.narration || "").trim()}”`; q("#nxFixWhy").textContent = `${x.why} แตะภาพที่ใช่`; q("#nxFixMsg").textContent = "";
+  fixPics(); q("#nxFixGo").textContent = fixI < fixL.length - 1 ? "ใช้ภาพนี้" : "ใช้ภาพนี้ แล้วทำคลิป"; scrollTo(0, 0);
+}
+function fixPics() { const s = sc[fixL[fixI].i]; q("#nxFixP").innerHTML = cands(s).slice(0, 6).map(n => picBtn(n, n === pickN, n === s.img ? "ใช้อยู่ตอนนี้" : isV(n) ? "คลิป" : "")).join(""); }
+async function fixNext() {
+  const s = sc[fixL[fixI].i];
+  if (s.img !== pickN) { s.img = pickN; s.img_locked = true; if (isV(pickN)) s.own_video = true; else delete s.own_video; }
+  s.checked = true;
+  if (++fixI < fixL.length) return fixPaint();
+  const ch = changed().length;
+  try { if (ch) await render(); else { await jpost(`/api/jobs/${job.id}/checked`, {ids: fixL.map(x => x.i)}); openJob(job.id); } } catch (e) { fixI--; q("#nxFixMsg").textContent = e.message; }
+}
+const changed = () => sc.map((s, i) => i).filter(i => JSON.stringify([sc[i].img, sc[i].narration]) !== base[i]);
+async function render(o = {}) { await jpost(`/api/jobs/${job.id}/render`, {scenes: sc, title: job.plan?.title || "", summary: job.plan?.summary || "", quick: true, ...o}); openJob(job.id); }
+async function findMore(i, box, msg, after, video) {
+  const s = sc[i]; box.classList.add("nxBusy"); msg.textContent = video ? "กำลังหาคลิปฟรี" : "กำลังหาภาพ ราว 10–40 วินาที";
+  try { const r = await jpost(`/api/jobs/${job.id}/scenes/${i}/${video ? "videos" : "photos"}`, {query: s.search || "", prompt: s.image || "", narration: s.narration || ""});
+    s.options = [...new Set([...r.imgs, ...(s.options || []), s.img])].filter(Boolean); s.opt_match = {}; msg.textContent = `เจอเพิ่ม ${r.imgs.length} ภาพ`; after(r.imgs[0], r.imgs); } catch (e) { msg.textContent = e.message; }
+  box.classList.remove("nxBusy");
+}
+function mine(i, box, msg, after) {
+  const f = document.createElement("input"); f.type = "file"; f.accept = "image/*,video/*";
+  f.onchange = async () => { const x = f.files[0]; if (!x) return; box.classList.add("nxBusy"); msg.textContent = "กำลังส่งรูป";
+    try { const fd = new FormData(); fd.append("file", await shrinkImage(x)); const r = await api(`/api/jobs/${job.id}/scenes/${i}/upload`, {method: "POST", body: fd});
+      const s = sc[i]; s.options = [...new Set([r.img, ...(s.options || []), s.img])].filter(Boolean); msg.textContent = "ใส่แล้ว"; after(r.img, [r.img]); } catch (e) { msg.textContent = e.message; }
+    box.classList.remove("nxBusy"); };
+  f.click();
+}
+
+// ───────── แก้คลิป (คลิปสั้น/บท) ─────────
+let tab = "pic", edOpt = {};
+function editOpen() {
+  if (job.opts?.mode !== "story") { q("#outVid").pause(); return enterReview(); }
+  load(); tab = "pic"; view = "nxEdit"; hideAll(); q("#nxEdit").classList.remove("hidden"); q("#outVid").pause(); paintNav(); editPaint(); scrollTo(0, 0);
+}
+function savePaint() {
+  const n = changed().length, o = Object.keys(edOpt).length, b = q("#nxSave"); b.disabled = !n && !o;
+  b.textContent = !n && !o ? "ยังไม่ได้แก้อะไร" : "voice" in edOpt || "rate" in edOpt ? "บันทึก พากย์ใหม่ทั้งคลิป" : n ? `บันทึก ทำใหม่เฉพาะ ${n} ฉากที่แก้` : "บันทึก เปลี่ยนเพลง";
+}
+function editPaint() {
+  const b = q("#nxEditB"), r = job.render_opts || job.opts?.render || {}; qa("#nxEdit .nxTab").forEach(t => t.setAttribute("aria-selected", t.dataset.tab === tab));
+  const wk = new Set((job.weak || []).map(x => x.i)), ch = new Set(changed());
+  if (tab === "pic") b.innerHTML = `<div class="nxHint" style="margin:0 4px 10px">แตะภาพที่อยากเปลี่ยน</div><div class="nxGrid${wide() ? " w169" : ""}">${sc.map((s, i) => `<button type="button" class="nxShot" data-i="${i}"><span class="im">${s.img ? `<img loading="lazy" alt="" src="${srcOf(s.img)}">` : ""}${ch.has(i) ? '<span class="tag2 ch">แก้แล้ว</span>' : wk.has(i) && !s.checked ? '<span class="tag2">ไม่แน่ใจ</span>' : ""}</span><span class="cap">${h(s.narration || "")}</span></button>`).join("")}</div>`;
+  if (tab === "text") { b.innerHTML = `<div class="nxHint" style="margin:0 4px 10px">แก้ประโยคไหน พากย์ใหม่เฉพาะประโยคนั้น</div>` + sc.map((s, i) => `<div class="nxLineTxt${ch.has(i) ? " ch" : ""}"><label for="nxT${i}">ฉาก ${i + 1}</label><textarea id="nxT${i}" data-i="${i}" maxlength="300" rows="2">${h(s.narration || "")}</textarea></div>`).join(""); qa("textarea", b).forEach(grow); }
+  if (tab === "voice") {
+    const cost = Math.ceil(sc.reduce((a, s) => a + (s.narration || "").length, 0) / 100);
+    b.innerHTML = `<div class="nxRows"><label class="nxRow"><span>เสียงพากย์</span><select id="nxEV">${copySel("voice").map(([v, t]) => `<option value="${h(v)}"${v === (edOpt.voice ?? r.voice) ? " selected" : ""}>${h(t)}</option>`).join("")}</select></label>
+      <label class="nxRow"><span>ความเร็วพูด</span><select id="nxER">${[[-10, "ช้าลง"], [0, "ปกติ"], [10, "เร็วขึ้นนิด"], [20, "เร็ว"]].map(([v, t]) => `<option value="${v}"${v === (edOpt.rate ?? r.rate) ? " selected" : ""}>${t}</option>`).join("")}</select></label>
+      <button type="button" class="nxRow" id="nxEP"><span>คำที่อ่านเพี้ยน</span><small>สอนคำอ่าน</small></button></div><div class="nxHint" style="margin:0 4px">เปลี่ยนเสียงหรือความเร็ว = พากย์ใหม่ทั้งคลิป ถ้าเป็น Paxa ใช้ราว ${cost} เครดิต</div>`;
+    q("#nxEV").onchange = e => { e.target.value === r.voice ? delete edOpt.voice : edOpt.voice = e.target.value; savePaint(); };
+    q("#nxER").onchange = e => { +e.target.value === r.rate ? delete edOpt.rate : edOpt.rate = +e.target.value; savePaint(); }; q("#nxEP").onclick = pronSheet;
+  }
+  if (tab === "music") {
+    const cur = edOpt.music ?? r.music ?? "", vol = Math.round((edOpt.music_volume ?? r.music_volume ?? .25) * 100);
+    b.innerHTML = `<div class="nxRows"><label class="nxRow"><span>เพลง</span><select id="nxEM"><option value="">ไม่ใส่เพลง</option>${(assets.music || []).map(n => `<option${n === cur ? " selected" : ""}>${h(n)}</option>`).join("")}</select></label>
+      <label class="nxRow"><span>ความดัง</span><select id="nxEL">${[[10, "เบามาก"], [15, "เบา"], [20, "พอดี"], [25, "ปกติ"], [35, "ดัง"]].map(([v, t]) => `<option value="${v}"${v === vol ? " selected" : ""}>${t}</option>`).join("")}</select></label></div>
+      <div class="nx2"><button type="button" class="nxLine" id="nxEH">ฟังเพลงนี้</button><button type="button" class="nxLine" id="nxEU">+ เพิ่มเพลงของฉัน</button></div>`;
+    q("#nxEM").onchange = e => { edOpt.music = e.target.value; savePaint(); }; q("#nxEL").onchange = e => { edOpt.music_volume = e.target.value / 100; edOpt.music ??= cur; savePaint(); };
+    q("#nxEH").onclick = () => { if (NX.au) { NX.au.pause(); NX.au = null; q("#nxEH").textContent = "ฟังเพลงนี้"; return; } const n = q("#nxEM").value; if (!n) return; NX.au = new Audio(`/api/assets/music/${encodeURIComponent(n)}`); NX.au.volume = .6; NX.au.play().catch(() => {}); q("#nxEH").textContent = "หยุด"; };
+    q("#nxEU").onclick = () => q('[data-up="music"][data-to="music"]').click();
+  }
+  savePaint();
+}
+const grow = t => { t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px"; };
+function shotSheet(i) {
+  const s = sc[i]; let cur = s.img;
+  const st = sheet(`<h2>ฉาก ${i + 1}</h2><div class="nxHint" style="margin-bottom:10px">${h(s.narration || "")}</div><img class="nxBig" id="nxBig" alt=""><div class="nxThumbs" id="nxTh"></div>
+    <div class="nx2"><button type="button" class="nxLine" data-x="find">หาภาพเพิ่ม</button><button type="button" class="nxLine" data-x="mine">ใช้รูปของฉัน</button></div>${cfg?.videos ? `<button type="button" class="nxLine" data-x="vid" style="margin-top:8px">หาคลิปวิดีโอฟรี</button>` : ""}
+    <div class="nxHint" id="nxShM" style="min-height:21px;margin:8px 2px" aria-live="polite"></div><button type="button" class="nxMain" data-x="ok">ใช้ภาพนี้</button>`);
+  const paint = () => { q("#nxBig").src = cur ? srcOf(cur) : ""; q("#nxTh").innerHTML = cands(s).slice(0, 12).map(n => picBtn(n, n === cur, isV(n) ? "คลิป" : "")).join(""); };
+  paint(); const m = q("#nxShM"), then = n => { cur = n; paint(); };
+  st.onchange = null;
+  st.onclick = e => { const p = e.target.closest("[data-n]"), x = e.target.closest("[data-x]")?.dataset.x; if (p) { cur = p.dataset.n; return paint(); }
+    if (x === "find") findMore(i, st, m, then); if (x === "vid") findMore(i, st, m, then, true); if (x === "mine") mine(i, st, m, then);
+    if (x === "ok") { if (s.img !== cur) { s.img = cur; s.img_locked = true; if (isV(cur)) s.own_video = true; else delete s.own_video; } s.checked = true; st.onclick = null; sheetClose(); editPaint(); } };
+}
+async function saveEdit() {
+  const b = q("#nxSave"); b.disabled = true; b.textContent = "กำลังส่งงาน";
+  try {
+    if (!changed().length && Object.keys(edOpt).every(k => k.startsWith("music"))) {  // เปลี่ยนแค่เพลง → ไม่ต้องทำวิดีโอใหม่
+      b.textContent = "กำลังใส่เพลง"; const r = job.render_opts || {}; const x = await jpost(`/api/jobs/${job.id}/music`, {target: "output", music: edOpt.music ?? r.music ?? "", music_volume: edOpt.music_volume ?? r.music_volume ?? .25}); job = x.job; return openJob(job.id);
+    }
+    await render({...edOpt, quick: !("voice" in edOpt || "rate" in edOpt)});
+  } catch (e) { alert(e.message); savePaint(); }
+}
+
+// ───────── คลิปยาว ─────────
+let longT = null;
+function onLong() {
+  if (!on) return; clearTimeout(longT);
+  const c = job.cut || {}, foot = job.foot?.status === "working";
+  if (c.status === "working" || (job.opts?.auto_cut && (foot || (!c.status && Date.now() / 1000 - (job.created || 0) < 4 * 3600)))) {
+    show("s-progress"); setSteps("render", "media"); onProgress(c.status === "working" ? c : {progress: job.foot?.progress || 0, message: job.foot?.message || "เตรียมตัดต่อ"});
+    longT = setTimeout(async () => { const id = job?.id; if (!id || view !== "s-progress") return; const j = await api(`/api/jobs/${id}`).catch(() => null); if (j && job?.id === id && view === "s-progress") { job = j; j.status === "done" ? enterShots() : openJob(id); } else if (job?.id === id) onLong(); }, 2500);
+    return true;
+  }
+  const done = c.status === "done", n = (job.imgchk?.items || []).length;
+  q("#shDoneTitle").textContent = job.opts?.title || "คลิปยาว"; q("#nxLongT").textContent = job.output_duration ? `${mm(job.output_duration)} นาที` : "";
+  q("#nxLongW").innerHTML = c.status === "error" ? `<div class="nxNote">ตัดต่อไม่สำเร็จ: ${h(c.message)}</div>` : done && n ? `<div class="nxNote">มี ${n} ช็อตที่ไม่แน่ใจว่าภาพตรงกับประโยค<button type="button" id="nxLFix">เลือกภาพให้ช็อตพวกนี้</button></div>` : done ? `<div class="nxGood">ภาพผ่านการตรวจทุกช็อต</div>` : "";
+  q("#nxLFix") && (q("#nxLFix").onclick = () => { sheet(`<h2>ภาพที่ควรดู</h2><div id="nxCk"></div><button type="button" class="nxMain" id="nxCkGo" style="margin-top:12px">เสร็จแล้ว ตัดต่อใหม่เฉพาะที่แก้</button><button type="button" class="nxLine" id="nxCkX" style="margin-top:8px">ปิด</button>`);
+    const box = q("#ckBox"), home = box.parentElement, mark = document.createComment("ck"); home.insertBefore(mark, box); q("#nxCk").append(box); box.classList.remove("hidden"); ckView();
+    const put = () => { mark.replaceWith(box); sheetClose(); }; q("#nxCkX").onclick = put; NX.shut = put; q("#nxCkGo").onclick = () => { put(); q("#cutBtn").click(); setTimeout(() => openJob(job.id), 900); }; });
+  q("#nxLDl").hidden = !done; q("#nxLDl").href = `/api/jobs/${job.id}/files/final.mp4?download=1`; q("#nxLEd").disabled = !done; q("#nxLCh").disabled = !done;
+  shotsPaint();
+  q("#nxLDl").style.display = done ? "" : "none"; q("#nxLCut").style.display = done ? "none" : ""; q("#nxLMsg").textContent = done ? "" : "แบ่งช็อตและจับคู่ภาพเสร็จแล้ว ดูภาพทุกช็อตด้านล่างก่อนได้ หรือกดตัดต่อเลย";
+}
+function shotsPaint() {
+  const S = job.shots || [], b = S.map((x, i) => i).filter(i => !S[i].head && (S[i].text || "").trim()), bad = new Set((job.imgchk?.items || []).map(x => x.i)); let last = "";
+  const src = n => `/api/jobs/${job.id}/own/${encodeURIComponent(n.replace(/\.(mp4|mov|m4v|webm|mkv)$/i, ".png"))}`;
+  q("#nxShots").innerHTML = `<div class="nxHint" style="margin-bottom:10px">แตะภาพที่อยากเปลี่ยน แล้วกดทำใหม่ด้านล่าง ทำเฉพาะที่แก้</div><div class="nxGrid w169">${b.map(i => { const n = S[i].own || S[i].auto || last; last = n;
+    return `<button type="button" class="nxShot" data-s="${i}"><span class="im">${n ? `<img loading="lazy" alt="" src="${src(n)}">` : ""}${bad.has(i) ? '<span class="tag2">ไม่แน่ใจ</span>' : ""}</span><span class="cap">${h(S[i].text)}</span></button>`; }).join("")}</div><button type="button" class="nxMain" id="nxReCut" style="margin-top:14px">ทำคลิปใหม่ เฉพาะที่แก้</button>`;
+  q("#nxReCut").onclick = () => { q("#cutBtn").click(); setTimeout(() => openJob(job.id), 900); };
+}
+async function longCopy() {
+  const b = q("#nxLCh"); let t = job.opts?.title || "";
+  try { const c = await fetch(q("#shDlCh").href).then(r => r.ok ? r.text() : ""); t += "\n\n" + c.trim(); } catch (e) {}
+  if (job.music_credit) t += "\n\n" + job.music_credit;
+  try { await navigator.clipboard.writeText(t.trim()); b.textContent = "ก๊อปแล้ว"; } catch (e) { b.textContent = "ก๊อปไม่ได้"; } setTimeout(() => b.textContent = "ก๊อปคำอธิบาย", 1800);
+}
+
+// ───────── ผูกปุ่ม ─────────
+function wire() {
+  q("#nxNav").onclick = e => { const b = e.target.closest("button"); if (b) go(b.dataset.v); };
+  document.addEventListener("click", e => { if (e.target.closest("[data-back]")) back(); const j = e.target.closest(".nxJob"); if (j) { location.hash = j.dataset.id; openJob(j.dataset.id); } });
+  q("#nxShade").onclick = e => { if (e.target.id === "nxShade") { NX.shut ? NX.shut() : sheetClose(); NX.shut = null; if (view === "nxHome") homePaint(); } };
+  addEventListener("keydown", e => { if (e.key === "Escape" && q("#nxShade").classList.contains("on")) q("#nxShade").click(); });
+  q("#nxText").oninput = () => { force = ""; homePaint(); }; q("#nxText").onfocus = homePaint; q("#nxText").onblur = () => setTimeout(homePaint, 180);
+  q("#nxSay").onclick = e => { const a = e.target.dataset.alt; if (a) { force = a; homePaint(); } };
+  q("#nxAddPic").onclick = () => { q("#nxText").blur(); q("#nxPicIn").click(); }; q("#nxAddAud").onclick = () => { q("#nxText").blur(); q("#nxAudIn").click(); };
+  q("#nxPicIn").onchange = e => { pics.push(...[...e.target.files].filter(f => !pics.some(p => p.name === f.name && p.size === f.size))); e.target.value = ""; q("#nxText").blur(); filesPaint(); homePaint(); };
+  q("#nxAudIn").onchange = e => { aud = e.target.files[0] || aud; e.target.value = ""; filesPaint(); homePaint(); };
+  q("#nxLen").onclick = e => { const b = e.target.closest("button"); if (b) { len = b.dataset.l; homePaint(); } };
+  q("#nxChange").onclick = openSettings; q("#nxGo").onclick = start;
+  q("#nxEditList").onclick = () => { const o = q("#nxWork").classList.toggle("edit"); q("#nxEditList").textContent = o ? "เสร็จแล้ว" : "ลบงาน"; };
+  q("#nxList").addEventListener("click", async e => { const id = e.target.dataset.del; if (!id) return; e.stopPropagation(); if (!confirm("ลบงานนี้และไฟล์ทั้งหมดของงาน?")) return; try { await api(`/api/jobs/${id}`, {method: "DELETE"}); jobsNow(); } catch (x) { alert(x.message); } }, true);
+  q("#nxToolGrid").innerHTML = TOOLS.map(([k, t, s]) => `<button type="button" class="nxTool" data-t="${k}"><b>${t}</b><span>${s}</span></button>`).join("");
+  q("#nxToolGrid").onclick = e => { const b = e.target.closest("[data-t]"); if (b) tool(b.dataset.t); };
+  qa("[data-full]").forEach(b => b.onclick = () => { kindNow = ""; useMode(b.dataset.full); full(b.dataset.full); });
+  q("#nxRep").onclick = async () => { const s = q("#nxRep small"); try { const l = await api("/api/jobs"); if (!l[0]) return; const r = await api(`/api/jobs/${l[0].id}/report`); await navigator.clipboard.writeText(r.text); s.textContent = "ก๊อปแล้ว วางในแชทได้เลย"; } catch (e) { s.textContent = "ก๊อปไม่ได้ เปิดงานแล้วกดในหน้าเสร็จ"; } };
+  q("#nxTest").onclick = () => q("#selfTest").click();
+  q("#nxNotify").onchange = e => { prefs.notify = e.target.checked; jpost("/api/prefs", {notify: e.target.checked}).catch(() => {}); };
+  q("#nxOld").onclick = async () => { await jpost("/api/prefs", {ui: "old"}).catch(() => {}); location.hash = ""; location.reload(); };
+  q("#nxCap").onclick = capCopy; q("#nxEditGo").onclick = editOpen; q("#nxShare").onclick = () => q("#shareBtn").click();
+  q("#nxFixP").onclick = e => { const b = e.target.closest("[data-n]"); if (b) { pickN = b.dataset.n; fixPics(); } };
+  const fx = q("#nxFix"); q("[data-find]", fx).onclick = () => findMore(fixL[fixI].i, q("#nxFixP"), q("#nxFixMsg"), n => { pickN = n; fixPics(); });
+  q("[data-mine]", fx).onclick = () => mine(fixL[fixI].i, q("#nxFixP"), q("#nxFixMsg"), n => { pickN = n; fixPics(); });
+  q("#nxFixGo").onclick = async e => { const b = e.target; b.disabled = true; await fixNext(); b.disabled = false; };
+  q("#nxEdit .nxTabs").onclick = e => { const t = e.target.closest("[data-tab]"); if (t) { tab = t.dataset.tab; editPaint(); } };
+  q("#nxEditB").addEventListener("click", e => { const b = e.target.closest(".nxShot"); if (b) shotSheet(+b.dataset.i); });
+  q("#nxEditB").addEventListener("input", e => { const i = e.target.dataset.i; if (i == null) return; sc[i].narration = e.target.value; grow(e.target); e.target.closest(".nxLineTxt").classList.toggle("ch", changed().includes(+i)); savePaint(); });
+  q("#nxSave").onclick = saveEdit; q("#nxLEd").onclick = () => edOpen(); q("#nxLCh").onclick = longCopy;
+  q("#nxShots").onclick = e => { const b = e.target.closest("[data-s]"); if (b) openPick(+b.dataset.s); };
+  q("#nxLCut").onclick = () => { q("#cutBtn").click(); setTimeout(() => openJob(job.id), 900); };
+}
+async function ready() {  // หน้าเดิมโหลดการตั้งค่าเสร็จแล้ว
+  try { prefs = await api("/api/prefs"); } catch (e) {}
+  on = prefs.ui !== "old"; B.classList.toggle("nx", on); NX.on = on;
+  if (!on) { VIEWS.forEach(x => q("#" + x).classList.add("hidden")); if (!location.hash) q("#s-upload").classList.remove("hidden");
+    q(".side header .hdBtns").prepend(el(`<button type="button" class="ghost" id="nxNew" style="padding:7px 10px;font-size:14px">หน้าจอแบบใหม่</button>`)); q("#nxNew").onclick = async () => { await jpost("/api/prefs", {ui: "new"}); location.reload(); }; return; }
+  adopt(); kindNow = "";
+  const hs = location.hash.slice(1); if (["", "work", "tools", "set"].includes(hs)) go({"": "nxHome", work: "nxWork", tools: "nxTools", set: "nxSet"}[hs]);
+}
+
+window.NX = {on: true, onShow, route, onProgress, onFail, onDone, onLong, startDone, ready, autoCut: null,
+  shots() { if (on && view === "s-shots") shotsPaint(); },
+  assetsReady() { if (on && view === "nxHome") { kindNow = ""; homePaint(); } if (on && view === "nxEdit" && tab === "music") editPaint(); }};
+build(); wire(); hideAll(); q("#nxHome").classList.remove("hidden"); paintNav();
+})();

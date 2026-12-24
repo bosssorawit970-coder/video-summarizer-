@@ -1,0 +1,206 @@
+/* หน้าจอแบบใหม่ (ธ.ค. 2026) — ใช้เมื่อ body มีคลาส nx · ปิดได้ที่ ตั้งค่า → ใช้หน้าจอแบบเดิม */
+body.nx{
+  color-scheme:light;
+  --bg:#f4f4f6; --card:#ffffff; --ink:#17181c; --muted:#4b4e57; --line:#d9dae0; --field:#f4f4f6;
+  --accent:#d92d37; --accent2:#d92d37; --accent-ink:#ffffff; --accent-soft:#fdecec; --grad:#d92d37;
+  --ok:#14613a; --warn:#8a4b00; --err:#b3202a; --shadow:none; --ring:0 0 0 3px rgba(217,45,55,.28);
+  --nxgreen:#eaf6ef; --nxbar:76px;
+  background:var(--bg);font-family:"IBM Plex Sans Thai","Anuphan",system-ui,sans-serif
+}
+body.nx .side,body.nx #noGpu{display:none!important}
+body.nx .app{display:block}
+body.nx .app>.wrap{max-width:760px;padding:0 16px calc(var(--nxbar) + 24px);margin:0 auto}
+body.nx .nxv{padding-top:18px}
+body.nx .nxv h1{font:700 28px/1.3 Kanit,sans-serif;margin:16px 4px 14px;letter-spacing:0}
+body.nx .nxv h2{font:600 18px/1.4 Kanit,sans-serif;margin:20px 4px 10px}
+body.nx .nxCard{background:#fff;border-radius:20px;padding:16px;margin:0 0 14px}
+body.nx .nxHint{font-size:14px;line-height:1.5;color:var(--muted)}
+
+/* ปุ่ม */
+.nxMain,.nxAlt,.nxLine{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;text-align:center;text-decoration:none;cursor:pointer;box-sizing:border-box;box-shadow:none}
+body.nx .nxMain{min-height:58px;border:0;border-radius:16px;background:#d92d37;color:#fff;font:600 19px/1.3 Kanit,sans-serif;padding:8px 16px}
+body.nx .nxMain:hover{background:#c4262e}
+body.nx .nxMain:disabled{background:#c9cbd2;color:#fff;cursor:default}
+body.nx .nxAlt{min-height:50px;border:0;border-radius:14px;background:#17181c;color:#fff;font:500 16px/1.3 "IBM Plex Sans Thai",sans-serif;padding:8px 12px}
+body.nx .nxLine{min-height:48px;border:1px solid var(--line);border-radius:14px;background:#fff;color:var(--ink);font:500 15px/1.35 "IBM Plex Sans Thai",sans-serif;padding:8px 12px}
+body.nx .nxLine:hover{border-color:#9a9da8}
+body.nx .nxLink{border:0;background:none;color:#b3202a;font:600 15px/1.4 "IBM Plex Sans Thai",sans-serif;min-height:44px;padding:0 6px;cursor:pointer;box-shadow:none;width:auto}
+body.nx .nx2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+body.nx :is(.nxMain,.nxAlt,.nxLine,.nxLink,.nxTab,.nxPic,.nxSeg button,.nxTool,.nxJob,#nxNav button):focus-visible{outline:3px solid #17181c;outline-offset:2px}
+
+/* แถบล่าง */
+#nxNav{display:none}
+body.nx #nxNav{position:fixed;left:0;right:0;bottom:0;z-index:40;background:#fff;border-top:1px solid #e3e4e9;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:6px 6px calc(8px + env(safe-area-inset-bottom))}
+body.nx #nxNav button{border:0;background:none;box-shadow:none;min-height:54px;padding:4px 2px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--muted);font:500 13px/1.2 "IBM Plex Sans Thai",sans-serif;border-radius:12px;width:auto}
+body.nx #nxNav button[aria-current=page]{color:#b3202a;font-weight:600}
+body.nx.nxDeep #nxNav{display:none}
+body.nx.nxDeep .app>.wrap{padding-bottom:32px}
+
+/* หัวหน้าแรก */
+.nxTop{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 4px}
+.nxLogo{font:700 21px Kanit,sans-serif}.nxLogo i{font-style:normal;color:#d92d37}
+body.nx .nxPc{display:flex;align-items:center;gap:7px;font-size:14px;color:var(--muted);border:0;background:none;padding:6px 0;min-height:0;box-shadow:none;width:auto;font-weight:400;min-width:0}
+.nxPc span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nxPc i{width:9px;height:9px;border-radius:50%;background:#1f9d5b;flex:none}.nxPc.busy i{background:#e08600}
+#nxHome label.nxL{display:block;font-size:14px;color:var(--muted);margin-bottom:8px}
+body.nx #nxText{border:0;background:transparent;padding:0;width:100%;resize:none;font:400 17px/1.6 "IBM Plex Sans Thai",sans-serif;min-height:118px;max-height:42vh;overflow:auto;border-radius:6px;box-shadow:none;outline-offset:6px}
+#nxHome .nxCard{display:flex;flex-direction:column;gap:12px}
+body.nx .nxSay{background:var(--nxgreen);color:#14613a;border-radius:12px;padding:11px 13px;font-size:15px;line-height:1.5}
+body.nx .nxSay.ask{background:#fff4dc;color:#6b4300}
+body.nx .nxSay button{border:0;background:none;padding:0;min-height:0;font:600 15px "IBM Plex Sans Thai",sans-serif;color:inherit;text-decoration:underline;text-underline-offset:3px;box-shadow:none;width:auto;display:inline}
+.nxFiles{display:flex;gap:8px;overflow-x:auto;padding:2px}
+.nxFiles .f{position:relative;flex:0 0 58px;height:58px;border-radius:10px;overflow:hidden;background:#e6e7ec;display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--muted);text-align:center;line-height:1.2}
+.nxFiles .f img{width:100%;height:100%;object-fit:cover;display:block}
+body.nx .nxFiles .f button{position:absolute;right:0;top:0;width:26px;height:26px;min-height:0;padding:0;border:0;border-radius:0 0 0 10px;background:rgba(23,24,28,.72);color:#fff;font-size:15px;line-height:1;box-shadow:none}
+body.nx .nxSeg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0 0 6px}
+body.nx .nxSeg button{min-height:62px;border-radius:14px;border:2px solid var(--line);background:#fff;color:var(--ink);font:600 16px/1.35 "IBM Plex Sans Thai",sans-serif;padding:6px 8px;box-shadow:none;width:auto}
+body.nx .nxSeg button span{display:block;font-weight:400;font-size:14px;color:var(--muted)}
+body.nx .nxSeg button[aria-pressed=true]{border-color:#d92d37}
+.nxLastRow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:2px 4px 8px;font-size:15px;line-height:1.45;color:var(--muted)}
+.nxLastRow>span{min-width:0}
+
+body.nx #nxGo{position:sticky;bottom:calc(var(--nxbar) + 10px);z-index:6}
+
+/* รายการงาน */
+body.nx .nxJob{display:flex;align-items:center;gap:12px;width:100%;min-height:68px;background:#fff;border:0;border-radius:16px;padding:8px 12px 8px 8px;margin:0 0 8px;color:var(--ink);text-align:left;font:400 15px/1.4 "IBM Plex Sans Thai",sans-serif;box-shadow:none;cursor:pointer;box-sizing:border-box;text-decoration:none}
+.nxJob .th{width:48px;height:54px;border-radius:10px;object-fit:cover;background:#e6e7ec;flex:none;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px}
+.nxJob .t{flex:1;min-width:0}.nxJob .t b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:600;overflow-wrap:anywhere}
+.nxJob .t small{display:block;font-size:13.5px;color:var(--muted)}
+.nxJob .s{flex:none;font-weight:600;font-size:14px;color:#14613a;text-align:right;max-width:34%}
+.nxJob .s.w{color:#8a4b00}.nxJob .s.e{color:#b3202a}.nxJob .s.b{color:var(--ink)}
+.nxJobW{position:relative}
+body.nx .nxDel{position:absolute;right:4px;bottom:10px;border:0;background:none;color:var(--muted);font:500 13px "IBM Plex Sans Thai",sans-serif;min-height:32px;padding:0 8px;box-shadow:none;width:auto}
+#nxWork.edit .nxJob{padding-right:64px}#nxWork:not(.edit) .nxDel{display:none}
+
+/* เครื่องมือ + ตั้งค่า */
+.nxTools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+body.nx .nxTool{min-height:96px;background:#fff;border:0;border-radius:16px;padding:14px;text-align:left;color:var(--ink);display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:6px;box-shadow:none;width:auto}
+.nxTool b{font:600 16px/1.35 Kanit,sans-serif}.nxTool span{font-size:14px;line-height:1.45;color:var(--muted);font-weight:400}
+body.nx .nxRows{background:#fff;border-radius:16px;padding:0 16px;margin:0 0 14px}
+body.nx .nxRow{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:56px;width:100%;border:0;border-radius:0;border-bottom:1px solid #ecedf1;background:none;color:var(--ink);font:500 16px/1.4 "IBM Plex Sans Thai",sans-serif;text-align:left;padding:8px 0;box-shadow:none;box-sizing:border-box}
+.nxRows .nxRow:last-child{border-bottom:0}
+.nxRow small{font-size:14px;color:var(--muted);font-weight:400;text-align:right;min-width:0}
+.nxRow input[type=checkbox]{width:24px;height:24px;accent-color:#d92d37;flex:none}
+.nxRow select{max-width:58%;min-width:0;background:#f4f4f6;border:0;border-radius:10px;padding:10px;font-size:16px}
+.nxRow>span:first-child{flex:none}
+
+/* แผ่นเลื่อนขึ้น */
+#nxShade{display:none}
+body.nx #nxShade.on{display:flex;position:fixed;inset:0;z-index:60;background:rgba(23,24,28,.5);align-items:flex-end;justify-content:center}
+#nxSheet{background:#fff;border-radius:22px 22px 0 0;width:100%;max-width:640px;max-height:88vh;overflow:auto;padding:18px 16px calc(18px + env(safe-area-inset-bottom));box-sizing:border-box}
+#nxSheet h2{margin:0 0 8px!important;font:600 19px/1.4 Kanit,sans-serif}
+#nxSheet .nxRows{padding:0}
+@media (min-width:700px){body.nx #nxShade.on{align-items:center}#nxSheet{border-radius:22px}}
+
+/* กำลังทำ */
+body.nx .nxBack{display:inline-flex;align-items:center;gap:6px;border:0;background:none;color:#b3202a;font:600 16px "IBM Plex Sans Thai",sans-serif;min-height:44px;padding:0 8px 0 0;box-shadow:none;width:auto}
+body.nx #s-progress{background:none;border:0;padding:12px 0 0;box-shadow:none}
+body.nx #s-progress #steps,body.nx #s-progress #progTiming{display:none}
+body.nx #s-progress .bar{height:9px;background:#d9dae0;margin:14px 0 0}
+body.nx #s-progress .bar i{background:#d92d37}
+#nxProgHead h1{font:700 26px/1.3 Kanit,sans-serif;margin:6px 0 4px}
+.nxSteps{background:#fff;border-radius:18px;padding:2px 16px;margin:16px 0}
+.nxSteps div{display:flex;justify-content:space-between;gap:12px;padding:14px 0;border-bottom:1px solid #ecedf1;font-size:16px;color:var(--muted)}
+.nxSteps div:last-child{border:0}.nxSteps .d{color:var(--ink)}.nxSteps .d span{color:#14613a;font-weight:600}
+.nxSteps .n{color:var(--ink);font-weight:600}.nxSteps .n span{color:#b3202a}
+.nxStrip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0 0 16px}
+.nxStrip img{width:100%;height:132px;object-fit:cover;border-radius:12px;display:block;background:#e6e7ec}
+body.nx #s-progress .msg{color:var(--muted);font-size:15px;margin:10px 0 0;overflow-wrap:anywhere}
+body.nx #cancelRow .spacer{display:none}body.nx #cancelBtn{width:100%;min-height:48px;color:var(--muted)}
+body.nx #errRow button{width:100%}
+
+/* เสร็จ */
+body.nx #s-done,body.nx #s-shots{background:none;border:0;padding:12px 0 0;box-shadow:none}
+body.nx #s-done>*:not(#nxDone):not(#outVid):not(#doneTitle):not(#nxDoneTop):not(.modal),
+body.nx #s-shots>*:not(#nxLong):not(#nxLongTop):not(.modal):not(#ed):not(#ownFile):not(#shDoneTitle){display:none!important}
+body.nx #doneTitle,body.nx #shDoneTitle{font:700 22px/1.35 Kanit,sans-serif;margin:4px 0 12px;overflow-wrap:anywhere}
+body.nx #outVid,body.nx #nxLongVid{width:100%;max-height:46vh;border-radius:18px;background:#17181c;margin:0 0 14px;display:block}
+body.nx #nxLongV{margin-bottom:12px}body.nx #cutVid{max-height:46vh;border-radius:18px!important;margin-top:0!important}
+.nxNote{background:#fff4dc;color:#6b4300;border-radius:14px;padding:12px 14px;font-size:15px;line-height:1.5;margin:0 0 12px}
+body.nx .nxNote button{margin-top:8px;border:0;background:#6b4300;color:#fff;border-radius:12px;min-height:46px;width:100%;font:600 16px "IBM Plex Sans Thai",sans-serif;box-shadow:none}
+.nxGood{color:#14613a;font-size:15px;font-weight:600;margin:0 0 12px}
+#nxDone .nxMain,#nxLong .nxMain{margin-bottom:8px}
+.nxMore{background:#fff;border-radius:18px;margin:16px 0 0;padding:0 16px}
+.nxMore>section{border-bottom:1px solid #ecedf1}.nxMore>section:last-child{border:0}
+body.nx .nxMore>section>button{width:100%;min-height:58px;display:flex;align-items:center;justify-content:space-between;gap:12px;border:0;border-radius:0;background:none;color:var(--ink);font:500 16px/1.4 "IBM Plex Sans Thai",sans-serif;text-align:left;padding:8px 0;box-shadow:none}
+.nxMore>section>button::after{content:"";width:9px;height:9px;border-right:2px solid #8a8d98;border-bottom:2px solid #8a8d98;transform:rotate(45deg);flex:none;margin-right:4px}
+.nxMore>section>button:only-child::after{transform:rotate(-45deg)}
+.nxMore>section.on>button::after{transform:rotate(-135deg)}
+.nxMore>section>div{display:none;padding:0 0 16px}.nxMore>section.on>div{display:block}
+.nxMore>section>div>*{margin:0!important;border:0!important;background:none!important;padding:0!important;box-shadow:none!important}
+.nxMore .hint{font-size:14px}
+
+/* เลือกภาพ + แก้คลิป */
+#nxFix h1{font-size:23px!important;line-height:1.45!important;margin:10px 0 4px!important}
+.nxFixTop{display:flex;justify-content:space-between;align-items:center;font-size:14px;color:var(--muted)}.nxFixTop b{color:#14613a;font-weight:600}
+.nxPics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:14px 0 10px}
+body.nx .nxPic{position:relative;padding:0;border:0;border-radius:16px;overflow:hidden;background:#dcdde3;height:210px;box-shadow:0 0 0 1px #d0d2d9;width:auto;display:block;min-height:0}
+.nxPic img,.nxPic video{width:100%;height:100%;object-fit:cover;display:block}
+body.nx .nxPic[aria-pressed=true]{box-shadow:0 0 0 4px #d92d37}
+.nxPic .c{position:absolute;left:8px;bottom:8px;max-width:calc(100% - 16px);box-sizing:border-box;background:#fff;color:var(--ink);border-radius:9px;padding:4px 9px;font-size:13.5px;font-weight:500;line-height:1.4}
+.nxPic.w169{height:132px!important}
+.nxTabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:#e6e7ec;border-radius:14px;padding:4px;gap:2px;margin:8px 0 14px}
+body.nx .nxTab{border:0;background:none;border-radius:11px;min-height:46px;font:600 16px "IBM Plex Sans Thai",sans-serif;color:var(--ink);padding:0 4px;box-shadow:none;width:auto}
+body.nx .nxTab[aria-selected=true]{background:#fff}
+.nxGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 8px}
+body.nx .nxShot{border:0;background:none;padding:0;text-align:left;color:var(--ink);box-shadow:none;display:flex;flex-direction:column;gap:5px;min-height:0;width:auto;border-radius:12px}
+.nxShot .im{position:relative;display:block;height:142px;border-radius:12px;overflow:hidden;background:#dcdde3}
+.nxGrid.w169{grid-template-columns:repeat(2,minmax(0,1fr))}.nxGrid.w169 .im{height:98px}
+.nxShot img{width:100%;height:100%;object-fit:cover;display:block}
+.nxShot .tag2{position:absolute;left:6px;top:6px;border-radius:8px;padding:2px 7px;font-size:13px;font-weight:600;background:#ffc53d;color:#17181c}
+.nxShot .tag2.ch{background:#d92d37;color:#fff}
+.nxShot .cap{font-size:13.5px;line-height:1.4;height:38px;overflow:hidden;font-weight:400}
+body.nx .nxStick{position:sticky;bottom:0;background:linear-gradient(rgba(244,244,246,0),#f4f4f6 26%);padding:26px 0 calc(14px + env(safe-area-inset-bottom));margin-top:12px;z-index:5}
+.nxLineTxt{background:#fff;border-radius:16px;padding:12px 14px;margin:0 0 8px}
+.nxLineTxt label{display:flex;justify-content:space-between;font-size:13.5px;color:var(--muted);margin-bottom:4px}
+body.nx .nxLineTxt textarea{border:0;background:none;padding:0;width:100%;font:400 16px/1.6 "IBM Plex Sans Thai",sans-serif;resize:none;min-height:52px;box-shadow:none;overflow:hidden}
+.nxLineTxt.ch{box-shadow:inset 3px 0 0 #d92d37}
+.nxThumbs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:10px 0}
+.nxThumbs .nxPic{height:92px!important;border-radius:11px!important}
+.nxBig{width:100%;max-height:44vh;object-fit:contain;border-radius:14px;background:#17181c;display:block}
+.nxBusy{opacity:.55;pointer-events:none}
+
+/* หน้าเดิมที่ยังใช้อยู่ (เครื่องมือเฉพาะทาง / ตัวเลือกทั้งหมด) */
+body.nx #s-upload,body.nx #s-batch{border:0;box-shadow:none;margin-top:8px}
+body.nx #s-upload .smartRow,body.nx #s-upload .modeQ{display:none!important}
+body.nx #s-upload#s-upload>#nxFormH{display:block!important}
+body.nx .card{border-color:transparent}
+body:not(.nx) #nxFormH{display:none!important}body.nx #nxFormH{display:block!important}#nxFormH h1{font:700 26px/1.3 Kanit,sans-serif;margin:2px 0 8px}
+body.nx #s-upload{background:none;padding:4px 0 0}
+body.nx #s-upload #modeHint{margin:0 0 14px!important;font-size:14px;line-height:1.55}
+body.nx #s-upload .upMain>*,body.nx #s-upload #quickSet,body.nx #s-upload #postPanel,body.nx #s-upload #statsPanel{background:#fff;border:0;border-radius:18px;padding:14px 16px;margin:0 0 12px;box-shadow:none}
+body.nx #s-upload .upMain>*>h2:first-child{margin-top:0}
+body.nx #s-upload .urlrow{flex-wrap:nowrap!important;align-items:stretch}body.nx #s-upload .urlrow>button{width:auto;flex:none}
+body.nx #s-upload #url{min-height:78px!important}
+body.nx .seg label{padding:11px 13px;min-height:46px;box-sizing:border-box;line-height:1.4}
+body.nx .seg label>input{flex:none;width:18px;height:18px;margin:0}
+body.nx #presetRow{background:#fff!important;border-radius:18px!important;margin:0 0 12px!important;padding:12px 16px!important}
+body.nx input[type=file]{border:1px solid var(--line);border-radius:12px;background:#fff;padding:8px}
+body.nx input[type=file]::file-selector-button{border:0;background:#17181c;color:#fff;border-radius:9px;padding:9px 13px;margin-right:10px;font:500 14px "IBM Plex Sans Thai",sans-serif}
+body.nx input:not([type]){font:inherit;width:100%;box-sizing:border-box;background:var(--field);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+body.nx #s-upload .shSrc label{border-color:var(--line)}body.nx #s-upload .shSrc label:has(input:checked){border-color:#d92d37}body.nx input[type=radio],body.nx input[type=checkbox]{accent-color:#d92d37}
+body.nx #pEver{background:#17181c!important}
+body.nx button.primary{background:#d92d37;color:#fff;box-shadow:none}
+body.nx .stepBar{background:rgba(255,255,255,.97)}
+body.nx #s-review .stepBar,body.nx #s-review{margin-top:8px}
+
+@media (min-width:1024px){
+  body.nx{--nxbar:0px}
+  body.nx .app>.wrap{max-width:980px;margin-left:max(236px,calc((100vw - 980px)/2));padding:10px 28px 60px}
+  body.nx #nxNav{top:0;right:auto;width:208px;border-top:0;border-right:1px solid #e3e4e9;grid-template-columns:1fr;grid-auto-rows:min-content;align-content:start;gap:4px;padding:84px 12px 12px}
+  body.nx #nxNav button{flex-direction:row;justify-content:flex-start;gap:12px;font-size:16px;min-height:50px;padding:0 14px}
+  body.nx #nxNav button[aria-current=page]{background:#fdecec}
+  body.nx.nxDeep #nxNav{display:grid}
+  body.nx #nxHome,body.nx #nxFix,body.nx #s-progress,body.nx #nxSet{max-width:640px}
+  .nxTools{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .nxGrid{grid-template-columns:repeat(6,minmax(0,1fr))}.nxGrid.w169{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .nxPics{grid-template-columns:repeat(4,minmax(0,1fr))}
+  body.nx #s-done{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 28px;align-items:start}
+  body.nx #s-done.hidden{display:none!important}
+  body.nx #s-done>#nxDoneTop,body.nx #s-done>#doneTitle{grid-column:1/-1}
+}
+@media (max-width:380px){
+  body.nx .nxv h1{font-size:25px}
+  .nxShot .im{height:124px}.nxPics .nxPic{height:180px}
+}
+@media (prefers-reduced-motion:no-preference){#nxSheet{animation:nxUp .18s ease-out}@keyframes nxUp{from{transform:translateY(24px);opacity:.4}}}

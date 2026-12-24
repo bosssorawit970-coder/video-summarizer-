@@ -1,4 +1,4 @@
-"""🎯 จับคู่ภาพกับประโยคให้ตรงที่สุด — ใช้ 2 สายตาที่ไม่ขึ้นต่อกัน แล้วบอกบอสเฉพาะจุดที่สองสายตาเห็นไม่ตรงกัน
+"""🎯 จับคู่ภาพกับประโยคให้ตรงที่สุด — ใช้ 2 สายตาที่ไม่ขึ้นต่อกัน แล้วบอกบอสเฉพาะจุดที่AI สองตัวเห็นไม่ตรงกัน
 
 สายตาที่ 1 = AI ที่อ่านบทเข้าใจ: Gemini (เพดาน 45 วิ) · Gemini ล่ม/ช้า → 👀 ตาสำรองในคอม (เพดาน 60 วิ)
 สายตาที่ 2 = การ์ดจอให้คะแนนภาพ↔ประโยค (smart.fit_matrix ~1-3 วิ)
@@ -145,6 +145,17 @@ def _core(cap: float, prompt: str, parts: list) -> str:
         return P._ask_gemini_core(prompt, parts)
 
 
+def _ahead(files: list[Path], title: str, stop) -> None:
+    """👀 ระหว่างรอ Gemini เกิน 8 วิ → ให้ตาสำรองดูภาพล่วงหน้า (การ์ดจอว่างอยู่แล้ว) · Gemini ตอบมา = หยุดทันที
+    Gemini ล่มจึงไม่ต้องเริ่มนับหนึ่งใหม่ (วัดจริง 10 ภาพ: 107 วิ → ราว 65 วิ)"""
+    if stop.wait(8):
+        return
+    for f in files:
+        if stop.is_set():
+            return
+        captions([f], title, 30)
+
+
 def captions(files: list[Path], title: str, cap: float, say=lambda m: None) -> list[str]:
     """👀 ตาสำรองดูทีละภาพ (~2.5 วิ/ภาพ บนการ์ดจอบอส) · เคยดูแล้วใช้ของเดิม · หมดเวลา → ภาพที่เหลือว่าง"""
     import eyes as EY
@@ -285,7 +296,7 @@ def assign(F: np.ndarray, floor: float = 3.0, reuse: int = 2) -> list[int | None
 
 
 def why_unsure(i: int, k: int | None, J: dict | None, S: np.ndarray | None) -> str:
-    """เหตุผลที่ควรให้บอสดู · "" = มั่นใจ (สองสายตาเห็นตรงกัน หรือ AI มั่นใจมาก)"""
+    """เหตุผลที่ควรให้บอสดู · "" = มั่นใจ (AI สองตัวเห็นตรงกัน หรือ AI มั่นใจมาก)"""
     if k is None:
         return "ยังไม่มีภาพที่ตรงกับประโยคนี้"
     gpu_ok = gpu_bad = False
@@ -301,7 +312,7 @@ def why_unsure(i: int, k: int | None, J: dict | None, S: np.ndarray | None) -> s
         return ""
     if sc < 5:
         return "ภาพเกี่ยวกับเรื่องนี้แค่หลวมๆ"
-    return "สองสายตาเห็นไม่ตรงกัน" if gpu_bad or not gpu_ok else ""
+    return "AI สองตัวเห็นไม่ตรงกัน" if gpu_bad or not gpu_ok else ""
 
 
 def pair(scenes: list[dict], files: list[Path], title: str = "", say=lambda m: None, floor: float = 3.5,
@@ -315,7 +326,15 @@ def pair(scenes: list[dict], files: list[Path], title: str = "", say=lambda m: N
     try:
         if not gemini:
             raise RuntimeError("ทดสอบแบบไม่มี Gemini")
-        J, how = by_gemini(scenes, files, title), "gemini"
+        import threading
+        stop = threading.Event()
+        th = threading.Thread(target=_ahead, args=(list(files)[:40], title, stop), daemon=True)
+        th.start()
+        try:
+            J, how = by_gemini(scenes, files, title), "gemini"
+        finally:
+            stop.set()
+            th.join(12)  # ภาพที่กำลังดูค้างอยู่ให้จบก่อน (ไม่แย่งการ์ดจอกัน)
     except Exception as e:
         print("🎯 Gemini จับคู่ไม่ได้ → ใช้ตาสำรองในคอม:", str(e)[:140])
         try:
@@ -331,7 +350,23 @@ def pair(scenes: list[dict], files: list[Path], title: str = "", say=lambda m: N
         how = how or "gpu"
         pick = assign(F, floor, reuse=max(2, -(-n // m)))
     rank = [[int(k) for k in np.argsort(-F[i], kind="stable")[:4]] for i in range(n)]
+    loose = set()
+    if how != "order":  # ฉากที่ยังว่าง + รูปของบอสที่ยังไม่ได้ใช้และพอเกี่ยว → ใส่ให้ แต่บอกบอสว่าไม่แน่ใจ (ดีกว่าไปหยิบภาพจากเน็ต)
+        free = [k for k in range(m) if k not in pick]
+        for i in sorted((i for i in range(n) if pick[i] is None), key=lambda i: -max([float(F[i, k]) for k in free] or [0])):
+            k = max(free, key=lambda k: float(F[i, k]), default=None)
+            if k is not None and float(F[i, k]) >= 2.5:
+                pick[i] = k
+                free.remove(k)
+                loose.add(i)
     uns = {i: w for i in range(n) if (w := why_unsure(i, pick[i], J, S))}
+    uns.update({i: uns.get(i) or "ภาพเกี่ยวกับเรื่องนี้แค่หลวมๆ" for i in loose})
+    for i, s in enumerate(scenes):  # เศษประโยคสั้นๆ ("ด้วยนะครับ") ไม่ได้พูดถึงอะไร → ใช้ภาพที่ใกล้เคียงที่สุด ไม่ต้องทักบอส
+        if len(str(s.get("narration") or s.get("text") or "").strip()) < 15 and how != "order":
+            if pick[i] is None:
+                near = {pick[q] for q in (i - 1, i + 1) if 0 <= q < n}
+                pick[i] = next((k for k in rank[i] if k not in near), rank[i][0])
+            uns.pop(i, None)
     _save()
     print(f"⏱ 🎯 จับคู่ {m} ภาพ {n} ฉาก โดย {how}{' + การ์ดจอ' if S is not None and how != 'gpu' else ''} "
           f"· มั่นใจ {n - len(uns)} · ให้บอสดู {len(uns)} · ไม่ได้ใช้ {m - len({k for k in pick if k is not None})} ภาพ · {time.time() - t0:.0f} วิ")

@@ -199,6 +199,8 @@ def _done_watch(jid: str, changes: dict) -> None:
             continue
         if new not in ("done", "error", "review"):
             continue
+        if k == "status" and new == "done" and (j.get("opts") or {}).get("auto_cut"):
+            continue  # คลิปยาวแบบกดครั้งเดียว: ยังเหลือขั้นตัดต่อ → แจ้งตอนคลิปเสร็จจริง
         what = label or ("วิเคราะห์ — รอบอสตรวจบท" if new == "review" else "ทำคลิป")
         msg = (changes.get("message") if k == "status" else (changes[k] or {}).get("message")) or ""
         name = changes.get("name") or j.get("name") or "งาน"
@@ -312,7 +314,8 @@ def load_existing() -> None:
             j["simg"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
         if (j.get("review") or {}).get("status") == "working":
             j["review"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองตรวจใหม่"}
-        if (j.get("cut") or {}).get("status") == "working":
+        if (j.get("cut") or {}).get("status") == "working" or \
+                ((j.get("opts") or {}).get("auto_cut") and j.get("status") == "done" and not j.get("cut")):
             j["cut"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
         if (j.get("scut") or {}).get("status") == "working":
             j["scut"] = {"status": "error", "message": "ถูกหยุดกลางทาง ลองทำใหม่"}
@@ -753,7 +756,8 @@ def analyze_talk(jid: str, src: Path, info: dict) -> dict:
         save(jid, message="🎬 AI กำลังดูทั้งคลิปแล้วเขียนบท (ไม่เกิน 1 นาทีครึ่ง)")
     try:
         return P.make_plan(segs, j["opts"]["provider"], j["opts"]["target_seconds"],
-                           info["duration"], title=j.get("name") or "", frames=frames, video=video)
+                           info["duration"], title=j.get("name") or "", frames=frames, video=video,
+                           want=str(j["opts"].get("note") or ""))
     finally:
         for f in frames + ([video] if video else []):
             f.unlink(missing_ok=True)
@@ -1579,6 +1583,9 @@ def do_shots(jid: str) -> None:
              shots=_shots_public(sh), shots_info=info, warn=warn, **extra)
         if extra:  # 🎬 ลิงก์วิดีโอที่ส่งมาตอนเริ่ม → AI หาช่วงที่ตรงกับช็อตที่ยังไม่มีรูปของบอส แล้วใส่ให้เลย
             do_footage(jid, fo)
+        if o.get("auto_cut"):
+            save(jid, cut={"status": "working", "progress": 0, "message": "เริ่มตัดต่อ"}, cut_opts=o["auto_cut"])
+            do_autocut(jid, dict(o["auto_cut"]))
     except Exception as e:
         traceback.print_exc()
         save(jid, status="error", message=P.error_text(e), detail=traceback.format_exc()[-2000:])
@@ -3345,9 +3352,36 @@ async def prefs_api(req: Request):
                     pr.pop(name, None)
                 else:
                     pr[name] = body["preset"]["data"]
+        if isinstance(body.get("last"), dict):  # ค่าที่ใช้ครั้งก่อนของแต่ละแบบ (จำที่คอม ลิงก์มือถือเปลี่ยนก็ยังอยู่)
+            for k, v in body["last"].items():
+                if k in ("story", "talk", "shots") and isinstance(v, dict) and len(json.dumps(v)) < 6000:
+                    p.setdefault("last", {})[k] = v
+        if body.get("ui") in ("new", "old"):
+            p["ui"] = body["ui"]
         PREFS_FILE.parent.mkdir(parents=True, exist_ok=True)
         PREFS_FILE.write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
-    return JSONResponse({"notify": p.get("notify", True), "presets": p.get("presets", {})})
+    return JSONResponse({"notify": p.get("notify", True), "presets": p.get("presets", {}), "ui": p.get("ui", "new"),
+                         "last": {**_last_used(), **(p.get("last") or {})}})
+
+
+def _last_used() -> dict:
+    """ยังไม่เคยใช้หน้าใหม่ → เอาค่าจากงานล่าสุดที่ทำเสร็จของแต่ละแบบมาตั้งให้"""
+    out: dict = {}
+    for j in sorted(jobs.values(), key=lambda j: -(j.get("created") or 0)):
+        o = j.get("opts") or {}
+        k = o.get("mode")
+        if k not in ("story", "talk", "shots") or k in out or j.get("status") != "done" or o.get("selftest"):
+            continue
+        r = j.get("render_opts") or o.get("render") or {}
+        v = {"voice0": r.get("voice"), "rate0": str(r.get("rate")) if r.get("rate") in (-10, 0, 10, 20) else None,
+             "music0": r.get("music"), "mascot0": r.get("mascot"), "channel0": r.get("channel"), "gstyle0": r.get("gfx_style"),
+             "logo0": r.get("logo"), "shVoice": o.get("voice") if k == "shots" else None}
+        out[k] = {"v": {a: b for a, b in v.items() if b is not None}, "c": {}, "r": {}}
+        if k != "shots":
+            out[k]["c"] = {"cover0": bool(r.get("cover", True))}
+        if k == "story" and o.get("image_source"):
+            out[k]["r"]["image_source"] = o["image_source"]
+    return out
 
 
 async def storage_api(req: Request):
@@ -4494,6 +4528,8 @@ def public(j: dict) -> dict:
         out["timing"] = timing(j)
     except Exception:
         out["timing"] = []
+    out["weak"] = [{"i": k, "why": (j["plan"]["scenes"][k].get("unsure") or "คะแนนภาพกับประโยคต่ำ")}
+                   for k in ST.weak_scenes((j.get("plan") or {}).get("scenes") or [])] if (j.get("plan") or {}).get("scenes") else []
     out["thumb"] = (job_dir(j["id"]) / "thumb.jpg").exists()
     out["multi"] = bool(j.get("multi"))
     out["batch"] = j.get("batch") or ""
@@ -4505,6 +4541,14 @@ async def index(_: Request):
 
 
 _ICONS = {"icon.svg": "image/svg+xml", "favicon.ico": "image/x-icon", "icon-180.png": "image/png"}
+
+
+async def nx_file(request: Request):
+    """หน้าจอแบบใหม่ (static/nx/*.css|js) — แยกไฟล์ ไม่ปนกับหน้าเดิม"""
+    f = BASE / "static" / "nx" / request.path_params["name"]
+    if not re.fullmatch(r"[a-z]{2,12}\.(css|js)", request.path_params["name"]) or not f.is_file():
+        return Response(status_code=404)
+    return FileResponse(f, media_type="text/css" if f.suffix == ".css" else "text/javascript", headers={"Cache-Control": "no-cache"})
 
 
 async def site_icon(request: Request):
@@ -4598,7 +4642,7 @@ def job_opts(form) -> dict:
         "target_seconds": max(15, min(1200, int(_num(form.get("target_seconds"), 60)))),
         "auto": str(form.get("auto") or "") in ("1", "true", "on"),
         "mode": "game" if form.get("mode") == "game" else "talk",
-        "note": str(form.get("note") or "")[:300],
+        "note": str(form.get("note") or "")[:600],
         "talk_style": "song" if str(form.get("talk_style") or "") == "song" else "",
     }
     if form.get("mode") == "product":  # 🛒 โหมดสินค้า = งานแบบข้อความ→คลิป ที่ใช้บทป้ายยา
@@ -4813,6 +4857,11 @@ async def create_job(req: Request):
             opts.update(voice=lv, rate=int(max(-50, min(50, _num(form.get("rate"), 0)))), tone=str(form.get("tone") or "natural")[:40])
         opts["foot_urls"] = _urls(str(form.get("foot_urls") or ""), 5)  # 🎬 ลิงก์วิดีโอประกอบ
         opts["foot_auto"] = _bool(form.get("foot_auto"), False)
+        if _bool(form.get("auto_cut"), False):  # ▶ ทำคลิปเลย: แบ่งช็อตเสร็จแล้วตัดต่อต่อให้จนจบ ไม่ต้องกลับมากด
+            fl = str(form.get("cut_fill") or "")
+            opts["auto_cut"] = {"fill": fl if fl in ("photos", "mixed", "web") else "reuse", "subtitles": True, "sfx": _bool(form.get("cut_sfx"), True),
+                                "music": str(form.get("cut_music") or "__auto__")[:120] if form.get("cut_music") != "off" else "", "music_volume": 0.2,
+                                "motion": True, "endscreen": False, "fresh": False, "gfx_style": "neon"}
         rids = [u for u in str(form.get("ref_ids") or "").split(",") if u][:80]
         if rids:  # 🖼 รูป/คลิปประกอบของบอส → AI จับคู่กับประโยค (ไม่ตัดคลิป ใช้ทั้งไฟล์)
             ref_dir = UPLOADS / f"refs_{uuid.uuid4().hex}"
@@ -4844,7 +4893,7 @@ async def create_job(req: Request):
         opts = job_opts(form)
         if opts.get("source_url"):
             name = "🔗 " + urllib.parse.urlparse(opts["source_url"]).netloc.replace("www.", "")
-        rids = [u for u in str(form.get("ref_ids") or "").split(",") if u][:15]
+        rids = [u for u in str(form.get("ref_ids") or "").split(",") if u][:30]
         if rids:  # 🎯 รูป/คลิปประกอบที่ส่งมาพร้อมบท
             ref_dir = UPLOADS / f"refs_{uuid.uuid4().hex}"
             ref_dir.mkdir(parents=True, exist_ok=True)
@@ -5113,8 +5162,30 @@ async def get_job(req: Request):
 
 async def list_jobs(_: Request):
     items = sorted(jobs.values(), key=lambda j: j.get("created", 0), reverse=True)
-    return JSONResponse([{k: j.get(k) for k in ("id", "name", "status", "created", "step", "progress")}
-                         for j in items[:20]])
+    def row(j):
+        o, d = j.get("opts") or {}, job_dir(j["id"])
+        cut = (j.get("cut") or {}).get("status")
+        return {**{k: j.get(k) for k in ("id", "name", "status", "created", "step", "progress", "message")},
+                "mode": o.get("mode", ""), "title": (j.get("plan") or {}).get("title") or o.get("title") or "", "cut": cut,
+                "dur": j.get("output_duration"), "thumb": (d / "thumb.jpg").exists(),
+                "weak": len(ST.weak_scenes((j.get("plan") or {}).get("scenes") or [])) if j.get("status") == "done" and o.get("mode") == "story" else 0}
+    return JSONResponse([row(j) for j in items[:40]])
+
+
+async def scenes_checked(req: Request):
+    """✅ บอสดูแล้วว่าภาพใช้ได้ → ไม่ต้องทักฉากนั้นอีก (ไม่ทำวิดีโอใหม่)"""
+    j, err = _get(req.path_params["jid"])
+    if err:
+        return err
+    body = await req.json()
+    plan = j.get("plan") or {}
+    for i in body.get("ids") or []:
+        if isinstance(i, int) and 0 <= i < len(plan.get("scenes") or []):
+            plan["scenes"][i]["checked"] = True
+            plan["scenes"][i].pop("unsure", None)
+    plan["match_weak"] = [k + 1 for k in ST.weak_scenes(plan.get("scenes") or [])]
+    save(j["id"], plan=plan)
+    return JSONResponse({"ok": True, "left": plan["match_weak"]})
 
 
 async def render_job(req: Request):
@@ -6478,6 +6549,7 @@ app = Starlette(routes=[
     Route("/favicon.ico", site_icon),
     Route("/icon-180.png", site_icon),
     Route("/gfx/{name}.jpg", gfx_preview),
+    Route("/nx/{name}", nx_file),
     Route("/api/config", config),
     Route("/api/jobs", list_jobs, methods=["GET"]),
     Route("/api/jobs", create_job, methods=["POST"]),
@@ -6494,6 +6566,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}", get_job, methods=["GET"]),
     Route("/api/jobs/{jid}", delete_job, methods=["DELETE"]),
     Route("/api/jobs/{jid}/render", render_job, methods=["POST"]),
+    Route("/api/jobs/{jid}/checked", scenes_checked, methods=["POST"]),
     Route("/api/jobs/{jid}/post", regen_post, methods=["POST"]),
     Route("/api/jobs/{jid}/source", source_video),
     Route("/api/jobs/{jid}/output", output_video),

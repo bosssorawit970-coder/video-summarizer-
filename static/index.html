@@ -6,7 +6,7 @@
 <title>สรุปคลิป</title>
 <link rel="icon" href="/icon.svg?v=2" type="image/svg+xml"><link rel="icon" href="/favicon.ico?v=2" sizes="32x32"><link rel="apple-touch-icon" href="/icon-180.png?v=2"><meta name="theme-color" content="#ff5a36">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600;700&family=Kanit:wght@500;600;700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600;700&family=Kanit:wght@500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
 <style>
 :root{
   --bg:#f4f1ea; --card:#fffdf8; --ink:#1d1b17; --muted:#6d675c; --line:#e3ddd0;
@@ -737,8 +737,9 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
 #ed.sel .edBar{padding-bottom:calc(6px + env(safe-area-inset-bottom))}
 @media (min-width:700px){#ed .edAdd,#ed .edTools{justify-content:center}}
 </style>
+<link rel="stylesheet" href="/nx/nx.css">
 </head>
-<body>
+<body class="nx">
 <div class="app">
 <aside class="side">
   <header>
@@ -1768,9 +1769,10 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
 </div>
 </div>
 
+<script src="/nx/nx.js"></script>
 <script>
 const $ = s => document.querySelector(s);
-const show = id => ["s-upload","s-progress","s-review","s-done","s-batch","s-shots"].forEach(x => $("#"+x).classList.toggle("hidden", x !== id));
+const show = id => { ["s-upload","s-progress","s-review","s-done","s-batch","s-shots"].forEach(x => $("#"+x).classList.toggle("hidden", x !== id)); window.NX?.onShow(id); };
 let cfg = null, job = null, file = null, poll = null, clips = [], stopAt = null;
 
 const fmt = t => { t = Math.max(0, +t || 0); const m = Math.floor(t/60), s = t - m*60; return `${m}:${s.toFixed(1).padStart(4,"0")}`; };
@@ -1932,8 +1934,10 @@ async function init() {
   $("#tone").innerHTML = Object.entries(cfg.tones || {}).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
   $("#vSentence").textContent = cfg.ref_sentence || "";
   loadJobs();
-  loadAssets().then(presetLoad);
+  loadAssets().then(presetLoad).then(() => window.NX?.assetsReady());
+  if (window.NX) await NX.ready();
   const id = location.hash.slice(1);
+  if (window.NX?.on && ["", "work", "tools", "set"].includes(id)) return;
   if (id === "stats") { document.querySelector("input[name=mode][value=stats]").checked = true; modeChanged(); }
   else if (id.startsWith("m=")) { document.querySelector("input[name=mode][value=motion]").checked = true; modeChanged(); mWatch(id.slice(2)); }
   else if (id.startsWith("b=")) openBatch(id.slice(2)); else if (id) openJob(id);
@@ -2620,7 +2624,7 @@ $("#go").onclick = async () => {
       fd.append("graphics", $("#graphics").checked ? "1" : "0");
       fd.append("videos", cfg.videos && $("#videos").checked ? "1" : "0");
       fd.append("verify", $("#verify").checked ? "1" : "0");
-      const refs = [...[...$("#refImgs").files].filter(f => f.type.startsWith("image/")).slice(0, 10),
+      const refs = [...[...$("#refImgs").files].filter(f => f.type.startsWith("image/")).slice(0, 24),
                     ...[...$("#refImgs").files].filter(f => f.type.startsWith("video/")).slice(0, 5)];
       if (refs.length) {
         fd.append("ref_ids", (await up(refs, "รูปตัวอย่าง")).join(","));
@@ -2717,6 +2721,7 @@ function setSteps(cur, kind) {
 }
 function fail(m, detail) {
   show("s-progress"); $("#cancelRow").classList.add("hidden"); $("#progTiming").textContent = timingText(job);
+  window.NX?.onFail(m);
   $("#msg").innerHTML = `<span class="err">เกิดข้อผิดพลาด: ${esc(m || "ไม่ทราบสาเหตุ")}</span>` +
     (detail ? `<details style="margin-top:8px"><summary class="hint">รายละเอียดสำหรับแจ้งปัญหา (แคปหน้าจอส่งได้)</summary><pre style="white-space:pre-wrap;font-size:11px;max-height:260px;overflow:auto">${esc(detail)}</pre></details>` : ""); $("#errRow").classList.remove("hidden"); $("#retryBack").classList.toggle("hidden", !job?.plan); $("#retryJob").classList.toggle("hidden", !!job?.plan); }
 
@@ -2736,6 +2741,7 @@ async function openJob(id) {
   $("#bar").style.width = (job.progress || 0) + "%";
   $("#msg").textContent = job.message || "";
   $("#progTiming").textContent = timingText(job) ? timingText(job).replace("⏱ ", "⏱ ขั้นที่เสร็จแล้ว: ") : "";
+  window.NX?.onProgress();
   poll = setTimeout(() => openJob(id), 1200);
 }
 
@@ -2818,8 +2824,8 @@ async function watchPreview(id) {
 
 // 🎯 คะแนนว่าภาพตรงบทแค่ไหน (การ์ดจอให้คะแนนตอนหาภาพ) — ใช้ค่าตัดเดียวกับฝั่งโปรแกรม (story.MATCH_OK / MATCH_WEAK)
 const matchOf = c => { const v = (c.opt_match || {})[c.img]; return typeof v === "number" ? v : null; };
-const matchLv = v => v == null ? null : v >= 0.26 ? ["ok", "✅ ภาพตรงบท"] : v >= 0.24 ? ["mid", "🟡 ภาพพอใช้"] : ["bad", "⚠️ ภาพอาจไม่ตรงบท"];
-const weakScenes = list => list.map((c, i) => matchLv(matchOf(c))?.[0] === "bad" ? i : -1).filter(i => i >= 0);
+const matchLv = v => v == null ? null : v >= 0.23 ? ["ok", "✅ ภาพตรงบท"] : v >= 0.195 ? ["mid", "🟡 ภาพพอใช้"] : ["bad", "⚠️ ภาพอาจไม่ตรงบท"];
+const weakScenes = list => list.map((c, i) => c.checked ? -1 : c.unsure || (matchLv(matchOf(c))?.[0] === "bad" && !c.fit10 && !c.ref_direct) ? i : -1).filter(i => i >= 0);
 function nextMatch(c) {  // 🔁 ภาพอื่นในฉากที่คะแนนดีกว่า (ไม่มี = ตัวถัดไปตามลำดับคะแนน วนรอบ)
   const pool = Object.entries(c.opt_match || {}).filter(([n]) => n === c.img || (c.options || []).includes(n)).sort((a, b) => b[1] - a[1]);
   if (pool.length < 2) return null;
@@ -3344,6 +3350,7 @@ $("#shGo").onclick = async () => {
     fd.append("mode", "shots"); fd.append("text", $("#shText").value.trim()); fd.append("title", $("#shTitle").value.trim());
     if (f) { fd.append("upload_id", uid); fd.append("filename", f.name || "voice.mp3"); } else fd.append("voice", $("#shVoice").value);
     fd.append("provider", $("#shAI").value);
+    if (window.NX?.autoCut) { const a = NX.autoCut; fd.append("auto_cut", "1"); fd.append("cut_fill", a.nxCutFill); fd.append("cut_music", a.nxCutMusic || "off"); fd.append("cut_sfx", a.nxCutSfx); }
     const refs = [...$("#shRefs").files].slice(0, 80), rids = [], rnames = [];
     for (let k = 0; k < refs.length; k++) {
       rids.push(await uploadFile(refs[k], pct => { $("#msg").textContent = `อัปโหลดรูป/คลิปประกอบ ${k + 1}/${refs.length} — ${pct.toFixed(0)}%`; }));
@@ -3373,6 +3380,7 @@ function enterShots() {
   scutView(job.scut); if (job.scut?.status === "working") watchScut();
   footView(job.foot); if (job.foot?.status === "working") watchFoot();
   smartCheck();
+  window.NX?.onLong();
 }
 let footPoll = null;
 $("#pxGo").onclick = async () => {
@@ -3845,7 +3853,7 @@ function shotTable() {
          : `<button class="ownPick" style="padding:4px 8px;font-size:13px">🖼 ใส่ภาพ</button>`}</td></tr>`).join("");
 }
 let ownIdx = -1, pickPool = [];
-const _shotsSet = r => { if (r?.shots) { job.shots = r.shots; if (typeof edMarkShots === "function") edMarkShots(r.shots); } shotTable(); if (typeof edOn !== "undefined" && edOn) edRender(); };
+const _shotsSet = r => { if (r?.shots) { job.shots = r.shots; if (typeof edMarkShots === "function") edMarkShots(r.shots); } shotTable(); window.NX?.shots(); if (typeof edOn !== "undefined" && edOn) edRender(); };
 const lookTag = x => (x.focus || x.cam) ? " ✓" : "";
 const CAM_TH = [["", "อัตโนมัติ"], ["zoom_in", "ซูมเข้า"], ["zoom_out", "ซูมออก"], ["pan_left", "เลื่อนซ้าย"], ["pan_right", "เลื่อนขวา"],
   ["pan_up", "เลื่อนขึ้น"], ["pan_down", "เลื่อนลง"], ["still", "นิ่ง"], ["punch", "กระชากซูม"]];
@@ -5022,6 +5030,7 @@ function enterDone() {
   fbView(job.fb); if (job.fb?.status === "working") watchFb();
   const probe = new File([""], "x.mp4", {type: "video/mp4"});
   $("#shareBtn").classList.toggle("hidden", !(navigator.canShare && navigator.canShare({files: [probe]})));
+  window.NX?.onDone();
 }
 // ── 🎨 ปกคลิป YouTube ──
 let thId = null, thFrom = "";
@@ -5475,6 +5484,7 @@ $("#jobs").addEventListener("click", async e => {
 });
 window.onhashchange = () => {
   const h = location.hash.slice(1);
+  if (window.NX?.route(h)) return;
   if (h.startsWith("b=")) return openBatch(h.slice(2));
   if (h && h !== job?.id) openJob(h);
 };

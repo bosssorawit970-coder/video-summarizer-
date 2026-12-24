@@ -78,8 +78,41 @@ def _clip():
         return _models["clip"]
 
 
+_FETCH: dict = {}
+
+
+def _have(mid: str) -> bool:
+    try:
+        from huggingface_hub import try_to_load_from_cache as f
+        return all(isinstance(f(mid, n), str) for n in ("model.safetensors", "config.json", "tokenizer_config.json"))
+    except Exception:
+        return True  # เช็กไม่ได้ → ให้ตัวโหลดปกติจัดการ
+
+
+def _fetch(mid: str) -> None:
+    if _FETCH.get(mid):
+        return
+    _FETCH[mid] = "working"
+
+    def run():
+        try:
+            from huggingface_hub import snapshot_download
+            t0 = time.time()
+            print(f"👁 กำลังโหลด {mid} (~1.5 GB) เบื้องหลัง — โหลดครั้งเดียว")
+            snapshot_download(mid)
+            _FETCH[mid] = "done"
+            print(f"👁 โหลด {mid} เสร็จ {time.time() - t0:.0f} วิ")
+        except Exception as e:
+            _FETCH.pop(mid, None)
+            print("👁 โหลดตัวดูภาพไม่ได้ (จะลองใหม่รอบหน้า):", str(e)[-150:])
+    threading.Thread(target=run, daemon=True).start()
+
+
 def _eye():
     """👁 ตัวดูภาพที่อ่านไทยได้ · โหลดไม่ได้ (เน็ตหลุด/ดิสก์เต็ม) → None แล้วใช้ CLIP เดิม ไม่พัง"""
+    if "eye" not in _models and "eye" not in _fail and not _have(EYE_ID):
+        _fetch(EYE_ID)  # ยังไม่เคยโหลด (~1.5 GB) → โหลดเบื้องหลัง ระหว่างนี้ใช้ CLIP เดิม งานไม่ต้องรอ
+        return None
     with _lock:
         if "eye" not in _models and "eye" not in _fail:
             try:
