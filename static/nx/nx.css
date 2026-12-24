@@ -90,6 +90,7 @@ body.nx #nxShade.on{display:flex;position:fixed;inset:0;z-index:60;background:rg
 #nxSheet{background:#fff;border-radius:22px 22px 0 0;width:100%;max-width:640px;max-height:88vh;overflow:auto;padding:18px 16px calc(18px + env(safe-area-inset-bottom));box-sizing:border-box}
 #nxSheet h2{margin:0 0 8px!important;font:600 19px/1.4 Kanit,sans-serif}
 #nxSheet .nxRows{padding:0}
+#nxSheet>.nxMain[data-x=ok]{position:sticky;bottom:0;z-index:2;box-shadow:0 0 0 10px #fff}
 @media (min-width:700px){body.nx #nxShade.on{align-items:center}#nxSheet{border-radius:22px}}
 
 /* กำลังทำ */
@@ -157,7 +158,7 @@ body.nx .nxLineTxt textarea{border:0;background:none;padding:0;width:100%;font:4
 .nxLineTxt.ch{box-shadow:inset 3px 0 0 #d92d37}
 .nxThumbs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:10px 0}
 .nxThumbs .nxPic{height:92px!important;border-radius:11px!important}
-.nxBig{width:100%;max-height:44vh;object-fit:contain;border-radius:14px;background:#17181c;display:block}
+.nxBig{width:100%;max-height:36vh;object-fit:contain;border-radius:14px;background:#17181c;display:block}
 .nxBusy{opacity:.55;pointer-events:none}
 
 /* หน้าเดิมที่ยังใช้อยู่ (เครื่องมือเฉพาะทาง / ตัวเลือกทั้งหมด) */
@@ -186,7 +187,7 @@ body.nx #s-review .stepBar,body.nx #s-review{margin-top:8px}
 
 @media (min-width:1024px){
   body.nx{--nxbar:0px}
-  body.nx .app>.wrap{max-width:980px;margin-left:max(236px,calc((100vw - 980px)/2));padding:10px 28px 60px}
+  body.nx .app>.wrap{box-sizing:border-box;width:min(980px,calc(100vw - 252px));max-width:980px;margin-left:max(236px,calc((100vw - 980px)/2));padding:10px 28px 60px}
   body.nx #nxNav{top:0;right:auto;width:208px;border-top:0;border-right:1px solid #e3e4e9;grid-template-columns:1fr;grid-auto-rows:min-content;align-content:start;gap:4px;padding:84px 12px 12px}
   body.nx #nxNav button{flex-direction:row;justify-content:flex-start;gap:12px;font-size:16px;min-height:50px;padding:0 14px}
   body.nx #nxNav button[aria-current=page]{background:#fdecec}

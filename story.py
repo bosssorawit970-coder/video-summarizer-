@@ -3112,7 +3112,7 @@ def _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe=None):
 
 
 def _edit_pass(scenes: list[dict], texts: list[str], narrs: list, workdir: Path, scene_dir: Path, *,
-               music: Path | None, sfx: bool, cover: bool, hook: bool) -> dict:
+               music: Path | None, sfx: bool, cover: bool, hook: bool, plan: dict | None = None) -> dict:
     """🎬 เตรียมตัดต่อก่อนทำแต่ละฉาก (เพดานรวม ~30 วิ):
     ✂️ ตัดช่วงเงียบเสียงพากย์ · ⏸ เว้นจังหวะ+เสียงไต่ขึ้นก่อนประโยคหักมุม · 🥁 จุดตัดลงบีตเพลง
     🎞 ฉากแรกเปลี่ยนภาพถี่ + ฉากยาวใช้ 2 ภาพ · 🎨 ค่ากลางสี/ความสว่างของทั้งคลิป
@@ -3175,6 +3175,12 @@ def _edit_pass(scenes: list[dict], texts: list[str], narrs: list, workdir: Path,
     if len(st) >= 3:  # 🎨
         import statistics as _st
         ref = (round(_st.median(x[0] for x in st), 3), round(_st.median(x[1] for x in st), 3))
+        now = [str(s.get("img") or "") for s in scenes]
+        old = (plan or {}).get("ref_ls")  # เปลี่ยนภาพแค่บางฉาก → ใช้ค่ากลางเดิม ฉากอื่นไม่ต้องทำใหม่
+        if isinstance(old, dict) and old.get("v") and sum(x in (old.get("img") or []) for x in now) >= 0.6 * len(now):
+            ref = tuple(old["v"])
+        elif plan is not None:
+            plan["ref_ls"] = {"v": list(ref), "img": now}
         for k in range(n):
             over[k]["_ref_ls"] = list(ref)
     print(f"⏱ 🎬 เตรียมตัดต่อ {time.time() - t_:.1f} วิ · ตัดช่วงเงียบเสียงพากย์ {cut0:.1f} วิ · "
@@ -3232,7 +3238,7 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
             s["_ed"] = prev = ED.pick_layout(s, i, prev)
             s["_title"] = plan.get("title") or ""
     edit = _edit_pass(scenes, texts, narrs, workdir, scene_dir, music=music, sfx=sfx and not clean,
-                      cover=bool(cover and not clean and Path(cover).exists()), hook=not keep or ids[0] == 0)
+                      cover=bool(cover and not clean and Path(cover).exists()), hook=not keep or ids[0] == 0, plan=plan)
     narrs = edit["narrs"]
     P.set_sub_names([])
     if punchy and not clean and not keep and layout != "original" and frame in ("full", "hybrid") and not moving:
