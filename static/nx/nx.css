@@ -205,3 +205,13 @@ body.nx #s-review .stepBar,body.nx #s-review{margin-top:8px}
   .nxShot .im{height:124px}.nxPics .nxPic{height:180px}
 }
 @media (prefers-reduced-motion:no-preference){#nxSheet{animation:nxUp .18s ease-out}@keyframes nxUp{from{transform:translateY(24px);opacity:.4}}}
+
+/* แก้คลิปที่สรุปจากลิงก์: เวลาอยู่บรรทัดเดียว ไม่กินจอ */
+body.nx #clips .clip .head{flex-wrap:wrap;gap:6px 8px;align-items:center}
+body.nx #clips .clip input.t{width:78px!important;flex:none;padding:8px 6px;text-align:center;font-size:15px}
+body.nx #clips .clip textarea{min-height:84px}
+.nxMini{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+body.nx .nxMini button{min-height:36px;padding:6px 12px;border:1px solid var(--line);border-radius:999px;background:#fff;color:var(--ink);font:500 13.5px "IBM Plex Sans Thai",sans-serif;width:auto;box-shadow:none}
+.nxLineTxt.cut{opacity:.55}
+#nxEdit .nxTab[hidden]{display:none}
+#nxEdit .nxTabs:has(.nxTab[hidden]){grid-template-columns:repeat(3,1fr)}

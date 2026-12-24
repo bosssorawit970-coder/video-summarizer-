@@ -3099,7 +3099,11 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
         raise RuntimeError("ไม่มีช่วงคลิปให้ตัดต่อ")
     n, files = len(clips), []
     texts = [clean_text(c.get("narration", "")) for c in clips]
-    narrs = tts_all(texts, workdir, voice, rate, tone, progress, total=30)
+    try:  # 💰 แก้ช่วงเดียว = พากย์ใหม่ช่วงเดียว (เดิมพากย์ใหม่ทั้งคลิป เสียเครดิต Paxa ซ้ำ)
+        import story as ST
+        narrs = ST._tts_cached(texts, workdir, workdir.parent / "cache", voice, rate, tone, progress)
+    except ImportError:
+        narrs = tts_all(texts, workdir, voice, rate, tone, progress, total=30)
     _i0 = infos.get(src) or probe(src)
     clips = _song_bed(clips, narrs, layout.startswith("vertical") or
                       (layout == "original" and int(_i0.get("height") or 0) >= int(_i0.get("width") or 1)))

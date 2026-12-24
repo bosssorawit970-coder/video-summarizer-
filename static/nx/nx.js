@@ -412,7 +412,9 @@ async function capCopy() {
 let sc = [], base = [], fixL = [], fixI = 0, pickN = "";
 const srcOf = n => `/api/jobs/${job.id}/scenes/${isV(n) ? n.replace(/\.\w+$/, ".png") : n}`;
 const wide = () => (job.render_opts?.layout || job.opts?.render?.layout) === "original";
-const load = () => { sc = (job.plan?.scenes || []).map(s => ({...s})); base = sc.map(s => JSON.stringify([s.img, s.narration])); edOpt = {}; };
+const isTalk = () => job.opts?.mode === "talk" && !job.multi && job.opts?.talk_style !== "song";  // สรุปจากลิงก์: แก้เป็นช่วง ไม่ใช่ฉากภาพ
+const sig = s => JSON.stringify([s.img, s.narration, !!s.keep_audio, !!s.show, !!s.cut]);
+const load = () => { sc = ((isTalk() ? job.plan?.clips : job.plan?.scenes) || []).map(s => ({...s})); base = sc.map(sig); edOpt = {}; };
 const cands = s => { const m = s.opt_match || {}; const o = [...new Set([s.img, ...(s.options || [])])].filter(Boolean); return [o[0], ...o.slice(1).sort((a, b) => (m[b] || 0) - (m[a] || 0))]; };
 const picBtn = (n, onP, cap = "") => `<button type="button" class="nxPic${wide() ? " w169" : ""}" data-n="${h(n)}" aria-pressed="${onP}"><img alt="" src="${srcOf(n)}">${cap ? `<span class="c">${cap}</span>` : ""}</button>`;
 function fixOpen() { load(); fixL = (job.weak || []).filter(x => sc[x.i]); fixI = 0; if (!fixL.length) return; view = "nxFix"; hideAll(); q("#nxFix").classList.remove("hidden"); paintNav(); q("#outVid").pause(); fixPaint(); }
@@ -431,8 +433,8 @@ async function fixNext() {
   const ch = changed().length;
   try { if (ch) await render(); else { await jpost(`/api/jobs/${job.id}/checked`, {ids: fixL.map(x => x.i)}); openJob(job.id); } } catch (e) { fixI--; q("#nxFixMsg").textContent = e.message; }
 }
-const changed = () => sc.map((s, i) => i).filter(i => JSON.stringify([sc[i].img, sc[i].narration]) !== base[i]);
-async function render(o = {}) { await jpost(`/api/jobs/${job.id}/render`, {scenes: sc, title: job.plan?.title || "", summary: job.plan?.summary || "", quick: true, ...o}); openJob(job.id); }
+const changed = () => sc.map((s, i) => i).filter(i => sig(sc[i]) !== base[i]);
+async function render(o = {}) { const L = isTalk() ? sc.filter(s => !s.cut) : sc; await jpost(`/api/jobs/${job.id}/render`, {scenes: L, clips: L, title: job.plan?.title || "", summary: job.plan?.summary || "", quick: true, ...o}); openJob(job.id); }
 async function findMore(i, box, msg, after, video) {
   const s = sc[i]; box.classList.add("nxBusy"); msg.textContent = video ? "กำลังหาคลิปฟรี" : "กำลังหาภาพ ราว 10–40 วินาที";
   try { const r = await jpost(`/api/jobs/${job.id}/scenes/${i}/${video ? "videos" : "photos"}`, {query: s.search || "", prompt: s.image || "", narration: s.narration || ""});
@@ -451,18 +453,26 @@ function mine(i, box, msg, after) {
 // ───────── แก้คลิป (คลิปสั้น/บท) ─────────
 let tab = "pic", edOpt = {};
 function editOpen() {
-  if (job.opts?.mode !== "story") { q("#outVid").pause(); return enterReview(); }
-  load(); tab = "pic"; view = "nxEdit"; hideAll(); q("#nxEdit").classList.remove("hidden"); q("#outVid").pause(); paintNav(); editPaint(); scrollTo(0, 0);
+  if (job.opts?.mode !== "story" && !isTalk()) { q("#outVid").pause(); return enterReview(); }
+  load(); tab = isTalk() ? "text" : "pic"; view = "nxEdit"; hideAll(); q("#nxEdit").classList.remove("hidden"); q("#outVid").pause(); paintNav(); editPaint(); scrollTo(0, 0);
 }
 function savePaint() {
   const n = changed().length, o = Object.keys(edOpt).length, b = q("#nxSave"); b.disabled = !n && !o;
-  b.textContent = !n && !o ? "ยังไม่ได้แก้อะไร" : "voice" in edOpt || "rate" in edOpt ? "บันทึก พากย์ใหม่ทั้งคลิป" : n ? `บันทึก ทำใหม่เฉพาะ ${n} ฉากที่แก้` : "บันทึก เปลี่ยนเพลง";
+  b.textContent = !n && !o ? "ยังไม่ได้แก้อะไร" : "voice" in edOpt || "rate" in edOpt ? "บันทึก พากย์ใหม่ทั้งคลิป" : n ? isTalk() ? `บันทึก แก้ ${n} ช่วง` : `บันทึก ทำใหม่เฉพาะ ${n} ฉากที่แก้` : "บันทึก เปลี่ยนเพลง";
+  if (isTalk()) b.disabled = b.disabled || sc.every(s => s.cut);
 }
 function editPaint() {
   const b = q("#nxEditB"), r = job.render_opts || job.opts?.render || {}; qa("#nxEdit .nxTab").forEach(t => t.setAttribute("aria-selected", t.dataset.tab === tab));
-  const wk = new Set((job.weak || []).map(x => x.i)), ch = new Set(changed());
+  const wk = new Set((job.weak || []).map(x => x.i)), ch = new Set(changed()), talk = isTalk();
+  q('#nxEdit .nxTab[data-tab="pic"]').hidden = talk;
   if (tab === "pic") b.innerHTML = `<div class="nxHint" style="margin:0 4px 10px">แตะภาพที่อยากเปลี่ยน</div><div class="nxGrid${wide() ? " w169" : ""}">${sc.map((s, i) => `<button type="button" class="nxShot" data-i="${i}"><span class="im">${s.img ? `<img loading="lazy" alt="" src="${srcOf(s.img)}">` : ""}${ch.has(i) ? '<span class="tag2 ch">แก้แล้ว</span>' : wk.has(i) && !s.checked ? '<span class="tag2">ไม่แน่ใจ</span>' : ""}</span><span class="cap">${h(s.narration || "")}</span></button>`).join("")}</div>`;
-  if (tab === "text") { b.innerHTML = `<div class="nxHint" style="margin:0 4px 10px">แก้ประโยคไหน พากย์ใหม่เฉพาะประโยคนั้น</div>` + sc.map((s, i) => `<div class="nxLineTxt${ch.has(i) ? " ch" : ""}"><label for="nxT${i}">ฉาก ${i + 1}</label><textarea id="nxT${i}" data-i="${i}" maxlength="300" rows="2">${h(s.narration || "")}</textarea></div>`).join(""); qa("textarea", b).forEach(grow); }
+  if (tab === "text" && talk) {
+    b.innerHTML = `<div class="nxHint" style="margin:0 4px 10px">แก้ช่วงไหน พากย์ใหม่เฉพาะช่วงนั้น</div>` + sc.map((s, i) => `<div class="nxLineTxt${ch.has(i) ? " ch" : ""}${s.cut ? " cut" : ""}"><label for="nxT${i}">ช่วง ${i + 1}</label>
+      ${s.cut ? `<div class="nxHint">ตัดช่วงนี้ออกแล้ว</div>` : s.keep_audio || !(s.narration || "").trim() && !s.edit ? `<div class="nxHint">ใช้เสียงจริงจากคลิปต้นฉบับ</div>` : `<textarea id="nxT${i}" data-i="${i}" maxlength="600" rows="2">${h(s.narration || "")}</textarea>`}
+      <div class="nxMini">${s.cut ? `<button type="button" data-m="uncut" data-i="${i}">เอากลับ</button>` : `${s.keep_audio || !(s.narration || "").trim() && !s.edit ? `<button type="button" data-m="talk" data-i="${i}">พากย์ทับ</button>` : `<button type="button" data-m="keep" data-i="${i}">ใช้เสียงจริง</button>`}${s.show && !s.keep_audio ? `<button type="button" data-m="orig" data-i="${i}">ใช้ภาพช่วงเดิม</button>` : ""}<button type="button" data-m="cut" data-i="${i}">ตัดออก</button>`}</div></div>`).join("")
+      + `<button type="button" class="nxLink" id="nxFine" style="margin:4px 0">ปรับเวลาแต่ละช่วงเอง</button>`;
+    qa("textarea", b).forEach(grow); q("#nxFine").onclick = () => enterReview();
+  } else if (tab === "text") { b.innerHTML = `<div class="nxHint" style="margin:0 4px 10px">แก้ประโยคไหน พากย์ใหม่เฉพาะประโยคนั้น</div>` + sc.map((s, i) => `<div class="nxLineTxt${ch.has(i) ? " ch" : ""}"><label for="nxT${i}">ฉาก ${i + 1}</label><textarea id="nxT${i}" data-i="${i}" maxlength="300" rows="2">${h(s.narration || "")}</textarea></div>`).join(""); qa("textarea", b).forEach(grow); }
   if (tab === "voice") {
     const cost = Math.ceil(sc.reduce((a, s) => a + (s.narration || "").length, 0) / 100);
     b.innerHTML = `<div class="nxRows"><label class="nxRow"><span>เสียงพากย์</span><select id="nxEV">${copySel("voice").map(([v, t]) => `<option value="${h(v)}"${v === (edOpt.voice ?? r.voice) ? " selected" : ""}>${h(t)}</option>`).join("")}</select></label>
@@ -567,7 +577,11 @@ function wire() {
   q("[data-mine]", fx).onclick = () => mine(fixL[fixI].i, q("#nxFixP"), q("#nxFixMsg"), n => { pickN = n; fixPics(); });
   q("#nxFixGo").onclick = async e => { const b = e.target; b.disabled = true; await fixNext(); b.disabled = false; };
   q("#nxEdit .nxTabs").onclick = e => { const t = e.target.closest("[data-tab]"); if (t) { tab = t.dataset.tab; editPaint(); } };
-  q("#nxEditB").addEventListener("click", e => { const b = e.target.closest(".nxShot"); if (b) shotSheet(+b.dataset.i); });
+  q("#nxEditB").addEventListener("click", e => { const b = e.target.closest(".nxShot"); if (b) return shotSheet(+b.dataset.i);
+    const m = e.target.closest("[data-m]"); if (!m) return; const s = sc[+m.dataset.i], k = m.dataset.m;
+    if (k === "cut") s.cut = true; if (k === "uncut") delete s.cut; if (k === "orig") delete s.show;
+    if (k === "keep") { s.old = s.narration; s.keep_audio = true; s.narration = ""; } if (k === "talk") { delete s.keep_audio; s.narration = s.old || ""; s.edit = true; }
+    editPaint(); if (k === "talk") q("#nxT" + m.dataset.i)?.focus(); });
   q("#nxEditB").addEventListener("input", e => { const i = e.target.dataset.i; if (i == null) return; sc[i].narration = e.target.value; grow(e.target); e.target.closest(".nxLineTxt").classList.toggle("ch", changed().includes(+i)); savePaint(); });
   q("#nxSave").onclick = saveEdit; q("#nxLEd").onclick = () => edOpen(); q("#nxLCh").onclick = longCopy;
   q("#nxShots").onclick = e => { const b = e.target.closest("[data-s]"); if (b) openPick(+b.dataset.s); };
