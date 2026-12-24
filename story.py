@@ -962,7 +962,7 @@ def scene_query(s: dict) -> tuple[str, str]:
     return (en, "en") if en else (th, "th")
 
 
-PHOTO_OK = 0.25  # การ์ดจอให้คะแนนภาพถ่าย vs เนื้อหา (CLIP) — วัดจากภาพจริง: ภาพที่ตรง 0.26-0.34 · ภาพไม่เกี่ยว ≤ 0.248
+PHOTO_OK = 0.24  # การ์ดจอให้คะแนนภาพถ่าย vs คำค้น (SigLIP2+CLIP) — วัดจาก 300 ภาพ: เก็บภาพที่ตรง 95% · ภาพไม่เกี่ยวหลุดมา 0.6% (เดิม 86% / 0.6%)
 
 
 def photo_first(s: dict, i: int, scene_dir: Path, n: int = 4, query: str = "") -> list[str]:
@@ -980,9 +980,7 @@ def photo_first(s: dict, i: int, scene_dir: Path, n: int = 4, query: str = "") -
         keep = [k for k, f in enumerate(files) if f.exists()]
         if not keep:
             return names
-        E = SM.image_emb([files[k] for k in keep])
-        q = SM.text_emb([query or search_terms(s)])[0]
-        sc = E @ q
+        sc = SM.fit_matrix([{"image": query or search_terms(s)}], [files[k] for k in keep])[0]
         good = [names[keep[k]] for k in np.argsort(-sc) if sc[k] >= PHOTO_OK]
         if not good:
             print(f"ฉาก {i + 1}: ภาพถ่ายที่หาได้ไม่ตรงเนื้อหา (คะแนนสูงสุด {float(sc.max()):.2f}) — ไม่ใช้")
@@ -1208,54 +1206,21 @@ def from_reference(s: dict, i: int, scene_dir: Path, ref: Path, layout: str, sty
     return cands
 
 
-MATCH_PROMPT = """The user wrote a Thai short-video script and uploaded {n} REFERENCE images ("I want pictures like these").
-Match the references to the scenes. For each scene give the number of the reference whose subject best fits
-what that scene's narration talks about, or 0 if no reference fits. One reference may fit several scenes.
-Try to use every reference at least once (put it on the scene it fits best), and one reference on at most 2 scenes.
-Do not give a reference to a scene
-about something clearly different.
-Scenes:
-{scenes}
-Reply JSON only: {{"scenes": [{{"id": 1, "ref": 2}}]}} with one item per scene."""
-
-
-def match_refs(scenes: list[dict], refs: list[Path], topic: str = "") -> dict[int, int]:
-    """จับคู่รูปตัวอย่างกับฉาก → {ฉาก: ลำดับรูป}  (ไม่มีคีย์ Gemini → กระจายรูปตามลำดับเรื่อง)"""
-    n = len(scenes)
-    if not refs or not n:
+def match_refs(scenes: list[dict], refs: list[Path], topic: str = "", say=lambda m: None) -> dict[int, int]:
+    """จับคู่รูปของบอสกับฉาก → {ฉาก: ลำดับรูป} · รูปที่ไม่เข้ากับฉากไหน = ไม่ใส่ · ฉากที่ไม่แน่ใจจดเหตุผลไว้ใน s["unsure"]
+    (Gemini → ตาสำรองในคอม → การ์ดจอ · รายละเอียดใน matcher.py)"""
+    import matcher as MT
+    if not refs or not scenes:
         return {}
-    spread = {min(n - 1, round(k * n / len(refs))): k for k in range(len(refs))}
-    if not vision_ready():
-        return spread
-    parts = []
-    for k, r in enumerate(refs, 1):
-        img = _thumb_part(r)
-        if img:
-            parts += [{"text": f"Reference {k}:"}, img]
-    lines = "\n".join(f"{i + 1}. {s.get('narration', '')[:200]}" for i, s in enumerate(scenes))
-    try:
-        with P.gemini_deadline(45):  # ⏱ Gemini ไม่ตอบ → กระจายรูปตามลำดับเรื่องแทน (เคยค้างหลายนาทีตอน Gemini ล่ม)
-            data = P._parse_json(P._ask_gemini(MATCH_PROMPT.format(n=len(refs), scenes=lines), parts))
-        out = {}
-        for r in data.get("scenes") or []:
-            i, k = int(r.get("id") or 0) - 1, int(r.get("ref") or 0) - 1
-            if 0 <= i < n and 0 <= k < len(refs):
-                out[i] = k
-        for k in range(len(refs)):  # รูปที่ AI ไม่ได้ใช้ → ใส่ฉากที่ยังว่างใกล้ตำแหน่งตามลำดับ
-            if k not in out.values():
-                want = min(n - 1, round(k * n / len(refs)))
-                free = sorted((i for i in range(n) if i not in out), key=lambda i: abs(i - want))
-                if free:
-                    out[free[0]] = k
-        per: dict[int, int] = {}
-        for i in sorted(out):  # รูปเดียวใช้ได้ไม่เกิน 2 ฉาก (ภาพเดิมยาวๆ น่าเบื่อ)
-            per[out[i]] = per.get(out[i], 0) + 1
-            if per[out[i]] > 2:
-                del out[i]
-        return out or spread
-    except Exception as e:
-        print("AI จับคู่รูปตัวอย่างไม่ได้:", e)
-        return spread
+    r = MT.pair(scenes, refs, topic, say)
+    for i, s in enumerate(scenes):
+        s.pop("unsure", None)
+        s["ref_rank"] = r["rank"][i]
+        if r["pick"][i] is not None:
+            s["fit10"] = r["score"][i]
+            if i in r["unsure"]:
+                s["unsure"] = r["unsure"][i]
+    return {i: k for i, k in enumerate(r["pick"]) if k is not None}
 
 
 def apply_refs(plan: dict, refs: list[Path], scene_dir: Path, layout: str, style: str, use: str,
@@ -1267,9 +1232,31 @@ def apply_refs(plan: dict, refs: list[Path], scene_dir: Path, layout: str, style
     scenes = plan["scenes"]
     scene_dir.mkdir(parents=True, exist_ok=True)
     progress(0, "🎯 AI กำลังจับคู่รูปตัวอย่างกับฉาก")
-    pairs = match_refs(scenes, refs, plan.get("title") or "")
+    pairs = match_refs(scenes, refs, plan.get("title") or "", lambda m: progress(20, m))
     pairs = {i: k for i, k in pairs.items() if not scenes[i].get("footage")}  # ฉากที่ได้คลิปจากลิงก์แล้ว ไม่แทนที่
     topic = plan.get("title") or ""
+    mine: dict[int, str] = {}  # สำเนารูปของบอสในงานนี้ → เป็นตัวเลือกให้แตะเปลี่ยนได้
+
+    def own_copy(k: int) -> str:
+        if k not in mine:
+            mine[k] = ""
+            try:
+                if is_video(refs[k].name):
+                    f = scene_dir / f"mine_{k + 1:02}.mp4"
+                    shutil.copy(refs[k], f)
+                    if refs[k].with_suffix(".png").exists():
+                        shutil.copy(refs[k].with_suffix(".png"), f.with_suffix(".png"))
+                else:
+                    f = scene_dir / f"mine_{k + 1:02}.png"
+                    Image.open(refs[k]).convert("RGB").save(f)
+                mine[k] = f.name
+            except Exception as e:
+                print("ทำสำเนารูปของบอสไม่ได้:", str(e)[:100])
+        return mine[k]
+    for i, s in enumerate(scenes):  # ฉากที่ไม่แน่ใจ/ไม่มีภาพ → เตรียมรูปของบอส 4 อันดับที่น่าจะตรงไว้ให้เลือก
+        if s.get("unsure") or i not in pairs:
+            s["mine_opts"] = [n for n in (own_copy(k) for k in (s.get("ref_rank") or [])[:4] if k != pairs.get(i)) if n]
+        s.pop("ref_rank", None)
     for m, (i, k) in enumerate(sorted(pairs.items())):
         s = scenes[i]
         copy = next_names(scene_dir, i, 1)[0]
@@ -1284,7 +1271,7 @@ def apply_refs(plan: dict, refs: list[Path], scene_dir: Path, layout: str, style
                 continue
             old = [o for o in s.get("options") or ([s["img"]] if s.get("img") else [])]
             s["img"] = dst.name
-            s["options"] = list(dict.fromkeys([dst.name] + old))
+            s["options"] = list(dict.fromkeys([dst.name] + (s.pop("mine_opts", None) or []) + old))
             s.update(img_locked=True, ref=k + 1, ref_direct=True, own_video=True)
             continue
         try:
@@ -1302,7 +1289,7 @@ def apply_refs(plan: dict, refs: list[Path], scene_dir: Path, layout: str, style
             except Exception as e:
                 print("ทำภาพตามรูปตัวอย่างไม่ได้:", e)
         s["img"] = names[0]
-        s["options"] = list(dict.fromkeys(names + old))
+        s["options"] = list(dict.fromkeys(names + (s.pop("mine_opts", None) or []) + old))
         s["img_locked"] = True
         s["ref"] = k + 1
         s["ref_direct"] = names[0] == copy.name
@@ -1358,6 +1345,7 @@ def clip_rank_photos(scenes: list[dict], scene_dir: Path, progress=None, emb=Non
     if not emb and not SM.ready():
         return 0
     te, ie = emb or (SM.text_emb, SM.image_emb)
+    fit = None if emb else SM.fit_matrix
     todo = [s for s in scenes if len([o for o in s.get("options") or [] if (scene_dir / poster(o)).exists()]) > 1]
     if not todo:
         return 0
@@ -1371,14 +1359,15 @@ def clip_rank_photos(scenes: list[dict], scene_dir: Path, progress=None, emb=Non
     good = te(["a high quality photograph"])
     textish = (E @ bad.T).max(1) - (E @ good.T).max(1)
     pos, done = 0, 0
-    for s, q, os_ in zip(todo, Q, opts):
-        sc = E[pos:pos + len(os_)] @ q - 0.5 * np.clip(textish[pos:pos + len(os_)], 0, None)
+    M = fit(todo, flat) if fit else None  # 👁 อ่านทั้งบทไทยและคำบรรยายภาพ
+    for r_, (s, q, os_) in enumerate(zip(todo, Q, opts)):
+        sc = (M[r_, pos:pos + len(os_)] if M is not None else E[pos:pos + len(os_)] @ q) - 0.5 * np.clip(textish[pos:pos + len(os_)], 0, None)
         pos += len(os_)
         order = [os_[k] for k in np.argsort(-sc)]
         s["options"] = order + [o for o in s["options"] if o not in order]
         if not s.get("img_locked"):
             s["img"] = order[0]
-        s["weak_photo"] = float(sc.max()) < 0.2
+        s["weak_photo"] = float(sc.max()) < MATCH_WEAK
         done += 1
     return done
 
@@ -1408,8 +1397,13 @@ def rank_photos(scenes: list[dict], scene_dir: Path, topic: str = "", progress=N
         try:
             data = P._parse_json(P._ask_gemini(PICK_PROMPT.format(topic=topic), parts, lite_first=True))
         except Exception as e:
-            print("AI เลือกภาพไม่ได้ (ใช้ภาพแรกตามเดิม):", e)
-            break  # โควตาเต็ม/ผิดพลาด → ไม่ต้องลองกลุ่มถัดไป
+            print("Gemini เลือกภาพไม่ได้ → ใช้ตาสำรองในคอม:", str(e)[:120])
+            try:  # โควตาเต็ม/ล่ม → ไม่ลองกลุ่มถัดไป ให้ตาสำรองดูฉากที่เหลือ (เพดาน 45 วิ)
+                import matcher as MT
+                done += MT.check_photos(todo[g:], scene_dir, topic, 45, progress or (lambda m: None))
+            except Exception as e2:
+                print("ตาสำรองใช้ไม่ได้ (ใช้ภาพที่การ์ดจอเรียงไว้):", str(e2)[:120])
+            break
         for r in data.get("scenes") or []:
             try:
                 k = int(r.get("id")) - 1
@@ -1424,7 +1418,11 @@ def rank_photos(scenes: list[dict], scene_dir: Path, topic: str = "", progress=N
             new = best + [o for o in opts if o not in best]
             s["options"] = new + [o for o in s["options"] if o not in new]
             s["img"] = new[0]
-            s["weak_photo"] = score < 4
+            s["weak_photo"], s["fit10"] = score < 4, score
+            if score < 5:
+                s["unsure"] = "ภาพเกี่ยวกับเรื่องนี้แค่หลวมๆ" if score >= 3 else "ภาพน่าจะไม่ตรงกับประโยคนี้"
+            else:
+                s.pop("unsure", None)
             done += 1
     return done
 
@@ -1682,10 +1680,7 @@ def redo_weak_painted(plan: dict, scene_dir: Path, layout: str, style: str, prog
             and (scene_dir / s["img"]).exists() and (s.get("image") or s.get("search"))]
     if not todo:
         return 0
-    desc = lambda s: (s.get("image") or s.get("search") or "")[:200]
-    Q = SM.text_emb([desc(s) for _, s in todo])
-    E = SM.image_emb([scene_dir / s["img"] for _, s in todo])
-    sc = np.einsum("ij,ij->i", E, Q)
+    sc = np.array([SM.fit_matrix([s], [scene_dir / s["img"]])[0, 0] for _, s in todo])
     cut = max(0.18, float(np.median(sc)) - 0.04)
     weak = [j for j in np.argsort(sc) if sc[j] < cut][:max_redo]
     redone = 0
@@ -1698,8 +1693,7 @@ def redo_weak_painted(plan: dict, scene_dir: Path, layout: str, style: str, prog
             names, ai = ai_variants(s, k, scene_dir, style, 1, tall=layout != "original", safe=True, gemini_first=_gem_img_ok())
             if not ai:
                 break
-            e2 = SM.image_emb([scene_dir / names[0]])
-            s2 = float((e2 @ Q[j])[0])
+            s2 = float(SM.fit_matrix([s], [scene_dir / names[0]])[0, 0])
             if s2 > best_sc + 0.01:
                 best, best_sc = names[0], s2
             if best_sc >= cut:
@@ -1711,51 +1705,59 @@ def redo_weak_painted(plan: dict, scene_dir: Path, layout: str, style: str, prog
     return redone
 
 
-MATCH_OK, MATCH_WEAK = 0.26, 0.24  # 🎯 คะแนนการ์ดจอ (CLIP) ภาพ vs คำบรรยายฉาก: ภาพที่ตรง ≈ 0.26-0.34 · ไม่เกี่ยว ≤ 0.248
+MATCH_OK, MATCH_WEAK = 0.23, 0.195  # 🎯 คะแนนการ์ดจอ (smart.fit_matrix) · วัดจากงานบอส 3 เรื่อง: ภาพคนละเรื่อง 95% ต่ำกว่า 0.193 · ภาพที่ตรงครึ่งหนึ่งสูงกว่า 0.228
+
+
+def weak_scenes(scenes: list[dict]) -> list[int]:
+    """ฉากที่ควรให้บอสดู (นับจาก 0): สองสายตาเห็นไม่ตรงกันตอนจับคู่รูปของบอส หรือคะแนนการ์ดจอต่ำ · ภาพที่บอสเลือกเองแล้วไม่ทัก"""
+    out = []
+    for k, x in enumerate(scenes):
+        if x.get("checked") or not x.get("img"):
+            continue
+        low = (x.get("opt_match") or {}).get(x["img"], 1) < MATCH_WEAK
+        if x.get("unsure") or (low and not x.get("fit10") and not x.get("ref_direct")):
+            out.append(k)
+    return out
 
 
 def match_scores(plan: dict, scene_dir: Path, cap: float = 25.0, current_only: bool = False) -> list[int]:
-    """🎯 ให้คะแนนว่าภาพของแต่ละฉาก (และตัวเลือกอื่นในฉาก) ตรงคำบรรยายภาพแค่ไหน → s["opt_match"] = {ชื่อภาพ: คะแนน}
-    ใช้สมองการ์ดจอ (ไม่ใช้โควตา Gemini) · ข้ามรูปของบอส · เพดานเวลา cap วิ (เกินแล้วฉากที่เหลือไม่มีคะแนน)
+    """🎯 ให้คะแนนว่าภาพของแต่ละฉาก (และตัวเลือกอื่นในฉาก) ตรงบทแค่ไหน → s["opt_match"] = {ชื่อภาพ: คะแนน}
+    ใช้สมองการ์ดจอ (ไม่ใช้โควตา Gemini) · อ่านบทไทยได้ · ตรวจรูปที่บอสใส่เองด้วย · เพดานเวลา cap วิ
     คืนเลขฉาก (นับจาก 0) ที่ภาพอาจไม่ตรงบท"""
     import time
+    scenes = plan.get("scenes") or []
     try:
         import smart as SM
         if not SM.ready():
-            return []
+            return weak_scenes(scenes)
     except Exception:
-        return []
-    t0, weak = time.time(), []
-    scenes = plan.get("scenes") or []
+        return weak_scenes(scenes)
+    t0 = time.time()
     todo = []
     for k, x in enumerate(scenes):
-        txt = (x.get("image") or x.get("search") or "").strip()[:200]
-        if not x.get("img") or not txt or re.search(r"[ก-๙]", txt) or (x.get("ref_direct") and not x.get("footage")) or x.get("ref"):
+        if not x.get("img") or not (x.get("narration") or x.get("image") or x.get("search")):
             continue
         if current_only and x["img"] in (x.get("opt_match") or {}):
             continue
-        todo.append((k, txt))
-    if not todo:
-        return [k for k, x in enumerate(scenes) if (x.get("opt_match") or {}).get(x.get("img"), 1) < MATCH_WEAK]
+        names = [x["img"]] if current_only else list(dict.fromkeys([x["img"]] + (x.get("options") or [])))[:8]
+        names = [n for n in names if (scene_dir / poster(n)).is_file()]
+        if names:
+            todo.append((k, names))
     try:
-        Q = SM.text_emb([t for _, t in todo])
-        for qi, (k, _) in enumerate(todo):
+        for g in range(0, len(todo), 24):  # ทีละ 24 ฉาก → หยุดได้ตรงเพดานเวลา
             if time.time() - t0 > cap:
                 print(f"🎯 ให้คะแนนภาพครบเวลา {cap:.0f} วิ — ฉากที่เหลือไม่มีคะแนน")
                 break
-            x = scenes[k]
-            names = [x["img"]] if current_only else list(dict.fromkeys([x["img"]] + (x.get("options") or [])))[:8]
-            files = [(n, scene_dir / poster(n)) for n in names]
-            files = [(n, f) for n, f in files if f.is_file()]
-            if not files:
-                continue
-            sc = SM.image_emb([f for _, f in files]) @ Q[qi]
-            m = dict(x.get("opt_match") or {})
-            m.update({n: round(float(v), 3) for (n, _), v in zip(files, sc)})
-            x["opt_match"] = m
+            grp = todo[g:g + 24]
+            flat = list(dict.fromkeys(n for _, ns in grp for n in ns))
+            S = SM.fit_matrix([scenes[k] for k, _ in grp], [scene_dir / poster(n) for n in flat])
+            if S is None:
+                break
+            for r, (k, ns) in enumerate(grp):
+                scenes[k]["opt_match"] = {**(scenes[k].get("opt_match") or {}), **{n: round(float(S[r, flat.index(n)]), 3) for n in ns}}
     except Exception as e:
         print("ให้คะแนนภาพไม่ได้:", str(e)[-150:])
-    weak = [k for k, x in enumerate(scenes) if (x.get("opt_match") or {}).get(x.get("img"), 1) < MATCH_WEAK]
+    weak = weak_scenes(scenes)
     print(f"⏱ 🎯 ให้คะแนนภาพ {len(todo)} ฉากใน {time.time() - t0:.1f} วิ · อาจไม่ตรง {len(weak)} ฉาก")
     return weak
 
@@ -1772,14 +1774,14 @@ def fix_weak(plan: dict, scene_dir: Path) -> tuple[int, list[int]]:
         if cur is None or cur >= MATCH_WEAK or x.get("img_locked") or x.get("ref_direct") or x.get("ref") or x.get("footage"):
             continue
         best = max(((v, n) for n, v in m.items() if n != x.get("img") and n not in used and (scene_dir / poster(n)).is_file()), default=None)
-        if best and best[0] >= MATCH_WEAK + 0.005 and best[0] - cur >= 0.012:
+        if best and best[0] >= MATCH_WEAK + 0.01 and best[0] - cur >= 0.015:
             print(f"🎯 ฉาก {k + 1}: เปลี่ยนภาพที่ไม่ตรง ({cur:.3f}) เป็นตัวเลือกที่ตรงกว่า ({best[0]:.3f})")
             used.add(best[1])
             x["img"] = best[1]
             swapped += 1
         else:
             still.append(k)
-    return swapped, still
+    return swapped, sorted(set(still) | set(weak_scenes(plan.get("scenes") or [])))
 
 
 def _ahash(f: Path) -> int | None:
@@ -2301,19 +2303,33 @@ def fill_with_refs(plan: dict, scene_dir: Path) -> int:
     for i, s in enumerate(scenes):
         if s.get("img") and (scene_dir / s["img"]).exists():
             continue
+        near = {scenes[j].get("img") for j in (i - 1, i + 1) if 0 <= j < len(scenes)}
+        mine = [o for o in s.get("mine_opts") or [] if (scene_dir / o).exists()]
+        s["unsure"] = s.get("unsure") or "ยังไม่มีภาพที่ตรงกับประโยคนี้"
+        n += 1
+        img = next((o for o in mine if used.get(o, 0) < 2 and o not in near), "")
+        if img:  # 🎯 รูปของบอสที่ใกล้เคียงประโยคนี้ที่สุด (ตรงกว่าหยิบภาพฉากข้างๆ)
+            used[img] = used.get(img, 0) + 1
+            s["img"], s["options"] = img, list(dict.fromkeys([img] + mine))
+            s.update(img_locked=True, ref=int(re.sub(r"\D", "", img.split(".")[0]) or 0) or None, ref_direct=True, _rot=i)
+            if is_video(img):
+                s["own_video"] = True
+            s.pop("mine_opts", None)
+            s.pop("need_own", None)
+            continue
         # ฉากก่อนหน้าที่ใกล้ที่สุด (เล่าต่อเนื่องจากภาพเดิม) ถ้าไม่มีค่อยเอาฉากถัดไป
         src = min(has, key=lambda j: (abs(j - i) + (0.5 if j > i else 0)))
         img = scenes[src]["img"]
         k = used.get(img, 1)
         used[img] = k + 1
-        s["img"], s["options"] = img, [img]
+        s["img"], s["options"] = img, list(dict.fromkeys([img] + mine))
+        s.pop("mine_opts", None)
         s.update(img_locked=True, ref=scenes[src].get("ref"), ref_direct=True, ref_reuse=True)
         s["_rot"] = k
         for f_ in ("own_video",):
             if scenes[src].get(f_):
                 s[f_] = True
         s.pop("need_own", None)
-        n += 1
     for i, s in enumerate(scenes):  # มุมกล้องไม่ซ้ำกับฉากข้างๆ ที่ใช้รูปเดียวกัน
         if "_rot" not in s:
             continue

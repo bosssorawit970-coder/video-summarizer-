@@ -281,7 +281,8 @@ def _clip_assign(queries: list[str], refs: list[Path], emb=None) -> list[int | N
     te, ie = emb or (SM.text_emb, SM.image_emb)
     thumbs = [r.with_suffix(".png") if r.suffix.lower() in (".mp4", ".mov", ".m4v", ".webm", ".mkv")
               and r.with_suffix(".png").exists() else r for r in refs]
-    S = te([q or "a photo" for q in queries]) @ ie(thumbs).T          # (ประโยค, รูป)
+    S = te([q or "a photo" for q in queries]) @ ie(thumbs).T if emb else \
+        SM.fit_matrix([{"image": q or "a photo"} for q in queries], thumbs)      # (ประโยค, รูป)
     n, m = S.shape
     order = np.array([[abs(i / max(1, n - 1) - k / max(1, m - 1)) for k in range(m)] for i in range(n)])
     U = S - 0.03 * order                                              # รูปเรียงตามเรื่องเล็กน้อย
@@ -364,7 +365,7 @@ def _spread(out: list, refs: list[Path], queries: list[str] | None) -> list:
             if SM.ready():
                 thumbs = [r.with_suffix(".png") if r.suffix.lower() in (".mp4", ".mov", ".m4v", ".webm", ".mkv")
                           and r.with_suffix(".png").exists() else r for r in refs]
-                S = SM.text_emb([q or "a photo" for q in queries]) @ SM.image_emb(thumbs).T
+                S = SM.fit_matrix([{"image": q or "a photo"} for q in queries], thumbs)
         except Exception as e:
             print("ให้คะแนนรูปของบอสไม่ได้ (ใช้ลำดับเรื่องแทน):", str(e)[-120:])
     cap, run_cap = max(4, math.ceil(1.6 * n / m)), 3

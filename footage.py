@@ -855,6 +855,18 @@ def smart_match(queries: list[str], lens: list[float], videos: list[Path], work:
         z = (sc.max() - sc.mean()) / max(1e-4, sc.std())
         for b in sorted(best, reverse=True)[:12]:
             cands.append((float(b[0]) + 0.01 * z, i, b[1], b[2], float(z), float(b[0])))
+    if not emb and cands:  # 👁 ช่วงที่เข้ารอบ → ให้ SigLIP2 (แม่นกว่า) ดูซ้ำภาพกลางช่วง แล้วเฉลี่ยคะแนน (~1 วิ ต่อ 60 ภาพ · ไม่เกิน 900 ภาพ)
+        try:
+            top = sorted(cands, reverse=True)[:900]
+            mids = sorted({c[2] + c[3] // 2 for c in top})
+            E2 = SM.eye_image([frames[k]["img"] for k in mids])
+            Q2 = SM.eye_text([queries[i] for i in idx])
+            if E2.shape[1] == Q2.shape[1]:
+                S2, at, row = Q2 @ E2.T, {k: n for n, k in enumerate(mids)}, {i: r for r, i in enumerate(idx)}
+                cands = [(c[0] - c[5] + v, *c[1:5], v) for c in top
+                         for v in [0.5 * c[5] + 0.5 * float(S2[row[c[1]], at[c[2] + c[3] // 2]])]]
+        except Exception as e:
+            print("👁 ดูช่วงคลิปซ้ำไม่ได้ (ใช้คะแนนเดิม):", str(e)[-120:])
     cands.sort(reverse=True)
     used = np.zeros(len(frames), bool)
     res: dict[int, dict] = {}

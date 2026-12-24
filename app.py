@@ -2126,6 +2126,23 @@ async def eyes_api(req: Request):
                 return JSONResponse({"out": out, "sec": round(time.time() - t0, 1)})
             except Exception as e:
                 return JSONResponse({"error": P.error_text(e)[:300], "sec": round(time.time() - t0, 1)})
+        if b.get("action") == "match":  # 🎯 ลองจับคู่ภาพของงานนี้ใหม่ (ไม่แก้งาน) → ดูว่าใครเลือกอะไร ใช้เวลาเท่าไร
+            j, err = _get(str(b.get("job") or ""))
+            if err:
+                return err
+
+            def go():
+                import matcher as MT
+                sc = (j.get("plan") or {}).get("scenes") or []
+                sd = job_dir(j["id"]) / "scenes"
+                fs = list(dict.fromkeys(sd / ST.poster(x["img"]) for x in sorted(sc, key=lambda x: x.get("ref") or 99) if x.get("img")))
+                t0 = time.time()
+                r = MT.pair(sc, fs, (j.get("plan") or {}).get("title") or "", gemini=not b.get("local"))
+                r["files"], r["sec"] = [f.name for f in fs], round(time.time() - t0, 1)
+                r["unsure"] = {str(k + 1): v for k, v in r["unsure"].items()}
+                r["seen"] = [MT.seen(f) for f in fs]
+                return r
+            return JSONResponse(await asyncio.to_thread(go))
         EY.install(str(b.get("model") or ""))
     return JSONResponse(await asyncio.to_thread(EY.status))
 
@@ -3082,6 +3099,11 @@ def _env_lines() -> list[str]:
         out.append(f"ฉากกราฟิก 3D: ไม่ได้ ({str(e)[-80:]})")
     out.append(f"คีย์ Gemini: {'มี' if ST.vision_ready() else 'ไม่มี'} · คลังภาพฟรี: {imagegen.photo_source()}"
                f" · Ollama: {P.ollama_model() or 'ไม่ได้เปิด/ไม่มีรุ่น'}")
+    try:
+        import eyes as EY
+        out.append(f"👀 ตาสำรองในคอม (ดูภาพแทนตอน Gemini ล่ม): {EY.model() or 'ยังไม่ได้ติดตั้ง'}")
+    except Exception:
+        pass
     try:
         free = shutil.disk_usage(JOBS_DIR).free / 1e9
         out.append(f"ที่ว่างในดิสก์: {free:.0f} GB")
@@ -5132,7 +5154,7 @@ async def render_job(req: Request):
                                **({"pause": max(0.0, min(3.0, _num(s.get("pause"), 0)))} if s.get("pause") else {}),
                                **({"chapter": str(s["chapter"])[:60], "chapter_no": int(_num(s.get("chapter_no"), 0))}
                                   if s.get("chapter") else {}),
-                               **({k_: True for k_ in ("img_locked", "own_video", "ref_direct", "ref_reuse", "footage")
+                               **({k_: True for k_ in ("img_locked", "own_video", "ref_direct", "ref_reuse", "footage", "checked")
                                    if s.get(k_)}),
                                **({"cam": s["cam"]} if s.get("cam") in ST.CAMS + ("still", "punch") else {}),
                                **({"_focus": [round(min(1.0, max(0.0, float(v))), 3) for v in s["_focus"]][:2]}

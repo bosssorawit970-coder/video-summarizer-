@@ -1,7 +1,7 @@
 """🎯 Gemini ดูรูปของบอส + ฉากจากคลิปต้นฉบับ พร้อมบททั้งเรื่อง แล้วเลือกภาพให้ทุกช็อต
 ทำไมไม่ใช้การ์ดจอ (CLIP): CLIP ไม่รู้จักชื่อตัวละคร (เคยใส่รูปชนเผ่าใส่หน้ากากแทน KickHopper, เอาคนอื่นแทนตัวที่พูดถึง)
 ⏱ ระบุภาพ+จับคู่ ~40-90 วิ (เพดาน 150) + ตรวจซ้ำทุกช็อต ~20-60 วิ (เพดาน 90) 
-+ 🏷 อ่านป้ายชื่อ/ซับว่าใครเป็นใคร (เพดาน 45) + 🔍 ระบุตัวซ้ำในภาพที่ใช้จริง (เพดาน 60) · Gemini ไม่ว่าง → เรียงตามลำดับรูปที่บอสอัป (ไม่เดามั่ว)"""
++ 🏷 อ่านป้ายชื่อ/ซับว่าใครเป็นใคร (เพดาน 45) + 🔍 ระบุตัวซ้ำในภาพที่ใช้จริง (เพดาน 60) · Gemini ไม่ว่าง → 👀 ตาสำรองในคอม (เพดาน 180) → เรียงตามลำดับรูปที่บอสอัป"""
 from __future__ import annotations
 
 import hashlib
@@ -494,13 +494,24 @@ def assign(texts: list[str], lens: list[float], photos: list[Path], scenes: list
     import story as ST
     t0 = time.time()
     r = ask(texts, tiles, title, cap, say, videos=videos, work=work) if ST.vision_ready() else None
-    codes = choose(r["lines"], len(texts), lens, info, r["soft"]) if r else by_order(len(texts), [t["code"] for t in tiles if t["code"][0] == "P"])
-    doubt: set[int] = set()
+    pc = [t["code"] for t in tiles if t["code"][0] == "P"]
+    loc = None
+    if not r and pc and not scenes:  # 👀 Gemini ล่ม → ตาสำรองในคอมดูรูปแทน (เดิมเรียงตามลำดับโดยไม่ดูภาพ)
+        try:
+            import matcher as MT
+            loc = MT.pair_long(texts, ph, title, say)
+        except Exception as e:
+            print("👀 ตาสำรองจับคู่คลิปยาวไม่ได้:", str(e)[:140])
+    codes = choose(r["lines"], len(texts), lens, info, r["soft"]) if r else \
+        [pc[k] if k is not None else "" for k in loc["pick"]] if loc else by_order(len(texts), pc)
+    if loc and codes and not codes[0]:
+        codes[0] = next((c for c in codes if c), "")
+    doubt: set[int] = set(loc["unsure"]) if loc else set()
     if r:
         codes, doubt, _ = verify(texts, lens, codes, tiles, r["tiles"], info, title, 90, say, r["fit"], r["good"])
         doubt |= {i for i in range(len(texts)) if lens[i] > 2.5 and not codes[i]}
-    print(f"⏱ 🎯 จับคู่ภาพทั้งเรื่อง ({'Gemini ดูภาพ' if r else 'ตามลำดับรูปที่อัป'}) {len(tiles)} ภาพ {len(texts)} ช็อต "
+    print(f"⏱ 🎯 จับคู่ภาพทั้งเรื่อง ({'Gemini ดูภาพ' if r else 'ตาสำรองในคอม' if loc else 'ตามลำดับรูปที่อัป'}) {len(tiles)} ภาพ {len(texts)} ช็อต "
           f"· ใช้ {len(set(c for c in codes if c))} ภาพ · {time.time() - t0:.0f} วิ")
     rank = {i: [src[c] for c in (r["lines"].get(i) or []) + (r["soft"].get(i) or [])[:12]] for i in range(len(texts))} if r else {}
-    return {"rank": rank, "pick": [src.get(c) for c in codes], "how": "gemini" if r else "order", "doubt": doubt, "r": r or {},
+    return {"rank": rank, "pick": [src.get(c) for c in codes], "how": "gemini" if r else "local" if loc else "order", "doubt": doubt, "r": r or {},
             "seen": {(src[c].name if isinstance(src[c], Path) else c): v for c, v in (r or {}).get("tiles", {}).items() if c in src}}

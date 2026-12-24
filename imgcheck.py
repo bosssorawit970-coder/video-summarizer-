@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
 VID = (".mp4", ".mov", ".m4v", ".webm", ".mkv")
-WEAK, GAIN, HOLD = 0.24, 0.02, 10.0  # คะแนนต่ำกว่านี้ = อาจไม่ตรง (เกณฑ์เดียวกับ story.MATCH_WEAK) · ต้องดีกว่าเดิมเท่านี้ถึงเปลี่ยน · ค้างนาน (วิ)
+WEAK, GAIN, HOLD = 0.195, 0.02, 10.0  # คะแนนต่ำกว่านี้ = อาจไม่ตรง (เกณฑ์เดียวกับ story.MATCH_WEAK) · ต้องดีกว่าเดิมเท่านี้ถึงเปลี่ยน · ค้างนาน (วิ)
 
 
 def is_vid(n: str) -> bool:
@@ -99,14 +99,15 @@ def check(shots: list[dict], own: Path, *, fetch=None, progress=lambda p, m: Non
     bad_sub = subs_in(own, [n for n in pool if is_vid(n)], cap=min(40, cap * 0.4))
     S, row, col = None, {}, {n: k for k, n in enumerate(pool)}
     q = {i: (shots[i].get("search") or "").strip() for i in lead}
-    qi = [i for i in lead if q[i] and not any("ก" <= c <= "๙" for c in q[i])]
+    qi = [i for i in lead if q[i] or (shots[i].get("text") or "").strip()]
     if qi and pool and not trust:
         try:
             import smart as SM
             if emb or SM.ready():
                 progress(35, f"การ์ดจอเทียบภาพกับบท {len(qi)} ช็อต")
                 te, ie = emb or (SM.text_emb, SM.image_emb)
-                S = te([q[i] for i in qi]) @ ie([pic(own, n) for n in pool]).T
+                S = te([q[i] for i in qi]) @ ie([pic(own, n) for n in pool]).T if emb else \
+                    SM.fit_matrix([{"image": q[i], "narration": shots[i].get("text")} for i in qi], [pic(own, n) for n in pool])
                 row = {i: k for k, i in enumerate(qi)}
         except Exception as e:
             print("🖼 ให้คะแนนภาพไม่ได้:", str(e)[-150:])
