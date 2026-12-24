@@ -444,7 +444,7 @@ def transcribe(wav: Path, model_name: str, duration: float,
     try:
         return _transcribe(_load_whisper(model_name), wav, duration, progress)
     except Exception as e:
-        if not has_gpu() or _whisper_gpu_bad:
+        if not has_gpu() or _whisper_gpu_bad or type(e).__name__ == "JobCancelled":  # กดยกเลิก ≠ การ์ดจอเสีย
             raise
         # ไลบรารี CUDA/cuDNN ไม่ตรงรุ่น → ถอดเสียงด้วย CPU แทน (ช้ากว่าแต่ใช้ได้) และจำไว้ งานถัดไปไม่ต้องลองการ์ดจออีก
         _whisper_gpu_bad = True
