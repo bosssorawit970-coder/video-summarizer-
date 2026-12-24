@@ -2028,11 +2028,50 @@ def _thai_cut(w: str, n: int) -> int:
     return n
 
 
+_SUB_NAMES: set[str] = set()   # ชื่อเฉพาะของคลิปนี้ (AI บอก) — ซับไม่ตัดกลางชื่อ
+_SUB_BASE = {"บอกว่า", "เนื้อเยื่อ", "แมมมอธ"}  # คำที่ตัวตัดคำแบ่งผิดบ่อย
+_SUB_TRIE: dict = {}
+
+
+def set_sub_names(names) -> None:
+    _SUB_NAMES.clear()
+    _SUB_NAMES.update(n for n in names or [] if n)
+
+
+def _sub_dict():
+    """พจนานุกรมตัดคำ + ชื่อเฉพาะ (สร้างครั้งเดียวต่อชุดชื่อ ~0.3 วิ)"""
+    key = tuple(sorted(_SUB_NAMES))
+    if _SUB_TRIE.get("k") != key:
+        from pythainlp.corpus import thai_words
+        from pythainlp.util import dict_trie
+        base = set(thai_words()) | _SUB_BASE
+        _SUB_TRIE.update(k=key, t=dict_trie(base | _SUB_NAMES), w=base | _SUB_NAMES)
+    return _SUB_TRIE["t"], _SUB_TRIE["w"]
+
+
+def _join_broken(toks: list[str], known: set) -> list[str]:
+    """เศษคำที่ไม่ใช่คำจริง ("ฮา|วเลอร์" "มอ|ส" "เท|น") → ติดกับชิ้นข้างๆ ไม่ให้ซับไฮไลต์ครึ่งคำ"""
+    out: list[str] = []
+    glue = False
+    for t in toks:
+        th = bool(re.fullmatch(r"[ก-๙]+", t))
+        bad = th and t not in known and t not in ("ๆ",)
+        prev = bool(out and re.fullmatch(r"[ก-๙]+", out[-1]))
+        if prev and th and (glue or bad) and len(out[-1]) + len(t) <= 14:
+            out[-1] += t
+            glue = False
+        else:
+            out.append(t)
+            glue = bad and len(t) <= 4  # เศษสั้นขึ้นต้นคำ → รอติดกับชิ้นถัดไป
+    return out
+
+
 def _words(text: str) -> list[str]:
     """แยกคำ: ใช้ pythainlp ถ้ามี (ตัดคำไทยได้ถูก) ไม่งั้นแยกตามช่องว่าง"""
     try:
         from pythainlp.tokenize import word_tokenize
-        toks = word_tokenize(text, engine="newmm", keep_whitespace=True)
+        trie, known = _sub_dict()
+        toks = _join_broken(word_tokenize(text, engine="newmm", keep_whitespace=True, custom_dict=trie), known)
         out, cur = [], ""
         for t in toks:  # รวมเป็น "คำ" ที่ไม่มีช่องว่าง แต่เก็บจุดตัดคำไทยไว้ด้วย \u200b
             if t.isspace():

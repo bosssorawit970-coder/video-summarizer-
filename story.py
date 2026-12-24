@@ -26,6 +26,7 @@ STORY_PROMPT = """คุณเป็นครีเอเตอร์คลิ�
 - ฉากสุดท้ายปิดด้วย 2 อย่างสั้นๆ (รวมไม่เกิน 2 ประโยค):
   (1) เหตุผลที่ควรกดติดตาม โดยทิ้งปมเรื่องที่เกี่ยวข้องให้อยากรู้ต่อ (เช่น "ยังมีตัวละครที่แข็งแกร่งกว่านี้อีก กดติดตามไว้ เดี๋ยวมาเล่า")
   (2) คำถามสั้นๆ ชวนคอมเมนต์ (เช่น "คุณว่าใครชนะ? คอมเมนต์บอกหน่อย")
+  ถ้าทำได้ ให้ประโยคจบต่อกลับไปหาประโยคเปิดของคลิปได้ลื่นๆ (คนดูวนซ้ำ)
   ห้ามใช้ประโยคเหมาๆ อย่าง "ฝากกดไลก์ กดแชร์ กดติดตาม กดกระดิ่ง" และอย่าสัญญาเรื่องที่ไม่มีในข้อมูลแบบระบุรายละเอียด
 - ยึดตามข้อมูลที่ให้มา ห้ามแต่งข้อเท็จจริง ตัวเลข หรือชื่อที่ไม่มีในข้อมูล
 - ถ้าข้อมูลเป็นภาษาอื่น (เช่น อังกฤษ) ให้แปลและเล่าเป็นภาษาไทยที่เป็นธรรมชาติ ไม่แข็งแบบแปลตรงตัว ชื่อคน/สถานที่/แบรนด์ให้ทับศัพท์
@@ -426,6 +427,8 @@ def split_script(text: str, max_len: int = 110, cap: int = 40) -> list[str]:
             merged[-1] = f"{merged[-1]} {sc}"
         else:
             merged.append(sc)
+    if len(merged) > 1 and len(merged[-1]) < 25 and len(merged[-2]) + 1 + len(merged[-1]) <= max_len + 30:
+        merged[-2:] = [f"{merged[-2]} {merged[-1]}"]  # ปิดท้ายสั้นๆ ("ด้วยนะครับ") ไม่แยกเป็นฉากเดี่ยว
     return merged[:cap]
 
 
@@ -1303,6 +1306,18 @@ def apply_refs(plan: dict, refs: list[Path], scene_dir: Path, layout: str, style
         s["img_locked"] = True
         s["ref"] = k + 1
         s["ref_direct"] = names[0] == copy.name
+    if use == "direct":  # ⚡ รูปของบอสที่ไม่ได้จับคู่ → เก็บไว้เป็นช็อตเสริมของฉากที่เข้ากัน
+        spare = []
+        for k, r in enumerate(refs):
+            if k in pairs.values() or is_video(r.name) or len(spare) >= 8:
+                continue
+            try:
+                f = scene_dir / f"spare_{k + 1:02}.png"
+                Image.open(r).convert("RGB").save(f)
+                spare.append(f.name)
+            except Exception:
+                pass
+        plan["spare"] = spare
     return len(pairs)
 
 
@@ -2394,7 +2409,23 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
                 ar = 0.0
         ref = scene.get("_ref_ls")
         shots = scene.get("_shots") if (not video and not ed and not toon and frame == "full") else None
-        if shots:  # 🎞 หลายภาพในฉากเดียว (ตัดฉับ) — ภาพ 2,3 เป็นอินพุตเพิ่มต่อจากภาพหลัก
+        fast = scene.get("_fast") if (not video and not ed and not toon and frame == "full") else None
+        if fast:  # ⚡ ภาพเปลี่ยนทุก 2-4 วิ: เตรียมเฟรมเต็มจอไว้ก่อน (ครอปไม่ตัดตัวเอก) แล้วตัดฉับต่อกัน
+            import shortfx as SX
+            segs, tot, shots = [], 0.0, []
+            for k_, sh_ in enumerate(fast):
+                dk = float(sh_["dur"]) if k_ < len(fast) - 1 else max(0.4, D - tot)
+                tot += dk
+                src_ = img.parent / sh_["img"]
+                pf = SX.compose(src_, workdir / f"fast_{i:03}_{k_}.png", W, H, sh_["kind"], sh_.get("box"), sh_.get("info"))
+                shots.append([str(pf.resolve()), dk])
+                colk = ",".join(c_ for c_ in (sty.get("color", ""), "" if sh_.get("info") else grade_for(src_, ref)) if c_)
+                m_ = _motion(sh_["cam"], W, H, dk, colk, True, second=False).replace("[0:v]", f"[{k_}:v]")
+                segs.append(m_.replace("[mv]", f",trim=duration={dk:.3f},setpts=PTS-STARTPTS,format=yuv420p,setsar=1[ms{k_}]"))
+            img0, img = img, Path(shots[0][0])
+            motion = ";".join(segs) + ";" + "".join(f"[ms{k_}]" for k_ in range(len(shots))) + \
+                f"concat=n={len(shots)}:v=1:a=0,trim=duration={D:.3f},setpts=PTS-STARTPTS[mv]"
+        elif shots:  # 🎞 หลายภาพในฉากเดียว (ตัดฉับ) — ภาพ 2,3 เป็นอินพุตเพิ่มต่อจากภาพหลัก
             segs, tot = [], 0.0
             for k_, (nm_, dk) in enumerate(shots):
                 dk = float(dk) if k_ < len(shots) - 1 else max(0.4, D - tot)
@@ -2481,7 +2512,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
             cw, ch, cx0, cy0 = W - 80, int(H * (0.5 if vertical else 0.8)), 40, int(H * (0.16 if vertical else 0.08))
         u = min(W, H) / 1080 * (1.0 if vertical else 1.7)
         top = (cy0 + int(28 * u)) if frame == "card" else int(H * (0.185 if vertical else 0.09))
-        if scene.get("badge") and not ed:  # มุมบนซ้ายของภาพ (ไม่ทับการ์ดกราฟิกด้านล่าง)
+        if scene.get("badge") and not ed and not scene.get("_hooktext"):  # มุมบนซ้ายของภาพ (ไม่ทับการ์ดกราฟิกด้านล่าง)
             G.badge(gass, scene["badge"], cx0 + int(28 * u), top, 0.45, D, u)
         if scene.get("quote"):
             qy = top + int((150 if scene.get("badge") and not ed else 60) * u) + int(70 * u)
@@ -2556,7 +2587,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         import mascot as MS
         dr_ = G._Draw(ass, 0, D)
         n_ = int(scene.get("_n") or 0)
-        if i == 0 or (n_ > 2 and i == n_ - 1):  # ป้ายหัวข้อ (WAIT WHAT!/STORY/NO WAY!) เฉพาะฉากเปิด+ฉากจบ — เดิมขึ้นทุกฉาก บอสว่าดูเก่า/รก (จุดสำคัญใช้ "หัวข้อเด้ง" แทน)
+        if not scene.get("_fast") and (i == 0 or (n_ > 2 and i == n_ - 1)):  # ป้ายหัวข้อ (WAIT WHAT!/STORY/NO WAY!) เฉพาะฉากเปิด+ฉากจบ — เดิมขึ้นทุกฉาก บอสว่าดูเก่า/รก (จุดสำคัญใช้ "หัวข้อเด้ง" แทน)
             CT.draw_label(dr_, scene, i, W, H, D, sty["mood"], scene.get("_title", ""), n_)
         pack = brand.get("mascot_pack") or {}
         mp = MS.pick(pack, sty["mood"], i) if pack else None
@@ -2574,6 +2605,12 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
                 ass.subs(ctext, float(c0), float(cd), 22 if vertical else 40, pop=subtitles == "pop")
         else:
             ass.subs(scene["narration"], lead, float(scene.get("_subdur") or nd), 22 if vertical else 40, pop=subtitles == "pop")
+    if extras and (scene.get("_hooktext") or scene.get("_nums")):  # ⚡ ประโยคฮุกช่วงเปิด · ตัวเลขเด้งตอนพูดถึง
+        import shortfx as SX
+        if scene.get("_hooktext"):
+            SX.hook_text(ass, *scene["_hooktext"], W, H, D)
+        for nm_, un_, a_, b_ in scene.get("_nums") or []:
+            SX.number_pop(ass, nm_, un_, a_, b_, W, H)
     if ass.write(workdir / f"text_{i}.ass"):
         vf.append(P.ass_filter(f"text_{i}.ass"))
 
@@ -3121,8 +3158,9 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
                  tone: str = "story", sfx: bool = True, ai_motion: bool = False,
                  frame: str = "full", less_text: bool = True, ambience: bool = True,
                  sound_dir: Path | None = None, keep: list[int] | None = None,
-                 music: Path | None = None) -> list[Path]:
-    """keep = ทำเฉพาะบางฉาก (เช่น เวอร์ชัน Facebook) — ใช้ลำดับฉากเดิม แคชเดิมจึงใช้ซ้ำได้
+                 music: Path | None = None, punchy: bool = False) -> list[Path]:
+    """punchy = ⚡ จังหวะเร็ว (แนวตั้งเท่านั้น): ดู shortfx.py
+    keep = ทำเฉพาะบางฉาก (เช่น เวอร์ชัน Facebook) — ใช้ลำดับฉากเดิม แคชเดิมจึงใช้ซ้ำได้
     music = เพลงที่จะใส่ทีหลัง (ใช้หาบีตให้จุดตัดฉากลงจังหวะ)"""
     scene_dir, workdir, out = scene_dir.resolve(), workdir.resolve(), out.resolve()
     workdir.mkdir(parents=True, exist_ok=True)
@@ -3161,6 +3199,23 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
     edit = _edit_pass(scenes, texts, narrs, workdir, scene_dir, music=music, sfx=sfx and not clean,
                       cover=bool(cover and not clean and Path(cover).exists()), hook=not keep or ids[0] == 0)
     narrs = edit["narrs"]
+    P.set_sub_names([])
+    if punchy and not clean and not keep and layout != "original" and frame in ("full", "hybrid") and not moving:
+        try:
+            import shortfx as SX
+            import time as _t
+            t_ = _t.time()
+            nds = [P.probe(x)["duration"] if x else 0.0 for x in narrs]
+            Ds = [max(2.0, max(2.5, nds[k] + LEAD + TAIL + float(s.get("pause") or 0)) + float(edit["over"][k].get("_dadj") or 0))
+                  for k, s in enumerate(scenes)]
+            progress(30, "⚡ วางจังหวะภาพ")
+            ns = SX.plan_shots(plan, texts, nds, Ds, LEAD, scene_dir, edit["over"])
+            print(f"⏱ ⚡ จังหวะเร็ว: {ns} ช็อตใน {n} ฉาก ({_t.time() - t_:.1f} วิ)")
+        except Exception as e:
+            print("⚡ วางจังหวะเร็วไม่ได้ ใช้แบบเดิม:", str(e)[-200:])
+            for o in edit["over"]:
+                for k_ in ("_fast", "_hooktext", "_nums"):
+                    o.pop(k_, None)
     heavy = heavy_plan(scenes) if (brand or {}).get("sfx_calm", True) else [True] * len(scenes)
     if (brand or {}).get("sfx_calm", True):
         calm_visual(scenes)
@@ -3181,6 +3236,8 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
         src = moving.get(k) or scene_dir / s["img"]
         if isinstance(s.get("gfx"), dict) and s["gfx"].get("auto") and (k in moving or s.get("footage") or str(s.get("img") or "").lower().endswith(".mp4")):
             print(f"🎬 ฉาก {k + 1} เป็นคลิปวิดีโอ → ไม่ทับด้วยกราฟิกที่โปรแกรมเลือกเอง")  # รูปนิ่งของบอสใส่ได้ (กราฟิกใช้รูปนั้นเป็นพื้น · บอสอนุญาต 21 ธ.ค.)
+        elif sc.get("_fast") and sc.get("_nums"):  # ⚡ ตัวเลขเด้งทับภาพที่เปลี่ยนเรื่อยๆ แทนวิดีโอกราฟิกภาพเดียวค้าง (เร็วกว่าด้วย)
+            sc["graphic"] = None
         elif isinstance(s.get("gfx"), dict) and narr:  # 🎬 ฉากกราฟิก 3D (บอสเลือกในหน้าตัดต่อ) แทนภาพ · วาดไม่ได้ → ใช้ภาพเดิม
             try:
                 import gfx3d as GX
@@ -3211,7 +3268,7 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
                 GX.render(s["gfx"], gd, gf, scene_dir.parent / "gfx_cache", Wg, Hg, bg=bgi, bg2=bg2)
                 src = gf
                 sc.update(own_video=True, img_locked=True, cam="still", graphic=None)
-                for k_ in ("_shots", "badge", "quote"):
+                for k_ in ("_shots", "_fast", "badge", "quote"):
                     sc.pop(k_, None)
             except Exception as e:
                 print(f"วาดฉากกราฟิกฉาก {k + 1} ไม่ได้ ใช้ภาพเดิม:", str(e)[-200:])
@@ -3252,6 +3309,7 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
             pass
         files.append(f)
         durs.append(d)
+    P.set_sub_names([])
     progress(97, "ต่อฉากพร้อมทรานซิชัน")
     t = 0.0
     for k, s in enumerate(scenes):  # เวลาเริ่มของแต่ละฉาก (ไทม์สแตมป์บทในคำอธิบาย YouTube)
