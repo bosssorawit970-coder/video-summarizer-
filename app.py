@@ -1124,6 +1124,7 @@ def do_render_story(jid: str) -> None:
                         frame=r.get("frame", "full"), less_text=r.get("less_text", True),
                         subtitles=_subs(r), brand=brand, style=j["opts"].get("style", "cinematic"),
                         cover=thumb if r.get("cover") and thumb.exists() else None,
+                        punchy=bool(r.get("punchy")),
                         music=asset_path("music", r.get("music") or "") or None,
                         progress=lambda pct, msg: save(jid, progress=pct * 0.97, message=msg))
         # เครดิตภาพสัญญาอนุญาตเสรี (Wikimedia Commons) ที่ใช้จริง → ใส่ในคำอธิบายคลิป
@@ -4622,6 +4623,8 @@ def job_opts(form) -> dict:
         opts["render"]["frame"] = "hybrid"
     if opts.get("longform"):
         opts["render"]["layout"] = "original"  # 16:9
+    if opts["mode"] == "story" and not opts.get("product_info") and opts["render"]["layout"] != "original":
+        opts["render"]["punchy"] = _bool(form.get("punchy"), True)  # ⚡ บท → Shorts: ภาพเปลี่ยนทุก ~3 วิ + ฮุก (shortfx.py)
     if opts["mode"] == "game":
         opts["narrate"] = _bool(form.get("narrate"), True)
         opts["game"] = form.get("game") if form.get("game") in G.GAMES else "mlbb"
@@ -5010,12 +5013,13 @@ def _render_opts(body, mode: str = "talk") -> dict:
         "mascot_pos": body.get("mascot_pos") if body.get("mascot_pos") in MS.POSITIONS else "top_right",
         "mascot_end": _bool(body.get("mascot_end"), False),
         "endscreen": _bool(body.get("endscreen"), False),
+        "punchy": mode == "story" and _bool(body.get("punchy"), False),  # ⚡ คลิปสั้นจังหวะเร็ว (งานเก่าที่ไม่มีค่านี้ = หน้าตาเดิม)
         "gfx_style": str(body.get("gfx_style") or "neon") if str(body.get("gfx_style") or "neon") in G2.STYLES else "neon",
     }
 
 
 RENDER_KEYS = ("voice", "tone", "rate", "orig_volume", "orig_mode", "layout", "subtitles", "sub_style", "gfx_sfx", "ambience", "amb_bed", "ai_motion", "frame", "less_text", "fx", "cover", "music",
-               "music_volume", "channel", "logo", "toptext", "cover_text", "mascot", "mascot_pos", "mascot_end", "endscreen", "gfx_style")
+               "music_volume", "channel", "logo", "toptext", "cover_text", "mascot", "mascot_pos", "mascot_end", "endscreen", "gfx_style", "punchy")
 
 
 def _subs(r: dict):
