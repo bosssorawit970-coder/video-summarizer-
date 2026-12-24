@@ -178,14 +178,14 @@ function read() {
 const long = n => { const s = Math.round(n / 14.5); return s >= 90 ? `ราว ${Math.round(s / 60)} นาที` : `ราว ${Math.max(5, Math.round(s / 5) * 5)} วินาที`; };
 const credit = (n, id) => (q("#" + id)?.value || "").startsWith("paxa:") ? ` (Paxa ราว ${Math.ceil(n / 100)} เครดิต)` : "";
 function homePaint() {
-  const r = read(), s = q("#nxSay"), t = q("#nxText");
+  let r = read(); const s = q("#nxSay"), t = q("#nxText"), k = r.k || "story";
+  if (k !== kindNow) { kindNow = k; useMode(k); r = read(); }  // เสียงของโหมดนี้มาก่อน แล้วค่อยบอกเครดิต
   t.style.height = "auto"; t.style.height = Math.min(document.activeElement === t ? innerHeight * .4 : 118, Math.max(118, t.scrollHeight)) + "px";
   s.hidden = !r.say; s.classList.toggle("ask", !!r.ask);
   s.innerHTML = r.say ? `<b>${r.ask ? "อีกนิดเดียว:" : "เข้าใจแล้ว:"}</b> ${h(r.say)}${r.alt ? ` <button type="button" data-alt="${r.alt[0]}">${r.alt[1]}</button>` : ""}` : "";
   q("#nxGo").disabled = !r.ok;
   const nf = pics.length; q("#nxAddPic").textContent = nf ? `+ รูป / คลิป (${nf})` : "+ รูป / คลิป"; q("#nxAddAud").textContent = aud ? "เปลี่ยนไฟล์เสียง" : "+ ไฟล์เสียง";
   qa("#nxLen button").forEach(b => b.setAttribute("aria-pressed", b.dataset.l === (r.k === "shots" ? "long" : len)));
-  const k = r.k || "story"; if (k !== kindNow) { kindNow = k; useMode(k); }
   lastPaint();
 }
 function filesPaint() {
