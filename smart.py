@@ -1,6 +1,8 @@
 """🧠 สมองการ์ดจอ — ใช้การ์ดจอ NVIDIA ในเครื่องบอส "ดู" ภาพ และ "ฟัง" เสียงจริง (ไม่ต้องส่งขึ้นเน็ต ไม่เสียค่า API)
 
 - CLIP (openai/clip-vit-base-patch32 ~600 MB): ให้คะแนนว่าภาพ/เฟรมวิดีโอ ตรงกับคำค้นภาษาอังกฤษแค่ไหน
+- 👁 SigLIP2 (google/siglip2-base-patch16-384 ~1.5 GB): ให้คะแนนภาพ↔ประโยค อ่าน "ภาษาไทย" ได้ตรงๆ — ใช้จับคู่/ตรวจภาพทุกโหมด
+  (วัดจากภาพ 300 ใบ: เลือกภาพที่ตรงประโยคไทยจาก 20 ใบ CLIP เดิมถูก 14% · ตัวนี้ถูก 80% · อังกฤษ 94% → 98%)
 - CLAP (laion/clap-htsat-unfused ~600 MB): ให้คะแนนว่าไฟล์เสียง ตรงกับคำบรรยายภาษาอังกฤษแค่ไหน
 
 ต้องมี torch (รุ่น CUDA 12.8 สำหรับการ์ด RTX 50) + transformers — ติดตั้งจากหน้าเว็บได้ (ปุ่ม 🧠 ติดตั้ง)
@@ -17,6 +19,10 @@ from pathlib import Path
 import numpy as np
 
 CLIP_ID = "openai/clip-vit-base-patch32"
+EYE_ID = "google/siglip2-base-patch16-384"
+# คะแนนดิบของ SigLIP2 คนละสเกลกับ CLIP → แปลงให้เกณฑ์เดิมในโปรแกรม (0.24 = อาจไม่ตรง) ใช้ต่อได้
+# (วัดจาก 300 ภาพ: ตรง 0.132 / ไม่เกี่ยว -0.038 → 0.284 / 0.135 เท่า CLIP พอดี)
+EYE_A, EYE_B = 0.876, 0.168
 CLAP_ID = "laion/clap-htsat-unfused"
 _lock = threading.Lock()
 _models: dict = {}
@@ -68,6 +74,23 @@ def _clip():
                 _fail["clip"] = str(e)[-300:]
                 raise
         return _models["clip"]
+
+
+def _eye():
+    """👁 ตัวดูภาพที่อ่านไทยได้ · โหลดไม่ได้ (เน็ตหลุด/ดิสก์เต็ม) → None แล้วใช้ CLIP เดิม ไม่พัง"""
+    with _lock:
+        if "eye" not in _models and "eye" not in _fail:
+            try:
+                import torch
+                from transformers import AutoModel, AutoProcessor
+                t0 = time.time()
+                m = AutoModel.from_pretrained(EYE_ID, torch_dtype=torch.float16 if _dev() == "cuda" else torch.float32)
+                _models["eye"] = (m.to(_dev()).eval(), AutoProcessor.from_pretrained(EYE_ID))
+                print(f"👁 โหลดตัวดูภาพ SigLIP2 (อ่านไทยได้) {time.time() - t0:.0f} วิ")
+            except Exception as e:
+                _fail["eye"] = str(e)[-300:]
+                print("👁 โหลด SigLIP2 ไม่ได้ ใช้ CLIP เดิม:", str(e)[-160:])
+        return _models.get("eye")
 
 
 def _clap():
@@ -129,6 +152,84 @@ def image_emb(paths: list[Path], progress=lambda p, m: None) -> np.ndarray:
             out.append(_feat(m.get_image_features(pixel_values=px)).float().cpu().numpy())
         progress(100 * min(len(paths), i + B) / max(1, len(paths)), f"การ์ดจอดูภาพ {min(len(paths), i + B)}/{len(paths)}")
     return _norm(np.concatenate(out)) if out else np.zeros((0, 512), np.float32)
+
+
+def _scale(x: np.ndarray) -> np.ndarray:
+    """เติมมิติคงที่ให้ผลคูณ (dot) ออกมาเป็นคะแนนสเกลเดียวกับ CLIP พอดี — โค้ดที่ใช้ E @ Q.T ไม่ต้องแก้"""
+    x = _norm(x) * EYE_A ** 0.5
+    return np.concatenate([x, np.full((len(x), 1), EYE_B ** 0.5, np.float32)], axis=1)
+
+
+def eye_text(texts: list[str]) -> np.ndarray:
+    """ประโยค (ไทย/อังกฤษ) → เวกเตอร์ เอาไปคูณกับ eye_image ได้คะแนนความตรง (สเกลเดียวกับ CLIP)"""
+    import torch
+    got = _eye()
+    if not got:
+        return text_emb(texts)
+    m, pr = got
+    out = []
+    for i in range(0, len(texts), 64):
+        inp = pr(text=[(t[:400] or "a photo").lower() for t in texts[i:i + 64]], return_tensors="pt",
+                 padding="max_length", max_length=64, truncation=True)
+        with torch.no_grad():
+            out.append(_feat(m.get_text_features(**{k: v.to(_dev()) for k, v in inp.items()})).float().cpu().numpy())
+    return _scale(np.concatenate(out)) if out else np.zeros((0, 769), np.float32)
+
+
+_SEEN: dict = {}  # ภาพที่ดูไปแล้ว (ไฟล์+เวลาแก้ไข) → ไม่ต้องดูซ้ำ ขั้นตรวจภาพจึงแทบไม่กินเวลาเพิ่ม
+
+
+def eye_image(paths: list[Path], progress=lambda p, m: None) -> np.ndarray:
+    import torch
+    from PIL import Image
+    got = _eye()
+    if not got:
+        return image_emb(paths, progress)
+    m, pr = got
+
+    def key(p):
+        try:
+            st = Path(p).stat()
+            return str(p), st.st_mtime_ns, st.st_size
+        except OSError:
+            return str(p), 0, 0
+    keys = [key(p) for p in paths]
+    todo = [k for k in dict.fromkeys(keys) if k not in _SEEN]
+    B = 16
+    for i in range(0, len(todo), B):
+        ims = []
+        for k in todo[i:i + B]:
+            try:
+                with Image.open(k[0]) as im:
+                    im.draft("RGB", (1024, 1024))
+                    ims.append(im.convert("RGB").copy())
+            except Exception:
+                ims.append(Image.new("RGB", (384, 384)))
+        inp = pr(images=ims, return_tensors="pt")
+        with torch.no_grad():
+            px = inp["pixel_values"].to(_dev(), dtype=next(m.parameters()).dtype)
+            e = _norm(_feat(m.get_image_features(pixel_values=px)).float().cpu().numpy())
+        for k, v in zip(todo[i:i + B], e):
+            _SEEN[k] = v
+        progress(100 * min(len(todo), i + B) / max(1, len(todo)), f"การ์ดจอดูภาพ {min(len(todo), i + B)}/{len(todo)}")
+    out = _scale(np.stack([_SEEN[k] for k in keys])) if keys else np.zeros((0, 769), np.float32)
+    while len(_SEEN) > 4000:
+        _SEEN.pop(next(iter(_SEEN)))
+    return out
+
+
+def fit_matrix(scenes: list[dict], files: list[Path]) -> np.ndarray | None:
+    """👁 (ฉาก, ภาพ) → คะแนนความตรง รวมบทพากย์ไทย + คำบรรยายภาพ/คำค้นที่ AI เขียน · การ์ดจอไม่พร้อม = None
+    บทพากย์มักพูดเรื่องนามธรรม คำบรรยายภาพจึงมีน้ำหนักกว่า · ไม่มีคำบรรยาย = ใช้บทอย่างเดียว"""
+    if not scenes or not files or not ready() or not _eye():
+        return None
+    th = [str(s.get("narration") or s.get("text") or "")[:300] for s in scenes]
+    en = [str(s.get("image") or s.get("search") or s.get("show") or "")[:300] for s in scenes]
+    E = eye_image(files)
+    T, V = eye_text(th) @ E.T, eye_text(en) @ E.T
+    has_t, has_v = np.array([bool(t.strip()) for t in th]), np.array([bool(t.strip()) for t in en])
+    w = np.where(has_v & has_t, 0.6, np.where(has_v, 1.0, 0.0))[:, None]
+    return w * V + (1 - w) * T
 
 
 def _load_audio(p: Path, sr: int = 48000, secs: float = 10.0) -> np.ndarray:

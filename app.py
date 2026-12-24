@@ -2113,6 +2113,23 @@ async def smart_status(req: Request):
     return JSONResponse(await asyncio.to_thread(SM.status))
 
 
+async def eyes_api(req: Request):
+    """👀 ตาสำรองในคอม (ดูภาพแทนตอน Gemini ล่ม): สถานะ / ติดตั้ง"""
+    import eyes as EY
+    if req.method == "POST":
+        b = await req.json()
+        if b.get("action") == "try":  # ลองถามพร้อมภาพ (วัดเวลา/ความแม่นรุ่นต่างๆ)
+            t0 = time.time()
+            try:
+                out = await asyncio.to_thread(EY.ask, str(b.get("prompt") or "")[:20000], (b.get("parts") or [])[:80], 240,
+                                              str(b.get("model") or ""), str(b.get("keep") or "60s"))
+                return JSONResponse({"out": out, "sec": round(time.time() - t0, 1)})
+            except Exception as e:
+                return JSONResponse({"error": P.error_text(e)[:300], "sec": round(time.time() - t0, 1)})
+        EY.install(str(b.get("model") or ""))
+    return JSONResponse(await asyncio.to_thread(EY.status))
+
+
 async def retime_shots(req: Request):
     jid = req.path_params["jid"]
     j, err = _get(jid)
@@ -6491,6 +6508,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/cutcc", cutcc_export, methods=["POST"]),
     Route("/api/jobs/{jid}/retime", retime_shots, methods=["POST"]),
     Route("/api/smart", smart_status, methods=["GET", "POST"]),
+    Route("/api/eyes", eyes_api, methods=["GET", "POST"]),
     Route("/api/pron", pron_api, methods=["GET", "POST"]),
     Route("/api/jobs/{jid}/revoice", revoice_api, methods=["POST"]),
     Route("/api/jobs/{jid}/rep/{name}", rep_file_api),
