@@ -744,6 +744,8 @@ def _ask_gemini(prompt: str, extra_parts: list | None = None, lite_first: bool =
         left = _time_left()
         if left is not None and left <= 3:
             raise RuntimeError("เกินเพดานเวลาที่ให้ Gemini แล้ว")
+        if extra_parts and lite_first and gemini_down():
+            raise RuntimeError("Gemini เพิ่งล่ม — ข้ามไปใช้ตัวสำรองในคอม")
         return _ask_gemini_core(prompt, extra_parts, lite_first)
     except Exception as e:
         if text_only and ollama_model():
@@ -777,6 +779,15 @@ class _GeminiMinuteLimit(RuntimeError):
     def __init__(self, msg: str, wait: float):
         super().__init__(msg)
         self.wait = wait
+
+
+_GDOWN = [0.0]  # เวลาที่ Gemini ล่ม/ไม่ตอบครบทุกรุ่นครั้งล่าสุด
+
+
+def gemini_down(within: float = 90) -> bool:
+    """⚡ Gemini เพิ่งล่มทุกรุ่นเมื่อกี้ → งานที่มีตัวสำรองในคอม (ดู/เลือกภาพ) ข้ามไปใช้ตัวสำรองเลย ไม่ต้องรอซ้ำขั้นละ 45 วิ"""
+    import time as _t
+    return _t.time() - _GDOWN[0] < within
 
 
 def _ask_gemini_once(prompt: str, extra_parts: list | None, lite_first: bool) -> str:
@@ -838,6 +849,7 @@ def _ask_gemini_once(prompt: str, extra_parts: list | None, lite_first: bool) ->
         text = "".join(p.get("text", "") for p in parts)
         if text:
             LAST_GEMINI_MODEL[0] = model
+            _GDOWN[0] = 0.0
             return text
         last = "Gemini ไม่ตอบ (อาจถูกระบบกรองเนื้อหา)"
         tried.append(f"{model}: ไม่ตอบ")
@@ -846,6 +858,8 @@ def _ask_gemini_once(prompt: str, extra_parts: list | None, lite_first: bool) ->
     if tried and all("โควตาวันนี้หมด" in t for t in tried):
         last = ("โควตา Gemini ฟรีของวันนี้หมดทุกรุ่นแล้ว — รีเซ็ตราวบ่าย 3 โมงเวลาไทย แล้วกด 🔁 ลองใหม่ ("
                 + ", ".join(tried[-4:]) + ")")
+    if any("คนใช้เยอะ" in t or "เน็ต" in t for t in tried):
+        _GDOWN[0] = _tb.time()
     raise RuntimeError(last or "เรียก Gemini ไม่สำเร็จ")
 
 

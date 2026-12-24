@@ -5372,7 +5372,7 @@ import overlays as _ovl_mod
 _ovl_mod.SFX_DIR = ASSETS / "scene_sfx"  # 🔊 เสียงฉากที่โปรแกรมโหลดมา (CC0)
 # ชื่อไฟล์ภาพ/คลิปของฉากที่ยอมรับ: ภาพที่โปรแกรมทำ (scene_) + คลิปจากลิงก์ (foot_) — เดิมรับแค่ scene_
 # ทำให้กด "แก้บทแล้วสร้างใหม่" แล้วคลิปจากลิงก์หาย โปรแกรมหาภาพใหม่มาแทน (ภาพเพี้ยน)
-SCENE_FILE = r"(?:scene_\d+(?:_v\d+)?|foot_\d+)\.(?:png|mp4)"
+SCENE_FILE = r"(?:scene_\d+(?:_v\d+)?|foot_\d+|mine_\d+|spare_\d+)\.(?:png|mp4)"
 P.VOICE_DIR = ASSETS / "voice"
 import sfxlib as SL  # noqa: E402
 SL.ROOT = ASSETS / "sfxlib"

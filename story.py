@@ -380,7 +380,7 @@ def _split_sentences(text: str) -> list[str]:
     for p in parts:
         p = p.replace("\u2060", " ").strip()
         while len(p) > 140:  # ประโยคยาวมาก → ตัดที่ช่องว่าง หรือรอยต่อคำไทยใกล้ 110 ตัวอักษร
-            cut = p.rfind(" ", 50, 120)
+            cut = _best_space(p)
             if cut <= 0:
                 cut = _thai_boundary(p, 110)
             out.append(p[:cut].strip())
@@ -388,6 +388,25 @@ def _split_sentences(text: str) -> list[str]:
         if p:
             out.append(p)
     return out
+
+
+_HANG = re.compile(r"(?:ว่า|ประมาณ|ชื่อ|ที่|เช่น|คือ|ราว|อีก|ถึง|แค่|เพียง|กว่า|ของ|ใน|จาก|เป็น|นาน|ปี|\d)$")
+_FRESH = re.compile(r"^(?:แต่|เพราะ|และ|เมื่อ|ตอน|ระหว่าง|ลอง|ถ้า|โดย|จน|ซึ่ง|แล้ว|จากนั้น|ต่อมา|ที่น่า|สุดท้าย|นี่|หลัง|ก่อน|ทำให้|ดังนั้น|จึง)")
+
+
+def _best_space(p: str, lo: int = 50, hi: int = 120) -> int:
+    """ช่องว่างที่ควรตัดฉาก: ขึ้นต้นประโยคใหม่ (แต่/เพราะ/เมื่อ…) ดีที่สุด · ไม่ตัดกลางตัวเลข+หน่วย หรือหลังคำที่ยังไม่จบ (ว่า/ประมาณ/ชื่อ…)
+    เคยได้ "อุณหภูมิประมาณ | 465 องศา" → ภาพฉากหลังไม่รู้ว่าพูดถึงอะไร"""
+    best, bs = -1, -99.0
+    for m in re.finditer(r" +", p[:hi]):
+        k = m.start()
+        if k < lo:
+            continue
+        a, b = p[:k], p[m.end():]
+        s = 10 * k / hi + (5 if _FRESH.match(b) else 0) - (12 if _HANG.search(a) or b[:1].isdigit() else 0) - (8 if len(b) < 20 else 0)
+        if s > bs:
+            best, bs = k, s
+    return best
 
 
 def _thai_boundary(p: str, n: int) -> int:

@@ -122,9 +122,12 @@ def _read(d: dict, n: int, m: int) -> dict[int, tuple[list[int], float]]:
 
 
 def by_gemini(scenes: list[dict], files: list[Path], title: str, cap: float = GEMINI_CAP) -> dict:
+    import eyes as EY
     import story as ST
     if not ST.vision_ready():
         raise RuntimeError("ไม่มีคีย์ Gemini")
+    if P.gemini_down() and EY.ready():
+        raise RuntimeError("Gemini เพิ่งล่มเมื่อกี้ ไม่รอซ้ำ")
     parts = []
     for k, f in enumerate(files, 1):
         img = ST._thumb_part(f)

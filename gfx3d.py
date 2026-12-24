@@ -434,6 +434,8 @@ def auto_pick(texts: list[str], provider: str = "", max_n: int = 4, skip_first: 
                   '{"i":19,"kind":"split","left":{"title":"คืนเงิน","sub":"…"},"right":{"title":"แจกเกมฟรี","sub":"…"}},'
                   '{"i":21,"kind":"photo","caption":"…","tag":"…"}]}')
         try:
+            if provider == "gemini" and P.gemini_down():
+                raise RuntimeError("Gemini เพิ่งล่ม ไม่รอซ้ำ")
             txt = P.run_cap(40, P.ask_ai, provider, prompt)
             for p_ in (P._parse_json(txt).get("picks") or []):
                 try:
