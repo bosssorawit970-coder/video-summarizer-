@@ -29,7 +29,18 @@ const ICO = {
   short: '<rect x="6.5" y="3" width="11" height="18" rx="2.5"/><path d="M10.5 9v6l4.2-3z"/>',
   long: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M10 9.2v5.6l4.6-2.8z"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3.6-3.6a4 4 0 0 0-5.7-5.7L12.4 6M14 10a4 4 0 0 0-5.7 0l-3.6 3.6a4 4 0 0 0 5.7 5.7l1.2-1.3"/>',
-  send: '<path d="M21 3L10.5 13.5M21 3l-6.5 18-4-7.5L3 9.5z"/>', check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.8 2.8L16 9.5"/>'};
+  send: '<path d="M21 3L10.5 13.5M21 3l-6.5 18-4-7.5L3 9.5z"/>', check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.8 2.8L16 9.5"/>',
+  ai: '<path d="M11 4l1.9 5.1L18 11l-5.1 1.9L11 18l-1.9-5.1L4 11l5.1-1.9zM18.5 15.5v5M16 18h5"/>',
+  eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+  chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="10" y="10" width="4" height="4"/><path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3"/>',
+  addon: '<path d="M4 8h4.2a2.3 2.3 0 1 1 4.6 0H17v4.2a2.3 2.3 0 1 1 0 4.6V20H4z"/>',
+  update: '<path d="M20 11.5A8 8 0 0 0 5.6 7.2L4 9M4 4.5V9h4.5M4 12.5a8 8 0 0 0 14.4 4.3L20 15M20 19.5V15h-4.5"/>',
+  disk: '<rect x="3" y="13" width="18" height="7" rx="2"/><path d="M3.5 14L6.5 5h11l3 9M7 16.5h.01M10.5 16.5H12"/>',
+  power: '<path d="M12 3v9M7 6.3a8 8 0 1 0 10 0"/>',
+  phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/>',
+  bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.8h4"/>',
+  layers: '<path d="M12 3.5l9 4.8-9 4.8-9-4.8zM3 12.5l9 4.8 9-4.8M3 16.5l9 4.5 9-4.5"/>',
+  screen: '<rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 16.5v4"/>'};
 const svg = (k, s = 24) => `<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICO[k]}</svg>`;
 
 const tile = (k, c, small) => `<i class="nxIc${small ? " s" : ""}" style="--c:${c}">${svg(k, small ? 20 : 26)}</i>`;  // ไอคอนสีประจำเมนู (จำสีแล้วหาเจอเร็ว)
@@ -60,9 +71,9 @@ function build() {
     <button type="button" class="nxRow" data-full="shots"><span>${tile("long", "#1f6fd6", 1)}คลิปยาว</span><small>เสียงของฉัน + รูป</small></button><button type="button" class="nxRow" data-full="talk"><span>${tile("link", "#14804a", 1)}สรุปจากลิงก์</span><small>เลือกทุกอย่างเอง</small></button></div>
     <h2>ช่วยเหลือ</h2><div class="nxRows"><button type="button" class="nxRow" id="nxRep"><span>${tile("send", "#5b606c", 1)}ส่งรายงานให้ Claude</span><small>งานล่าสุด</small></button>
     <button type="button" class="nxRow" id="nxTest"><span>${tile("check", "#5b606c", 1)}ทดสอบโปรแกรม</span><small>ใช้เสียงฟรี</small></button></div>`);
-  mk("nxSet", `<h1>ตั้งค่า</h1><div class="nxRows" id="nxState"></div><div class="nxRows" id="nxActs"></div><div class="nxRows"><label class="nxRow"><span>แจ้งเตือนเข้ามือถือเมื่อคลิปเสร็จ</span><input type="checkbox" id="nxNotify" checked></label>
-    <label class="nxRow"><span>ภาพมีมิติ รูปนิ่งขยับแบบมีใกล้ไกล</span><input type="checkbox" id="nxDepth" checked></label>
-    <button type="button" class="nxRow" id="nxOld"><span>ใช้หน้าจอแบบเดิม</span><small>สลับกลับมาได้ทุกเมื่อ</small></button></div>
+  mk("nxSet", `<h1>ตั้งค่า</h1><div class="nxRows" id="nxState"></div><div class="nxRows" id="nxActs"></div><div class="nxRows"><label class="nxRow"><span>${tile("bell", "#b85a00", 1)}แจ้งเตือนเมื่อคลิปเสร็จ</span><input type="checkbox" id="nxNotify" checked></label>
+    <label class="nxRow"><span>${tile("layers", "#0b7f8c", 1)}ภาพมีมิติ (รูปนิ่งขยับได้)</span><input type="checkbox" id="nxDepth" checked></label>
+    <button type="button" class="nxRow" id="nxOld"><span>${tile("screen", "#5b606c", 1)}ใช้หน้าจอแบบเดิม</span><small>สลับกลับมาได้ทุกเมื่อ</small></button></div>
     <div id="nxStore"></div>`);
   mk("nxFix", `<button type="button" class="nxBack" data-back>${svg("back", 20)}กลับ</button><div class="nxFixTop"><b id="nxFixOk"></b><span id="nxFixN"></span></div><h1 id="nxFixT"></h1><div class="nxHint" id="nxFixWhy"></div>
     <div class="nxPics" id="nxFixP"></div><div class="nx2"><button type="button" class="nxLine" data-find>หาภาพเพิ่ม</button><button type="button" class="nxLine" data-mine>ใช้รูปของฉัน</button></div>
@@ -500,9 +511,9 @@ async function pronSheet() {
     try { await jpost("/api/pron", {mine}); q("#nxPronS").textContent = "บันทึกแล้ว"; setTimeout(sheetClose, 700); } catch (e) { q("#nxPronS").textContent = "บันทึกไม่ได้ ลองอีกครั้ง"; } };
 }
 async function setPaint() {
-  const row = (t, s, id) => `<${id ? "button type=button" : "div"} class="nxRow"${id ? ` id="${id}"` : ""}><span>${t}</span><small>${h(s)}</small></${id ? "button" : "div"}>`;
-  q("#nxState").innerHTML = row("AI หลัก (Gemini)", cfg?.providers?.gemini ? "พร้อม" : "ยังไม่ใส่คีย์") + row("ตาสำรองในคอม", "กำลังเช็ก") + row("สมองการ์ดจอ", "กำลังเช็ก");
-  q("#nxActs").innerHTML = row("อัปเดตโปรแกรม", "ราว 1 นาที", "nxUpd") + (q("#phoneBtn").classList.contains("hidden") ? "" : row("เปิดในมือถือ", "QR กับ PIN", "nxPhone")) + row("พื้นที่ในคอม", "ดูและลบไฟล์เก่า", "nxStoreB") + (q("#powerBtn").classList.contains("hidden") ? "" : row("ปิดคอม", "", "nxPow"));
+  const row = (ic, t, s, id) => `<${id ? "button type=button" : "div"} class="nxRow"${id ? ` id="${id}"` : ""}><span>${tile(ic[0], ic[1], 1)}${t}</span><small>${h(s)}</small></${id ? "button" : "div"}>`;
+  q("#nxState").innerHTML = row(["ai", "#7a3fd1"], "AI หลัก (Gemini)", cfg?.providers?.gemini ? "พร้อม" : "ยังไม่ใส่คีย์") + row(["eye", "#0b7f8c"], "ตาสำรองในคอม", "กำลังเช็ก") + row(["chip", "#14804a"], "สมองการ์ดจอ", "กำลังเช็ก");
+  q("#nxActs").innerHTML = row(["update", "#1f6fd6"], "อัปเดตโปรแกรม", "ราว 1 นาที", "nxUpd") + (q("#phoneBtn").classList.contains("hidden") ? "" : row(["phone", "#7a3fd1"], "เปิดในมือถือ", "QR กับ PIN", "nxPhone")) + row(["disk", "#5b606c"], "พื้นที่ในคอม", "ดูและลบไฟล์เก่า", "nxStoreB") + (q("#powerBtn").classList.contains("hidden") ? "" : row(["power", "#d92d37"], "ปิดคอม", "", "nxPow"));
   q("#nxUpd").onclick = () => q("#restartBtn").click(); q("#nxPhone") && (q("#nxPhone").onclick = () => q("#phoneBtn").click()); q("#nxPow") && (q("#nxPow").onclick = () => q("#powerBtn").click());
   q("#nxStoreB").onclick = () => { const b = q("#stBox"); q("#nxStore").append(b); b.classList.remove("hidden"); stLoad(); b.scrollIntoView({behavior: "smooth", block: "nearest"}); };
   q("#nxNotify").checked = prefs.notify !== false; q("#nxDepth").checked = prefs.depth !== false;
@@ -510,7 +521,7 @@ async function setPaint() {
   const tN = (tl?.tools || []).filter(t => !t.have).length, tT = !tl ? "" : tl.status === "working" ? `กำลังโหลด ${tl.pct}%` : tN ? `ยังไม่มี ${tN} ตัว แตะเพื่อโหลด` : `พร้อม ${tl.tools.length} ตัว`;
   if (view !== "nxSet") return;
   const ins = ey?.install?.status === "working", eT = !ey ? "เช็กไม่ได้" : ins ? `กำลังโหลด ${ey.install.log || ""}` : ey.ready ? `พร้อม (${ey.model})` : ey.ollama ? "แตะเพื่อติดตั้ง 3–7 GB" : "ต้องเปิด Ollama ก่อน";
-  q("#nxState").innerHTML = row("AI หลัก (Gemini)", cfg?.providers?.gemini ? "พร้อม" : "ยังไม่ใส่คีย์") + row("ตาสำรองในคอม", eT, ey && !ey.ready && !ins && ey.ollama ? "nxEyes" : "") + row("สมองการ์ดจอ", sm?.ready ? "พร้อม" : "ยังไม่พร้อม") + (tl ? row("ตัวเสริมภาพและเสียง", tT, tN && tl.status !== "working" ? "nxTl_" : "") : "");
+  q("#nxState").innerHTML = row(["ai", "#7a3fd1"], "AI หลัก (Gemini)", cfg?.providers?.gemini ? "พร้อม" : "ยังไม่ใส่คีย์") + row(["eye", "#0b7f8c"], "ตาสำรองในคอม", eT, ey && !ey.ready && !ins && ey.ollama ? "nxEyes" : "") + row(["chip", "#14804a"], "สมองการ์ดจอ", sm?.ready ? "พร้อม" : "ยังไม่พร้อม") + (tl ? row(["addon", "#b85a00"], "ตัวเสริมภาพและเสียง", tT, tN && tl.status !== "working" ? "nxTl_" : "") : "");
   q("#nxTl_") && (q("#nxTl_").onclick = async () => { await jpost("/api/aitools", {}).catch(() => {}); setPaint(); });
   q("#nxEyes") && (q("#nxEyes").onclick = async () => { await jpost("/api/eyes", {action: "install"}).catch(() => {}); setPaint(); });
   if (ins || tl?.status === "working") setTimeout(() => view === "nxSet" && setPaint(), 4000);

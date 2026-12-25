@@ -87,6 +87,7 @@ body.nx .nxRow{display:flex;align-items:center;justify-content:space-between;gap
 .nxRow input[type=checkbox]{width:24px;height:24px;accent-color:#d92d37;flex:none}
 .nxRow select{max-width:58%;min-width:0;background:#f4f4f6;border:0;border-radius:10px;padding:10px;font-size:16px}
 .nxRow>span:first-child{flex:none}
+#nxSet label.nxRow>span:first-child{flex:0 1 auto;min-width:0}
 
 /* แผ่นเลื่อนขึ้น */
 #nxShade{display:none}
