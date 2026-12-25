@@ -771,12 +771,19 @@ def analyze_talk(jid: str, src: Path, info: dict) -> dict:
             f.unlink(missing_ok=True)
 
 
+def _depth_on(j: dict) -> bool:
+    """🧊 ภาพมีมิติ: เปิดในตั้งค่า + โหลดตัวเสริมแล้ว + งานใหม่ (คลิปเก่าก่อนมีฟีเจอร์นี้ หน้าตาไม่เปลี่ยน)"""
+    import depthfx as DF
+    return _prefs().get("depth", True) and float(j.get("created") or 0) > 1798174800 and DF.ready()
+
+
 def _brand(r: dict) -> dict:
     return {"text": r.get("channel") or "", "logo": asset_path("logo", r.get("logo") or ""),
             "mascot": asset_path("mascot", r.get("mascot") or ""), "mascot_pos": r.get("mascot_pos") or "top_right",
             "mascot_pack": MS.load_pack(asset_path("mascot", r.get("mascot") or "")),
             "top": r.get("toptext") or "", "sfx_lib": r.get("sfx_lib", True),
             "amb_bed": r.get("amb_bed", False), "sfx_calm": r.get("sfx_calm", True), "mascot_end": bool(r.get("mascot_end")),
+            **({"depth": 1} if r.get("depth") else {}),
             "gfx_style": r.get("gfx_style") or "neon"}  # เสียงบรรยากาศคลอทั้งฉาก: ปิดเป็นค่าเริ่มต้น (บอสบอกว่ารำคาญ)
 
 
@@ -1115,6 +1122,7 @@ def do_render_story(jid: str) -> None:
     d, j = job_dir(jid), jobs[jid]
     try:
         r, plan = j["render_opts"], j["plan"]
+        r["depth"] = _depth_on(j)
         if plan.get("product") and str(r.get("voice", "")).startswith("clone:"):
             # โมเดลโคลนเสียงห้ามใช้เชิงพาณิชย์ (CC BY-NC-SA) — งานขายของ/affiliate ใช้ไม่ได้
             r = {**r, "voice": "gemini:Leda" if V.gemini_ready() else P.THAI_VOICES[0]["id"]}
@@ -1951,7 +1959,8 @@ def do_autocut(jid: str, o: dict) -> None:
         tmp = d / "final.part.mp4"
         r = AC.build(shots, d / j["source"], total, d / "own", _work(d, "work_cut"), tmp,
                      fill=fill, subtitles=o.get("subtitles", True), sfx=o.get("sfx", True),
-                     brand={"sfx_lib": True, "amb_bed": False, "gfx_style": o.get("gfx_style") or "neon"},
+                     brand={"sfx_lib": True, "amb_bed": False, "gfx_style": o.get("gfx_style") or "neon",
+                            **({"depth": 1} if _depth_on(j) else {})},
                      music=asset_path("music", o.get("music") or ""),
                      music_volume=o.get("music_volume", 0.2), progress=prog, endscreen=bool(o.get("endscreen")),
                      keep_dir=d / "cut_cc", topic=str(j.get("name") or ""),
@@ -3496,6 +3505,8 @@ async def prefs_api(req: Request):
         body = await req.json()
         if "notify" in body:
             p["notify"] = bool(body["notify"])
+        if "depth" in body:
+            p["depth"] = bool(body["depth"])
         if "preset" in body:  # {"name": ..., "data": {...}} บันทึก · {"name": ..., "data": null} ลบ
             name = str((body["preset"] or {}).get("name") or "").strip()[:40]
             if name:
@@ -3512,7 +3523,7 @@ async def prefs_api(req: Request):
             p["ui"] = body["ui"]
         PREFS_FILE.parent.mkdir(parents=True, exist_ok=True)
         PREFS_FILE.write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
-    return JSONResponse({"notify": p.get("notify", True), "presets": p.get("presets", {}), "ui": p.get("ui", "new"),
+    return JSONResponse({"notify": p.get("notify", True), "depth": p.get("depth", True), "presets": p.get("presets", {}), "ui": p.get("ui", "new"),
                          "last": {**_last_used(), **(p.get("last") or {})}})
 
 
@@ -6730,11 +6741,23 @@ from contextlib import asynccontextmanager
 
 
 @asynccontextmanager
+def _get_depth() -> None:
+    """🧊 โหลดตัวเสริมภาพมีมิติครั้งเดียว (~100 MB) เบื้องหลัง · มีแล้ว/ปิดไว้/ไม่มีการ์ดจอ = ไม่โหลด"""
+    time.sleep(25)
+    try:
+        import smart as SM
+        if not AT.have("depth") and _prefs().get("depth", True) and SM.status()["ready"]:
+            AT.install(["depth"])
+    except Exception as e:
+        print("โหลดตัวเสริมภาพมีมิติไม่ได้:", str(e)[-120:])
+
+
 async def _lifespan(_app):
     try:
         _quiet_resets()
     except Exception:
         pass
+    threading.Thread(target=_get_depth, daemon=True).start()
     yield
 
 

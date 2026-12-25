@@ -2424,6 +2424,11 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         frame = "full"
     video = is_video(img.name)
     sty = scene_style(scene, i)
+    deep: dict = {}  # 🧊 ลำดับภาพในฉาก → วิดีโอภาพมีมิติที่ใช้แทนรูปนิ่ง (กล้อง/สี/กรอบเดิมทำทับเหมือนเดิม)
+    dfx = None
+    if extras and (brand or {}).get("depth") and frame == "full" and not video and not ed and not toon and not img.name.startswith("anim_") \
+            and not scene.get("need_own") and not scene.get("product_img"):
+        import depthfx as dfx
     anim = img.name.startswith("anim_")  # ฉากแอนิเมชันกราฟิก (ไม่มีภาพจริง): พื้นหลังเต็มจอลอยช้าๆ
     shots = None
     if anim:
@@ -2454,6 +2459,8 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
                 src_ = img.parent / sh_["img"]
                 pf = SX.compose(src_, workdir / f"fast_{i:03}_{k_}.png", W, H, sh_["kind"], sh_.get("box"), sh_.get("info"))
                 shots.append([str(pf.resolve()), dk])
+                if dfx and not sh_.get("info"):
+                    deep[k_] = dfx.clip(pf, dk, workdir / f"deep_{i:03}_{k_}.mp4", i, sh_["cam"], (W, H), SX.RECT.get(str(pf.resolve())))
                 colk = ",".join(c_ for c_ in (sty.get("color", ""), "" if sh_.get("info") else grade_for(src_, ref)) if c_)
                 m_ = _motion(sh_["cam"], W, H, dk, colk, True, second=False).replace("[0:v]", f"[{k_}:v]")
                 segs.append(m_.replace("[mv]", f",trim=duration={dk:.3f},setpts=PTS-STARTPTS,format=yuv420p,setsar=1[ms{k_}]"))
@@ -2480,6 +2487,8 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
                 m_ = _motion(camk, W, H, dk, colk, fk, fit=ar if k_ == 0 else ark, second=sec,
                              focus=tuple(scene["_focus"]) if k_ == 0 and scene.get("_focus") else focus_of(pk))
                 m_ = m_.replace("[0:v]", f"[{k_}:v]")
+                if dfx:
+                    deep[k_] = dfx.clip(pk, dk, workdir / f"deep_{i:03}_{k_}.mp4", i + k_, camk, (W, H) if fk else (min(W, H),) * 2)
                 for lab in ("b0", "f0", "bg", "fg"):
                     m_ = m_.replace(f"[{lab}]", f"[{lab}_{k_}]")
                 m_ = m_.replace("[mv]", f",trim=duration={dk:.3f},setpts=PTS-STARTPTS,format=yuv420p,setsar=1[ms{k_}]")
@@ -2490,6 +2499,8 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
             motion = _video_layout(img, W, H)
         else:
             colr = ",".join(c_ for c_ in (sty.get("color", ""), grade_for(img, ref)) if c_)
+            if dfx:
+                deep[0] = dfx.clip(img, D, workdir / f"deep_{i:03}_0.mp4", i, sty["cam"], (W, H) if full else (min(W, H),) * 2)
             motion = _motion(sty["cam"], W, H, D, colr, full, fit=ar, second=not scene.get("_nosecond"),
                              focus=tuple(scene["_focus"]) if scene.get("_focus") else focus_of(img))  # ✋ บอสจัดตำแหน่งภาพเอง
     vf = ["fps=30"]
@@ -2650,11 +2661,12 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         vf.append(P.ass_filter(f"text_{i}.ass"))
 
     inputs = (["-stream_loop", "-1", "-t", f"{D:.3f}", "-i", str(img)] if video  # วิดีโอสั้นกว่าฉาก → วนซ้ำ
+              else ["-t", f"{D:.3f}", "-i", str(deep[0].resolve())] if deep.get(0)
               else ["-loop", "1", "-framerate", "30", "-t", f"{D:.3f}", "-i", str(img)])
     parts, n_in = [], 1
     for k_, (nm_, dk) in enumerate(shots or []):
         if k_:
-            inputs += ["-loop", "1", "-framerate", "30", "-t", f"{D:.3f}", "-i", str(img.parent / nm_)]
+            inputs += ["-i", str(deep[k_].resolve())] if deep.get(k_) else ["-loop", "1", "-framerate", "30", "-t", f"{D:.3f}", "-i", str(img.parent / nm_)]
             n_in += 1
     if narr and not novoice:
         inputs += ["-i", str(narr)]; ia = n_in; n_in += 1
@@ -3260,6 +3272,8 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
     heavy = heavy_plan(scenes) if (brand or {}).get("sfx_calm", True) else [True] * len(scenes)
     if (brand or {}).get("sfx_calm", True):
         calm_visual(scenes)
+    import depthfx as DF
+    DF.begin(len(scenes))
     import mapfx as MX
     map_left = MX.CAP  # 🗺 เวลาวาดแผนที่รวมทั้งคลิป
     for k, s in enumerate(scenes):
@@ -3366,6 +3380,8 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
         files.append(f)
         durs.append(d)
     P.set_sub_names([])
+    if (brand or {}).get("depth"):
+        DF.end()
     progress(97, "ต่อฉากพร้อมทรานซิชัน")
     t = 0.0
     for k, s in enumerate(scenes):  # เวลาเริ่มของแต่ละฉาก (ไทม์สแตมป์บทในคำอธิบาย YouTube)

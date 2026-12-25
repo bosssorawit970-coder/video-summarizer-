@@ -211,6 +211,9 @@ def _trim(im):
     return im.crop((0, t, im.width, h - b)), t / h, (h - t - b) / h
 
 
+RECT: dict = {}  # ไฟล์เฟรม → บริเวณรูปจริงในเฟรม (นอกนั้นเป็นขอบเบลอ) ใช้ตอนทำภาพมีมิติ
+
+
 def compose(src: Path, out: Path, W: int, H: int, kind: str, box, info: bool) -> Path:
     """kind: full = เต็มจอทั้งความสูง · close = เข้าใกล้ตัวเอก (ตัวเอกกว้างกว่าจอ → left/right = เต็มจอทีละฝั่ง) · info = เห็นทั้งภาพบนพื้นเบลอ (part1/part2 = ขยายทีละฝั่ง)"""
     from PIL import Image, ImageEnhance, ImageFilter
@@ -264,9 +267,12 @@ def compose(src: Path, out: Path, W: int, H: int, kind: str, box, info: bool) ->
         l_, t_ = (bg.width - W // 6) // 2, (bg.height - H // 6) // 2
         bg = bg.crop((l_, t_, l_ + W // 6, t_ + H // 6)).filter(ImageFilter.GaussianBlur(7)).resize((W, H), Image.BICUBIC)
         bg = ImageEnhance.Brightness(bg).enhance(0.62)
-        bg.paste(fg, ((W - fg.width) // 2, max(0, (H - fg.height) // 2 - 60 if fg.height < H - 200 else (H - fg.height) // 2)))
+        at = ((W - fg.width) // 2, max(0, (H - fg.height) // 2 - 60 if fg.height < H - 200 else (H - fg.height) // 2))
+        bg.paste(fg, at)
+        RECT[str(out.resolve())] = (max(0, at[0]), at[1], min(W, fg.width), min(H - at[1], fg.height))
         res = bg
     else:
+        RECT[str(out.resolve())] = (0, 0, W, H)
         res = crop.resize((W, H), Image.LANCZOS)
         if H / max(1, ch) > 1.6:
             res = res.filter(ImageFilter.UnsharpMask(2.2, 70, 2))

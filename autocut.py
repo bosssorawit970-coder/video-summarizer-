@@ -1114,8 +1114,12 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
                 print("เก็บฉากไว้ใช้ซ้ำไม่ได้:", str(e)[-120:])
         count[0] += 1
         progress(14 + 76 * count[0] / n, f"ตัดต่อฉาก {count[0]}/{n}")
+    import depthfx as DF
+    DF.begin(n)
     with ThreadPoolExecutor(3) as ex:
         list(ex.map(scene, range(n)))
+    if (brand or {}).get("depth"):
+        DF.end()
     print(f"⏱ ⚡ ตัดต่อ {n} ฉาก · ใช้ฉากเดิมที่ไม่ได้แก้ {reuse_n[0]} ฉาก")
     if cache_dir and cache_dir.is_dir():  # ลบฉากเก่าที่ไม่ได้ใช้แล้ว (ไม่ให้แคชบวมทุกครั้งที่ตัดใหม่)
         for f_ in cache_dir.iterdir():

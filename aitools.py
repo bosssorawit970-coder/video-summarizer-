@@ -22,6 +22,9 @@ TOOLS = {
     "upscale": ("ทำรูปเล็กให้คม", "รูปจากเน็ตที่เล็กกว่าจอ คมขึ้นตอนเต็มจอ", [
         ("webphoto_4x.safetensors", 29590440, "9be0228f98156a100d6636d99b373ed2785b999723f9adc4cca504329ab157f2",
          ["https://huggingface.co/Phips/4xNomosWebPhoto_RealPLKSR/resolve/main/4xNomosWebPhoto_RealPLKSR.safetensors"])]),
+    "depth": ("ภาพมีมิติ", "รูปนิ่งขยับแบบมีระยะใกล้ไกล", [
+        ("depth_v2_small.onnx", 99373606, "d2b11a11c1d4a12b47608fa65a17ee9a4c605b55ee1730c8e3b526304f2562be",
+         ["https://github.com/fabio-sim/Depth-Anything-ONNX/releases/download/v2.0.0/depth_anything_v2_vits.onnx"])]),
 }
 STATE: dict = {"status": "idle", "tool": "", "pct": 0, "log": ""}
 _ok: dict[str, tuple] = {}
