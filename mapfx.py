@@ -145,16 +145,46 @@ def _tag(t: str) -> str:
     return re.sub(r"\s+", " ", f"{m.group(1).replace('เมื่อ', '')} {m.group(2)}").strip() if m else ""
 
 
+_SHORT = {"อเมริกา": "United States of America", "สหรัฐ": "United States of America", "อังกฤษ": "United Kingdom"}
+
+
+def plain(texts: list[str], max_n: int = 2) -> dict[int, dict]:
+    """AI ล่ม/ช้า → เลือกจากชื่อประเทศที่เขียนชัดๆ ในประโยคเท่านั้น (จากประเทศจีน...ที่นิวซีแลนด์) ไม่เดาชื่ออื่น"""
+    names = {**{th: en for en, th in TH.items()}, **_SHORT}
+    rx = re.compile(r"(ประเทศ|จาก|ที่|ใน|ไป|ถึง|สู่|กับ)\s*(" + "|".join(sorted(map(re.escape, names), key=len, reverse=True)) + r")(?=$|[\s,.!?]|ใน|เมื่อ|เพื่อ|และ|กับ|ไป|มา)")
+    out: dict[int, dict] = {}
+    for want in (2, 1):  # มีการเดินทางระหว่างประเทศ (2 ที่) มาก่อน
+        for i, t in enumerate(texts):
+            if i == 0 or i in out or len(out) >= max_n or any(abs(i - j) < 2 for j in out):
+                continue
+            ps, sure = [], False
+            for m in rx.finditer(str(t)):
+                c = find(names[m.group(2)], names[m.group(2)])
+                if c and all(km(p, c) > 120 for p in ps):
+                    c.pop("country", None)
+                    ps.append({"name": m.group(2), "en": names[m.group(2)], "sub": "", **c})
+                sure = sure or m.group(1) == "ประเทศ"
+            if (want == 2 and 2 <= len(ps) <= 4 and re.search(r"จาก.*(ไป|ถึง|สู่|มา)", str(t))) or (want == 1 and len(ps) == 1 and sure):
+                g = clean({"places": ps, "tag": _tag(str(t))})
+                if g:
+                    out[i] = {**g, "auto": 1}
+    if out:
+        print("🗺 AI ไม่ตอบ ใช้ชื่อประเทศในบทแทน:", ", ".join(f"{i + 1} ({' → '.join(p['name'] for p in g['places'])})" for i, g in sorted(out.items())))
+    return out
+
+
 def pick(texts: list[str], provider: str = "gemini", max_n: int = 2) -> dict[int, dict]:
     """{ลำดับประโยค: ข้อมูลแผนที่} · ชื่อต้องอยู่ในประโยคจริง + หาพิกัดได้ครบทุกที่ · เพดาน 25 วิ"""
-    if provider != "gemini" or len(texts) < 3 or max_n <= 0 or P.gemini_down():
+    if provider != "gemini" or len(texts) < 3 or max_n <= 0:
         return {}
+    if P.gemini_down():
+        return plain(texts, max_n)
     lines = "\n".join(f"{i}: {str(t)[:220]}" for i, t in enumerate(texts))
     try:
         r = P._parse_json(P.run_cap(25, P.ask_ai, provider, _PROMPT.format(lines=lines, n=max_n)))
     except Exception as e:
         print("🗺 AI หาฉากแผนที่ไม่ได้:", str(e)[-120:])
-        return {}
+        return plain(texts, max_n)
     out: dict[int, dict] = {}
     looked = 0
     for m in [m for m in (r.get("maps") or []) if isinstance(m, dict)][:6]:
