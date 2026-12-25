@@ -77,6 +77,7 @@ import mascot as MS  # noqa: E402
 import showmatch as SH  # noqa: E402
 import aitools as AT  # noqa: E402
 import upscale as UP  # noqa: E402
+import breath as BR  # noqa: E402
 
 JOBS_DIR = Path(os.environ.get("JOBS_DIR", BASE / "jobs")).resolve()
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
@@ -785,6 +786,14 @@ def analyze_talk(jid: str, src: Path, info: dict) -> dict:
     finally:
         for f in frames + ([video] if video else []):
             f.unlink(missing_ok=True)
+
+
+def _breath_on(jid: str) -> bool:
+    """🌬 ลบเสียงหายใจ Paxa: เปิดในตั้งค่า + งานใหม่ (คลิปเก่าก่อนมีฟีเจอร์นี้ จังหวะเสียงไม่เปลี่ยน)"""
+    return _prefs().get("breath", True) and float((jobs.get(jid) or {}).get("created") or 0) > 1798203900
+
+
+BR.GATE = _breath_on
 
 
 def _depth_on(j: dict) -> bool:
@@ -1597,6 +1606,8 @@ def _make_long_voice(jid: str, prog) -> str:
         _same_tone([Path(f) for f in files])
     except Exception as e:
         print("🗣 ปรับโทนเสียงไม่ได้ (ใช้เสียงเดิม):", str(e)[-150:])
+    if BR.on(jid, o["voice"]) and {u for u in P.LAST_TTS_USED if u} <= {o["voice"]}:  # 🌬 บทยาว เว้นช่องกว้างกว่าคลิปสั้น ฟังไม่รัว
+        files = BR.clean_all(files, keep=0.45, cap=60)
     lst = []
     for k, (f, (_, gap)) in enumerate(zip(files, ch)):
         w = wd / f"p{k:03}.wav"
@@ -3521,8 +3532,9 @@ async def prefs_api(req: Request):
         body = await req.json()
         if "notify" in body:
             p["notify"] = bool(body["notify"])
-        if "depth" in body:
-            p["depth"] = bool(body["depth"])
+        for k in ("depth", "breath"):
+            if k in body:
+                p[k] = bool(body[k])
         if "preset" in body:  # {"name": ..., "data": {...}} บันทึก · {"name": ..., "data": null} ลบ
             name = str((body["preset"] or {}).get("name") or "").strip()[:40]
             if name:
@@ -3539,7 +3551,7 @@ async def prefs_api(req: Request):
             p["ui"] = body["ui"]
         PREFS_FILE.parent.mkdir(parents=True, exist_ok=True)
         PREFS_FILE.write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
-    return JSONResponse({"notify": p.get("notify", True), "depth": p.get("depth", True), "presets": p.get("presets", {}), "ui": p.get("ui", "new"),
+    return JSONResponse({"notify": p.get("notify", True), "depth": p.get("depth", True), "breath": p.get("breath", True), "presets": p.get("presets", {}), "ui": p.get("ui", "new"),
                          "last": {**_last_used(), **(p.get("last") or {})}})
 
 
@@ -4069,6 +4081,8 @@ async def revoice_api(req: Request):
                         raise RuntimeError("สร้างเสียงไม่ได้")
                     if P.LAST_TTS_USED and P.LAST_TTS_USED[0] != voice:
                         raise RuntimeError(f"เสียง {voice} ใช้ไม่ได้ตอนนี้ (ได้เสียงสำรองมาแทน — ไม่ใช้)")
+                    if BR.on(jid, voice):
+                        out = BR.clean_all([out])[0]
                     P.run(["ffmpeg", "-y", "-hide_banner", "-i", str(out), "-ar", "44100", str(rd / name)], timeout=60)
                 finally:
                     shutil.rmtree(wd, ignore_errors=True)
@@ -4573,6 +4587,8 @@ def _capcut_game(jid: str, out_dir: Path, work: Path, prog) -> None:
     texts = [P.clean_text(c.get("narration", "")) for c in clips]
     voices = P.tts_all(texts, work, r["voice"], r["rate"], r.get("tone", "natural"),
                        lambda pct, m: prog(round(pct * 0.2), m), total=100) if any(texts) else [None] * len(clips)
+    if BR.on(jid, r["voice"]) and {u for u in P.LAST_TTS_USED if u} <= {r["voice"]}:
+        voices = BR.clean_all(voices)
     names, items = [], []
     for i, c in enumerate(clips, 1):
         src = _resolve(c["src"]) if c.get("src") else (_resolve(j["source"]) if j.get("multi") else d / j["source"])

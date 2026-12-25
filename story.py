@@ -3084,6 +3084,8 @@ def _restore(cache: Path, safe: Path | None) -> int:
 def _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe=None):
     """เสียงพากย์แคชต่อท่อน: กดสร้างใหม่/แก้บางฉาก → สร้างเสียงเฉพาะท่อนที่เปลี่ยน (ประหยัดโควตาเสียง Gemini มาก)
     เก็บแคชเฉพาะรอบที่ได้เสียงที่เลือกจริง (ถ้าถอยไปใช้เสียงสำรอง ไม่เก็บ — รอบหน้าจะได้ลองเสียงจริงอีก)"""
+    import breath as BR
+    fake: set = set()  # ท่อนที่ได้เสียงสำรอง (ไม่ใช่ Paxa) — ไม่ลบเสียงหายใจ
     extra = ("paxa-atempo",) if str(voice).startswith("paxa:") else ()  # เสียง Paxa รุ่นเก่า (เร่งในตัว เสียงแหลม) ไม่ใช้ซ้ำ
     # ท่อนที่มีคำอังกฤษ: เสียงเก่าอาจอ่านเพี้ยน (ก่อนมีคำอ่านไทย) → ไม่ใช้แคชเดิม
     import voice as V
@@ -3115,6 +3117,7 @@ def _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe=None):
             cache.mkdir(parents=True, exist_ok=True)
             for i in todo:
                 if used is not None and used[i] != voice:
+                    fake.add(i)
                     continue
                 if outs[i] and Path(outs[i]).exists():
                     shutil.copy(outs[i], cache / f"narr_{keys[i]}.mp3")
@@ -3123,6 +3126,8 @@ def _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe=None):
         pass
     if len(todo) < len(texts):
         progress(30, f"ใช้เสียงพากย์เดิม {len(texts) - len(todo)} ท่อน (ไม่เปลี่ยน) · สร้างใหม่ {sum(1 for i in todo if texts[i])} ท่อน")
+    if BR.on(Path(workdir).parent.name, voice):  # 🌬 แคชเก็บเสียงดิบไว้เสมอ ปิด/เปิดได้โดยไม่ต้องพากย์ใหม่
+        outs = BR.clean_all(outs, skip=fake)
     return outs
 
 

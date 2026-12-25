@@ -39,6 +39,7 @@ const ICO = {
   power: '<path d="M12 3v9M7 6.3a8 8 0 1 0 10 0"/>',
   phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/>',
   bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.8h4"/>',
+  wind: '<path d="M3 9h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7a2.5 2.5 0 1 1-2.5 2.5"/>',
   layers: '<path d="M12 3.5l9 4.8-9 4.8-9-4.8zM3 12.5l9 4.8 9-4.8M3 16.5l9 4.5 9-4.5"/>',
   screen: '<rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 16.5v4"/>'};
 const svg = (k, s = 24) => `<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICO[k]}</svg>`;
@@ -74,6 +75,7 @@ function build() {
     <button type="button" class="nxRow" id="nxTest"><span>${tile("check", "#5b606c", 1)}ทดสอบโปรแกรม</span><small>ใช้เสียงฟรี</small></button></div>`);
   mk("nxSet", `<h1>ตั้งค่า</h1><div class="nxRows" id="nxState"></div><div class="nxRows" id="nxActs"></div><div class="nxRows"><label class="nxRow"><span>${tile("bell", "#b85a00", 1)}แจ้งเตือนเมื่อคลิปเสร็จ</span><input type="checkbox" id="nxNotify" checked></label>
     <label class="nxRow"><span>${tile("layers", "#0b7f8c", 1)}ภาพมีมิติ (รูปนิ่งขยับได้)</span><input type="checkbox" id="nxDepth" checked></label>
+    <label class="nxRow"><span>${tile("wind", "#1f6fd6", 1)}ลบเสียงหายใจในเสียง Paxa</span><input type="checkbox" id="nxBreath" checked></label>
     <button type="button" class="nxRow" id="nxOld"><span>${tile("screen", "#5b606c", 1)}ใช้หน้าจอแบบเดิม</span><small>สลับกลับมาได้ทุกเมื่อ</small></button></div>
     <div id="nxStore"></div>`);
   mk("nxFix", `<button type="button" class="nxBack" data-back>${svg("back", 20)}กลับ</button><div class="nxFixTop"><b id="nxFixOk"></b><span id="nxFixN"></span></div><h1 id="nxFixT"></h1><div class="nxHint" id="nxFixWhy"></div>
@@ -517,7 +519,7 @@ async function setPaint() {
   q("#nxActs").innerHTML = row(["update", "#1f6fd6"], "อัปเดตโปรแกรม", "ราว 1 นาที", "nxUpd") + (q("#phoneBtn").classList.contains("hidden") ? "" : row(["phone", "#7a3fd1"], "เปิดในมือถือ", "QR กับ PIN", "nxPhone")) + row(["disk", "#5b606c"], "พื้นที่ในคอม", "ดูและลบไฟล์เก่า", "nxStoreB") + (q("#powerBtn").classList.contains("hidden") ? "" : row(["power", "#d92d37"], "ปิดคอม", "", "nxPow"));
   q("#nxUpd").onclick = () => q("#restartBtn").click(); q("#nxPhone") && (q("#nxPhone").onclick = () => q("#phoneBtn").click()); q("#nxPow") && (q("#nxPow").onclick = () => q("#powerBtn").click());
   q("#nxStoreB").onclick = () => { const b = q("#stBox"); q("#nxStore").append(b); b.classList.remove("hidden"); stLoad(); b.scrollIntoView({behavior: "smooth", block: "nearest"}); };
-  q("#nxNotify").checked = prefs.notify !== false; q("#nxDepth").checked = prefs.depth !== false;
+  q("#nxNotify").checked = prefs.notify !== false; q("#nxDepth").checked = prefs.depth !== false; q("#nxBreath").checked = prefs.breath !== false;
   const [ey, sm, tl] = await Promise.all([api("/api/eyes").catch(() => null), api("/api/smart").catch(() => null), api("/api/aitools").catch(() => null)]);
   const tN = (tl?.tools || []).filter(t => !t.have).length, tT = !tl ? "" : tl.status === "working" ? `กำลังโหลด ${tl.pct}%` : tN ? `ยังไม่มี ${tN} ตัว แตะเพื่อโหลด` : `พร้อม ${tl.tools.length} ตัว`;
   if (view !== "nxSet") return;
@@ -753,6 +755,7 @@ function wire() {
   q("#nxRep").onclick = async () => { const s = q("#nxRep small"); try { const l = await api("/api/jobs"); if (!l[0]) return; const r = await api(`/api/jobs/${l[0].id}/report`); await navigator.clipboard.writeText(r.text); s.textContent = "ก๊อปแล้ว วางในแชทได้เลย"; } catch (e) { s.textContent = "ก๊อปไม่ได้ เปิดงานแล้วกดในหน้าเสร็จ"; } };
   q("#nxTest").onclick = () => q("#selfTest").click();
   q("#nxDepth").onchange = e => { prefs.depth = e.target.checked; jpost("/api/prefs", {depth: e.target.checked}).catch(() => {}); };
+  q("#nxBreath").onchange = e => { prefs.breath = e.target.checked; jpost("/api/prefs", {breath: e.target.checked}).catch(() => {}); };
   q("#nxNotify").onchange = e => { prefs.notify = e.target.checked; jpost("/api/prefs", {notify: e.target.checked}).catch(() => {}); };
   q("#nxOld").onclick = async () => { await jpost("/api/prefs", {ui: "old"}).catch(() => {}); location.hash = ""; location.reload(); };
   q("#nxCap").onclick = capCopy; q("#nxEditGo").onclick = editOpen; q("#nxShare").onclick = () => q("#shareBtn").click();
