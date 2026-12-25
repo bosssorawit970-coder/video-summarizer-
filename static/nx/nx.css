@@ -74,8 +74,12 @@ body.nx .nxDel{position:absolute;right:4px;bottom:10px;border:0;background:none;
 
 /* เครื่องมือ + ตั้งค่า */
 .nxTools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-body.nx .nxTool{min-height:96px;background:#fff;border:0;border-radius:16px;padding:14px;text-align:left;color:var(--ink);display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:6px;box-shadow:none;width:auto}
-.nxTool b{font:600 16px/1.35 Kanit,sans-serif}.nxTool span{font-size:14px;line-height:1.45;color:var(--muted);font-weight:400}
+body.nx .nxTool{min-height:124px;background:#fff;border:0;border-radius:16px;padding:14px;text-align:left;color:var(--ink);display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:2px;box-shadow:none;width:auto}
+.nxTool b{font:600 16px/1.4 Kanit,sans-serif}.nxTool span{font-size:14px;line-height:1.45;color:var(--muted);font-weight:400}
+.nxIc{display:grid;place-items:center;flex:none;width:46px;height:46px;border-radius:14px;background:var(--c);color:#fff;margin-bottom:8px}
+.nxIc.s{width:36px;height:36px;border-radius:11px;margin:0}
+body.nx .nxTool:active{background:#ecedf1}
+.nxRow>span:has(.nxIc){display:flex;align-items:center;gap:12px}
 body.nx .nxRows{background:#fff;border-radius:16px;padding:0 16px;margin:0 0 14px}
 body.nx .nxRow{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:56px;width:100%;border:0;border-radius:0;border-bottom:1px solid #ecedf1;background:none;color:var(--ink);font:500 16px/1.4 "IBM Plex Sans Thai",sans-serif;text-align:left;padding:8px 0;box-shadow:none;box-sizing:border-box}
 .nxRows .nxRow:last-child{border-bottom:0}

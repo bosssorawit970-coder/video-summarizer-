@@ -17,8 +17,22 @@ const el = (html) => { const t = document.createElement("template"); t.innerHTML
 const ICO = {
   plus: '<path d="M12 5v14M5 12h14"/>', work: '<path d="M4 5h16v14H4zM10 9l5 3-5 3z"/>',
   tools: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',
-  set: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>', back: '<path d="M15 5l-7 7 7 7"/>'};
+  set: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>', back: '<path d="M15 5l-7 7 7 7"/>',
+  cover: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.5" cy="10" r="1.6"/><path d="M4 17.5l5-4.5 3.5 3 3-2.5 5 4"/>',
+  song: '<path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
+  game: '<path d="M7.5 7h9a5 5 0 0 1 4.9 4.2l.5 3.4a2.7 2.7 0 0 1-4.7 2.2L15.5 15h-7l-1.7 1.8a2.7 2.7 0 0 1-4.7-2.2l.5-3.4A5 5 0 0 1 7.5 7z"/><path d="M8 9.6v3M6.5 11.1h3M15.5 10.2h.01M17.3 12h.01"/>',
+  product: '<path d="M5 8h14l1 12H4zM8.5 10.5V7a3.5 3.5 0 0 1 7 0v3.5"/>',
+  post: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
+  stats: '<path d="M4 20h16M7 16v-4M12 16V5M17 16V9"/>',
+  motion: '<rect x="7" y="5" width="14" height="14" rx="2.5"/><path d="M12 9.2v5.6l4.6-2.8zM3.5 8v8"/>',
+  pron: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5V21M8.5 21h7"/>',
+  short: '<rect x="6.5" y="3" width="11" height="18" rx="2.5"/><path d="M10.5 9v6l4.2-3z"/>',
+  long: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M10 9.2v5.6l4.6-2.8z"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3.6-3.6a4 4 0 0 0-5.7-5.7L12.4 6M14 10a4 4 0 0 0-5.7 0l-3.6 3.6a4 4 0 0 0 5.7 5.7l1.2-1.3"/>',
+  send: '<path d="M21 3L10.5 13.5M21 3l-6.5 18-4-7.5L3 9.5z"/>', check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.8 2.8L16 9.5"/>'};
 const svg = (k, s = 24) => `<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICO[k]}</svg>`;
+
+const tile = (k, c, small) => `<i class="nxIc${small ? " s" : ""}" style="--c:${c}">${svg(k, small ? 20 : 26)}</i>`;  // ไอคอนสีประจำเมนู (จำสีแล้วหาเจอเร็ว)
 
 function build() {
   const w = q(".wrap");
@@ -41,10 +55,10 @@ function build() {
   const mk = (id, inner) => w.insertBefore(el(`<section id="${id}" class="nxv hidden">${inner}</section>`), q("#s-upload"));
   mk("nxWork", `<h1>งานของฉัน</h1><div id="nxList"></div><button type="button" class="nxLink" id="nxEditList">ลบงาน</button>`);
   mk("nxTools", `<h1>เครื่องมือ</h1><div class="nxTools" id="nxToolGrid"></div>
-    <h2>แบบกำหนดเองทุกช่อง</h2><div class="nxRows"><button type="button" class="nxRow" data-full="story"><span>บทเป็นคลิปสั้น</span><small>เลือกทุกอย่างเอง</small></button>
-    <button type="button" class="nxRow" data-full="shots"><span>คลิปยาว</span><small>เสียงของฉัน + รูป</small></button><button type="button" class="nxRow" data-full="talk"><span>สรุปจากลิงก์</span><small>เลือกทุกอย่างเอง</small></button></div>
-    <h2>ช่วยเหลือ</h2><div class="nxRows"><button type="button" class="nxRow" id="nxRep"><span>ส่งรายงานให้ Claude</span><small>ก๊อปของงานล่าสุด</small></button>
-    <button type="button" class="nxRow" id="nxTest"><span>ทดสอบโปรแกรม</span><small>คลิปสั้น 4 ฉาก เสียงฟรี</small></button></div>`);
+    <h2>แบบกำหนดเองทุกช่อง</h2><div class="nxRows"><button type="button" class="nxRow" data-full="story"><span>${tile("short", "#d92d37", 1)}บทเป็นคลิปสั้น</span><small>เลือกทุกอย่างเอง</small></button>
+    <button type="button" class="nxRow" data-full="shots"><span>${tile("long", "#1f6fd6", 1)}คลิปยาว</span><small>เสียงของฉัน + รูป</small></button><button type="button" class="nxRow" data-full="talk"><span>${tile("link", "#14804a", 1)}สรุปจากลิงก์</span><small>เลือกทุกอย่างเอง</small></button></div>
+    <h2>ช่วยเหลือ</h2><div class="nxRows"><button type="button" class="nxRow" id="nxRep"><span>${tile("send", "#5b606c", 1)}ส่งรายงานให้ Claude</span><small>งานล่าสุด</small></button>
+    <button type="button" class="nxRow" id="nxTest"><span>${tile("check", "#5b606c", 1)}ทดสอบโปรแกรม</span><small>ใช้เสียงฟรี</small></button></div>`);
   mk("nxSet", `<h1>ตั้งค่า</h1><div class="nxRows" id="nxState"></div><div class="nxRows" id="nxActs"></div><div class="nxRows"><label class="nxRow"><span>แจ้งเตือนเข้ามือถือเมื่อคลิปเสร็จ</span><input type="checkbox" id="nxNotify" checked></label>
     <button type="button" class="nxRow" id="nxOld"><span>ใช้หน้าจอแบบเดิม</span><small>สลับกลับมาได้ทุกเมื่อ</small></button></div>
     <div id="nxStore"></div>`);
@@ -381,8 +395,8 @@ async function jobsNow() {
 }
 
 // ───────── เครื่องมือ + ตั้งค่า ─────────
-const TOOLS = [["cover", "ทำปก YouTube", "เขียน prompt แล้วใส่ตัวหนังสือ"], ["song", "วิเคราะห์เพลง", "เล่าความหมาย ตัดเข้าท่อนฮุค"], ["game", "ไฮไลต์เกม", "ตัดช่วงมันส์จากคลิปเกม"], ["product", "ป้ายยาสินค้า", "ข้อมูลสินค้าเป็นคลิปขาย"],
-  ["post", "หากระแส เขียนโพสต์", "เรื่องที่คนไทยค้นตอนนี้"], ["stats", "สถิติช่อง", "ดูว่าคลิปไหนคนดูชอบ"], ["motion", "ภาพนิ่งให้ขยับ", "ทำรูปเป็นวิดีโอสั้น"], ["pron", "คำอ่านชื่อเฉพาะ", "สอนเสียงพากย์ให้อ่านถูก"]];
+const TOOLS = [["cover", "ทำปก YouTube", "prompt + ตัวหนังสือ", "#d92d37"], ["song", "วิเคราะห์เพลง", "เล่าความหมายเพลง", "#7a3fd1"], ["game", "ไฮไลต์เกม", "ตัดช่วงมันส์ให้", "#1f6fd6"], ["product", "ป้ายยาสินค้า", "ทำคลิปขายของ", "#b8520a"],
+  ["post", "หากระแส เขียนโพสต์", "เรื่องที่คนค้นตอนนี้", "#c2307f"], ["stats", "สถิติช่อง", "คลิปไหนคนดูชอบ", "#14804a"], ["motion", "ภาพนิ่งให้ขยับ", "ทำรูปเป็นวิดีโอ", "#0b7d86"], ["pron", "คำอ่านชื่อเฉพาะ", "สอนให้อ่านถูก", "#4656c9"]];
 async function tool(t) {
   if (t === "cover") return q(".thOpen").click();
   if (t === "pron") return pronSheet();
@@ -616,7 +630,7 @@ function wire() {
   q("#nxChange").onclick = openSettings; q("#nxGo").onclick = start;
   q("#nxEditList").onclick = () => { const o = q("#nxWork").classList.toggle("edit"); q("#nxEditList").textContent = o ? "เสร็จแล้ว" : "ลบงาน"; };
   q("#nxList").addEventListener("click", async e => { const id = e.target.dataset.del; if (!id) return; e.stopPropagation(); if (!confirm("ลบงานนี้และไฟล์ทั้งหมดของงาน?")) return; try { await api(`/api/jobs/${id}`, {method: "DELETE"}); jobsNow(); } catch (x) { alert(x.message); } }, true);
-  q("#nxToolGrid").innerHTML = TOOLS.map(([k, t, s]) => `<button type="button" class="nxTool" data-t="${k}"><b>${t}</b><span>${s}</span></button>`).join("");
+  q("#nxToolGrid").innerHTML = TOOLS.map(([k, t, s, c]) => `<button type="button" class="nxTool" data-t="${k}">${tile(k, c)}<b>${t}</b><span>${s}</span></button>`).join("");
   q("#nxToolGrid").onclick = e => { const b = e.target.closest("[data-t]"); if (b) tool(b.dataset.t); };
   qa("[data-full]").forEach(b => b.onclick = () => { kindNow = ""; useMode(b.dataset.full); full(b.dataset.full); });
   q("#nxRep").onclick = async () => { const s = q("#nxRep small"); try { const l = await api("/api/jobs"); if (!l[0]) return; const r = await api(`/api/jobs/${l[0].id}/report`); await navigator.clipboard.writeText(r.text); s.textContent = "ก๊อปแล้ว วางในแชทได้เลย"; } catch (e) { s.textContent = "ก๊อปไม่ได้ เปิดงานแล้วกดในหน้าเสร็จ"; } };
