@@ -92,8 +92,24 @@ except Exception:
 
 
 APP_PIN = (os.environ.get("APP_PIN") or "").strip()
-PIN_TOKEN = secrets.token_hex(24)  # บัตรผ่านในมือถือหลังเข้าแล้ว (สุ่มใหม่ทุกครั้งที่เปิดโปรแกรม เดาจาก PIN ไม่ได้)
-PHONE_KEY = secrets.token_urlsafe(24)  # 🔑 กุญแจในลิงก์ที่ส่งไป ntfy → แตะแล้วเข้าได้เลย ไม่ต้องพิมพ์ PIN · ใช้ได้จนกว่าจะเปิดโปรแกรมใหม่
+
+
+def _pin_sig(tok: str) -> str:
+    """เปลี่ยน PIN ในตั้งค่า → บัตรผ่านเดิมในมือถือใช้ไม่ได้"""
+    return hmac.new(tok.encode(), APP_PIN.encode(), "sha256").hexdigest()
+
+
+def _tunnel_keys() -> tuple[str, str]:
+    """บัตรผ่านในมือถือ + กุญแจในลิงก์ ntfy: ใช้ต่อได้เท่าที่ลิงก์มือถือเดิมยังอยู่ · ลิงก์ใหม่ = สุ่มใหม่"""
+    import phonelink as PL
+    d = PL.load(_TUNNEL)
+    if d.get("url") and PL.alive(d.get("pid")) and d.get("pin") == _pin_sig(str(d.get("tok") or "")) and len(str(d.get("tok") or "")) >= 40 and len(str(d.get("key") or "")) >= 24:
+        return str(d["tok"]), str(d["key"])
+    return secrets.token_hex(24), secrets.token_urlsafe(24)
+
+
+_TUNNEL = Path(__file__).resolve().parent / ".tools" / "tunnel.json"
+PIN_TOKEN, PHONE_KEY = _tunnel_keys()  # ห้ามพิมพ์ลง log
 
 executor = ThreadPoolExecutor(max_workers=1)  # ทำทีละงาน ไม่ให้เครื่องอืด
 jobs: dict[str, dict] = {}
@@ -6197,26 +6213,19 @@ def _start_phone_link(port: int) -> None:
             PHONE["status"] = f"โหลดตัวทำลิงก์มือถือไม่ได้: {str(e)[:100]}"
             print("  📱 " + PHONE["status"])
             return
-    for attempt in range(30):
-        PHONE["status"] = "กำลังสร้างลิงก์มือถือ…"
-        try:
-            proc = subprocess.Popen([str(exe), "tunnel", "--url", f"http://127.0.0.1:{port}", "--no-autoupdate"]
-                                    + (["--protocol", "http2"] if attempt % 2 else []),
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                                    creationflags=0x08000000 if win else 0)  # ไม่เด้งหน้าต่างดำเพิ่ม
-        except Exception as e:
-            PHONE["status"] = f"เปิดตัวทำลิงก์มือถือไม่ได้: {e}"
-            return
-        PHONE["proc"] = proc
-        for line in proc.stderr:
-            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
-            if m and m.group(0) != PHONE["url"]:
-                PHONE.update(url=m.group(0), status="พร้อม")
-                _notify_phone(PHONE["url"])
-                print(f"\n  📱 เปิดในมือถือ: {PHONE['url']}   (PIN {APP_PIN})\n     ลิงก์ล่าสุดดูได้เสมอที่ https://ntfy.sh/{_phone_topic()}\n")
-        proc.wait()
-        PHONE.update(url="", status="ลิงก์มือถือหลุด — กำลังสร้างใหม่")
-        time.sleep(min(60, 5 * (attempt + 1)))
+    import phonelink as PL
+
+    def on_url(url, new):
+        PHONE["url"] = url
+        if new:  # ลิงก์เดิมยังใช้ได้ (อัปเดต/เปิดโปรแกรมใหม่) → ไม่ต้องแจ้งซ้ำ
+            _notify_phone(url)
+        print(f"\n  📱 เปิดในมือถือ: {url}   (PIN {APP_PIN})\n     ลิงก์ล่าสุดดูได้เสมอที่ https://ntfy.sh/{_phone_topic()}\n")
+
+    def on_status(t):
+        PHONE["status"] = t
+        if t != "พร้อม":
+            PHONE["url"] = ""
+    PL.run(exe, port, _TUNNEL, {"key": PHONE_KEY, "tok": PIN_TOKEN, "pin": _pin_sig(PIN_TOKEN)}, on_url, on_status)
 
 
 def _startup_file() -> Path | None:
@@ -6308,11 +6317,7 @@ def _self_update() -> dict:
 
     def relaunch():
         time.sleep(1.5)  # ให้คำตอบส่งถึงมือถือก่อน
-        try:
-            if PHONE.get("proc"):
-                PHONE["proc"].terminate()  # ตัวทำลิงก์มือถือเก่า (ตัวใหม่จะสร้างลิงก์ใหม่ + แจ้งใน ntfy)
-        except Exception:
-            pass
+        # ตัวทำลิงก์มือถือทำงานต่อ → เปิดโปรแกรมใหม่แล้วใช้ลิงก์เดิม (phonelink.py)
         log = JOBS_DIR / "_relaunch.log"
         try:
             if os.name == "nt":
