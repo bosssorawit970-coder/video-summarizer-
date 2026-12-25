@@ -159,7 +159,8 @@ def prepare(folder: Path, names: list[str], W: int, H: int, cap: float = CAP, pr
                 w, h = im.size
                 a = np.asarray(im)
             s = scale_for(w, h, W, H)
-            big = Image.fromarray(x4(a)).resize((round(w * s), round(h * s)), Image.LANCZOS)
+            size = (round(w * s), round(h * s))
+            big = Image.blend(im.resize(size, Image.LANCZOS), Image.fromarray(x4(a)).resize(size, Image.LANCZOS), 0.72)  # ผสมของเดิมไว้หน่อย ผิว/พื้นไม่เป็นลายประดิษฐ์
             org = folder / "_orig"
             org.mkdir(exist_ok=True)
             shutil.copy2(f, org / n)

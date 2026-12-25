@@ -16,7 +16,9 @@ TOOLS = {
         ("big-lama.pt", 205803670, "7ba7aa7ac37a4d41fdbbeba3a2af7ead18058552997e3a3cd1a3b2210c9e6b4c",
          ["https://github.com/enesmsahin/simple-lama-inpainting/releases/download/v0.1.0/big-lama.pt"]),
         ("ppocr_det.onnx", 4745517, "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9",
-         ["https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_det_infer.onnx"])]),
+         ["https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_det_infer.onnx"]),
+        ("ppocr_rec.onnx", 10857958, "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b",
+         ["https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx"])]),
     "upscale": ("ทำรูปเล็กให้คม", "รูปจากเน็ตที่เล็กกว่าจอ คมขึ้นตอนเต็มจอ", [
         ("webphoto_4x.safetensors", 29590440, "9be0228f98156a100d6636d99b373ed2785b999723f9adc4cca504329ab157f2",
          ["https://huggingface.co/Phips/4xNomosWebPhoto_RealPLKSR/resolve/main/4xNomosWebPhoto_RealPLKSR.safetensors"])]),

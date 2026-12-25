@@ -42,6 +42,7 @@ def _load():
             o = ort.SessionOptions()
             o.intra_op_num_threads = max(2, min(8, (os.cpu_count() or 4) // 2))
             _m["det"] = ort.InferenceSession(str(b), o, providers=["CPUExecutionProvider"])
+            _m["rec"] = ort.InferenceSession(str(b.with_name("ppocr_rec.onnx")), o, providers=["CPUExecutionProvider"])
         return _m["lama"], _m["det"]
 
 
@@ -123,6 +124,20 @@ def tone(f: np.ndarray, b: tuple) -> tuple[float, float]:
     return (float(np.percentile(q, 8)), float(np.percentile(q, 92))) if q.size else (0.0, 0.0)
 
 
+def readable(f: np.ndarray, b: tuple) -> float:
+    """อ่านออกเป็นตัวหนังสือแค่ไหน 0-1 (สร้อยคอ/ลายผ้าที่หน้าตาคล้ายตัวหนังสือจะได้ต่ำ)"""
+    rec = _m.get("rec")
+    if rec is None:
+        return 1.0
+    h = b[3] - b[1]
+    q = Image.fromarray(f[max(0, b[1] - int(0.35 * h) - 1):b[3] + int(0.35 * h) + 1, max(0, b[0] - int(0.4 * h)):b[2] + int(0.4 * h)])
+    w = min(640, max(48, round(48 * q.width / q.height)))
+    x = np.asarray(q.resize((w, 48), Image.BILINEAR), np.float32)[..., ::-1] / 127.5 - 1
+    p = rec.run(None, {rec.get_inputs()[0].name: x.transpose(2, 0, 1)[None].astype(np.float32)})[0][0]
+    on = p.argmax(1) > 0
+    return float(p.max(1)[on].mean()) if on.any() else 0.0
+
+
 def _same_tone(t: tuple, st: dict) -> bool:
     return abs(t[0] - st["tone"][0]) <= st["tol"][0] and abs(t[1] - st["tone"][1]) <= st["tol"][1]
 
@@ -141,6 +156,10 @@ def style(imgs: list[np.ndarray], det, zone: tuple = (0.0, 1.0), on: list | None
     can = (cy > (zone[0] - 0.02) * H) & (cy < (zone[1] + 0.02) * H) & np.array([on is None or on[k] for _, k in allb])
     if not can.any():
         return None
+    rd = np.array([readable(imgs[f], b) if c else 0.0 for (b, f), c in zip(allb, can)])
+    read = int((rd > 0.88).sum()) >= 3  # ภาษาที่ตัวอ่านรู้จัก (อังกฤษ/จีน/ญี่ปุ่น) → ใช้ "อ่านออกไหม" กรองได้
+    if read:
+        can &= rd > 0.7
     vote = [(int(((np.abs(cy - c) < 0.5 * h) & (np.abs(hh - h) < 0.35 * h) & can).sum()), k) for k, (c, h) in enumerate(zip(cy, hh)) if can[k]]
     k = max(vote)[1]
     main = (np.abs(hh - hh[k]) < 0.35 * hh[k]) & (np.abs(cy - cy[k]) < 0.5 * hh[k]) & can
@@ -148,7 +167,7 @@ def style(imgs: list[np.ndarray], det, zone: tuple = (0.0, 1.0), on: list | None
     tn = np.array([tone(imgs[f], b) for b, f in allb])
     mid = np.median(tn[main], 0)
     tol = np.clip(3.0 * np.median(np.abs(tn[main] - mid), 0), 60, 140)
-    st = {"h": h, "tone": (float(mid[0]), float(mid[1])), "tol": (float(tol[0]), float(tol[1]))}
+    st = {"read": read, "h": h, "tone": (float(mid[0]), float(mid[1])), "tol": (float(tol[0]), float(tol[1]))}
     lines = [float(cy[k])]
     # 📍 ซับย้ายไปบรรทัดอื่นบางช่วง: ตัวเท่ากัน สีเดียวกัน อยู่กลางจอพอดี เจออย่างน้อย 2 ครั้งที่ความสูงเดิม
     xc = np.array([(b[0] + b[2]) / 2 for b, _ in allb])
@@ -156,7 +175,8 @@ def style(imgs: list[np.ndarray], det, zone: tuple = (0.0, 1.0), on: list | None
     wd = np.array([b[2] - b[0] for b, _ in allb], float)
     for q in np.argsort(-np.array([((np.abs(cy - c) < 0.35 * h) & ok).sum() for c in cy])):
         g = (np.abs(cy - cy[q]) < 0.35 * h) & ok
-        if ok[q] and g.sum() >= 2 and np.ptp(wd[g]) > 0.6 * h and min(abs(cy[q] - c) for c in lines) > 2.0 * h and len(lines) < 4:
+        if ok[q] and g.sum() >= 2 and np.ptp(wd[g]) > 0.6 * h and min(abs(cy[q] - c) for c in lines) > 2.0 * h and len(lines) < 4 \
+                and (not read or np.mean([readable(imgs[allb[m][1]], allb[m][0]) > 0.7 for m in np.flatnonzero(g)]) > 0.6):
             lines.append(float(cy[q]))  # คำเปลี่ยนไปเรื่อยๆ = ซับ · ข้อความเดิมค้างไว้ = เครดิต/ชื่อช่อง ไม่แตะ
     st["lines"] = lines
     ring = []
@@ -210,34 +230,43 @@ def near_lines(img: np.ndarray, det, st: dict) -> list[tuple]:
 def caption_only(img: np.ndarray, row: list[tuple], W: int, st: dict, sure: bool = True) -> list[tuple]:
     """กล่องไหนเป็นซับ (sure=False: ช่วงที่ตัวหาแถบซับบอกว่าไม่มีซับ → ต้องเหมือนซับจริงๆ ถึงนับ)"""
     h = st["h"]
-    return [b for b in row if caption_ok(b, W, st) and _same_tone(tone(img, b), st)
-            and (sure or (b[2] - b[0] > 1.6 * h and 0.7 * h < b[3] - b[1] < 1.65 * h and abs(b[0] + b[2] - W) < 0.08 * W))]
+    got = [b for b in row if caption_ok(b, W, st) and _same_tone(tone(img, b), st)]
+    if st.get("read"):
+        def spot(b):  # คำสั้นมาก (it, a) อ่านได้คะแนนต่ำ แต่ตรงบรรทัดซับเป๊ะและอยู่กลางจอพอดี
+            return abs(b[0] + b[2] - W) < 0.04 * W and min(abs((b[1] + b[3]) / 2 - y) for y in st["lines"]) < 0.35 * h and 0.75 * h < b[3] - b[1] < 1.25 * h
+        return [b for b in got if (r := readable(img, b)) > 0.62 or (r > 0.3 and spot(b))]
+    return [b for b in got if (sure or (b[2] - b[0] > 1.6 * h and 0.7 * h < b[3] - b[1] < 1.65 * h and abs(b[0] + b[2] - W) < 0.08 * W))]
 
 
-def fade(rows: list, raws: list, tiny: list, before: tuple, W: int, st: dict) -> tuple[list, tuple]:
-    """ซับค่อยๆ จางเข้า/ออก: สีเพี้ยนไปแต่อยู่ที่เดิม → นับเป็นซับต่อ และลบเผื่ออีกหนึ่งช่วงตรวจ (ถ้าฉากยังไม่ตัด)"""
-    n = len(rows)
-    rows = [list(r) for r in rows]
-
+def fade(rows: list, raws: list, tiny: list, before: tuple, after: tuple, W: int, st: dict) -> tuple[list, tuple]:
+    """ซับค่อยๆ จางเข้า/ออก: สีเพี้ยนไปแต่อยู่ที่เดิม → นับเป็นซับต่อ และลบเผื่ออีก 1-2 ช่วงตรวจ (ถ้าฉากยังไม่ตัด)
+    before/after = (กล่องซับ, ภาพย่อ) ของจุดตรวจสุดท้ายในชุดก่อน / จุดแรกในชุดถัดไป"""
     def like(b, c):
         return max(abs(x - y) for x, y in zip(b, c)) < 0.035 * W
 
     def same(a, b):
-        return a is not None and b is not None and float(np.abs(a - b).mean()) < 14
-    for ks, step in ((range(n), -1), (range(n - 1, -1, -1), 1)):
+        return a is not None and b is not None and float(np.percentile(np.abs(a - b).mean(-1), 35)) < 10  # ดูส่วนที่ซับไม่ได้บัง
+    R = [list(before[0])] + [list(r) for r in rows] + [list(after[0])]
+    t = [before[1]] + tiny + [after[1]]
+    n = len(rows)
+    for ks, step in ((range(1, n + 1), -1), (range(n, 0, -1), 1)):
         for k in ks:
-            near = rows[k + step] if 0 <= k + step < n else before[0] if k + step < 0 else []
-            rows[k] += [b for b in raws[k] if b not in rows[k] and caption_ok(b, W, st) and any(like(b, c) for c in near)]
-    out = [list(r) for r in rows]
-    for k in range(n):
-        if rows[k] and not st["pill"]:
-            continue
-        prev, pt = (rows[k - 1], tiny[k - 1]) if k else before
-        if prev and same(pt, tiny[k]):
-            out[k] = [b for b in prev if not any(like(b, c) for c in rows[k])] + rows[k]
-        elif k + 1 < n and rows[k + 1] and same(tiny[k], tiny[k + 1]):
-            out[k] = [b for b in rows[k + 1] if not any(like(b, c) for c in rows[k])] + rows[k]
-    return out, (rows[-1], tiny[-1])
+            R[k] += [b for b in raws[k - 1] if b not in R[k] and caption_ok(b, W, st) and any(like(b, c) for c in R[k + step])]
+    last = R[n]
+    for turn in range(2 if st["pill"] else 1):  # แผ่นพื้นหลังจางช้ากว่าตัวหนังสือ → เผื่อ 2 ช่วง
+        out = [list(r) for r in R]
+        for k in range(1, n + 1):
+            if R[k] and not st["pill"]:
+                continue
+            for m in (k - 1, k + 1):
+                if R[m] and same(t[m], t[k]):
+                    out[k] += [b for b in R[m] if not any(like(b, c) for c in out[k])]
+                    if not st["pill"]:
+                        break
+        R = out
+        if not turn:
+            last = R[n]
+    return R[1:n + 1], (last, t[n])
 
 
 def steady(rows: list[list[tuple]], W: int) -> list[list[tuple]]:
@@ -383,8 +412,9 @@ def clean(video: Path, out: Path, dur: float, band: tuple, windows: list | None 
         size, done, painted, warm = W * h * 3, 0, 0, 0.0
         every = max(1, round(fps / 6))
         tail = None  # ภาพที่เติมล่าสุดของชุดก่อน (ต่อชุดไม่กระพริบ)
+        ahead = rd.stdout.read(size * CHUNK)
         while True:
-            buf = rd.stdout.read(size * CHUNK)
+            buf, ahead = ahead, b"" if len(ahead) < size * CHUNK else rd.stdout.read(size * CHUNK)
             T = len(buf) // size
             if not T:
                 break
@@ -394,7 +424,11 @@ def clean(video: Path, out: Path, dur: float, band: tuple, windows: list | None 
             t1 = time.time()
             raws = [near_lines(F[k], det, st) for k in ks]
             rows = [caption_only(F[k], r, W, st, any(s - 0.4 <= t <= e + 0.4 for s, e in spans)) for k, r, t in zip(ks, raws, tt)]
-            rows, last_row = fade(rows, raws, [F[k][::16, ::16].astype(np.int16) for k in ks], last_row, W, st)
+            nx: tuple = ([], None)
+            if len(ahead) >= size:  # ชุดถัดไปเริ่มด้วยซับไหม (ซับที่กำลังจางเข้ามาตรงรอยต่อ)
+                f1 = np.frombuffer(ahead[(q0 := min(every, len(ahead) // size - 1) * size):q0 + size], np.uint8).reshape(h, W, 3)
+                nx = (caption_only(f1, near_lines(f1, det, st), W, st), f1[::16, ::16].astype(np.int16))
+            rows, last_row = fade(rows, raws, [F[k][::16, ::16].astype(np.int16) for k in ks], last_row, nx, W, st)
             rows = steady(rows, W)
             G = []
             for i in range(T):  # ซับเปลี่ยนคำระหว่างจุดที่ตรวจ → รวมกล่องของจุดก่อนและหลัง

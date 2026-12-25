@@ -172,6 +172,12 @@ def match(plan: dict, src: Path, dur: float, work: Path) -> int:
         if frac > HEAD:
             print(f"🎬 ต้นฉบับเป็นคนหน้ากล้อง {frac * 100:.0f}% (คนคือเนื้อหา) → ใช้ภาพตามช่วงเดิม")
             return 0
+        if frac >= 0.15 and sum(need_of(c) for c in talk) >= 10:  # 🙅 ช่วงเปิดเสียงเดิมที่เป็นคนนั่งพูดหน้ากล้อง (ไม่มีซับไทย คนดูฟังไม่รู้เรื่อง) → ตัดทิ้ง
+            for c in [c for c in clips if c.get("keep_audio") and not c.get("song")]:
+                ks = [k for k in range(len(fs)) if c["start"] - step / 2 <= k * step <= c["end"] + step / 2]
+                if ks and float(np.mean([bad[k] for k in ks])) >= 0.7:
+                    clips.remove(c)
+                    print(f"🙅 ตัดช่วงคนพูดหน้ากล้องออก {c['start']:.0f}-{c['end']:.0f} วิ")
         sh = shots(len(fs), step, dur, cuts, E, bad)
         if len(sh) < 2:
             return 0
