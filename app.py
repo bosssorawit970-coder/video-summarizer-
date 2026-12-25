@@ -3382,9 +3382,42 @@ async def delete_asset(req: Request):
     f = ASSETS / kind / name
     if not f.is_file():
         return JSONResponse({"error": "ไม่พบไฟล์"}, status_code=404)
-    f.unlink()
-    f.with_name(f.name + ".credit.json").unlink(missing_ok=True)  # ✨ เครดิตของเพลงที่โปรแกรมหาให้
+    if kind == "music" and any(_job_busy(j) and (name in _songs_of(j) or name.startswith("✨")) for j in jobs.values()):
+        return JSONResponse({"error": "มีคลิปกำลังทำอยู่ ลบได้ตอนทำเสร็จ"}, status_code=409)
+    for k in range(6):  # Windows ล็อกไฟล์ไว้ครู่หนึ่งถ้าเพิ่งกดฟัง → รอแล้วลองใหม่
+        try:
+            f.unlink(missing_ok=True)
+            break
+        except OSError:
+            if k == 5:
+                return JSONResponse({"error": "ไฟล์นี้ถูกเปิดอยู่ ลองอีกครั้ง"}, status_code=409)
+            await asyncio.sleep(0.5)
+    P.free_file(f.with_name(f.name + ".credit.json"))  # ✨ เครดิตของเพลงที่โปรแกรมหาให้
+    if kind == "music" and name.startswith("✨"):
+        import musicfind as MF
+        MF.skipped(ASSETS / "music", add=name)
     return JSONResponse({"ok": True})
+
+
+def _job_busy(j: dict) -> bool:
+    return j.get("status") in ("queued", "analyzing", "rendering") or any((j.get(k) or {}).get("status") == "working" for k in ("cut", "fb", "capcut", "gshorts"))
+
+
+def _songs_of(j: dict) -> set[str]:
+    """เพลงที่คลิปนี้ใช้อยู่"""
+    o = j.get("opts") or {}
+    s = {d.get("music") for d in (j.get("render_opts"), o.get("render"), o.get("auto_cut"), j.get("cut")) if isinstance(d, dict)}
+    s |= {m.get("name") for m in ((j.get("edl") or {}).get("music") or []) if isinstance(m, dict)}
+    return {x for x in s if isinstance(x, str) and x and x != "__auto__"}
+
+
+async def music_use_api(_: Request):
+    """เพลงไหนใช้อยู่ในกี่คลิป (ให้เห็นก่อนกดลบ)"""
+    n: dict[str, int] = {}
+    for j in list(jobs.values()):
+        for s in _songs_of(j):
+            n[s] = n.get(s, 0) + 1
+    return JSONResponse(n)
 
 
 async def prefs_api(req: Request):
@@ -5517,7 +5550,7 @@ async def sfxlib_file(req: Request):
 
 
 async def list_assets(_: Request):
-    return JSONResponse({k: sorted(p.name for p in (ASSETS / k).glob("*") if p.is_file() or (k == "mascot" and p.is_dir()))
+    return JSONResponse({k: sorted(p.name for p in (ASSETS / k).glob("*") if (p.is_file() and p.suffix.lower() in ASSET_EXT[k]) or (k == "mascot" and p.is_dir()))
                          if (ASSETS / k).exists() else [] for k in ASSET_EXT})
 
 
@@ -6645,6 +6678,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/scenes/{i}/ref", ref_scene, methods=["POST"]),
     Route("/api/jobs/{jid}/scenes/{i}/videos", video_scene, methods=["POST"]),
     Route("/api/assets", list_assets, methods=["GET"]),
+    Route("/api/musicuse", music_use_api),
     Route("/api/motion", create_motion, methods=["POST"]),
     Route("/api/jobs/{jid}/retry", retry_job, methods=["POST"]),
     Route("/api/motion/{mid}", get_motion),

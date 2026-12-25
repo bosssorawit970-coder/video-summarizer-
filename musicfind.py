@@ -95,6 +95,19 @@ def _safe(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip(" .-")[:40] or "track"
 
 
+def skipped(music_dir: Path, add: str = "") -> list[str]:
+    """รายชื่อเพลง ✨ ที่บอสลบทิ้ง (เก็บนอกโฟลเดอร์เพลง จะได้ไม่โผล่ในรายการ)"""
+    f = Path(music_dir).parent / "music_skip.json"
+    try:
+        got = [str(x) for x in json.loads(f.read_text(encoding="utf-8"))]
+    except (OSError, ValueError, TypeError):
+        got = []
+    if add and add not in got:
+        got = (got + [add])[-500:]
+        f.write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
+    return got
+
+
 def download(t: dict, dest: Path, max_sec: int = 420) -> Path | None:
     """โหลดเพลง → แปลงเป็น mp3 (ตัดไม่เกิน 7 นาที) + ไฟล์เครดิต .credit.json คืน path หรือ None ถ้าเสีย"""
     dest.mkdir(parents=True, exist_ok=True)
@@ -102,6 +115,8 @@ def download(t: dict, dest: Path, max_sec: int = 420) -> Path | None:
     out = dest / name
     if out.exists():
         return out
+    if name in skipped(dest):  # 🗑 เพลงที่บอสลบทิ้งแล้ว ไม่หยิบกลับมาอีก
+        return None
     raw = dest / f".dl_{abs(hash(t['url'])) % 10**8}"
     try:
         req = urllib.request.Request(t["url"], headers=UA)

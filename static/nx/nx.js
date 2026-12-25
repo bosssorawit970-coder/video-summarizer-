@@ -207,7 +207,7 @@ function useMode(k) {
   setRadio("mode", k); if (mode() !== k) return; modeChanged();
   const L = prefs.last?.[k]; if (!L) return;
   for (const [id, v] of Object.entries(L.v || {})) {
-    if (id in extra) { extra[id] = v; continue; }
+    if (id in extra) { extra[id] = id === "nxCutMusic" && v && v !== "__auto__" && !(assets.music || []).includes(v) ? "__auto__" : v; continue; }  // เพลงที่จำไว้ถูกลบแล้ว → ตามช่วงเรื่อง
     const e = q("#" + id); if (!e || (e.tagName === "SELECT" && ![...e.options].some(o => o.value === String(v)))) continue;
     e.value = v; e.dispatchEvent(new Event(e.type === "range" ? "input" : "change", {bubbles: true}));
   }
@@ -231,7 +231,7 @@ function lastPaint() {
 }
 
 // ── เพลง: จาก YouTube / ไฟล์ในมือถือ / ฟัง (ใช้ทั้งแผ่นตั้งค่าและหน้าแก้คลิป) ──
-const musBtns = (to, can) => `<div class="nxMus"><button type="button" class="nxLine ytmOpen" data-to="${to}">เพลงจาก YouTube</button><button type="button" class="nxLine" id="nxMusU">+ ไฟล์เพลง</button><button type="button" class="nxLine" id="nxMusH"${can ? "" : " disabled"}>ฟัง</button></div>`;
+const musBtns = (to, can) => `<div class="nxMus"><button type="button" class="nxLine ytmOpen" data-to="${to}">เพลงจาก YouTube</button><button type="button" class="nxLine" id="nxMusU">+ ไฟล์เพลง</button><button type="button" class="nxLine" id="nxMusH"${can ? "" : " disabled"}>ฟัง</button><button type="button" class="nxLine" id="nxMusD"${(assets.music || []).length ? "" : " disabled"}>ลบ</button></div>`;
 const hearStop = () => { if (NX.au) { NX.au.pause(); NX.au = null; } const b = q("#nxMusH"); if (b) b.textContent = "ฟัง"; };
 const SNAP = ["music0", "logo0", "mascot0", "mascotPos0", "gstyle0", "end0", "mascotEnd", "sfxLib0"];  // โหลดรายชื่อเพลงใหม่แล้วช่องพวกนี้เด้งกลับค่าเก่า → จำไว้คืนให้
 let snap = [];
@@ -241,6 +241,32 @@ function musWire(cur) {
   q("#nxMusU").onclick = () => { keep(); q(view === "nxEdit" ? '[data-up="music"][data-to="music"]' : '[data-up="music"]:not([data-to])').click(); };
   q("#nxMusH").onclick = () => { if (NX.au) return hearStop(); const n = cur(); if (!n || n === "__auto__") return;
     NX.au = new Audio(`/api/assets/music/${encodeURIComponent(n)}`); NX.au.volume = .6; NX.au.onended = hearStop; NX.au.play().catch(hearStop); q("#nxMusH").textContent = "หยุด"; };
+  q("#nxMusD").onclick = () => musicDel(cur());
+}
+// ── ลบเพลงออกจากคลัง: เพลงที่เลือกอยู่ขึ้นก่อน · แตะ "ลบ" แล้วแตะ "ยืนยัน" (ไม่มีหน้าต่างเด้ง) ──
+async function musicDel(cur) {
+  hearStop(); const ed = view === "nxEdit", y = q("#nxSheet").scrollTop, name = n => n.replace(/\.(mp3|m4a|aac|wav|ogg|opus)$/i, "");
+  const all = assets.music || [], mine = all.filter(n => n[0] !== "✨" && n !== cur), auto = all.filter(n => n[0] === "✨" && n !== cur);
+  const row = n => `<div class="nxSong" data-n="${h(n)}"><span>${h(name(n))}<small></small></span><button type="button" class="nxLine" data-p>ฟัง</button><button type="button" class="nxLine" data-d>ลบ</button></div>`;
+  const part = (t, l) => l.length ? `<div class="nxSongT">${t}</div>${l.map(row).join("")}` : "";
+  const s = sheet(`<h2>ลบเพลง</h2><div class="nxHint">คลิปที่ทำเสร็จแล้วไม่กระทบ</div><div id="nxSongs">${part("เลือกอยู่", all.includes(cur) ? [cur] : [])}${part("เพลงของฉัน", mine)}${part("เพลงที่โปรแกรมหามา", auto)}</div><button type="button" class="nxMain" data-x="ok" id="nxSongX" style="margin-top:12px">เสร็จแล้ว</button>`);
+  q("#nxSongX").onclick = () => { hearStop(); if (ed) { sheetClose(); editPaint(); } else { openSettings(); q("#nxSheet").scrollTop = y; lastPaint(); } };
+  let armed = null, tm = 0; const calm = () => { clearTimeout(tm); if (armed) { armed.classList.remove("on"); armed.textContent = "ลบ"; armed = null; } };
+  const quiet = () => { hearStop(); qa("#nxSongs [data-p]").forEach(b => b.textContent = "ฟัง"); };
+  q("#nxSongs").onclick = async e => {
+    const b = e.target.closest("button"), r = b?.closest(".nxSong"); if (!r) return calm(); const n = r.dataset.n;
+    if ("p" in b.dataset) { calm(); const was = b.textContent === "หยุด"; quiet(); if (was) return;
+      NX.au = new Audio(`/api/assets/music/${encodeURIComponent(n)}`); NX.au.volume = .6; NX.au.onended = quiet; NX.au.play().catch(quiet); b.textContent = "หยุด"; return; }
+    if (armed !== b) { calm(); armed = b; b.classList.add("on"); b.textContent = "ยืนยัน"; tm = setTimeout(calm, 5000); return; }
+    clearTimeout(tm); armed = null; quiet(); b.disabled = true; b.textContent = "กำลังลบ";
+    try { await api(`/api/assets/music/${encodeURIComponent(n)}`, {method: "DELETE"}); }
+    catch (x) { b.disabled = false; b.classList.remove("on"); b.textContent = "ลบ"; r.querySelector("small").textContent = x.message || "ลบไม่ได้ ลองอีกครั้ง"; return; }
+    assets.music = (assets.music || []).filter(m => m !== n); fillAssets(); if (store.get("music", "") === n) store.set("music", "");
+    if (extra.nxCutMusic === n) extra.nxCutMusic = "__auto__"; if (edOpt?.music === n) delete edOpt.music;
+    const t = r.previousElementSibling, last = t?.classList.contains("nxSongT") && !r.nextElementSibling?.classList.contains("nxSong"); r.remove(); if (last) t.remove();
+    if (!q("#nxSongs .nxSong")) q("#nxSongs").innerHTML = `<div class="nxHint" style="padding:18px 0">ยังไม่มีเพลงในคลัง</div>`;
+  };
+  const use = await api("/api/musicuse").catch(() => ({})); qa("#nxSongs .nxSong").forEach(r => { const k = use[r.dataset.n]; if (k) r.querySelector("small").textContent = `ใช้อยู่ใน ${k} คลิป ถ้าแก้คลิปนั้นอีก เพลงจะหาย`; });
 }
 document.addEventListener("musicsaved", e => {  // เพลงใหม่เข้าโปรแกรมแล้ว → เลือกให้เลย
   if (!on || !q("#nxMusH")) return; const n = e.detail; hearStop();
