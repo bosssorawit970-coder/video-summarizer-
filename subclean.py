@@ -280,7 +280,7 @@ def paint(imgs: list[np.ndarray], masks: list[np.ndarray]) -> list[np.ndarray]:
     for i in range(0, len(imgs), step):
         x = np.stack([np.asarray(Image.fromarray(a).resize((w, h), Image.BILINEAR)) for a in imgs[i:i + step]])
         m = np.stack([np.asarray(Image.fromarray(a).resize((w, h), Image.NEAREST)) for a in masks[i:i + step]])
-        with torch.inference_mode():
+        with torch.inference_mode(), torch.jit.optimized_execution(False):  # ไม่ต้องอุ่นเครื่องใหม่ทุกครั้งที่ขนาดภาพเปลี่ยน
             y = lama(torch.from_numpy(x).to(dev).permute(0, 3, 1, 2).float() / 255, torch.from_numpy(m).to(dev)[:, None].float())
         y = (y.clamp(0, 1) * 255).byte().permute(0, 2, 3, 1).cpu().numpy()
         out += [np.asarray(Image.fromarray(a).resize((W, H), Image.BICUBIC)) for a in y]
@@ -377,6 +377,7 @@ def clean(video: Path, out: Path, dur: float, band: tuple, windows: list | None 
                               stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
         at = [k for s, e in fr for k in range(s, e)] + [fr[-1][1]] * CHUNK  # เฟรมที่อ่าน → เวลาในคลิป
         last_row: tuple = ([], None)
+        tm = [0.0, 0.0]  # เวลาหาซับ / เติมภาพ (ไว้ดูใน log)
         size, done, painted, warm = W * h * 3, 0, 0, 0.0
         every = max(1, round(fps / 6))
         tail = None  # ภาพที่เติมล่าสุดของชุดก่อน (ต่อชุดไม่กระพริบ)
@@ -388,6 +389,7 @@ def clean(video: Path, out: Path, dur: float, band: tuple, windows: list | None 
             F = np.frombuffer(buf[:T * size], np.uint8).reshape(T, h, W, 3)
             ks = sorted(set(range(0, T, every)) | {T - 1})
             tt = [at[done + k] / fps for k in ks]
+            t1 = time.time()
             raws = [near_lines(F[k], det, st) for k in ks]
             rows = [caption_only(F[k], r, W, st, any(s - 0.4 <= t <= e + 0.4 for s, e in spans)) for k, r, t in zip(ks, raws, tt)]
             rows, last_row = fade(rows, raws, [F[k][::16, ::16].astype(np.int16) for k in ks], last_row, W, st)
@@ -410,19 +412,27 @@ def clean(video: Path, out: Path, dur: float, band: tuple, windows: list | None 
                 keys.append(i)
                 ref[i] = i
             masks = {i: to_mask(list(G[i]), h, W, st["pill"]) for i in keys}
+            t2 = time.time()
             fills = dict(zip(keys, paint_near([F[i] for i in keys], [masks[i] for i in keys], int(2 * pad + 2.2 * st["h"])))) if keys else {}
+            tm[0] += t2 - t1
+            tm[1] += time.time() - t2
             painted += len(keys)
             res = F.copy()
-            sm = {i: soft(masks[i]) for i in keys}
+            sm, bb = {}, {}
+            for i in keys:  # ผสมเฉพาะกรอบรอบซับ (ไม่ต้องคำนวณทั้งแถบ)
+                yy, xx = np.flatnonzero(masks[i].any(1)), np.flatnonzero(masks[i].any(0))
+                bb[i] = (slice(max(0, int(yy[0]) - 6), int(yy[-1]) + 7), slice(max(0, int(xx[0]) - 6), int(xx[-1]) + 7))
+                sm[i] = soft(masks[i][bb[i]])
             nxt = {k: v for k, v in zip(keys, keys[1:])}
             for i, k in ref.items():
-                y = fills[k]
+                q = bb[k]
+                y = fills[k][q]
                 if i != k and k in nxt and nxt[k] - i == 1 and G[nxt[k]] == G[k]:
-                    y = ((y.astype(np.uint16) + fills[nxt[k]]) // 2).astype(np.uint8)  # เฟรมคั่น = เฉลี่ยสองข้าง
+                    y = ((y.astype(np.uint16) + fills[nxt[k]][q]) // 2).astype(np.uint8)  # เฟรมคั่น = เฉลี่ยสองข้าง
                 elif i == k and i == 0 and tail is not None and tail[0] == G[0]:
-                    y = ((y.astype(np.uint16) + tail[1]) // 2).astype(np.uint8)
+                    y = ((y.astype(np.uint16) + tail[1][q]) // 2).astype(np.uint8)
                 s = sm[k]
-                res[i] = ((y.astype(np.uint32) * s + F[i].astype(np.uint32) * (256 - s)) >> 8).astype(np.uint8)
+                res[i][q] = ((y.astype(np.uint32) * s + F[i][q].astype(np.uint32) * (256 - s)) >> 8).astype(np.uint8)
             tail = (G[T - 1], fills[ref[T - 1]]) if G[T - 1] else None
             wr.stdin.write(res.tobytes())
             done += T
@@ -431,7 +441,7 @@ def clean(video: Path, out: Path, dur: float, band: tuple, windows: list | None 
                 warm = el  # ชุดแรกรวมเวลาเปิดโมเดล/อุ่นเครื่อง → ไม่เอามาคิดความเร็ว
             need = warm + (el - warm) / max(1, done - CHUNK) * (total - CHUNK)
             if done < total and (el > cap or (done >= CHUNK * 4 and need > cap * 1.15)):
-                raise TimeoutError(f"ต้องใช้ราว {need:.0f} วิ เกินเพดาน {cap:.0f} วิ")
+                raise TimeoutError(f"ต้องใช้ราว {need:.0f} วิ เกินเพดาน {cap:.0f} วิ (เปิดเครื่อง {t_look:.0f} ชุดแรก {warm - t_look:.0f} หาซับ {tm[0]:.1f} เติม {tm[1]:.1f} ใน {done}/{total} เฟรม)")
         wr.stdin.close()
         wr.wait(timeout=60)
         rd.wait(timeout=20)
@@ -445,7 +455,7 @@ def clean(video: Path, out: Path, dur: float, band: tuple, windows: list | None 
             cur, o = f"b{k + 1}", o + e - s
         P.run(["ffmpeg", "-y", "-v", "error", "-i", str(video), "-i", str(tmp), "-filter_complex", fc.rstrip(";"), "-map", f"[{cur}]", "-map", "0:a?",
                "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", "-c:a", "copy", str(out)], timeout=180)
-        print(f"⏱ 🧽 ลบซับฝังแล้วเติมภาพ: {sum(e - s for s, e in use):.0f} วิของต้นฉบับ · เติม {painted} ภาพ{' (ซับมีแผ่นพื้น)' if st['pill'] else ''} · ซับ {len(st['lines'])} บรรทัด · หาซับ {t_look:.0f} วิ · รวม {time.time() - t0:.1f} วิ")
+        print(f"⏱ 🧽 ลบซับฝังแล้วเติมภาพ: {sum(e - s for s, e in use):.0f} วิของต้นฉบับ · เติม {painted} ภาพ{' (ซับมีแผ่นพื้น)' if st['pill'] else ''} · ซับ {len(st['lines'])} บรรทัด · เปิดเครื่อง {t_look:.0f} หาซับ {tm[0]:.0f} เติม {tm[1]:.0f} วิ · รวม {time.time() - t0:.1f} วิ")
         return out
     except Exception as e:
         print("🧽 ลบซับไม่ได้ (เบลอแบบเดิม):", str(e)[-160:] or type(e).__name__)
