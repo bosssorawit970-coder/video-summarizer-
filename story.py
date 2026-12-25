@@ -3260,6 +3260,8 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
     heavy = heavy_plan(scenes) if (brand or {}).get("sfx_calm", True) else [True] * len(scenes)
     if (brand or {}).get("sfx_calm", True):
         calm_visual(scenes)
+    import mapfx as MX
+    map_left = MX.CAP  # 🗺 เวลาวาดแผนที่รวมทั้งคลิป
     for k, s in enumerate(scenes):
         i = ids[k]  # ลำดับฉากเดิมในบท (กล้อง/สไตล์/แคชตรงกับคลิปหลัก)
         text, narr = texts[k], narrs[k]
@@ -3277,9 +3279,12 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
             if sc["_open"] == "cover":
                 sc["_cov_flash"] = 1  # อยู่ในกุญแจแคช → ทำฉากแรกใหม่ฉากเดียว
         src = moving.get(k) or scene_dir / s["img"]
-        if isinstance(s.get("gfx"), dict) and s["gfx"].get("auto") and (k in moving or s.get("footage") or str(s.get("img") or "").lower().endswith(".mp4")):
+        is_map = isinstance(s.get("gfx"), dict) and s["gfx"].get("kind") == "map" and not (s["gfx"].get("auto") and (s.get("footage") or str(s.get("img") or "").startswith("mine_")))
+        if is_map and s["gfx"].get("auto") and not all(p_["name"] in (s.get("narration") or "") for p_ in s["gfx"].get("places") or []):
+            is_map, s = False, {**s, "gfx": None}  # บอสแก้บทแล้วไม่พูดถึงที่นี่แล้ว → กลับไปใช้ภาพ
+        if not is_map and isinstance(s.get("gfx"), dict) and s["gfx"].get("auto") and (k in moving or s.get("footage") or str(s.get("img") or "").lower().endswith(".mp4")):
             print(f"🎬 ฉาก {k + 1} เป็นคลิปวิดีโอ → ไม่ทับด้วยกราฟิกที่โปรแกรมเลือกเอง")  # รูปนิ่งของบอสใส่ได้ (กราฟิกใช้รูปนั้นเป็นพื้น · บอสอนุญาต 21 ธ.ค.)
-        elif sc.get("_fast") and sc.get("_nums"):  # ⚡ ตัวเลขเด้งทับภาพที่เปลี่ยนเรื่อยๆ แทนวิดีโอกราฟิกภาพเดียวค้าง (เร็วกว่าด้วย)
+        elif not is_map and sc.get("_fast") and sc.get("_nums"):  # ⚡ ตัวเลขเด้งทับภาพที่เปลี่ยนเรื่อยๆ แทนวิดีโอกราฟิกภาพเดียวค้าง (เร็วกว่าด้วย)
             sc["graphic"] = None
         elif isinstance(s.get("gfx"), dict) and narr:  # 🎬 ฉากกราฟิก 3D (บอสเลือกในหน้าตัดต่อ) แทนภาพ · วาดไม่ได้ → ใช้ภาพเดิม
             try:
@@ -3308,7 +3313,15 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
                     if not pt:
                         raise RuntimeError(f"หา \"{s['gfx'].get('name')}\" ในภาพไม่เจอ")
                     s["gfx"]["pt"] = pt
-                GX.render(s["gfx"], gd, gf, scene_dir.parent / "gfx_cache", Wg, Hg, bg=bgi, bg2=bg2)
+                tm_ = _time.time()
+                try:
+                    if gk_ == "map":
+                        MX.scene(s["gfx"], gd, gf, scene_dir.parent / "gfx_cache", Wg, Hg, max(1.0, map_left), scene_dir / s["img"] if s.get("img") else None, s, i, workdir, layout)
+                    else:
+                        GX.render(s["gfx"], gd, gf, scene_dir.parent / "gfx_cache", Wg, Hg, bg=bgi, bg2=bg2)
+                finally:
+                    if gk_ == "map":
+                        map_left -= _time.time() - tm_
                 src = gf
                 sc.update(own_video=True, img_locked=True, cam="still", graphic=None)
                 for k_ in ("_shots", "_fast", "badge", "quote"):

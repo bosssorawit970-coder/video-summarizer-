@@ -565,7 +565,8 @@ let sc = [], base = [], fixL = [], fixI = 0, pickN = "";
 const srcOf = n => `/api/jobs/${job.id}/scenes/${isV(n) ? n.replace(/\.\w+$/, ".png") : n}`;
 const wide = () => (job.render_opts?.layout || job.opts?.render?.layout) === "original";
 const isTalk = () => job.opts?.mode === "talk" && !job.multi && job.opts?.talk_style !== "song";  // สรุปจากลิงก์: แก้เป็นช่วง ไม่ใช่ฉากภาพ
-const sig = s => JSON.stringify([s.img, s.narration, !!s.keep_audio, !!s.show, !!s.cut]);
+const sig = s => JSON.stringify([s.img, s.narration, !!s.keep_audio, !!s.show, !!s.cut, isMap(s)]);
+const isMap = s => s.gfx?.kind === "map", mapTx = s => (s.gfx?.places || []).map(p => p.name).join(" → ");
 const load = () => { sc = ((isTalk() ? job.plan?.clips : job.plan?.scenes) || []).map(s => ({...s})); base = sc.map(sig); edOpt = {}; };
 const cands = s => { const m = s.opt_match || {}; const o = [...new Set([s.img, ...(s.options || [])])].filter(Boolean); return [o[0], ...o.slice(1).sort((a, b) => (m[b] || 0) - (m[a] || 0))]; };
 const picBtn = (n, onP, cap = "") => `<button type="button" class="nxPic${wide() ? " w169" : ""}" data-n="${h(n)}" aria-pressed="${onP}"><img alt="" src="${srcOf(n)}">${cap ? `<span class="c">${cap}</span>` : ""}</button>`;
@@ -617,7 +618,7 @@ function editPaint() {
   const b = q("#nxEditB"), r = job.render_opts || job.opts?.render || {}; qa("#nxEdit .nxTab").forEach(t => t.setAttribute("aria-selected", t.dataset.tab === tab));
   const wk = new Set((job.weak || []).map(x => x.i)), ch = new Set(changed()), talk = isTalk();
   q('#nxEdit .nxTab[data-tab="pic"]').hidden = talk;
-  if (tab === "pic") b.innerHTML = `<div class="nxHint" style="margin:0 4px 10px">แตะภาพที่อยากเปลี่ยน</div><div class="nxGrid${wide() ? " w169" : ""}">${sc.map((s, i) => `<button type="button" class="nxShot" data-i="${i}"><span class="im">${s.img ? `<img loading="lazy" alt="" src="${srcOf(s.img)}">` : ""}${ch.has(i) ? '<span class="tag2 ch">แก้แล้ว</span>' : wk.has(i) && !s.checked ? '<span class="tag2">ไม่แน่ใจ</span>' : ""}</span><span class="cap">${h(s.narration || "")}</span></button>`).join("")}</div>`;
+  if (tab === "pic") b.innerHTML = `<div class="nxHint" style="margin:0 4px 10px">แตะภาพที่อยากเปลี่ยน</div><div class="nxGrid${wide() ? " w169" : ""}">${sc.map((s, i) => `<button type="button" class="nxShot" data-i="${i}"><span class="im">${s.img ? `<img loading="lazy" alt="" src="${srcOf(s.img)}">` : ""}${ch.has(i) ? '<span class="tag2 ch">แก้แล้ว</span>' : wk.has(i) && !s.checked ? '<span class="tag2">ไม่แน่ใจ</span>' : isMap(s) ? '<span class="tag2 map">แผนที่</span>' : ""}</span><span class="cap">${h(s.narration || "")}</span></button>`).join("")}</div>`;
   if (tab === "text" && talk) {
     b.innerHTML = `<div class="nxHint" style="margin:0 4px 10px">แก้ช่วงไหน พากย์ใหม่เฉพาะช่วงนั้น</div>` + sc.map((s, i) => `<div class="nxLineTxt${ch.has(i) ? " ch" : ""}${s.cut ? " cut" : ""}"><label for="nxT${i}">ช่วง ${i + 1}</label>
       ${s.cut ? `<div class="nxHint">ตัดช่วงนี้ออกแล้ว</div>` : s.keep_audio || !(s.narration || "").trim() && !s.edit ? `<div class="nxHint">ใช้เสียงจริงจากคลิปต้นฉบับ</div>` : `<textarea id="nxT${i}" data-i="${i}" maxlength="600" rows="2">${h(s.narration || "")}</textarea>`}
@@ -646,8 +647,10 @@ function editPaint() {
   savePaint();
 }
 const grow = t => { t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px"; };
+const mapSheet = (n, tx, pl, w) => sheet(`<h2>${w} ${n}</h2><div class="nxHint" style="margin-bottom:10px">${h(tx || "")}</div><div class="nxGood">${w}นี้เป็นแผนที่เคลื่อนไหว ${h(pl)}</div><button type="button" class="nxMain" data-x="pic" style="margin-top:12px">ใช้รูปแทนแผนที่</button>`);
 function shotSheet(i) {
   const s = sc[i]; let cur = s.img;
+  if (isMap(s)) { const mt = mapSheet(i + 1, s.narration, mapTx(s), "ฉาก"); mt.onclick = e => { if (!e.target.closest("[data-x]")) return; mt.onclick = null; delete s.gfx; s.checked = true; editPaint(); shotSheet(i); }; return; }
   const st = sheet(`<h2>ฉาก ${i + 1}</h2><div class="nxHint" style="margin-bottom:10px">${h(s.narration || "")}</div><img class="nxBig" id="nxBig" alt=""><div class="nxThumbs" id="nxTh"></div>
     <div class="nx2"><button type="button" class="nxLine" data-x="find">หาภาพเพิ่ม</button><button type="button" class="nxLine" data-x="mine">ใช้รูปของฉัน</button></div>${cfg?.videos ? `<button type="button" class="nxLine" data-x="vid" style="margin-top:8px">หาคลิปวิดีโอฟรี</button>` : ""}
     <div class="nxHint" id="nxShM" style="min-height:21px;margin:8px 2px" aria-live="polite"></div><button type="button" class="nxMain" data-x="ok">ใช้ภาพนี้</button>`);
@@ -692,7 +695,7 @@ function shotsPaint() {
   const S = job.shots || [], b = S.map((x, i) => i).filter(i => !S[i].head && (S[i].text || "").trim()), bad = new Set((job.imgchk?.items || []).map(x => x.i)); let last = "";
   const src = n => `/api/jobs/${job.id}/own/${encodeURIComponent(n.replace(/\.(mp4|mov|m4v|webm|mkv)$/i, ".png"))}`;
   q("#nxShots").innerHTML = `<div class="nxHint" style="margin-bottom:10px">แตะภาพที่อยากเปลี่ยน แล้วกดทำใหม่ด้านล่าง ทำเฉพาะที่แก้</div><div class="nxGrid w169">${b.map(i => { const n = S[i].own || S[i].auto || last; last = n;
-    return `<button type="button" class="nxShot" data-s="${i}"><span class="im">${n ? `<img loading="lazy" alt="" src="${src(n)}">` : ""}${bad.has(i) ? '<span class="tag2">ไม่แน่ใจ</span>' : ""}</span><span class="cap">${h(S[i].text)}</span></button>`; }).join("")}</div><button type="button" class="nxMain" id="nxReCut" style="margin-top:14px">ทำคลิปใหม่ เฉพาะที่แก้</button>`;
+    return `<button type="button" class="nxShot" data-s="${i}"><span class="im">${n ? `<img loading="lazy" alt="" src="${src(n)}">` : ""}${isMap(S[i]) ? '<span class="tag2 map">แผนที่</span>' : bad.has(i) ? '<span class="tag2">ไม่แน่ใจ</span>' : ""}</span><span class="cap">${h(S[i].text)}</span></button>`; }).join("")}</div><button type="button" class="nxMain" id="nxReCut" style="margin-top:14px">ทำคลิปใหม่ เฉพาะที่แก้</button>`;
   q("#nxReCut").onclick = () => { q("#cutBtn").click(); setTimeout(() => openJob(job.id), 900); };
 }
 async function longCopy() {
@@ -739,7 +742,9 @@ function wire() {
     editPaint(); if (k === "talk") q("#nxT" + m.dataset.i)?.focus(); });
   q("#nxEditB").addEventListener("input", e => { const i = e.target.dataset.i; if (i == null) return; sc[i].narration = e.target.value; grow(e.target); e.target.closest(".nxLineTxt").classList.toggle("ch", changed().includes(+i)); savePaint(); });
   q("#nxSave").onclick = saveEdit; q("#nxLEd").onclick = () => edOpen(); q("#nxLCh").onclick = longCopy;
-  q("#nxShots").onclick = e => { const b = e.target.closest("[data-s]"); if (b) openPick(+b.dataset.s); };
+  q("#nxShots").onclick = e => { const b = e.target.closest("[data-s]"); if (!b) return; const i = +b.dataset.s, s = job.shots[i]; if (!isMap(s)) return openPick(i);
+    const mt = mapSheet(i + 1, s.text, mapTx(s), "ช็อต"); mt.onclick = async e => { const x = e.target.closest("[data-x]"); if (!x) return; x.disabled = true;
+      try { job.shots = (await jpost(`/api/jobs/${job.id}/shots/${i}/look`, {gfx: {}})).shots; mt.onclick = null; sheetClose(); shotsPaint(); } catch (er) { alert(er.message); x.disabled = false; } }; };
   q("#nxLCut").onclick = () => { q("#cutBtn").click(); setTimeout(() => openJob(job.id), 900); };
 }
 async function ready() {  // หน้าเดิมโหลดการตั้งค่าเสร็จแล้ว

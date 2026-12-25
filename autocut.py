@@ -584,7 +584,8 @@ def _user_gfx(scenes: list[dict], sc: list[dict], sd: Path, cache: Path, progres
     if not todo:
         return 0
     import gfx3d as GX
-    n = 0
+    import mapfx as MX
+    n, left = 0, MX.CAP
     for j, (k, x, s) in enumerate(todo):
         g = (s.get("_parts") or [s])[0]["gfx"]
         if progress:
@@ -614,7 +615,15 @@ def _user_gfx(scenes: list[dict], sc: list[dict], sd: Path, cache: Path, progres
                 if not pt:
                     raise RuntimeError(f"หา \"{g.get('name')}\" ในภาพไม่เจอ")
                 g["pt"] = pt
-            GX.render(g, float(x.get("_D") or (s["b"] - s["a"])), out, cache, bg=bgi, bg2=bg2)
+            tm_, is_map = time.time(), g.get("kind") == "map"
+            try:
+                dur_ = float(x.get("_D") or (s["b"] - s["a"]))
+                if is_map:
+                    MX.scene(g, dur_, out, cache, 1920, 1080, max(1.0, left), sd / str(x["img"]) if x.get("img") else None, x, k, sd, "original")
+                else:
+                    GX.render(g, dur_, out, cache, bg=bgi, bg2=bg2)
+            finally:
+                left -= time.time() - tm_ if is_map else 0
         except Exception as e:
             print(f"วาดฉากกราฟิกฉาก {k + 1} ไม่ได้ ใช้ภาพเดิม:", str(e)[-200:])
             continue

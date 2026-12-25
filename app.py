@@ -1923,6 +1923,9 @@ def do_autocut(jid: str, o: dict) -> None:
                 if GX.find_browser():
                     picks = GX.auto_pick([shots[i]["text"] for i in body_i], prov, mx)
                     for k_, g in picks.items():
+                        own_ = str(shots[body_i[k_]].get("own") or "")
+                        if g.get("kind") == "map" and own_ and not own_.startswith("foot_"):
+                            continue  # บอสใส่รูปเองช็อตนี้ → ไม่เอาแผนที่ไปทับ
                         shots[body_i[k_]]["gfx"] = g
                     if picks:
                         (d / "shots.json").write_text(json.dumps(shots, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -4221,6 +4224,8 @@ def _set_own(jid: str, idx: int, name: str, pin: bool = True) -> list[dict]:
     sh[idx].pop("pin", None)
     if pin and name:  # 📌 บอสเลือกเอง → ตัวตรวจภาพไม่แตะช็อตนี้อีก
         sh[idx]["pin"] = True
+        if (sh[idx].get("gfx") or {}).get("kind") == "map":  # 🗺 เลือกรูปเอง = ใช้รูปแทนแผนที่
+            sh[idx].pop("gfx", None)
     sh[idx].pop("hold", None)  # บอสเลือกภาพเอง → ไม่ใช้ภาพแทนที่โปรแกรมเปลี่ยนให้ตอนภาพค้างนาน
     if name.startswith("auto_"):  # 🤖 ภาพที่โปรแกรมหาให้ (ของช็อตอื่น/ตัวเลือกอื่น) → ยังนับเป็นภาพของโปรแกรม (ปรับสี/ตัดหลายภาพได้)
         sh[idx].pop("own", None)

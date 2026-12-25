@@ -153,6 +153,7 @@ body.nx .nxShot{border:0;background:none;padding:0;text-align:left;color:var(--i
 .nxGrid.w169{grid-template-columns:repeat(2,minmax(0,1fr))}.nxGrid.w169 .im{height:98px}
 .nxShot img{width:100%;height:100%;object-fit:cover;display:block}
 .nxShot .tag2{position:absolute;left:6px;top:6px;border-radius:8px;padding:2px 7px;font-size:13px;font-weight:600;background:#ffc53d;color:#17181c}
+.nxShot .tag2.map{background:#1c6dd0;color:#fff}
 .nxShot .tag2.ch{background:#d92d37;color:#fff}
 .nxShot .cap{font-size:13.5px;line-height:1.4;height:38px;overflow:hidden;font-weight:400}
 body.nx .nxStick{position:sticky;bottom:0;background:linear-gradient(rgba(244,244,246,0),#f4f4f6 26%);padding:26px 0 calc(14px + env(safe-area-inset-bottom));margin-top:12px;z-index:5}

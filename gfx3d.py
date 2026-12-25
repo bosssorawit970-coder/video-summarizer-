@@ -11,6 +11,7 @@ import hashlib
 import http.server
 import json
 import os
+import re as _re0
 import shutil
 import socket
 import subprocess
@@ -25,7 +26,7 @@ import pipeline as P
 ROOT = Path(__file__).resolve().parent / "gfx3d"
 KINDS = {"timeline": "ไทม์ไลน์ปี", "bignum": "ตัวเลขใหญ่", "versus": "เทียบ 2 ฝั่ง", "card": "การ์ดชื่อ",
          "bars": "กราฟแท่ง", "ring": "วงแหวน %", "change": "จาก → เป็น",
-         "callout": "ป้ายชี้", "photo": "การ์ดภาพ", "split": "แบ่งจอเทียบ", "kinetic": "หัวข้อเด้ง"}
+         "map": "แผนที่", "callout": "ป้ายชี้", "photo": "การ์ดภาพ", "split": "แบ่งจอเทียบ", "kinetic": "หัวข้อเด้ง"}
 PHOTO_ONLY = {"bars", "ring", "change", "callout", "photo", "split", "kinetic"}
 NEED_BG2 = {"photo", "split"}  # ต้องมีภาพที่ 2  # แบบที่มีแค่ในหน้า photo.html (ไม่มีภาพพื้น → พื้นมืด)
 RENDER_CAP = 180  # เพดานต่อฉาก 3 นาที (ปกติ 5-10 วิ ต่อฉาก 5 วิ) เกินแล้วหยุด ใช้ภาพเดิมแทน
@@ -64,6 +65,9 @@ def status() -> str:
     return f"ได้ ({Path(b).stem})" if b else "ไม่ได้ — ไม่พบ Brave/Chrome/Edge"
 
 
+_TILE = _re0.compile(r"/map/t/(\d)/(\d{1,2})/(\d{1,2})\.jpg")
+
+
 class _H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -78,6 +82,10 @@ class _H(http.server.SimpleHTTPRequestHandler):
                 if (P.FONT_DIR / alt).is_file():
                     return str(P.FONT_DIR / alt)
             return str(want)
+        m = _TILE.fullmatch(p)
+        if m:  # 🗺 ภาพแผนที่
+            import mapfx as MX
+            return str(MX.tile(*map(int, m.groups())))
         if p.startswith("/bg/"):  # ภาพพื้นของฉาก (แบบภาพ + ตัวเลข) — เสิร์ฟเฉพาะไฟล์ที่ลงทะเบียนไว้
             return _BG.get(p[4:], str(ROOT / "__none__"))
         if p.startswith("/node_modules/three/"):
@@ -123,15 +131,20 @@ def _free_port() -> int:
 
 def _url(kind: str, data: dict, dur: float, portrait: bool = False, bg=None, bg2=None) -> str:
     """มีภาพพื้น (bg) → photo.html: ภาพของฉากเต็มจอ + ตัวเลข/ปีทับ · ไม่มี → scene.html (แผ่นเหล็ก 3D)"""
+    if kind == "map":
+        import mapfx as MX
+        MX.tile(0, 0, 0)  # ตัดภาพแผนที่ให้เสร็จก่อนเปิดเบราว์เซอร์ (ครั้งแรกครั้งเดียว)
+        bg = bg2 = None
     extra = {"bg": _bg_url(bg)} if bg and Path(bg).is_file() else {}
     if bg2 and Path(bg2).is_file():
         extra["bg2"] = _bg_url(bg2)
     d = base64.urlsafe_b64encode(json.dumps({**data, **extra, "kind": kind, "dur": dur}, ensure_ascii=False).encode()).decode().rstrip("=")
-    page = "photo.html" if extra or kind in PHOTO_ONLY else "scene.html"
+    page = "map.html" if kind == "map" else "photo.html" if extra or kind in PHOTO_ONLY else "scene.html"
     return f"http://127.0.0.1:{_server()}/{page}?aspect={'9:16' if portrait else '16:9'}&capture=1&d={d}"
 
 
-async def _cdp_render(url: str, dur: float, out: Path | None, still: float | None, w: int, h: int) -> bytes | None:
+async def _cdp_render(url: str, dur: float, out: Path | None, still: float | None, w: int, h: int, soft: float = 0) -> bytes | None:
+    """soft = เพดานเวลาวาด (วิ): วัดความเร็ว 10 เฟรมแรก ช้าไป → ลดความละเอียดลง 2/3 · ยังไม่ทัน → เลิกทันที ไม่รอจนหมดเวลา"""
     import aiohttp
     exe = find_browser()
     if not exe:
@@ -196,13 +209,27 @@ async def _cdp_render(url: str, dur: float, out: Path | None, still: float | Non
                 await ev("Promise.all([document.fonts.load('800 60px Kanit'), document.fonts.load('700 60px Kanit')]).catch(() => 0).then(() => document.fonts.ready).then(() => true)", True)
 
                 async def shot(t):
-                    await ev(f"window.seekTo({t:.4f}); true")
+                    await ev(f"Promise.resolve(window.seekTo({t:.4f})).then(() => true)", True)
                     r = await call("Page.captureScreenshot", format="jpeg", quality=90, captureBeyondViewport=False)
                     return base64.b64decode(r["data"])
 
                 if still is not None:
                     return await shot(still)
                 frames = max(1, round(dur * FPS))
+                await shot(0)
+                if soft:
+                    for k in (1.0, 2 / 3):
+                        if k < 1:
+                            await call("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=k, mobile=False)
+                            await ev(f"window.setScale && window.setScale({k}); true")
+                        t0 = time.time()
+                        for f in range(10):
+                            await shot(dur * f / 10)
+                        need = (time.time() - t0) / 10 * frames
+                        if need <= soft:
+                            break
+                    else:
+                        raise TimeoutError(f"ต้องใช้ราว {need:.0f} วิ เกินเพดาน {soft:.0f} วิ")
                 ff = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", str(FPS),
                                        "-i", "-", "-vf", f"scale={w}:{h},format=yuv420p", "-c:v", "libx264", "-preset", "veryfast",
                                        "-crf", "18", "-r", str(FPS), "-movflags", "+faststart", str(out)],
@@ -241,6 +268,9 @@ def _clean(g) -> dict | None:
         return None
     s = lambda v, n=40: str(v or "").strip()[:n]
     k = g["kind"]
+    if k == "map":
+        import mapfx as MX
+        return MX.clean(g)
     if k == "timeline":
         items = [{"year": s(i.get("year"), 12), "name": s(i.get("name"), 24), "sub": s(i.get("sub"), 40)}
                  for i in (g.get("items") or [])[:4] if isinstance(i, dict) and (i.get("year") or i.get("name"))]
@@ -287,7 +317,7 @@ def _clean(g) -> dict | None:
             "tag": s(g.get("tag"), 12), "color": int(g.get("color") or 0) % 4} if s(g.get("name")) else None
 
 
-def render(g: dict, dur: float, out: Path, cache: Path | None = None, w: int = 1920, h: int = 1080, bg=None, bg2=None) -> Path:
+def render(g: dict, dur: float, out: Path, cache: Path | None = None, w: int = 1920, h: int = 1080, bg=None, bg2=None, soft: float = 0) -> Path:
     """w < h = Shorts แนวตั้ง"""
     """วาดฉากกราฟิกยาว dur วิ → out (.mp4 ไม่มีเสียง) · เคยวาดแบบเดียวกันแล้วใช้ไฟล์เดิม"""
     g = clean(g)
@@ -295,7 +325,7 @@ def render(g: dict, dur: float, out: Path, cache: Path | None = None, w: int = 1
         raise RuntimeError("ข้อมูลฉากกราฟิกไม่ครบ")
     dur = round(float(dur), 2)
     bgk = "|".join(f"{Path(b).resolve()}|{Path(b).stat().st_mtime}" for b in (bg, bg2) if b and Path(b).is_file())
-    key = hashlib.sha1(json.dumps([g, dur, w, h, "v1", bgk], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+    key = hashlib.sha1(json.dumps([g, dur, w, h, "m1" if g["kind"] == "map" else "v1", "" if g["kind"] == "map" else bgk], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
     if cache:
         hit = cache / f"gfx_{key}.mp4"
         if hit.is_file():
@@ -303,7 +333,9 @@ def render(g: dict, dur: float, out: Path, cache: Path | None = None, w: int = 1
             return out
     t0 = time.time()
     tmp = out.with_name(out.stem + ".part.mp4")
-    _run(_cdp_render(_url(g["kind"], g, dur, h > w, bg, bg2), dur, tmp, None, w, h), RENDER_CAP)
+    if soft and soft < 3:
+        raise TimeoutError("ใช้เวลาวาดแผนที่ครบเพดานของคลิปนี้แล้ว")
+    _run(_cdp_render(_url(g["kind"], g, dur, h > w, bg, bg2), dur, tmp, None, w, h, soft), soft + 25 if soft else RENDER_CAP)
     tmp.replace(out)
     print(f"⏱ 🎬 วาดฉากกราฟิก ({KINDS[g['kind']]} {dur:.1f} วิ) {time.time() - t0:.1f} วิ")
     if cache:
@@ -404,7 +436,33 @@ def _grounded(g: dict, t: str) -> bool:
     return False
 
 
+def _with_maps(picks: dict[int, dict], maps: dict[int, dict], max_n: int) -> dict[int, dict]:
+    """รวมฉากแผนที่กับกราฟิกอื่น: แผนที่มาก่อน · ไม่ติดกัน · รวมกันไม่เกิน max_n+1 ฉาก"""
+    out = dict(maps)
+    for i in sorted(picks):
+        if len(out) >= max_n + 1 or any(abs(i - j) < 2 for j in out):
+            continue
+        out[i] = picks[i]
+    return dict(sorted(out.items()))
+
+
 def auto_pick(texts: list[str], provider: str = "", max_n: int = 4, skip_first: bool = True) -> dict[int, dict]:
+    """กราฟิกตัวเลข + 🗺 แผนที่ (ถาม AI พร้อมกัน ไม่เพิ่มเวลารอ)"""
+    from concurrent.futures import ThreadPoolExecutor
+    import mapfx as MX
+    ex = ThreadPoolExecutor(1)
+    fm = ex.submit(MX.pick, texts, provider, 1 if len(texts) <= 12 else 2)
+    ex.shutdown(wait=False)
+    picks = _auto_nums(texts, provider, max_n, skip_first)
+    try:
+        maps = fm.result(timeout=45)
+    except Exception as e:
+        print("🗺 เลือกฉากแผนที่ไม่ได้:", str(e)[-120:])
+        maps = {}
+    return _with_maps(picks, maps, max_n) if maps else picks
+
+
+def _auto_nums(texts: list[str], provider: str = "", max_n: int = 4, skip_first: bool = True) -> dict[int, dict]:
     """คืน {ลำดับประโยค: ข้อมูลฉากกราฟิก} ไม่เกิน max_n ฉาก ไม่ติดกัน · มี AI (Gemini/Claude) ให้ AI เลือกและเขียนข้อความสั้นๆ
     ไม่มี AI / AI ตอบไม่ได้ → เลือกจากประโยคที่มีปี 2 ปีขึ้นไป หรือตัวเลข+หน่วย · ใช้เวลา AI ~5-15 วิ (เพดาน 40 วิ)"""
     n = len(texts)

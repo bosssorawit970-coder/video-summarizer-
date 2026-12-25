@@ -4650,7 +4650,7 @@ function edMuSheet(i, isNew) {
 }
 let edMuAudio = null;
 // 🎬 ฉากกราฟิก 3D (คลิปยาว): ไทม์ไลน์ปี · ตัวเลขใหญ่ · เทียบ 2 ฝั่ง · การ์ดชื่อ — วาดตอนกดทำวิดีโอ ~30-60 วิ/ฉาก (เพดาน 3 นาที)
-const GFX_K = [["kinetic", "หัวข้อเด้ง"], ["callout", "ป้ายชี้"], ["photo", "การ์ดภาพ"], ["split", "แบ่งจอเทียบ"], ["timeline", "ไทม์ไลน์ปี"], ["bignum", "ตัวเลขใหญ่"], ["ring", "วงแหวน %"], ["change", "จาก → เป็น"], ["bars", "กราฟแท่ง"], ["versus", "เทียบ 2 ฝั่ง"], ["card", "การ์ดชื่อ"]];
+const GFX_K = [["kinetic", "หัวข้อเด้ง"], ["callout", "ป้ายชี้"], ["photo", "การ์ดภาพ"], ["split", "แบ่งจอเทียบ"], ["timeline", "ไทม์ไลน์ปี"], ["bignum", "ตัวเลขใหญ่"], ["ring", "วงแหวน %"], ["change", "จาก → เป็น"], ["bars", "กราฟแท่ง"], ["versus", "เทียบ 2 ฝั่ง"], ["card", "การ์ดชื่อ"], ["map", "แผนที่"]];
 let edGfx = null, edGfxMem = {};
 function edGfxGuess(k) {
   const sc = edScenes()[k], sh = edSh(), text = sc.is.map(i => sh[i]?.text || "").join(" ");
@@ -4670,6 +4670,11 @@ function edGfxForm() {
     const it = [...(g.items || []), {}, {}, {}, {}].slice(0, 4);
     return it.map((x, i) => `<div class="edGfxRow">${inp(`items.${i}.year`, x.year, "ปี").replace('type="text"', 'type="text" style="flex:0 0 76px"')}${inp(`items.${i}.name`, x.name, i ? "ชื่อ (ว่างได้)" : "ชื่อ")}${inp(`items.${i}.sub`, x.sub, "คำอธิบาย")}</div>`).join("")
       + `<div class="lab">หัวข้อสรุปตอนจบ (ว่างได้)</div>${inp("title", g.title, "เช่น ไตรภาคตำรวจอวกาศ")}`;
+  }
+  if (g.kind === "map") {
+    const it = [...(g.places || []), {}, {}, {}, {}].slice(0, 4);
+    return `<div class="lab">1 ที่ = ซูมไปที่นั่น · 2-4 ที่ = ลากเส้นตามลำดับ</div>` + it.map((x, i) => `<div class="edGfxRow">${inp(`places.${i}.name`, x.name, i ? "ชื่อไทย (ว่างได้)" : "ชื่อไทย เช่น ลอนดอน")}${inp(`places.${i}.en`, x.en, "ชื่ออังกฤษ เช่น London")}</div>`).join("")
+      + `<div class="lab">ป้ายมุมจอ (ว่างได้)</div>${inp("tag", g.tag, "เช่น ปี 1912")}`;
   }
   if (g.kind === "kinetic") return `${inp("title", g.title, "คำสำคัญตัวใหญ่ เช่น ถอดออกจากร้าน")}${inp("sub", g.sub, "บรรทัดในแถบเหลือง (ว่างได้)")}`;
   if (g.kind === "callout") return `${inp("name", g.name, "ชื่อสิ่งที่ชี้ในภาพ เช่น Depresso")}${inp("sub", g.sub, "คำอธิบาย (ว่างได้)")}<div class="hint" style="color:#b9b9c4;margin-top:6px">AI หาตำแหน่งในภาพของฉากนี้ให้เอง (ต้องมีคีย์ Gemini)</div>`;
@@ -4712,6 +4717,7 @@ function edGfxRead() {
     o[path[path.length - 1]] = el.value.trim();
   });
   if (edGfx.kind === "timeline") edGfx.items = (edGfx.items || []).filter(x => x && (x.year || x.name));
+  if (edGfx.kind === "map") edGfx.places = (edGfx.places || []).filter(x => x && (x.name || x.en));
   if (edGfx.kind === "bars") edGfx.items = (edGfx.items || []).filter(x => x && x.name && x.value);
   return edGfx;
 }

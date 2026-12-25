@@ -1,0 +1,74 @@
+<!doctype html><html lang="th"><head><meta charset="utf-8"><title>แผนที่</title>
+<!-- ฉากแผนที่ (mapfx.py) · MapLibre GL JS (BSD-3) · ภาพ/พรมแดน Natural Earth (public domain) -->
+<style>
+@font-face{font-family:Kanit;src:url(/fonts/Kanit-Bold.ttf);font-weight:700}@font-face{font-family:Kanit;src:url(/fonts/Kanit-ExtraBold.ttf);font-weight:800}
+html,body{margin:0;background:#040a16;overflow:hidden;font-family:Kanit}#m,#v{position:absolute;inset:0}
+#v{background:radial-gradient(ellipse at 50% 46%,transparent 52%,rgba(2,6,14,.6))}
+.maplibregl-control-container{display:none}.maplibregl-canvas{position:absolute;left:0;top:0}
+svg,.lb{position:absolute;left:0;top:0}
+.lb{white-space:nowrap;color:#fff;font-weight:800;line-height:1.32;text-shadow:0 .05em .12em #000,0 0 .42em rgba(0,0,0,.9)}
+.lb small{display:block;font-size:.64em;font-weight:700;color:#ffd400;line-height:1.35}
+#d{position:absolute;color:#111;background:#ffd400;font-weight:800;line-height:1.3;transform-origin:left;white-space:nowrap}
+</style></head><body><div id="m"></div><div id="v"></div><svg id="s"></svg><div id="L"></div><div id="d"></div>
+<script type="module">
+import * as ML from './map/maplibre-gl.mjs';
+const Q=new URLSearchParams(location.search),raw=atob(Q.get('d').replace(/-/g,'+').replace(/_/g,'/')),G=JSON.parse(new TextDecoder().decode(Uint8Array.from(raw,c=>c.charCodeAt(0))));
+const W=innerWidth,H=innerHeight,M=Math.min(W,H),u=M/1080,tall=H>W,D=G.dur,P=G.places,R=Math.PI/180,N=P.length,$=i=>document.getElementById(i);
+const cl=x=>Math.max(0,Math.min(1,x)),sm=(t,a,b)=>{const x=cl((t-a)/(b-a));return x*x*x*(x*(6*x-15)+10)},pop=(t,a)=>{const x=cl((t-a)/.45);return x<=0?0:1+2.2*Math.pow(x-1,3)+1.2*Math.pow(x-1,2)};
+const v3=p=>[Math.cos(p[1]*R)*Math.cos(p[0]*R),Math.cos(p[1]*R)*Math.sin(p[0]*R),Math.sin(p[1]*R)],ll=v=>[Math.atan2(v[1],v[0])/R,Math.atan2(v[2],Math.hypot(v[0],v[1]))/R];
+const dot3=(a,b)=>cl((a[0]*b[0]+a[1]*b[1]+a[2]*b[2]+1)/2)*2-1,ang=(a,b)=>Math.acos(dot3(v3(a),v3(b)))/R;
+const slerp=(a,b,t)=>{const x=v3(a),y=v3(b),w=Math.acos(dot3(x,y));if(w<1e-5)return a;const p=Math.sin((1-t)*w)/Math.sin(w),q=Math.sin(t*w)/Math.sin(w);return ll([0,1,2].map(k=>p*x[k]+q*y[k]))};
+const pt=P.map(p=>[p.lon,p.lat]);
+// ── กล้อง ──
+const cos=la=>Math.max(.25,Math.cos(la*R)),zGlobe=la=>Math.log2(.40*M*2*Math.PI*cos(la)/512),zMax=5.3+Math.log2(M/1080)*.6;
+const zSpan=(s,la,f=tall?.62:.46)=>Math.min(zMax,Math.max(zGlobe(la)+(tall&&s<65?.9:.4),Math.log2(f*M*360*cos(la)/(512*s))));
+const need=p=>p.type==='country'?Math.max(5,p.span*1.15):p.type==='sea'?Math.max(14,Math.min(60,p.span||18)):p.type==='area'?Math.max(7,p.span*1.2):p.type==='island'?Math.max(7,p.span*2.2):11;
+let K; // [t, จุดกึ่งกลาง, ซูม, เอียง]
+const start=c=>[c[0]-32,Math.max(-30,Math.min(38,c[1]*.45))];
+if(N===1){const c=pt[0],z=zSpan(need(P[0]),c[1]),a=Math.min(2.5,D*.48);K=[[0,start(c),zGlobe(20),0],[a,c,z-.08,tall?0:14],[D,c,z+.1,tall?0:18]]}
+else{let far=[0,1],m=0;for(let i=0;i<N;i++)for(let j=i+1;j<N;j++){const g=ang(pt[i],pt[j]);if(g>m){m=g;far=[i,j]}}
+ const mid=N===2?slerp(pt[0],pt[1],.5):ll(pt.map(v3).reduce((a,b)=>a.map((x,k)=>x+b[k]))),r=Math.max(...pt.map(p=>ang(p,mid)))*2;
+ const wide=Math.max(...pt.map(p=>Math.abs(((p[0]-mid[0]+540)%360-180)*cos(mid[1]))))*2,high=Math.max(...pt.map(p=>Math.abs(p[1]-mid[1])))*2;
+ const zf=r>75?zGlobe(mid[1])+.12:Math.min(zMax-.2,Math.max(zGlobe(mid[1])+.12,Math.log2(Math.min(.62*W/Math.max(4,wide),.46*H/Math.max(4,high))*360*cos(mid[1])/512)));
+ const z1=Math.min(zMax-.4,zf+1.15),a=Math.min(1.9,D*.3),b=D*.42,c=Math.min(D*.8,D-1.1);
+ K=[[0,start(pt[0]),zGlobe(20),0],[a,pt[0],z1,tall?0:10],[b,slerp(pt[0],mid,.18),z1-.12,tall?0:10],[c,mid,zf,0],[D,mid,zf+.05,0]]}
+const T1=K[1][0],T2=N>1?K[2][0]-.25:0,T3=N>1?K[3][0]+.1:0;
+const cam=t=>{let i=0;while(i<K.length-2&&t>K[i+1][0])i++;const a=K[i],b=K[i+1],x=cl((t-a[0])/(b[0]-a[0]));const last=i===K.length-2,e=i===0&&K.length>2?x*x*(3-2*x):last?1-Math.pow(1-x,1.6)*1:x*x*(3-2*x);
+ return {center:slerp(a[1],b[1],e),zoom:a[2]+(b[2]-a[2])*e,pitch:a[3]+(b[3]-a[3])*e}};
+// ── เส้นทาง ──
+const path=[],stop=[0];for(let i=0;i<N-1;i++){const n=Math.max(8,Math.round(ang(pt[i],pt[i+1])/.6));for(let k=i?1:0;k<=n;k++)path.push(slerp(pt[i],pt[i+1],k/n));stop.push(path.length-1)}
+const cum=[0];for(let i=1;i<path.length;i++)cum.push(cum[i-1]+ang(path[i-1],path[i]));
+const part=f=>{const L=cum.at(-1)*f,o=[path[0]];for(let i=1;i<path.length;i++){if(cum[i]<=L){o.push(path[i]);continue}o.push(slerp(path[i-1],path[i],(L-cum[i-1])/(cum[i]-cum[i-1])));break}return o};
+const prog=t=>sm(t,T2,T3),at=P.map((_,i)=>{if(N===1)return Math.max(.5,T1-.45);if(!i)return Math.max(.4,T1-.4);const f=cum[stop[i]]/cum.at(-1);for(let t=T2;t<D;t+=1/60)if(prog(t)>=f-.004)return t;return T3});
+// ── ภาพ ──
+const pad={left:0,right:0,top:0,bottom:Math.round(H*(tall?.16:.12))};
+const map=new ML.Map({container:'m',interactive:false,attributionControl:false,fadeDuration:0,maxPitch:60,center:K[0][1],zoom:K[0][2],canvasContextAttributes:{antialias:true},style:{version:8,projection:{type:'globe'},
+ sources:{r:{type:'raster',tiles:[location.origin+'/map/t/{z}/{x}/{y}.jpg'],tileSize:256,maxzoom:5},b:{type:'geojson',data:{type:'FeatureCollection',features:[]},tolerance:.1}},
+ sky:{'atmosphere-blend':['interpolate',['linear'],['zoom'],0,1,4,.9,6,0]},layers:[{id:'bg',type:'background',paint:{'background-color':'#0f2038'}},{id:'r',type:'raster',source:'r',paint:{'raster-fade-duration':0}},
+  {id:'f',type:'fill',source:'b',paint:{'fill-color':'#ffd400','fill-opacity':0,'fill-antialias':false,'fill-opacity-transition':{duration:0}}},{id:'l',type:'line',source:'b',layout:{'line-join':'round'},paint:{'line-color':'#ffd400','line-width':3.4*u,'line-opacity':0,'line-opacity-transition':{duration:0}}}]}});
+const S=$('s');S.setAttribute('width',W);S.setAttribute('height',H);
+const fs=(tall?60:54)*u,E=P.map(p=>{const e=document.createElement('div');e.className='lb';e.style.fontSize=(N>2?fs*.84:fs)+'px';e.append(p.name);if(p.sub){const s=document.createElement('small');s.textContent=p.sub;e.append(s)}$('L').append(e);return e});
+const C=$('d');C.textContent=G.tag||'';C.hidden=!G.tag;Object.assign(C.style,{left:(tall?60:84)*u+'px',top:(tall?H*.115:66*u)+'px',fontSize:50*u+'px',padding:`${6*u}px ${26*u}px`,borderRadius:10*u+'px'});
+const seen=p=>{const c=map.getCenter();return Math.sin(c.lat*R)*Math.sin(p[1]*R)+Math.cos(c.lat*R)*Math.cos(p[1]*R)*Math.cos((p[0]-c.lng)*R)>.12};
+const view=async t=>{map.jumpTo({...cam(t),bearing:0,padding:pad});await new Promise(r=>{let n=0;const f=()=>map.areTilesLoaded()||++n>1500?r():setTimeout(f,4);map.once('render',f);map.triggerRepaint()})};
+let side=P.map(()=>'r');
+const place=(s,q,w,h)=>{const g=26*u;return s==='r'?[q.x+g,q.y-h/2]:s==='l'?[q.x-g-w,q.y-h/2]:s==='t'?[q.x-w/2,q.y-g-h]:[q.x-w/2,q.y+g]};
+const layout=async()=>{await view(D);const box=E.map(e=>[e.offsetWidth,e.offsetHeight]),pts=pt.map(p=>map.project(p)),way=path.filter(seen).map(p=>map.project(p)),used=[];
+ pts.forEach((q,i)=>{const [w,h]=box[i];let best=null;for(const s of q.x>W*.6?['l','t','b','r']:['r','t','b','l']){const [x,y]=place(s,q,w,h);let bad=0;if(x<24*u||x+w>W-24*u)bad+=6;if(y<H*(tall?.16:.13)||y+h>H*(tall?.7:.8))bad+=2;
+   for(const b of used)if(x<b[0]+b[2]&&b[0]<x+w&&y<b[1]+b[3]&&b[1]<y+h)bad+=4;pts.forEach((p,j)=>{if(j!==i&&p.x>x-12*u&&p.x<x+w+12*u&&p.y>y-8*u&&p.y<y+h+8*u)bad+=2});const hit=way.filter(p=>p.x>x&&p.x<x+w&&p.y>y+h*.12&&p.y<y+h*.9).length;if(hit)bad+=3+Math.min(1,hit*.1);if(!best||bad<best[0])best=[bad,s,[x,y,w,h]]}
+  side[i]=best[1];used.push(best[2])})};
+window.seekTo=async t=>{t=Math.max(0,Math.min(D-1/60,t));const o=N===1?sm(t,T1-.8,T1+.1):0;map.setPaintProperty('f','fill-opacity',.20*o);map.setPaintProperty('l','line-opacity',.95*o);await view(t);
+ let g='';const line=N>1&&t>T2?part(prog(t)):null;
+ if(line){let d='',on=0;for(const q of line){if(!seen(q)){on=0;continue}const z=map.project(q);d+=(on?'L':'M')+z.x.toFixed(1)+' '+z.y.toFixed(1);on=1}
+  g+=`<path d="${d}" fill="none" stroke="#000" stroke-opacity=".5" stroke-width="${14*u}" stroke-linejoin="round" stroke-linecap="round"/><path d="${d}" fill="none" stroke="#ffd400" stroke-width="${7.5*u}" stroke-linejoin="round" stroke-linecap="round"/>`}
+ P.forEach((p,i)=>{const s=pop(t,at[i]),q=map.project(pt[i]),vis=seen(pt[i]),main=N===1||i===N-1,big=p.type==='country'||p.type==='sea'||p.type==='area',e=E[i];
+  if(s>0&&vis){if(main&&!big)for(let k=0;k<2;k++){const a=t-at[i]-k*.8;if(a>0){const v=(a/1.6)%1;g+=`<circle cx="${q.x}" cy="${q.y}" r="${(14+v*74)*u}" fill="none" stroke="#ff3b30" stroke-width="${(5*(1-v)+1)*u}" opacity="${(1-v)*.9}"/>`}}
+   if(!(big&&N===1))g+=`<circle cx="${q.x}" cy="${q.y}" r="${(main?14:12)*u*s}" fill="${main?'#ff3b30':'#fff'}" stroke="#0a1626" stroke-width="${4*u}"/>`}
+  const w=e.offsetWidth,h=e.offsetHeight,c=big&&N===1,[x,y]=c?[q.x-w/2,q.y-h/2]:place(side[i],q,w,h);e.style.opacity=vis?cl(s):0;e.style.transform=`translate(${x}px,${y}px) scale(${Math.max(.01,s)})`;e.style.transformOrigin=c?'center':{r:'left center',l:'right center',t:'center bottom',b:'center top'}[side[i]]});
+ if(line&&prog(t)<1){const q=map.project(line.at(-1));if(seen(line.at(-1)))g+=`<circle cx="${q.x}" cy="${q.y}" r="${23*u}" fill="#ffd400" opacity=".3"/><circle cx="${q.x}" cy="${q.y}" r="${11*u}" fill="#fff" stroke="#111" stroke-width="${4*u}"/>`}
+ S.innerHTML=g;const c=pop(t,Math.max(.3,T1*.6));C.style.opacity=cl(c);C.style.transform=`scale(${Math.max(.01,c)})`;
+ await new Promise(r=>requestAnimationFrame(()=>r()))};
+window.setScale=k=>map.setPixelRatio(k);
+map.on('load',async()=>{const iso=N===1&&P[0].iso;if(iso)try{const b=(await(await fetch('/map/borders.json')).json())[iso];if(b){map.getSource('b').setData({type:'Feature',properties:{},geometry:{type:'MultiPolygon',coordinates:b}});await new Promise(r=>map.once('idle',r))}}catch(e){}
+ await Promise.all(['700','800'].map(w=>document.fonts.load(w+' 40px Kanit','กA')));await layout();window.READY=true});
+</script></body></html>
