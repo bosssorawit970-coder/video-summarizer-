@@ -80,7 +80,7 @@ function build() {
     <div class="nxPics" id="nxFixP"></div><div class="nx2"><button type="button" class="nxLine" data-find>หาภาพเพิ่ม</button><button type="button" class="nxLine" data-mine>ใช้รูปของฉัน</button></div>
     <div class="nxHint" id="nxFixMsg" style="margin-top:10px;min-height:21px" aria-live="polite"></div><div class="nxStick"><button type="button" class="nxMain" id="nxFixGo">ใช้ภาพนี้</button></div>`);
   mk("nxEdit", `<button type="button" class="nxBack" data-back>${svg("back", 20)}กลับ</button><h1 style="margin-top:2px">แก้คลิป</h1>
-    <div class="nxTabs" role="tablist">${[["pic", "ภาพ"], ["text", "บท"], ["voice", "เสียง"], ["music", "เพลง/เอฟเฟกต์"]].map(([k, t]) => `<button type="button" class="nxTab" role="tab" data-tab="${k}">${t}</button>`).join("")}</div>
+    <div class="nxTabs" role="tablist">${[["pic", "ภาพ"], ["text", "บท"], ["voice", "เสียง"], ["music", "เพลง"]].map(([k, t]) => `<button type="button" class="nxTab" role="tab" data-tab="${k}">${t}</button>`).join("")}</div>
     <div id="nxEditB"></div><div class="nxStick"><button type="button" class="nxMain" id="nxSave" disabled>ยังไม่ได้แก้อะไร</button></div>`);
   B.append(el(`<nav id="nxNav" aria-label="เมนูหลัก">${[["nxHome", "plus", "สร้าง"], ["nxWork", "work", "งานของฉัน"], ["nxTools", "tools", "เครื่องมือ"], ["nxSet", "set", "ตั้งค่า"]]
     .map(([v, i, t]) => `<button type="button" data-v="${v}">${svg(i)}${t}</button>`).join("")}</nav>`));
@@ -644,7 +644,8 @@ function editPaint() {
     b.innerHTML = `<div class="nxRows"><label class="nxRow"><span>เสียงพากย์</span><select id="nxEV">${copySel("voice").map(([v, t]) => `<option value="${h(v)}"${v === (edOpt.voice ?? r.voice) ? " selected" : ""}>${h(t)}</option>`).join("")}</select></label>
       <label class="nxRow"><span>ความเร็วพูด</span><select id="nxER">${[[-10, "ช้าลง"], [0, "ปกติ"], [10, "เร็วขึ้นนิด"], [20, "เร็ว"]].map(([v, t]) => `<option value="${v}"${v === (edOpt.rate ?? r.rate) ? " selected" : ""}>${t}</option>`).join("")}</select></label>
       ${talk ? `<label class="nxRow"><span>เสียงฉากจริงใต้เสียงพากย์</span><select id="nxEF">${[["1", "มี เบาๆ"], ["", "ไม่มี"]].map(([v, t]) => `<option value="${v}"${!!v === !!(edOpt.scene_fx ?? r.scene_fx ?? true) ? " selected" : ""}>${t}</option>`).join("")}</select></label>` : ""}
-      <button type="button" class="nxRow" id="nxEP"><span>คำที่อ่านเพี้ยน</span><small>สอนคำอ่าน</small></button></div><div class="nxHint" style="margin:0 4px">เปลี่ยนเสียงหรือความเร็ว = พากย์ใหม่ทั้งคลิป ถ้าเป็น Paxa ใช้ราว ${cost} เครดิต</div>`;
+      <button type="button" class="nxRow" id="nxEP"><span>คำที่อ่านเพี้ยน</span><small>สอนคำอ่าน</small></button></div><div class="nxHint" style="margin:0 4px">เปลี่ยนเสียงหรือความเร็ว = พากย์ใหม่ทั้งคลิป ถ้าเป็น Paxa ใช้ราว ${cost} เครดิต</div>${talk ? "" : fxHtml(r)}`;
+    if (!talk) fxWire(r);
     q("#nxEV").onchange = e => { e.target.value === r.voice ? delete edOpt.voice : edOpt.voice = e.target.value; savePaint(); };
     q("#nxER").onchange = e => { +e.target.value === r.rate ? delete edOpt.rate : edOpt.rate = +e.target.value; savePaint(); }; q("#nxEP").onclick = pronSheet;
     if (talk) q("#nxEF").onchange = e => { const v = !!e.target.value; v === (r.scene_fx ?? true) ? delete edOpt.scene_fx : edOpt.scene_fx = v; savePaint(); };
@@ -653,8 +654,7 @@ function editPaint() {
     const cur = edOpt.music ?? r.music ?? "", vol = Math.round((edOpt.music_volume ?? r.music_volume ?? .25) * 100);
     b.innerHTML = `<div class="nxRows"><label class="nxRow"><span>เพลง</span><select id="nxEM"><option value="">ไม่ใส่เพลง</option>${(assets.music || []).map(n => `<option${n === cur ? " selected" : ""}>${h(n)}</option>`).join("")}</select></label>
       <label class="nxRow"><span>ความดัง</span><select id="nxEL">${[[10, "เบามาก"], [15, "เบา"], [20, "พอดี"], [25, "ปกติ"], [35, "ดัง"]].map(([v, t]) => `<option value="${v}"${v === vol ? " selected" : ""}>${t}</option>`).join("")}</select></label></div>
-      ${musBtns("music", !!cur)}${talk ? "" : fxHtml(r)}`;
-    if (!talk) fxWire(r);
+      ${musBtns("music", !!cur)}`;
     q("#nxEM").onchange = e => { edOpt.music = e.target.value; hearStop(); q("#nxMusH").disabled = !e.target.value; savePaint(); }; q("#nxEL").onchange = e => { edOpt.music_volume = e.target.value / 100; edOpt.music ??= cur; savePaint(); };
     musWire(() => q("#nxEM").value);
   }
