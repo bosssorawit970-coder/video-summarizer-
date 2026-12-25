@@ -2472,6 +2472,7 @@ $("#assetFile").onchange = async e => {
     const to = btn.dataset.to ? $("#" + btn.dataset.to) : $("#" + upKind + "0");
     if (to) to.value = r.name;
     $("#decor").dispatchEvent(new Event("change"));
+    if (upKind === "music") document.dispatchEvent(new CustomEvent("musicsaved", {detail: r.name}));
     if (upKind === "sfx" && isStory() && !$("#s-review").classList.contains("hidden")) drawScenes();
   } catch (err) { alert(err.message); }
   finally { btn.textContent = label; btn.disabled = false; }
@@ -5595,6 +5596,7 @@ document.querySelectorAll("input[name=game]").forEach(r => r.addEventListener("c
       const cut = $("#cutMusic");
       if (cut) cut.innerHTML = `<option value="">ไม่ใส่เพลง</option>` + (assets.music || []).map(n => `<option>${n.replace(/</g, "&lt;")}</option>`).join("");
       if (to && $("#" + to)) $("#" + to).value = r.name;
+      document.dispatchEvent(new CustomEvent("musicsaved", {detail: r.name}));
       $("#ytmMsg").textContent = `✅ บันทึกเป็น "${r.name}" แล้ว — เลือกไว้ให้แล้ว`;
       setTimeout(close, 900);
     } catch (err) { alert(err.message); }

@@ -230,9 +230,29 @@ function lastPaint() {
   q("#nxLast").textContent = (prefs.last?.[k] ? "เหมือนครั้งก่อน: " : "ใช้: ") + parts.join(", ");
 }
 
+// ── เพลง: จาก YouTube / ไฟล์ในมือถือ / ฟัง (ใช้ทั้งแผ่นตั้งค่าและหน้าแก้คลิป) ──
+const musBtns = (to, can) => `<div class="nxMus"><button type="button" class="nxLine ytmOpen" data-to="${to}">เพลงจาก YouTube</button><button type="button" class="nxLine" id="nxMusU">+ ไฟล์เพลง</button><button type="button" class="nxLine" id="nxMusH"${can ? "" : " disabled"}>ฟัง</button></div>`;
+const hearStop = () => { if (NX.au) { NX.au.pause(); NX.au = null; } const b = q("#nxMusH"); if (b) b.textContent = "ฟัง"; };
+const SNAP = ["music0", "logo0", "mascot0", "mascotPos0", "gstyle0", "end0", "mascotEnd", "sfxLib0"];  // โหลดรายชื่อเพลงใหม่แล้วช่องพวกนี้เด้งกลับค่าเก่า → จำไว้คืนให้
+let snap = [];
+function musWire(cur) {
+  const keep = () => { hearStop(); snap = SNAP.map(id => q("#" + id)).filter(Boolean).map(e => [e, e.type === "checkbox" ? e.checked : e.value]); };
+  q(".nxMus .ytmOpen").addEventListener("click", keep);
+  q("#nxMusU").onclick = () => { keep(); q(view === "nxEdit" ? '[data-up="music"][data-to="music"]' : '[data-up="music"]:not([data-to])').click(); };
+  q("#nxMusH").onclick = () => { if (NX.au) return hearStop(); const n = cur(); if (!n || n === "__auto__") return;
+    NX.au = new Audio(`/api/assets/music/${encodeURIComponent(n)}`); NX.au.volume = .6; NX.au.onended = hearStop; NX.au.play().catch(hearStop); q("#nxMusH").textContent = "หยุด"; };
+}
+document.addEventListener("musicsaved", e => {  // เพลงใหม่เข้าโปรแกรมแล้ว → เลือกให้เลย
+  if (!on || !q("#nxMusH")) return; const n = e.detail; hearStop();
+  if (view === "nxEdit") { edOpt.music = n; return editPaint(); }
+  snap.forEach(([x, v]) => { if (x.type === "checkbox") x.checked = v; else x.value = v; });
+  if (kindNow === "shots") extra.nxCutMusic = n; else { q("#music0").value = n; q("#music0").dispatchEvent(new Event("change", {bubbles: true})); }
+  const y = q("#nxSheet").scrollTop; openSettings(); q("#nxSheet").scrollTop = y; lastPaint();
+});
+
 // ── แผ่น "เปลี่ยน" ──
 function sheet(html) { const s = q("#nxSheet"); s.innerHTML = html; q("#nxShade").classList.add("on"); s.scrollTop = 0; return s; }
-function sheetClose() { q("#nxShade").classList.remove("on"); q("#nxSheet").innerHTML = ""; }
+function sheetClose() { hearStop(); q("#nxShade").classList.remove("on"); q("#nxSheet").innerHTML = ""; }
 const copySel = (id) => { const e = q("#" + id); return e ? [...e.querySelectorAll("option:not([disabled])")].map(o => [o.value, o.textContent.replace(/\s+/g, " ").replace(/\s—.*$/, "").replace(/\s*\(แนะนำ\)/, "").trim(), o.selected]) : []; };
 function openSettings() {
   const k = kindNow || "story", rows = [];
@@ -244,12 +264,13 @@ function openSettings() {
     if (!aud) sel("เสียงพากย์", "shVoice", copySel("shVoice"));
     ex("ช็อตที่ไม่มีรูป", "nxCutFill", [["web", "หาภาพจริงจากเน็ต"], ["mixed", "ภาพจริง + AI วาด"], ["reuse", "ใช้รูปของบอสซ้ำ"]]);
     ex("เพลง", "nxCutMusic", [["__auto__", "ตามช่วงเรื่อง"], ["", "ไม่ใส่เพลง"], ...(assets.music || []).map(n => [n, n])]);
+    rows.push(musBtns("", !!extra.nxCutMusic && extra.nxCutMusic !== "__auto__"));
     ex("เสียงเอฟเฟกต์", "nxCutSfx", [["1", "ใส่เบาๆ"], ["0", "ไม่มีเอฟเฟกต์"]]);
   } else {
     sel("เสียงพากย์", "voice0", copySel("voice0")); sel("ความเร็วพูด", "rate0", copySel("rate0"));
     if (k === "story") { rad("ภาพประกอบ", "image_source"); rad("แบบคลิป", "clip_style"); }
     else ex("ขนาดจอ", "nxLay", [["", "ตามความยาวที่เลือก"], ...Object.entries(cfg.layouts || {})]);
-    sel("เพลง", "music0", copySel("music0")); sel("เสียงเอฟเฟกต์", "sfx0", copySel("sfx0")); chk("ใส่ภาพปกต้นคลิป", "cover0");
+    sel("เพลง", "music0", copySel("music0")); rows.push(musBtns("music0", !!q("#music0").value)); sel("เสียงเอฟเฟกต์", "sfx0", copySel("sfx0")); chk("ใส่ภาพปกต้นคลิป", "cover0");
     if (k === "story") { chk("รูปไม่พอ ใช้รูปของฉันซ้ำ", "refOnly"); chk("แทรกคลิปวิดีโอฟรี", "videos"); }
     sel("มาสคอต", "mascot0", copySel("mascot0"));
   }
@@ -259,7 +280,9 @@ function openSettings() {
   s.onchange = e => { const id = e.target.dataset.id; if (!id) return;
     if (id in extra) extra[id] = e.target.value; else if (id.startsWith("r:")) setRadio(id.slice(2), e.target.value);
     else { const o = q("#" + id); if (o.type === "checkbox") o.checked = e.target.checked; else o.value = e.target.value; o.dispatchEvent(new Event("change", {bubbles: true})); }
+    if (id === "music0" || id === "nxCutMusic") { hearStop(); q("#nxMusH").disabled = !e.target.value || e.target.value === "__auto__"; }
     lastPaint(); };
+  musWire(() => val(k === "shots" ? "nxCutMusic" : "music0"));
   q("#nxOk").onclick = () => { remember(k); sheetClose(); homePaint(); };
   q("#nxFull").onclick = () => { sheetClose(); fillForm(read()); full(k); };
   q("#nxHear").onclick = async e => { const b = e.target; b.disabled = true; b.textContent = "กำลังทำเสียง";
@@ -485,10 +508,9 @@ function editPaint() {
     const cur = edOpt.music ?? r.music ?? "", vol = Math.round((edOpt.music_volume ?? r.music_volume ?? .25) * 100);
     b.innerHTML = `<div class="nxRows"><label class="nxRow"><span>เพลง</span><select id="nxEM"><option value="">ไม่ใส่เพลง</option>${(assets.music || []).map(n => `<option${n === cur ? " selected" : ""}>${h(n)}</option>`).join("")}</select></label>
       <label class="nxRow"><span>ความดัง</span><select id="nxEL">${[[10, "เบามาก"], [15, "เบา"], [20, "พอดี"], [25, "ปกติ"], [35, "ดัง"]].map(([v, t]) => `<option value="${v}"${v === vol ? " selected" : ""}>${t}</option>`).join("")}</select></label></div>
-      <div class="nx2"><button type="button" class="nxLine" id="nxEH">ฟังเพลงนี้</button><button type="button" class="nxLine" id="nxEU">+ เพิ่มเพลงของฉัน</button></div>`;
-    q("#nxEM").onchange = e => { edOpt.music = e.target.value; savePaint(); }; q("#nxEL").onchange = e => { edOpt.music_volume = e.target.value / 100; edOpt.music ??= cur; savePaint(); };
-    q("#nxEH").onclick = () => { if (NX.au) { NX.au.pause(); NX.au = null; q("#nxEH").textContent = "ฟังเพลงนี้"; return; } const n = q("#nxEM").value; if (!n) return; NX.au = new Audio(`/api/assets/music/${encodeURIComponent(n)}`); NX.au.volume = .6; NX.au.play().catch(() => {}); q("#nxEH").textContent = "หยุด"; };
-    q("#nxEU").onclick = () => q('[data-up="music"][data-to="music"]').click();
+      ${musBtns("music", !!cur)}`;
+    q("#nxEM").onchange = e => { edOpt.music = e.target.value; hearStop(); q("#nxMusH").disabled = !e.target.value; savePaint(); }; q("#nxEL").onchange = e => { edOpt.music_volume = e.target.value / 100; edOpt.music ??= cur; savePaint(); };
+    musWire(() => q("#nxEM").value);
   }
   savePaint();
 }

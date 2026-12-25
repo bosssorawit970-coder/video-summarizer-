@@ -215,3 +215,8 @@ body.nx .nxMini button{min-height:36px;padding:6px 12px;border:1px solid var(--l
 .nxLineTxt.cut{opacity:.55}
 #nxEdit .nxTab[hidden]{display:none}
 #nxEdit .nxTabs:has(.nxTab[hidden]){grid-template-columns:repeat(3,1fr)}
+.nxMus{display:grid;grid-template-columns:1.5fr 1.1fr .7fr;gap:8px;margin:2px 0 10px}
+body.nx .nxMus .nxLine{min-height:44px;padding:8px 6px;font-size:14.5px;margin:0}
+body.nx .nxMus .nxLine:disabled{opacity:.4}
+body.nx #ytm .urlrow #ytmUrl{flex:1 1 auto;min-width:0}
+body.nx #ytm .urlrow #ytmLoad{flex:0 0 84px}
