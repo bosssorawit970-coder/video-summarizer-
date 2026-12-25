@@ -224,6 +224,8 @@ def finish_sound(scenes: list[dict]) -> None:
             if not s.get("fx_user") and not str(s.get("fx") or "").startswith("lib:"):
                 ai_soon = any(x.get("sfx_cat") or x.get("fx") for x in scenes[k + 1:k + 3])  # อย่าให้การเดาไปบังเสียงที่ AI เลือกฉากถัดไป
                 cat = s.pop("sfx_cat", "") or ("" if s.get("fx") or ai_soon or k - last_fx < 3 else SL.guess("fx", narr))
+                if cat == "cartoon" and not SL.funny(narr):  # เสียงการ์ตูนเด้งดึ๋ง เฉพาะประโยคตลกจริง (AI ชอบเลือกให้เรื่องจริงจัง)
+                    cat = ""
                 desc = s.get("search") or s.get("image") or ""  # 🧠 คำบรรยายภาษาอังกฤษของฉาก → การ์ดจอเลือกไฟล์เสียงที่ตรงที่สุด
                 ref = SL.resolve_smart("fx", cat, used, desc) if cat else ""
                 if ref:
@@ -241,7 +243,7 @@ def finish_sound(scenes: list[dict]) -> None:
         if not s.get("fx"):
             s["fx"] = ""
         elif not s.get("fx_user"):
-            if k - last_fx < 3:  # เอฟเฟกต์ถี่เกิน → ตัดออก
+            if k == 0 or k - last_fx < 3:  # ฉากแรกไม่ใส่เสียงให้เอง (ดังก่อนเริ่มพูด = เสียงตึ้งต้นคลิป)  # เอฟเฟกต์ถี่เกิน → ตัดออก
                 s["fx"] = ""
             else:
                 last_fx = k

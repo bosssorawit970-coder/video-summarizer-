@@ -80,7 +80,7 @@ function build() {
     <div class="nxPics" id="nxFixP"></div><div class="nx2"><button type="button" class="nxLine" data-find>หาภาพเพิ่ม</button><button type="button" class="nxLine" data-mine>ใช้รูปของฉัน</button></div>
     <div class="nxHint" id="nxFixMsg" style="margin-top:10px;min-height:21px" aria-live="polite"></div><div class="nxStick"><button type="button" class="nxMain" id="nxFixGo">ใช้ภาพนี้</button></div>`);
   mk("nxEdit", `<button type="button" class="nxBack" data-back>${svg("back", 20)}กลับ</button><h1 style="margin-top:2px">แก้คลิป</h1>
-    <div class="nxTabs" role="tablist">${[["pic", "ภาพ"], ["text", "บท"], ["voice", "เสียง"], ["music", "เพลง"]].map(([k, t]) => `<button type="button" class="nxTab" role="tab" data-tab="${k}">${t}</button>`).join("")}</div>
+    <div class="nxTabs" role="tablist">${[["pic", "ภาพ"], ["text", "บท"], ["voice", "เสียง"], ["music", "เพลง/เอฟเฟกต์"]].map(([k, t]) => `<button type="button" class="nxTab" role="tab" data-tab="${k}">${t}</button>`).join("")}</div>
     <div id="nxEditB"></div><div class="nxStick"><button type="button" class="nxMain" id="nxSave" disabled>ยังไม่ได้แก้อะไร</button></div>`);
   B.append(el(`<nav id="nxNav" aria-label="เมนูหลัก">${[["nxHome", "plus", "สร้าง"], ["nxWork", "work", "งานของฉัน"], ["nxTools", "tools", "เครื่องมือ"], ["nxSet", "set", "ตั้งค่า"]]
     .map(([v, i, t]) => `<button type="button" data-v="${v}">${svg(i)}${t}</button>`).join("")}</nav>`));
@@ -578,7 +578,7 @@ let sc = [], base = [], fixL = [], fixI = 0, pickN = "";
 const srcOf = n => `/api/jobs/${job.id}/scenes/${isV(n) ? n.replace(/\.\w+$/, ".png") : n}`;
 const wide = () => (job.render_opts?.layout || job.opts?.render?.layout) === "original";
 const isTalk = () => job.opts?.mode === "talk" && !job.multi && job.opts?.talk_style !== "song";  // สรุปจากลิงก์: แก้เป็นช่วง ไม่ใช่ฉากภาพ
-const sig = s => JSON.stringify([s.img, s.narration, !!s.keep_audio, !!s.show, !!s.cut, isMap(s)]);
+const sig = s => JSON.stringify([s.img, s.narration, !!s.keep_audio, !!s.show, !!s.cut, isMap(s), s.fx || "", !!s.fx_user]);
 const isMap = s => s.gfx?.kind === "map", mapTx = s => (s.gfx?.places || []).map(p => p.name).join(" → ");
 const load = () => { sc = ((isTalk() ? job.plan?.clips : job.plan?.scenes) || []).map(s => ({...s})); base = sc.map(sig); edOpt = {}; };
 const cands = s => { const m = s.opt_match || {}; const o = [...new Set([s.img, ...(s.options || [])])].filter(Boolean); return [o[0], ...o.slice(1).sort((a, b) => (m[b] || 0) - (m[a] || 0))]; };
@@ -624,7 +624,7 @@ function editOpen() {
 }
 function savePaint() {
   const n = changed().length, o = Object.keys(edOpt).length, b = q("#nxSave"); b.disabled = !n && !o;
-  b.textContent = !n && !o ? "ยังไม่ได้แก้อะไร" : "voice" in edOpt || "rate" in edOpt ? "บันทึก พากย์ใหม่ทั้งคลิป" : "scene_fx" in edOpt && !n ? "บันทึก" : n ? isTalk() ? `บันทึก แก้ ${n} ช่วง` : `บันทึก ทำใหม่เฉพาะ ${n} ฉากที่แก้` : "บันทึก เปลี่ยนเพลง";
+  b.textContent = !n && !o ? "ยังไม่ได้แก้อะไร" : "voice" in edOpt || "rate" in edOpt ? "บันทึก พากย์ใหม่ทั้งคลิป" : ("scene_fx" in edOpt || "gfx_sfx" in edOpt) && !n ? "บันทึก ทำวิดีโอใหม่ เสียงพากย์เดิม" : n ? isTalk() ? `บันทึก แก้ ${n} ช่วง` : `บันทึก ทำใหม่เฉพาะ ${n} ฉากที่แก้` : "บันทึก เปลี่ยนเพลง";
   if (isTalk()) b.disabled = b.disabled || sc.every(s => s.cut);
 }
 function editPaint() {
@@ -653,11 +653,23 @@ function editPaint() {
     const cur = edOpt.music ?? r.music ?? "", vol = Math.round((edOpt.music_volume ?? r.music_volume ?? .25) * 100);
     b.innerHTML = `<div class="nxRows"><label class="nxRow"><span>เพลง</span><select id="nxEM"><option value="">ไม่ใส่เพลง</option>${(assets.music || []).map(n => `<option${n === cur ? " selected" : ""}>${h(n)}</option>`).join("")}</select></label>
       <label class="nxRow"><span>ความดัง</span><select id="nxEL">${[[10, "เบามาก"], [15, "เบา"], [20, "พอดี"], [25, "ปกติ"], [35, "ดัง"]].map(([v, t]) => `<option value="${v}"${v === vol ? " selected" : ""}>${t}</option>`).join("")}</select></label></div>
-      ${musBtns("music", !!cur)}`;
+      ${musBtns("music", !!cur)}${talk ? "" : fxHtml(r)}`;
+    if (!talk) fxWire(r);
     q("#nxEM").onchange = e => { edOpt.music = e.target.value; hearStop(); q("#nxMusH").disabled = !e.target.value; savePaint(); }; q("#nxEL").onchange = e => { edOpt.music_volume = e.target.value / 100; edOpt.music ??= cur; savePaint(); };
     musWire(() => q("#nxEM").value);
   }
   savePaint();
+}
+// ───────── เสียงเอฟเฟกต์ในคลิป (ปิดทั้งคลิป หรือเฉพาะฉาก) ─────────
+const FXN = {cartoon: "เสียงการ์ตูน", boom: "ตึ้ง", riser: "เสียงไต่ขึ้น", beep: "บี๊บ", heart: "หัวใจเต้น", shutter: "ชัตเตอร์กล้อง", glitch: "สัญญาณรบกวน", ding: "ติ๊ง", whoosh: "ฟิ้ว", pop: "ป๊อป", impacts: "เสียงกระแทก", cinematic: "เสียงกระแทกหนัง", sting: "เสียงช็อก", money: "เสียงเงิน", transition: "เสียงเปลี่ยนฉาก", typing: "พิมพ์", keyboard: "คีย์บอร์ด"};
+const fxName = f => { const c = f.startsWith("lib:") ? f.split("/")[1] : f; return f ? FXN[c] || "เสียง " + c : "เบาๆ อัตโนมัติ"; };
+const fxAll = r => (edOpt.gfx_sfx ?? r.gfx_sfx ?? true) !== false;
+const fxHtml = r => `<h2>เสียงเอฟเฟกต์</h2><div class="nxRows"><label class="nxRow"><span>ใส่เอฟเฟกต์ในคลิปนี้</span><input type="checkbox" id="nxFxA"${fxAll(r) ? " checked" : ""}></label></div>
+  ${fxAll(r) ? `<div class="nxHint" style="margin:0 4px 8px">เอาติ๊กออกเพื่อปิดเสียงของฉากนั้น</div><div class="nxRows" id="nxFxL">${sc.map((s, i) => `<label class="nxRow"><span class="nxFxT">ฉาก ${i + 1}<small>${h((s.narration || "").slice(0, 60))}</small></span><small>${s.fx_user && !s.fx ? "ปิดแล้ว" : h(fxName(s.fx || ""))}</small><input type="checkbox" data-fx="${i}"${s.fx_user && !s.fx ? "" : " checked"}></label>`).join("")}</div>` : ""}`;
+function fxWire(r) {
+  q("#nxFxA").onchange = e => { const v = e.target.checked, was = r.gfx_sfx !== false; if (v === was) { delete edOpt.gfx_sfx; delete edOpt.ambience; } else { edOpt.gfx_sfx = v; edOpt.ambience = v; } const y = scrollY; editPaint(); scrollTo(0, y); };
+  const l = q("#nxFxL"); if (l) l.onchange = e => { const i = +e.target.dataset.fx, s = sc[i], o = job.plan.scenes[i], off = o.fx_user && !o.fx; if (e.target.checked) { s.fx = off ? "" : o.fx; s.fx_user = off ? false : o.fx_user; } else { s.fx = ""; s.fx_user = true; }
+    e.target.previousElementSibling.textContent = e.target.checked ? fxName(s.fx || "") : "ปิดแล้ว"; savePaint(); };
 }
 const grow = t => { t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px"; };
 const mapSheet = (n, tx, pl, w) => sheet(`<h2>${w} ${n}</h2><div class="nxHint" style="margin-bottom:10px">${h(tx || "")}</div><div class="nxGood">${w}นี้เป็นแผนที่เคลื่อนไหว ${h(pl)}</div><button type="button" class="nxMain" data-x="pic" style="margin-top:12px">ใช้รูปแทนแผนที่</button>`);

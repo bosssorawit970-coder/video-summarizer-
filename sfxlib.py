@@ -266,6 +266,10 @@ def guess(kind: str, text: str) -> str:
     return ""
 
 
+def funny(text: str) -> bool:
+    return bool(re.search(next(p for c, p in KEYWORDS["fx"] if c == "cartoon"), text or ""))
+
+
 def resolve(kind: str, cat: str, used: dict) -> str:
     """หมวด → "lib:<kind>/<หมวด>/<ไฟล์>" สลับไฟล์ไม่ให้ซ้ำในคลิปเดียว"""
     if cat not in auto_categories(kind):
