@@ -92,7 +92,8 @@ except Exception:
 
 
 APP_PIN = (os.environ.get("APP_PIN") or "").strip()
-PIN_TOKEN = hashlib.sha256(f"sc-{APP_PIN}".encode()).hexdigest()[:40] if APP_PIN else ""
+PIN_TOKEN = secrets.token_hex(24)  # บัตรผ่านในมือถือหลังเข้าแล้ว (สุ่มใหม่ทุกครั้งที่เปิดโปรแกรม เดาจาก PIN ไม่ได้)
+PHONE_KEY = secrets.token_urlsafe(24)  # 🔑 กุญแจในลิงก์ที่ส่งไป ntfy → แตะแล้วเข้าได้เลย ไม่ต้องพิมพ์ PIN · ใช้ได้จนกว่าจะเปิดโปรแกรมใหม่
 
 executor = ThreadPoolExecutor(max_workers=1)  # ทำทีละงาน ไม่ให้เครื่องอืด
 jobs: dict[str, dict] = {}
@@ -260,7 +261,7 @@ def _push_done(jid: str, name: str, what: str, ok: bool, msg: str, q_: dict | No
             body += "\n🎯 ภาพอาจไม่ตรงบท: ฉาก " + ", ".join(map(str, weak[:12])) + " — เปิดงาน → แก้บทแล้วสร้างใหม่ → กด 🔁 ในฉากนั้น"
         h = {"Title": "Sarup Clip", "Tags": "white_check_mark" if ok else "x", "Priority": "default" if ok else "high"}
         if url:
-            h["Click"] = f"{url}/#{jid}"
+            h["Click"] = _phone_link(url, jid)
         sheet = None
         if ok and vid and Path(vid).is_file():  # 🖼 ภาพจากคลิป 6 ภาพ ดูในแจ้งเตือนได้เลย ไม่ต้องเปิดวิดีโอ (เพดาน 40 วิ · ทำหลังคลิปเสร็จ ไม่เพิ่มเวลาทำคลิป)
             try:
@@ -3249,7 +3250,7 @@ def job_report(j: dict) -> str:
     lines += _log_lines(j)
     lines += _env_lines()
     txt = "\n".join(lines)
-    for secret in (os.environ.get("GEMINI_API_KEY"), os.environ.get("ANTHROPIC_API_KEY"), os.environ.get("APP_PIN")):
+    for secret in (os.environ.get("GEMINI_API_KEY"), os.environ.get("ANTHROPIC_API_KEY"), os.environ.get("APP_PIN"), os.environ.get("PHONE_TOPIC"), PHONE_KEY):
         if secret and len(secret) > 3:
             txt = txt.replace(secret, "•••")  # กันคีย์/PIN หลุดไปในรายงาน
     return txt
@@ -5984,20 +5985,52 @@ input{width:100%;box-sizing:border-box;font:600 28px monospace;letter-spacing:.4
 border-radius:12px;border:1px solid #c9c1b1;margin:18px 0 12px;background:transparent;color:inherit}
 button{width:100%;padding:14px;border:0;border-radius:12px;background:#d9480f;color:#fff;font:600 17px system-ui}
 .e{color:#c92a2a;min-height:1.6em}</style></head><body><form method="post" action="login">
-<h1>สรุป<span>คลิป</span></h1><div>ใส่รหัส PIN (ดูได้ในหน้า Colab)</div>
+<h1>สรุป<span>คลิป</span></h1><div>แตะลิงก์ล่าสุดใน ntfy เพื่อเข้าได้เลย<br>หรือใส่รหัส PIN</div>
 <input name="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="12" autofocus required>
 <div class="e">__ERR__</div><button>เข้าใช้งาน</button></form></body></html>"""
+
+
+# 🔑 ลิงก์จาก ntfy: …/go#k=<กุญแจ>&j=<งาน> — ส่วนหลัง # เบราว์เซอร์ไม่ส่งไปที่ไหน หน้านี้อ่านเองแล้วแลกเป็นบัตรผ่าน
+GO_HTML = """<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>สรุปคลิป</title><link rel="icon" href="/icon.svg?v=2" type="image/svg+xml">
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f4f6;color:#17181c;font:17px/1.6 system-ui,sans-serif;text-align:center}
+a{color:#b3202a;display:inline-block;padding:12px}</style></head><body><div id="m">กำลังเปิด…</div><script>
+(async () => {
+  const h = new URLSearchParams(location.hash.slice(1)), j = h.get("j") || "";
+  history.replaceState(null, "", "/go");
+  let ok = false, net = false;
+  try { ok = (await fetch("/login", {method: "POST", headers: {"X-Go": "1"}, body: new URLSearchParams({key: h.get("k") || ""})})).ok; } catch (e) { net = true; }
+  if (ok) return location.replace(/^[0-9a-z]{6,20}$/.test(j) ? "/#" + j : "/");
+  document.getElementById("m").innerHTML = net ? "ต่อคอมไม่ได้ ลองแตะลิงก์อีกครั้ง" : 'ลิงก์นี้เก่าแล้ว<br>แตะลิงก์ล่าสุดใน ntfy<br><a href="/">หรือใส่รหัส PIN</a>';
+})();
+</script></body></html>"""
+_BAD_PIN = asyncio.Lock()
+
+
+def _phone_link(url: str, jid: str = "") -> str:
+    """ลิงก์ที่แตะแล้วเข้าได้เลย (ส่งเข้า ntfy ของบอสเท่านั้น ห้ามพิมพ์ลง log)"""
+    return f"{url.rstrip('/')}/go#k={PHONE_KEY}" + (f"&j={jid}" if jid else "")
+
+
+async def go_page(_: Request):
+    return HTMLResponse(GO_HTML, headers={"Cache-Control": "no-store"})
 
 
 async def login(req: Request):
     if req.method == "GET":
         return HTMLResponse(LOGIN_HTML.replace("__ERR__", ""))
     form = await req.form()
-    if APP_PIN and hmac.compare_digest(str(form.get("pin") or "").strip(), APP_PIN):
+    key = str(form.get("key") or "")
+    if key and hmac.compare_digest(key.encode(), PHONE_KEY.encode()):
+        r = JSONResponse({"ok": True})
+        r.set_cookie("sc_pin", PIN_TOKEN, max_age=30 * 86400, httponly=True, samesite="lax")
+        return r
+    if APP_PIN and hmac.compare_digest(str(form.get("pin") or "").strip().encode(), APP_PIN.encode()):
         r = RedirectResponse("./", status_code=303)
         r.set_cookie("sc_pin", PIN_TOKEN, max_age=30 * 86400, httponly=True, samesite="lax")
         return r
-    await asyncio.sleep(1.5)  # กันการเดารหัสรัวๆ
+    async with _BAD_PIN:  # กันการเดารหัสรัวๆ (ยิงพร้อมกันหลายอันก็ต้องต่อคิว)
+        await asyncio.sleep(1.5)
     return HTMLResponse(LOGIN_HTML.replace("__ERR__", "รหัสไม่ถูกต้อง"), status_code=401)
 
 
@@ -6050,9 +6083,10 @@ def _phone_topic() -> str:
 def _notify_phone(url: str) -> None:
     """ส่งลิงก์ใหม่ไปที่หน้า ntfy.sh/<ช่อง> (บุ๊กมาร์กไว้ในมือถือ) — คอมรีสตาร์ต/ลิงก์เปลี่ยนตอนไม่อยู่บ้านก็รู้ลิงก์ใหม่"""
     import urllib.request
+    link = _phone_link(url)
     try:
-        req = urllib.request.Request(f"https://ntfy.sh/{_phone_topic()}", data=f"เปิดโปรแกรมสรุปคลิป: {url}".encode(),
-                                     headers={"Title": "Sarup Clip link", "Click": url, "Tags": "iphone"})
+        req = urllib.request.Request(f"https://ntfy.sh/{_phone_topic()}", data=f"แตะเพื่อเปิดโปรแกรมสรุปคลิป (ไม่ต้องใส่รหัส): {link}".encode(),
+                                     headers={"Title": "Sarup Clip link", "Click": link, "Tags": "iphone"})
         urllib.request.urlopen(req, timeout=15).read()
     except Exception as e:
         print("  (ส่งลิงก์ไปหน้าแจ้งเตือนไม่ได้:", str(e)[:80], ")")
@@ -6289,7 +6323,7 @@ class PinGate:
             return await self.app(scope, receive, send)  # ให้ตัวเฝ้าใน Colab ถามได้ (ไม่มีข้อมูลลับ)
         if scope["type"] == "http":
             LAST_ACTIVITY[0] = time.time()
-        if scope["type"] != "http" or not APP_PIN or scope["path"] in ("/login", "/icon.svg", "/favicon.ico", "/icon-180.png") \
+        if scope["type"] != "http" or not APP_PIN or scope["path"] in ("/login", "/go", "/icon.svg", "/favicon.ico", "/icon-180.png") \
                 or _is_local(scope):
             return await self.app(scope, receive, send)
         cookie = ""
@@ -6636,6 +6670,7 @@ async def _lifespan(_app):
 
 app = Starlette(routes=[
     Route("/login", login, methods=["GET", "POST"]),
+    Route("/go", go_page, methods=["GET"]),
     Route("/api/idle", idle_status),
     Route("/api/alive", alive),
     Route("/api/jobs/{jid}/cancel", cancel_job, methods=["POST"]),
@@ -6802,7 +6837,7 @@ class _LogTee:
     @staticmethod
     def _mask(s: str) -> str:
         for k, v in os.environ.items():
-            if v and len(v) >= 4 and re.search(r"KEY|TOKEN|SECRET|PIN|PASS", k):
+            if v and len(v) >= 4 and re.search(r"KEY|TOKEN|SECRET|PIN|PASS|TOPIC", k):
                 s = s.replace(v, "•••")
         return re.sub(r"AIza[0-9A-Za-z_\-]{20,}|sk-[A-Za-z0-9_\-]{16,}", "•••", s)
 
@@ -6883,7 +6918,6 @@ if __name__ == "__main__":
             if not APP_PIN:  # ลิงก์มือถือต้องมี PIN กันคนอื่นเข้า → สุ่มให้แล้วจำไว้ใน settings.txt
                 import secrets
                 APP_PIN = f"{secrets.randbelow(9000) + 1000}"
-                PIN_TOKEN = hashlib.sha256(f"sc-{APP_PIN}".encode()).hexdigest()[:40]
                 try:
                     st = BASE / "settings.txt"
                     txt = st.read_text(encoding="utf-8-sig") if st.exists() else ""
