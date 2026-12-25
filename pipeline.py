@@ -27,6 +27,7 @@ THAI_VOICES = [
 
 DEFAULT_CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL") or "claude-sonnet-5-5"
 DEFAULT_OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL") or "qwen2.5:7b"
+AI_DIR = Path(os.environ.get("AI_DIR") or Path(os.environ.get("JOBS_DIR") or Path(__file__).resolve().parent / "jobs") / "_assets" / "_ai")  # โมเดลเสริมที่โหลดมา
 OLLAMA_URL = os.environ.get("OLLAMA_URL") or "http://localhost:11434"
 
 
@@ -2627,6 +2628,12 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
                          "volume=2[mx]")
         else:
             parts.append("[bg0]anull[mx]")
+    elif narr and clip.get("_bed") and Path(clip["_bed"]).is_file():  # 🔊 เสียงฉากจริง (ตัดเสียงคนพูดออกแล้ว) เบาอยู่ใต้เสียงพากย์
+        inputs += ["-i", clip["_bed"]]; ib = n_in; n_in += 1
+        parts[-1] = parts[-1].replace("apad[nar]", "apad,asplit=2[nar][key]")
+        parts.append(f"[{ib}:a]{norm},apad[bd0]")
+        parts.append("[bd0][key]sidechaincompress=threshold=0.03:ratio=2.5:attack=25:release=300[bd]")
+        parts.append("[bd][nar]amix=inputs=2:duration=longest:dropout_transition=0,volume=2[mx]")
     elif narr:
         parts.append("[nar]anull[mx]")
     else:
@@ -3088,7 +3095,7 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
            voice: str, rate: int, orig_volume: float, subtitles: bool,
            progress: Progress, layout: str = "original", clean: bool = False,
            fx: bool = False, brand: dict | None = None, cover: Path | None = None,
-           src_resolver=None, tone: str = "natural", orig_mode: str = "all", fps: int = 30) -> list[Path]:
+           src_resolver=None, tone: str = "natural", orig_mode: str = "all", fps: int = 30, scene_fx: bool = False) -> list[Path]:
     """clean=True: สำหรับ CapCut — ไม่มีซับ ไม่มีป้าย/โลโก้ ไม่เฟดภาพ (ไปแต่งใน CapCut เอง)
     ช็อตที่มี "src" ใช้ต้นฉบับคนละไฟล์ได้ (คลิปรวมหลายเกม) — src_resolver แปลงเป็น path"""
     src, workdir, out = src.resolve(), workdir.resolve(), out.resolve()
@@ -3109,6 +3116,7 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
                       (layout == "original" and int(_i0.get("height") or 0) >= int(_i0.get("width") or 1)))
     hk = next((k for k, c in enumerate(clips) if c.get("song") == "hook"), None)
     one_song = not clean and orig_mode != "none" and hk is not None and any(c.get("lead") for c in clips[:hk])
+    bed = _scene_beds(clips, narrs, src, workdir, src_resolver, progress) if scene_fx and orig_mode == "key" and not one_song else {}
     for i, c in enumerate(clips):
         s_path = Path(src_resolver(c["src"])).resolve() if c.get("src") and src_resolver else src
         if s_path not in infos:
@@ -3131,7 +3139,7 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
                 c, s_path = {**c, "start": 0.0, "end": float(info_["duration"]), "mark": None}, sf
             except Exception as e:
                 print("🎬 ต่อภาพของช่วงไม่ได้ ใช้ช่วงเดิม:", str(e)[-160:])
-        render_clip(s_path, info_, {**c, "narration": text, "_fps": fps, "_first": i == 0 and not (cover and not clean),
+        render_clip(s_path, info_, {**c, "narration": text, "_fps": fps, "_bed": str(bed[i]) if bed.get(i) else "", "_first": i == 0 and not (cover and not clean),
                                             **({"_lead_src": str(src)} if c.get("lead") and not one_song else {})}, narr, f,
                     vol, (subtitles if not clean else False), workdir, layout=layout,
                     extras=not clean, fades=not clean, fx=fx and not clean,
@@ -3153,6 +3161,39 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
         song_mix(out, src, sum(float(probe(x)["duration"]) for x in before), float(clips[hk]["start"]), workdir,
                  voice_at=cov + SONG_IN if clips[0].get("_lead_in") else 0.0)
     return files
+
+
+def _scene_beds(clips: list[dict], narrs: list, src: Path, workdir: Path, resolver, progress) -> dict[int, Path]:
+    """🔊 เสียงฉากจริงใต้เสียงพากย์: ช่วงที่พากย์ทับ เอาเสียงต้นฉบับของภาพชุดเดียวกันมาตัดเสียงคนพูด/เพลงออก"""
+    try:
+        import showmatch as SH
+        import stems as ST2
+        if not ST2.ready():
+            return {}
+        todo, idx = [], []
+        for i, c in enumerate(clips):
+            if not narrs[i] or c.get("keep_audio") or c.get("song"):
+                continue
+            f = Path(resolver(c["src"])).resolve() if c.get("src") and resolver else src
+            info = probe(f)
+            if not info["has_audio"]:
+                continue
+            need = probe(narrs[i])["duration"] + LEAD_IN + 0.5
+            if c.get("show"):
+                p, slow = SH.fit(c["show"], need)
+                parts = [(f, x[0], x[1] - x[0], slow) for x in p]
+            else:
+                a = float(c["start"])
+                parts = [(f, a, max(0.5, min(need, info["duration"] - a)), 1.0)]
+            todo.append((parts, workdir / f"bed_{i:03}.wav"))
+            idx.append(i)
+        if not todo:
+            return {}
+        progress(30, f"🔊 แยกเสียงคนออกจากเสียงฉาก (ไม่เกิน {ST2.CAP:.0f} วิ)")
+        return {i: f for i, f in zip(idx, ST2.beds(todo)) if f}
+    except Exception as e:
+        print("🔊 เตรียมเสียงฉากไม่ได้:", str(e)[-150:])
+        return {}
 
 
 def fmt_time(t: float) -> str:

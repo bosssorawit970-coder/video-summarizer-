@@ -55,8 +55,10 @@ def is_info(img: Path) -> bool:
 
 
 def _sig(p: Path) -> str:
+    """ลายนิ้วมือของภาพ (ภาพที่ทำให้คมแล้ว นับเป็นภาพเดียวกับต้นฉบับ)"""
     import story as ST
-    return ST._file_sig(p)
+    import upscale as UP
+    return ST._file_sig(UP.original(p))
 
 
 def look(plan: dict, scene_dir: Path, spare: list[str], ai: bool = True) -> dict:
@@ -65,11 +67,11 @@ def look(plan: dict, scene_dir: Path, spare: list[str], ai: bool = True) -> dict
     import story as ST
     scenes = plan["scenes"]
     names = list(dict.fromkeys([s["img"] for s in scenes if _still(scene_dir, s.get("img") or "")] + spare))[:20]
-    sig = ST._sha("v2", [(n, ST._file_sig(scene_dir / n)) for n in names], [s.get("narration") for s in scenes])
+    sig = ST._sha("v2", [(n, _sig(scene_dir / n)) for n in names], [s.get("narration") for s in scenes])
     old = plan.get("look") or {}
     if old.get("sig") == sig and (old.get("ai") or not (ai and ST.vision_ready())):
         return old
-    sigs = {n: ST._file_sig(scene_dir / n) for n in names}
+    sigs = {n: _sig(scene_dir / n) for n in names}
     tsig = ST._sha([s.get("narration") for s in scenes])
     res: dict = {"sig": sig, "sigs": sigs, "tsig": tsig, "imgs": {}, "names": [], "spare": {}, "hook": {}, "ai": False}
     for n in names:

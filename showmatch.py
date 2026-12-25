@@ -158,10 +158,12 @@ def match(plan: dict, src: Path, dur: float, work: Path) -> int:
         S = SM.fit_matrix([{"image": "" if FACE.search(c.get("see") or "") else c.get("see") or "", "narration": c["narration"]} for c in talk], fs)
         if S is None or time.time() - t0 > CAP:
             return 0
+        import subclean as SC
+        clean = SC.ready()  # มีตัวลบซับ → ภาพที่มีซับใช้ได้ ไม่ต้องหลบ/ซูม
         try:  # ช่วงที่ต้นฉบับมีซับ/แถบหัวข้อฝัง (จะโดนเบลอ) → เลือกทีหลัง
             cb = FT.caption_band(src, dur) if dur <= 600 else None
             if cb:
-                S = S - 0.03 * np.array([any(a <= k * step <= b for a, b in cb[2]) for k in range(len(fs))], np.float32)[None, :]
+                S = S - (0.008 if clean else 0.03) * np.array([any(a <= k * step <= b for a, b in cb[2]) for k in range(len(fs))], np.float32)[None, :]
         except Exception:
             cb = None
         E = SM.image_emb(fs)
@@ -178,7 +180,7 @@ def match(plan: dict, src: Path, dur: float, work: Path) -> int:
         for c, p in zip(clips, res):
             c.pop("show", None)
             if p:
-                c["show"] = dodge(p, cb)
+                c["show"] = p if clean else dodge(p, cb)
                 n += 1
         print(f"⏱ 🎬 ภาพตรงบท: เปลี่ยนภาพ {n}/{len(talk)} ช่วง · ต้นฉบับ {len(sh)} ช็อต · คนพูดหน้ากล้อง {frac * 100:.0f}%"
               f" · {time.time() - t0:.1f} วิ")

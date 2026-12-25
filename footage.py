@@ -600,6 +600,15 @@ def match(lines: list[str], videos: list[Path], work: Path, topic: str = "", pro
     return res
 
 
+def _note(out: Path, video: Path, s: float, length: float) -> None:
+    """จดว่าคลิปนี้ตัดมาจากไหน → ตอนตัดต่อดึงเสียงฉากจริงของช่วงเดียวกันมาใช้ได้"""
+    import json
+    try:
+        out.with_suffix(".src.json").write_text(json.dumps({"v": str(Path(video).resolve()), "s": round(s, 2), "len": round(length, 2)}), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def cut(video: Path, t: float, length: float, out: Path) -> Path:
     """ตัดคลิปรอบจุดที่ AI เลือก (เริ่มก่อน 1 วิ) ไม่มีเสียง + ภาพตัวอย่าง .png"""
     dur = P.probe(video)["duration"]
@@ -614,6 +623,7 @@ def cut(video: Path, t: float, length: float, out: Path) -> Path:
            str(out)])
     P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{min(1.0, length / 2):.2f}", "-i", str(out), "-frames:v", "1",
            "-vf", "scale=640:-2", str(out.with_suffix(".png"))])
+    _note(out, video, s, length)
     return out
 
 
@@ -940,6 +950,7 @@ def cut_at(video: Path, start: float, length: float, out: Path) -> Path:
            str(out)])
     P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{min(1.0, length / 2):.2f}", "-i", str(out), "-frames:v", "1",
            "-vf", "scale=640:-2", str(out.with_suffix(".png"))])
+    _note(out, video, s, length)
     return out
 
 
@@ -1017,10 +1028,10 @@ def caption_band(video: Path, dur: float, step: float = 0.5) -> tuple[float, flo
     return y0, y1, [(s, e) for s, e in spans]
 
 
-def blur_captions(video: Path, out: Path, dur: float) -> Path | None:
+def blur_captions(video: Path, out: Path, dur: float, cb: tuple | None = None) -> Path | None:
     """เบลอแถบซับฝังเฉพาะช่วงที่มีซับ · คืนไฟล์ใหม่ หรือ None (ไม่มีซับ/ทำไม่ได้ → ใช้ต้นฉบับ) · เพดาน 3 นาที"""
     import pipeline as P
-    cb = caption_band(video, dur)
+    cb = cb or caption_band(video, dur)
     if not cb:
         return None
     y0, y1, spans = cb

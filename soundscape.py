@@ -346,7 +346,39 @@ def scene_items(scenes: list[dict], sfx_dir: Path, cap: float = 60) -> list[dict
     return out
 
 
+def real_items(scenes: list[dict], sfx_dir: Path, jid: str, cap: float = 25) -> tuple[list[dict], list[dict]]:
+    """🔊 ฉากที่เป็นฟุตเทจ: เอาเสียงจริงของช่วงนั้นมาตัดเสียงคนพูด/เพลงออก → (ของบนไทม์ไลน์, ฉากที่ยังไม่มีเสียง)"""
+    import json
+    import stems as ST2
+    if not scenes or not ST2.ready():
+        return [], scenes
+    jobs, idx = [], []
+    for k, s in enumerate(scenes):
+        try:
+            m = json.loads(Path(s["frame"]).with_suffix(".src.json").read_text(encoding="utf-8"))
+            f, t = Path(m["v"]), min(float(m["len"]), s["b"] - s["a"])
+            if t < 0.8 or not f.is_file() or not P.probe(f)["has_audio"]:
+                continue
+            jobs.append(([(f, float(m["s"]), t, 1.0)], sfx_dir / f"real_{jid}_{Path(s['frame']).stem}.m4a"))
+            idx.append((k, t))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    if not jobs:
+        return [], scenes
+    sfx_dir.mkdir(parents=True, exist_ok=True)
+    got = ST2.beds(jobs, target=-21.0, cap=cap)
+    out, used = [], set()
+    for (k, t), f in zip(idx, got):
+        if f:
+            s = scenes[k]
+            out.append({"kind": "sfx", "fx": "file:" + f.name, "t": round(s["a"], 2), "d": round(t, 2), "vol": AMB_VOL, "auto": True, "si": list(s["si"])})
+            used.add(k)
+    return out, [s for k, s in enumerate(scenes) if k not in used]
+
+
 def label(ref: str) -> str:
+    if ref.startswith("file:real_"):
+        return "เสียงจริงในฉาก"
     if ref.startswith("file:"):
         return Path(ref[5:]).stem.replace(SND_PRE, "")
     if ref.startswith("amb:"):

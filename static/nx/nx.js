@@ -378,12 +378,14 @@ async function setPaint() {
   q("#nxUpd").onclick = () => q("#restartBtn").click(); q("#nxPhone") && (q("#nxPhone").onclick = () => q("#phoneBtn").click()); q("#nxPow") && (q("#nxPow").onclick = () => q("#powerBtn").click());
   q("#nxStoreB").onclick = () => { const b = q("#stBox"); q("#nxStore").append(b); b.classList.remove("hidden"); stLoad(); b.scrollIntoView({behavior: "smooth", block: "nearest"}); };
   q("#nxNotify").checked = prefs.notify !== false;
-  const [ey, sm] = await Promise.all([api("/api/eyes").catch(() => null), api("/api/smart").catch(() => null)]);
+  const [ey, sm, tl] = await Promise.all([api("/api/eyes").catch(() => null), api("/api/smart").catch(() => null), api("/api/aitools").catch(() => null)]);
+  const tN = (tl?.tools || []).filter(t => !t.have).length, tT = !tl ? "" : tl.status === "working" ? `กำลังโหลด ${tl.pct}%` : tN ? `ยังไม่มี ${tN} ตัว แตะเพื่อโหลด` : `พร้อม ${tl.tools.length} ตัว`;
   if (view !== "nxSet") return;
   const ins = ey?.install?.status === "working", eT = !ey ? "เช็กไม่ได้" : ins ? `กำลังโหลด ${ey.install.log || ""}` : ey.ready ? `พร้อม (${ey.model})` : ey.ollama ? "แตะเพื่อติดตั้ง 3–7 GB" : "ต้องเปิด Ollama ก่อน";
-  q("#nxState").innerHTML = row("AI หลัก (Gemini)", cfg?.providers?.gemini ? "พร้อม" : "ยังไม่ใส่คีย์") + row("ตาสำรองในคอม", eT, ey && !ey.ready && !ins && ey.ollama ? "nxEyes" : "") + row("สมองการ์ดจอ", sm?.ready ? "พร้อม" : "ยังไม่พร้อม");
+  q("#nxState").innerHTML = row("AI หลัก (Gemini)", cfg?.providers?.gemini ? "พร้อม" : "ยังไม่ใส่คีย์") + row("ตาสำรองในคอม", eT, ey && !ey.ready && !ins && ey.ollama ? "nxEyes" : "") + row("สมองการ์ดจอ", sm?.ready ? "พร้อม" : "ยังไม่พร้อม") + (tl ? row("ตัวเสริมภาพและเสียง", tT, tN && tl.status !== "working" ? "nxTl_" : "") : "");
+  q("#nxTl_") && (q("#nxTl_").onclick = async () => { await jpost("/api/aitools", {}).catch(() => {}); setPaint(); });
   q("#nxEyes") && (q("#nxEyes").onclick = async () => { await jpost("/api/eyes", {action: "install"}).catch(() => {}); setPaint(); });
-  if (ins) setTimeout(() => view === "nxSet" && setPaint(), 4000);
+  if (ins || tl?.status === "working") setTimeout(() => view === "nxSet" && setPaint(), 4000);
 }
 
 // ───────── กำลังทำ ─────────
@@ -481,7 +483,7 @@ function editOpen() {
 }
 function savePaint() {
   const n = changed().length, o = Object.keys(edOpt).length, b = q("#nxSave"); b.disabled = !n && !o;
-  b.textContent = !n && !o ? "ยังไม่ได้แก้อะไร" : "voice" in edOpt || "rate" in edOpt ? "บันทึก พากย์ใหม่ทั้งคลิป" : n ? isTalk() ? `บันทึก แก้ ${n} ช่วง` : `บันทึก ทำใหม่เฉพาะ ${n} ฉากที่แก้` : "บันทึก เปลี่ยนเพลง";
+  b.textContent = !n && !o ? "ยังไม่ได้แก้อะไร" : "voice" in edOpt || "rate" in edOpt ? "บันทึก พากย์ใหม่ทั้งคลิป" : "scene_fx" in edOpt && !n ? "บันทึก" : n ? isTalk() ? `บันทึก แก้ ${n} ช่วง` : `บันทึก ทำใหม่เฉพาะ ${n} ฉากที่แก้` : "บันทึก เปลี่ยนเพลง";
   if (isTalk()) b.disabled = b.disabled || sc.every(s => s.cut);
 }
 function editPaint() {
@@ -500,9 +502,11 @@ function editPaint() {
     const cost = Math.ceil(sc.reduce((a, s) => a + (s.narration || "").length, 0) / 100);
     b.innerHTML = `<div class="nxRows"><label class="nxRow"><span>เสียงพากย์</span><select id="nxEV">${copySel("voice").map(([v, t]) => `<option value="${h(v)}"${v === (edOpt.voice ?? r.voice) ? " selected" : ""}>${h(t)}</option>`).join("")}</select></label>
       <label class="nxRow"><span>ความเร็วพูด</span><select id="nxER">${[[-10, "ช้าลง"], [0, "ปกติ"], [10, "เร็วขึ้นนิด"], [20, "เร็ว"]].map(([v, t]) => `<option value="${v}"${v === (edOpt.rate ?? r.rate) ? " selected" : ""}>${t}</option>`).join("")}</select></label>
+      ${talk ? `<label class="nxRow"><span>เสียงฉากจริงใต้เสียงพากย์</span><select id="nxEF">${[["1", "มี เบาๆ"], ["", "ไม่มี"]].map(([v, t]) => `<option value="${v}"${!!v === !!(edOpt.scene_fx ?? r.scene_fx ?? true) ? " selected" : ""}>${t}</option>`).join("")}</select></label>` : ""}
       <button type="button" class="nxRow" id="nxEP"><span>คำที่อ่านเพี้ยน</span><small>สอนคำอ่าน</small></button></div><div class="nxHint" style="margin:0 4px">เปลี่ยนเสียงหรือความเร็ว = พากย์ใหม่ทั้งคลิป ถ้าเป็น Paxa ใช้ราว ${cost} เครดิต</div>`;
     q("#nxEV").onchange = e => { e.target.value === r.voice ? delete edOpt.voice : edOpt.voice = e.target.value; savePaint(); };
     q("#nxER").onchange = e => { +e.target.value === r.rate ? delete edOpt.rate : edOpt.rate = +e.target.value; savePaint(); }; q("#nxEP").onclick = pronSheet;
+    if (talk) q("#nxEF").onchange = e => { const v = !!e.target.value; v === (r.scene_fx ?? true) ? delete edOpt.scene_fx : edOpt.scene_fx = v; savePaint(); };
   }
   if (tab === "music") {
     const cur = edOpt.music ?? r.music ?? "", vol = Math.round((edOpt.music_volume ?? r.music_volume ?? .25) * 100);

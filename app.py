@@ -75,6 +75,8 @@ import motion as MO  # noqa: E402
 import cover as CV  # noqa: E402
 import mascot as MS  # noqa: E402
 import showmatch as SH  # noqa: E402
+import aitools as AT  # noqa: E402
+import upscale as UP  # noqa: E402
 
 JOBS_DIR = Path(os.environ.get("JOBS_DIR", BASE / "jobs")).resolve()
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
@@ -852,7 +854,7 @@ def do_render(jid: str) -> None:
         clips = _game_clips(j)
         brand = _brand(r)
         src = _resolve(j["source"]) if j.get("multi") else d / j["source"]
-        src = _nosub(jid, src)
+        src = _nosub(jid, src, clips)
         # ภาพปก: เฟรมจังหวะเด็ดที่สุด + ชื่อคลิป
         thumb = d / "thumb.jpg"
         thumb.unlink(missing_ok=True)
@@ -887,7 +889,7 @@ def do_render(jid: str) -> None:
                  subtitles=_subs(r) or any(c.get("cues") for c in clips), layout=_song_layout(j, r.get("layout", "original")),
                  fx=r.get("fx", False), brand=brand,
                  cover=thumb if r.get("cover") and thumb.exists() else None,
-                 src_resolver=_resolve, fps=_out_fps(j, src),
+                 src_resolver=_resolve, fps=_out_fps(j, src), scene_fx=bool(r.get("scene_fx", True) and r.get("ambience", True)) and j["opts"].get("mode") == "talk",
                  progress=lambda pct, msg: save(jid, progress=pct * 0.97, message=msg))
         if brand.get("mascot"):
             save(jid, progress=97, message="ใส่มาสคอต")
@@ -948,23 +950,55 @@ def _song_layout(j: dict, lay: str) -> str:
     return "vertical_blur" if (j.get("opts") or {}).get("talk_style") == "song" and lay == "vertical_crop" else lay
 
 
-def _nosub(jid: str, src: Path) -> Path:
-    """🧽 โหมดสรุปคลิป: ต้นฉบับมีซับฝัง (เช่น ซับอังกฤษคำต่อคำ) → เบลอแถบนั้น ไม่ให้ซ้อนกับซับไทยของเรา
-    เฉพาะคลิปไม่เกิน 10 นาที · ทำครั้งเดียวต่องาน (เก็บไว้ใช้ตอนตัดต่อใหม่) · หาซับ ~2 วิ/นาที + เข้ารหัสใหม่ เพดาน 3 นาที"""
+def _windows(clips: list[dict], dur: float) -> list[tuple[float, float]]:
+    """ช่วงของต้นฉบับที่จะขึ้นจอจริง (เผื่อบทพากย์ยาวกว่าภาพ)"""
+    w = []
+    for c in clips or []:
+        if c.get("src"):
+            continue
+        if c.get("show"):
+            w += [(float(x[0]), float(x[1])) for x in c["show"]]
+        else:
+            a = float(c["start"])
+            w.append((a, min(dur, max(float(c["end"]), a + (0 if c.get("keep_audio") else SH.need_of(c)) + 1.0))))
+    return w
+
+
+def _nosub(jid: str, src: Path, clips: list[dict] | None = None) -> Path:
+    """🧽 โหมดสรุปคลิป: ต้นฉบับมีซับฝัง (เช่น ซับอังกฤษคำต่อคำ) → ลบแล้วเติมภาพ (การ์ดจอ ไม่เกิน 60 วิ) ทำไม่ได้/ช้าไป → เบลอแถบนั้น
+    ไม่ให้ซ้อนกับซับไทยของเรา · เฉพาะคลิปไม่เกิน 10 นาที · ทำครั้งเดียวต่องาน (เก็บไว้ใช้ตอนตัดต่อใหม่) · หาซับ ~2 วิ/นาที"""
     import footage as FT
+    import subclean as SC
     j = jobs[jid]
     if j["opts"].get("mode") != "talk" or j.get("multi") or not src.exists() or j["opts"].get("talk_style") == "song":
         return src  # 🎵 วิเคราะห์เพลง: ตัวหนังสือใน MV/Lyric Video เป็นของคลิปเอง — เบลอแล้วเป็นแถบใหญ่กลางจอ (บอสไม่ชอบ)
     out = job_dir(jid) / "src_nosub.mp4"
     st = j.get("nosub") or {}
-    if st.get("mtime") == src.stat().st_mtime:
-        return out if st.get("file") and out.exists() else src
+    mt = src.stat().st_mtime
     dur = float(j.get("duration") or 0) or float(P.probe(src).get("duration") or 0)
-    made = None
+    win = _windows(clips, dur)
+    if st.get("mtime") == mt and not (st.get("file") and not out.exists()):
+        if not st.get("file"):
+            return src
+        if st.get("how") != "clean" or all(any(x[0] - 0.05 <= a and b <= x[1] + 0.05 for x in st.get("win") or []) for a, b in win):
+            return out
+    made, how = None, ""
     if 0 < dur <= 600:
         save(jid, message="🧽 ตรวจซับที่ฝังในคลิปต้นฉบับ")
-        made = FT.blur_captions(src, out, dur)
-    save(jid, nosub={"mtime": src.stat().st_mtime, "file": bool(made)})
+        cb = FT.caption_band(src, dur)
+        if cb and SC.ready() and win:
+            save(jid, message="🧽 ลบซับที่ฝังในคลิป แล้วเติมภาพ (ไม่เกิน 1 นาที)")
+            big = sorted((max(0.0, a - 2.0), min(dur, b + 2.0)) for a, b in win)  # เผื่อบอสแก้บทแล้วช่วงขยับ จะได้ไม่ต้องลบใหม่
+            glue: list[list[float]] = []
+            for a, b in big:
+                if glue and a <= glue[-1][1] + 0.5:
+                    glue[-1][1] = max(glue[-1][1], b)
+                else:
+                    glue.append([a, b])
+            made, how, win = SC.clean(src, out, dur, cb, glue), "clean", glue
+        if cb and not made:
+            made, how = FT.blur_captions(src, out, dur, cb), "blur"
+    save(jid, nosub={"mtime": mt, "file": bool(made), "how": how, "win": [[round(a, 2), round(b, 2)] for a, b in win]})
     return made or src
 
 
@@ -1094,6 +1128,8 @@ def do_render_story(jid: str) -> None:
         (d / "output_base.mp4").unlink(missing_ok=True)
         if not quick:
             thumb.unlink(missing_ok=True)
+        UP.prepare(d / "scenes", [s.get("img") or "" for s in plan["scenes"]], *((1920, 1080) if layout == "original" else (1080, 1920)),
+                   progress=lambda m: save(jid, message=m))  # 🔎 รูปเล็กจากเน็ต → คมขึ้นก่อนทำปกและฉาก
         first = (d / "scenes" / plan["scenes"][0]["img"]) if plan["scenes"] and plan["scenes"][0].get("img") else None
         try:  # ปก 3 แบบจากภาพฉากเด่น (ฉากเปิด + ฉากช็อก/ตื่นเต้น + อื่นๆ)
             if quick:
@@ -1796,7 +1832,8 @@ def _soundscape(jid: str, o: dict, tl: dict, mu) -> str:
                 if vid and key[i0] not in seen and b - a > 0.8:
                     todo.append({"a": a, "b": b, "si": list(s["is"]), "frame": (d / "own" / nm).with_suffix(".png"),
                                  "text": " ".join(f"{sh[i].get('text') or ''} {sh[i].get('show') or ''}" for i in s["is"])})
-            new = SS.scene_items(todo, ASSETS / "scene_sfx")
+            real, todo = SS.real_items(todo, ASSETS / "scene_sfx", jid)
+            new = real + SS.scene_items(todo, ASSETS / "scene_sfx")
             done = OV.clean(keep + new)
             save(jid, overlays=done, amb_seen=sorted(now))
             n = sum(1 for x in done if x.get("auto"))
@@ -1906,6 +1943,7 @@ def do_autocut(jid: str, o: dict) -> None:
                 save(jid, cut={**(j.get("cut_was") or {"status": "", "progress": 0}), "message": ""})
                 return
         mu = _music_start(jid, shots, total, o)
+        UP.prepare(d / "own", [x.get(k_) or "" for x in shots for k_ in ("own", "hold", "auto")], 1920, 1080, progress=lambda m: prog(1, m))  # 🔎 รูปเล็ก → คมขึ้น
         tmp = d / "final.part.mp4"
         r = AC.build(shots, d / j["source"], total, d / "own", _work(d, "work_cut"), tmp,
                      fill=fill, subtitles=o.get("subtitles", True), sfx=o.get("sfx", True),
@@ -3217,6 +3255,13 @@ def job_report(j: dict) -> str:
     return txt
 
 
+async def aitools_api(req: Request):
+    """🧰 GET = สถานะตัวเสริม · POST = โหลดตัวที่ยังไม่มี (เบื้องหลัง)"""
+    if req.method == "POST":
+        AT.install()
+    return JSONResponse(AT.status())
+
+
 async def report_api(req: Request):
     j, err = _get(req.path_params["jid"])
     if err:
@@ -4509,7 +4554,7 @@ def do_capcut(jid: str) -> None:
                                     subtitles=False, progress=prog, clean=True, frame=r.get("frame", "full"))
             prefix, labels = "ฉาก", ["" for _ in parts]
         else:
-            src = _nosub(jid, _resolve(j["source"]) if j.get("multi") else d / j["source"])
+            src = _nosub(jid, _resolve(j["source"]) if j.get("multi") else d / j["source"], j["plan"]["clips"])
             parts = P.render(src, j["plan"]["clips"], work, full,
                              voice=r["voice"], tone=r.get("tone", "natural"), rate=r["rate"], orig_volume=r["orig_volume"], orig_mode=r.get("orig_mode", "all"),
                              subtitles=False, layout=_song_layout(j, r.get("layout", "original")),
@@ -5099,6 +5144,7 @@ def _render_opts(body, mode: str = "talk") -> dict:
         "gfx_sfx": _bool(body.get("gfx_sfx"), True),
         "ambience": _bool(body.get("ambience"), True),
         "amb_bed": _bool(body.get("amb_bed"), False),
+        "scene_fx": _bool(body.get("scene_fx"), True),  # 🔊 เสียงฉากจริงใต้เสียงพากย์ (โหมดสรุปคลิป)
         "sfx_lib": _bool(body.get("sfx_lib"), True),
         "sfx_calm": _bool(body.get("sfx_calm"), True),
         "ai_motion": _bool(body.get("ai_motion"), False),
@@ -5120,7 +5166,7 @@ def _render_opts(body, mode: str = "talk") -> dict:
     }
 
 
-RENDER_KEYS = ("voice", "tone", "rate", "orig_volume", "orig_mode", "layout", "subtitles", "sub_style", "gfx_sfx", "ambience", "amb_bed", "ai_motion", "frame", "less_text", "fx", "cover", "music",
+RENDER_KEYS = ("voice", "tone", "rate", "orig_volume", "orig_mode", "layout", "subtitles", "sub_style", "gfx_sfx", "ambience", "amb_bed", "scene_fx", "ai_motion", "frame", "less_text", "fx", "cover", "music",
                "music_volume", "channel", "logo", "toptext", "cover_text", "mascot", "mascot_pos", "mascot_end", "endscreen", "gfx_style", "punchy")
 
 
@@ -6646,6 +6692,7 @@ app = Starlette(routes=[
     Route("/emoji/{name}.png", emoji_png, methods=["GET"]),
     Route("/api/jobs/{jid}/musicfind", musicfind_api, methods=["POST"]),
     Route("/api/jobs/{jid}/report", report_api),
+    Route("/api/aitools", aitools_api, methods=["GET", "POST"]),
     Route("/api/selftest", selftest_api, methods=["POST"]),
     Route("/api/ytmusic", ytmusic_api, methods=["GET", "POST"]),
     Route("/api/prefs", prefs_api, methods=["GET", "POST"]),
