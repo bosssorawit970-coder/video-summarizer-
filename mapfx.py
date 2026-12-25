@@ -63,6 +63,8 @@ def find(name: str, country: str = "") -> dict | None:
     rows = _index().get(ALIAS.get(q, q)) or _index().get(q) or []
     if not rows and re.search(r" (city|island|islands|province|state)$", q):
         rows = _index().get(re.sub(r" (city|island|islands|province|state)$", "", q)) or []
+        if re.search(r" islands?$", q):
+            rows = [r for r in rows if r[6] != "city"]  # Roanoke Island ≠ เมือง Roanoke
     if country and not _same_country(name, country):
         hit = [r for r in rows if not r[1] or _same_country(r[1], country)]
         if rows and not hit:
@@ -116,9 +118,11 @@ def clean(g: dict) -> dict | None:
             if p.get("_en") and p["_en"] != en:  # แก้ชื่ออังกฤษในหน้าตัดต่อ → ค้นพิกัดใหม่
                 raise KeyError
         except (KeyError, TypeError, ValueError):
-            c = find(en or name, str(p.get("country") or ""))
-            if not c:
+            if not (en or name):
                 continue
+            c = find(en or name, str(p.get("country") or "")) or (wiki(en) if en else None)
+            if not c:
+                return None  # หาไม่ครบทุกที่ = ไม่ทำแผนที่ (เส้นทางขาดจุดจะสื่อผิด)
             ct = c.pop("country", "")
             sub = ("" if p.get("_en") else str(p.get("sub") or "").strip()[:28]) or ("" if c["type"] in ("country", "sea") else TH.get(ct, ""))
         if name or en:

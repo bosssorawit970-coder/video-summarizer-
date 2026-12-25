@@ -3739,6 +3739,8 @@ def _set_look(jid: str, idxs: list[int], focus, cam, tr=None, trd=None, a_off=No
             g = GX.clean(gfx)
             if g:
                 sh[idx]["gfx"] = g
+            elif isinstance(gfx, dict) and gfx.get("kind") == "map":
+                raise ValueError("หาสถานที่บนแผนที่ไม่เจอ ลองพิมพ์ชื่ออังกฤษแบบใน Wikipedia เช่น London")
             else:
                 sh[idx].pop("gfx", None)
         if split is not None:  # ✂️ แบ่งภาพ: {"at": วินาที, "img": ภาพครึ่งหลัง} · {} = เลิกแบ่ง
