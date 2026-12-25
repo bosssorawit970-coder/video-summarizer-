@@ -114,6 +114,17 @@ def game_fps(info: dict) -> int:
     return 60 if f >= 50 else 30
 
 
+def free_file(f) -> None:
+    """ลบไฟล์ชั่วคราว (Windows ยังล็อกอยู่ → ลองซ้ำ ลบไม่ได้ก็ไม่ล้มทั้งงาน)"""
+    for _ in range(6):
+        try:
+            Path(f).unlink(missing_ok=True)
+            return
+        except OSError:
+            time.sleep(0.4)
+    print("ลบไฟล์ชั่วคราวไม่ได้:", Path(f).name)
+
+
 def probe(path: str | Path) -> dict:
     out = run(["ffprobe", "-v", "error", "-show_entries",
                "format=duration:stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate",

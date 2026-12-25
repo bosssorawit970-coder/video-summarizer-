@@ -987,7 +987,7 @@ def _nosub(jid: str, src: Path, clips: list[dict] | None = None) -> Path:
         save(jid, message="🧽 ตรวจซับที่ฝังในคลิปต้นฉบับ")
         cb = FT.caption_band(src, dur)
         if cb and SC.ready() and win:
-            save(jid, message="🧽 ลบซับที่ฝังในคลิป แล้วเติมภาพ (ไม่เกิน 1 นาที)")
+            save(jid, message="🧽 ลบซับที่ฝังในคลิป แล้วเติมภาพ (ไม่เกิน 40 วิ)")
             big = sorted((max(0.0, a - 2.0), min(dur, b + 2.0)) for a, b in win)  # เผื่อบอสแก้บทแล้วช่วงขยับ จะได้ไม่ต้องลบใหม่
             glue: list[list[float]] = []
             for a, b in big:

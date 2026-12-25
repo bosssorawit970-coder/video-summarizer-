@@ -4,6 +4,7 @@
 ช้าเกินเพดาน/พัง/ยังไม่ได้โหลดตัวเสริม = กลับไปเบลอแบบเดิม"""
 from __future__ import annotations
 
+import os
 import subprocess
 import threading
 import time
@@ -39,7 +40,7 @@ def _load():
             a, b = files()
             _m["lama"] = torch.jit.load(str(a), map_location=SM._dev()).eval()
             o = ort.SessionOptions()
-            o.intra_op_num_threads = 4
+            o.intra_op_num_threads = max(2, min(8, (os.cpu_count() or 4) // 2))
             _m["det"] = ort.InferenceSession(str(b), o, providers=["CPUExecutionProvider"])
         return _m["lama"], _m["det"]
 
@@ -116,40 +117,127 @@ def _mid(b: tuple, W: int) -> bool:
     return abs((b[0] + b[2]) / 2 - W / 2) < 0.14 * W or b[2] - b[0] > 0.45 * W
 
 
-def style(imgs: list[np.ndarray], det) -> dict | None:
-    """ดูตัวอย่างทั้งคลิปก่อน: ซับสูงเท่าไร อยู่บรรทัดไหน มีแผ่นพื้นหลังไหม → ฉลาก/ป้ายในภาพจะได้ไม่โดนลบ"""
-    W = imgs[0].shape[1]
+def tone(f: np.ndarray, b: tuple) -> tuple[float, float]:
+    """ความมืดสุด/สว่างสุดในกล่องตัวหนังสือ (ซับขาวขอบดำ ต่างจากฉลากสินค้า) ไม่สนสีของคำเน้น"""
+    q = f[b[1]:b[3], b[0]:b[2]].max(2)
+    return (float(np.percentile(q, 8)), float(np.percentile(q, 92))) if q.size else (0.0, 0.0)
+
+
+def _same_tone(t: tuple, st: dict) -> bool:
+    return abs(t[0] - st["tone"][0]) <= st["tol"][0] and abs(t[1] - st["tone"][1]) <= st["tol"][1]
+
+
+def style(imgs: list[np.ndarray], det, zone: tuple = (0.0, 1.0), on: list | None = None) -> dict | None:
+    """ดูตัวอย่างทั้งคลิปก่อน: ซับสูงเท่าไร อยู่บรรทัดไหนบ้าง สีแบบไหน มีแผ่นพื้นหลังไหม → ฉลาก/ป้ายในภาพจะได้ไม่โดนลบ
+    zone = แถบที่ footage.caption_band บอกว่าเป็นซับ (บรรทัดหลักต้องอยู่ในนี้ — ชื่อเจ้าของภาพ/เครดิตมุมจอไม่เกี่ยว) · on = ภาพไหนอยู่ในช่วงที่มีซับ"""
+    H, W = imgs[0].shape[:2]
     bs = [[b for b in text_boxes(f, det) if _mid(b, W)] for f in imgs]
-    allb = [b for r in bs for b in r]
+    allb = [(b, k) for k, r in enumerate(bs) for b in r]
     if not allb:
         return None
     # บรรทัดที่เจอบ่อยที่สุด (ซับอยู่ที่เดิม ของในภาพย้ายที่)
-    cy = np.array([(b[1] + b[3]) / 2 for b in allb])
-    hh = np.array([b[3] - b[1] for b in allb], float)
-    vote = [(int(((np.abs(cy - c) < 0.5 * h) & (np.abs(hh - h) < 0.35 * h)).sum()), k) for k, (c, h) in enumerate(zip(cy, hh))]
+    cy = np.array([(b[1] + b[3]) / 2 for b, _ in allb])
+    hh = np.array([b[3] - b[1] for b, _ in allb], float)
+    can = (cy > (zone[0] - 0.02) * H) & (cy < (zone[1] + 0.02) * H) & np.array([on is None or on[k] for _, k in allb])
+    if not can.any():
+        return None
+    vote = [(int(((np.abs(cy - c) < 0.5 * h) & (np.abs(hh - h) < 0.35 * h) & can).sum()), k) for k, (c, h) in enumerate(zip(cy, hh)) if can[k]]
     k = max(vote)[1]
-    same = np.abs(hh - hh[k]) < 0.35 * hh[k]
-    h = float(np.median(hh[same & (np.abs(cy - cy[k]) < 0.5 * hh[k])]))
+    main = (np.abs(hh - hh[k]) < 0.35 * hh[k]) & (np.abs(cy - cy[k]) < 0.5 * hh[k]) & can
+    h = float(np.median(hh[main]))
+    tn = np.array([tone(imgs[f], b) for b, f in allb])
+    mid = np.median(tn[main], 0)
+    tol = np.clip(3.0 * np.median(np.abs(tn[main] - mid), 0), 60, 140)
+    st = {"h": h, "tone": (float(mid[0]), float(mid[1])), "tol": (float(tol[0]), float(tol[1]))}
+    lines = [float(cy[k])]
+    # 📍 ซับย้ายไปบรรทัดอื่นบางช่วง: ตัวเท่ากัน สีเดียวกัน อยู่กลางจอพอดี เจออย่างน้อย 2 ครั้งที่ความสูงเดิม
+    xc = np.array([(b[0] + b[2]) / 2 for b, _ in allb])
+    ok = (np.abs(hh - h) < 0.35 * h) & (np.abs(xc - W / 2) < 0.04 * W) & np.array([_same_tone(t, st) for t in tn])
+    wd = np.array([b[2] - b[0] for b, _ in allb], float)
+    for q in np.argsort(-np.array([((np.abs(cy - c) < 0.35 * h) & ok).sum() for c in cy])):
+        g = (np.abs(cy - cy[q]) < 0.35 * h) & ok
+        if ok[q] and g.sum() >= 2 and np.ptp(wd[g]) > 0.6 * h and min(abs(cy[q] - c) for c in lines) > 2.0 * h and len(lines) < 4:
+            lines.append(float(cy[q]))  # คำเปลี่ยนไปเรื่อยๆ = ซับ · ข้อความเดิมค้างไว้ = เครดิต/ชื่อช่อง ไม่แตะ
+    st["lines"] = lines
     ring = []
-    for f, r in zip(imgs, bs):
-        for b in r:
-            if abs(b[3] - b[1] - h) < 0.35 * h and b[2] - b[0] > 2 * h:
-                for y0, y1 in ((b[1] - 0.75 * h, b[1] - 0.45 * h), (b[3] + 0.45 * h, b[3] + 0.75 * h)):
-                    q = f[max(0, int(y0)):max(1, int(y1)), b[0]:b[2]]
-                    if q.size > 60:
-                        ring.append((q.reshape(-1, 3).std(0).mean(), q.reshape(-1, 3).mean(0)))
+    row = [(b, f) for (b, f), t in zip(allb, tn) if caption_ok(b, W, st) and _same_tone(t, st)]
+    for b, f in row:
+        if (on is None or on[f]) and b[2] - b[0] > 3 * h:
+            two = []
+            for y0, y1 in ((b[1] - 0.75 * h, b[1] - 0.45 * h), (b[3] + 0.45 * h, b[3] + 0.75 * h)):
+                q = imgs[f][max(0, int(y0)):max(1, int(y1)), b[0]:b[2]].reshape(-1, 3)
+                if q.size > 60:
+                    two.append((float(q.std(0).mean()), q.mean(0)))
+            if two:
+                ring.append(min(two, key=lambda r: r[0]))  # ด้านที่เรียบกว่า (อีกด้านอาจเป็นช่องว่างระหว่างสองบรรทัด)
     pill = False
-    if len(ring) >= 2:  # รอบตัวหนังสือสีเรียบเหมือนกันทุกครั้ง = มีแผ่นพื้นหลัง
-        sd = np.array([r[0] for r in ring])
+    if len(ring) >= 3:  # รอบตัวหนังสือสีเรียบเหมือนกันแทบทุกครั้ง = มีแผ่นพื้นหลัง
         col = np.array([r[1] for r in ring])
-        flat = sd < 14
-        pill = flat.mean() > 0.6 and col[flat].std(0).mean() < 14
-    return {"h": h, "cy": float(cy[k]), "pill": bool(pill)}
+        same = (np.array([r[0] for r in ring]) < 14) & (np.abs(col - np.median(col, 0)).max(1) < 22)
+        pill = same.mean() > 0.6
+    st["pill"] = bool(pill)
+    st["y"] = (min([b[1] for b, _ in row] + [c - h / 2 for c in lines]), max([b[3] for b, _ in row] + [c + h / 2 for c in lines]))
+    return st
 
 
-def caption_only(row: list[tuple], W: int, st: dict) -> list[tuple]:
-    h, cy = st["h"], st["cy"]
-    return [b for b in row if _mid(b, W) and 0.55 * h <= b[3] - b[1] <= 1.7 * h and abs((b[1] + b[3]) / 2 - cy) < 4.2 * h]
+def caption_ok(b: tuple, W: int, st: dict) -> bool:
+    h, c = st["h"], (b[1] + b[3]) / 2
+    if not (_mid(b, W) and 0.55 * h <= b[3] - b[1] <= 1.7 * h):
+        return False
+    return any(abs(c - y) < (5.2 if k == 0 else 1.0) * h for k, y in enumerate(st["lines"]))
+
+
+def near_lines(img: np.ndarray, det, st: dict) -> list[tuple]:
+    """หาตัวหนังสือเฉพาะแถบรอบบรรทัดซับ (เร็วกว่าดูทั้งภาพหลายเท่า)"""
+    H, h = img.shape[0], st["h"]
+    seg: list[list[int]] = []
+    for a, b in sorted((c - (6.2 if k == 0 else 2.2) * h, c + (6.2 if k == 0 else 2.2) * h) for k, c in enumerate(st["lines"])):
+        a, b = int(max(0, a)), int(min(H, b))
+        if seg and a <= seg[-1][1]:
+            seg[-1][1] = max(seg[-1][1], b)
+        elif b - a > h:
+            seg.append([a, b])
+    out, y = [], 0
+    if not seg:
+        return out
+    bx = text_boxes(np.concatenate([img[a:b] for a, b in seg]), det)
+    for a, b in seg:
+        out += [(x0, y0 - y + a, x1, min(y1 - y + a, b)) for x0, y0, x1, y1 in bx if y <= (y0 + y1) / 2 < y + b - a]
+        y += b - a
+    return [(x0, max(0, y0), x1, y1) for x0, y0, x1, y1 in out if y1 > max(0, y0)]
+
+
+def caption_only(img: np.ndarray, row: list[tuple], W: int, st: dict, sure: bool = True) -> list[tuple]:
+    """กล่องไหนเป็นซับ (sure=False: ช่วงที่ตัวหาแถบซับบอกว่าไม่มีซับ → ต้องเหมือนซับจริงๆ ถึงนับ)"""
+    h = st["h"]
+    return [b for b in row if caption_ok(b, W, st) and _same_tone(tone(img, b), st)
+            and (sure or (b[2] - b[0] > 1.6 * h and 0.7 * h < b[3] - b[1] < 1.65 * h and abs(b[0] + b[2] - W) < 0.08 * W))]
+
+
+def fade(rows: list, raws: list, tiny: list, before: tuple, W: int, st: dict) -> tuple[list, tuple]:
+    """ซับค่อยๆ จางเข้า/ออก: สีเพี้ยนไปแต่อยู่ที่เดิม → นับเป็นซับต่อ และลบเผื่ออีกหนึ่งช่วงตรวจ (ถ้าฉากยังไม่ตัด)"""
+    n = len(rows)
+    rows = [list(r) for r in rows]
+
+    def like(b, c):
+        return max(abs(x - y) for x, y in zip(b, c)) < 0.035 * W
+
+    def same(a, b):
+        return a is not None and b is not None and float(np.abs(a - b).mean()) < 14
+    for ks, step in ((range(n), -1), (range(n - 1, -1, -1), 1)):
+        for k in ks:
+            near = rows[k + step] if 0 <= k + step < n else before[0] if k + step < 0 else []
+            rows[k] += [b for b in raws[k] if b not in rows[k] and caption_ok(b, W, st) and any(like(b, c) for c in near)]
+    out = [list(r) for r in rows]
+    for k in range(n):
+        if rows[k] and not st["pill"]:
+            continue
+        prev, pt = (rows[k - 1], tiny[k - 1]) if k else before
+        if prev and same(pt, tiny[k]):
+            out[k] = [b for b in prev if not any(like(b, c) for c in rows[k])] + rows[k]
+        elif k + 1 < n and rows[k + 1] and same(tiny[k], tiny[k + 1]):
+            out[k] = [b for b in rows[k + 1] if not any(like(b, c) for c in rows[k])] + rows[k]
+    return out, (rows[-1], tiny[-1])
 
 
 def steady(rows: list[list[tuple]], W: int) -> list[list[tuple]]:
@@ -174,7 +262,7 @@ def to_mask(boxes: list[tuple], H: int, W: int, pill: bool) -> np.ndarray:
     m = np.zeros((H, W), bool)
     for x0, y0, x1, y1 in boxes:
         h = y1 - y0
-        dy, dx = (int(h * 1.4) + 3, int(h * 2.0) + 3) if pill else (int(h * 0.75) + 3, int(h * 0.95) + 4)  # แผ่นพื้นหลังทรงแคปซูล / แค่ขอบดำกับเงา
+        dy, dx = (int(h * 1.75) + 5, int(h * 2.5) + 6) if pill else (int(h * 0.75) + 3, int(h * 0.95) + 4)  # แผ่นพื้นหลังทรงแคปซูล / แค่ขอบดำกับเงา
         m[max(0, y0 - dy):y1 + dy, max(0, x0 - dx):x1 + dx] = True
     return m
 
@@ -196,6 +284,24 @@ def paint(imgs: list[np.ndarray], masks: list[np.ndarray]) -> list[np.ndarray]:
             y = lama(torch.from_numpy(x).to(dev).permute(0, 3, 1, 2).float() / 255, torch.from_numpy(m).to(dev)[:, None].float())
         y = (y.clamp(0, 1) * 255).byte().permute(0, 2, 3, 1).cpu().numpy()
         out += [np.asarray(Image.fromarray(a).resize((W, H), Image.BICUBIC)) for a in y]
+    return out
+
+
+def paint_near(imgs: list[np.ndarray], masks: list[np.ndarray], near: int) -> list[np.ndarray]:
+    """เติมเฉพาะแถบรอบซับของแต่ละเฟรม (ซับมีหลายบรรทัดห่างกัน → ไม่ต้องคำนวณทั้งแถบ)"""
+    H = imgs[0].shape[0]
+    rng = []
+    for m in masks:
+        y = np.flatnonzero(m.any(1))
+        rng.append((int(y[0]), int(y[-1]) + 1))
+    size = min(H, max(near, max(b - a for a, b in rng) + near // 2))
+    at = [min(max(0, (a + b) // 2 - size // 2), H - size) for a, b in rng]
+    got = paint([f[t:t + size] for f, t in zip(imgs, at)], [m[t:t + size] for m, t in zip(masks, at)])
+    out = []
+    for f, g, t in zip(imgs, got, at):
+        x = f.copy()
+        x[t:t + size] = g
+        out.append(x)
     return out
 
 
@@ -230,28 +336,38 @@ def clean(video: Path, out: Path, dur: float, band: tuple, windows: list | None 
         return None
     t0 = time.time()
     y0, y1, spans = band
-    use = spans_used(spans, windows, dur)
+    use = spans_used([(0.0, dur)], windows, dur)  # ดูทุกช่วงที่ขึ้นจอ (ตัวตรวจตัวหนังสือบอกเองว่าเฟรมไหนมีซับ)
     if not use:
         return None
     info = P.probe(video)
     W, H = int(info["width"]), int(info["height"])
     fps = min(60.0, max(10.0, float(info.get("fps") or 30)))
-    a = int(max(0, (y0 - 0.10) * H)) // 2 * 2
-    h = int(min(H - a, (y1 + 0.10) * H - a)) // 2 * 2
     fr = [(round(s * fps), max(round(s * fps) + 1, round(e * fps))) for s, e in use]
     total = sum(e - s for s, e in fr)
     tmp = out.with_suffix(".strip.mp4")
     rd = wr = None
     try:
         lama, det = _load()
-        look, n_ = [], max(1, round(total / fps / 40 * 2))
-        for s_, e_ in use:  # ตัวอย่างทุก ~0.5 วิ (ไม่เกิน ~40 ภาพ)
+        sw = min(W, 640)
+        sh, rate = round(H * sw / W / 2) * 2, min(3.0, 36 / max(1.0, total / fps))
+        look, on = [], []
+        for s_, e_ in use:  # ตัวอย่างเต็มจอกระจายทั้งคลิป (ราว 36 ภาพ)
             raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{s_:.2f}", "-t", f"{e_ - s_:.2f}", "-i", str(video), "-vf",
-                                  f"fps={2 / n_:.3f},crop={W}:{h}:0:{a}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, timeout=40).stdout
-            look += list(np.frombuffer(raw[:len(raw) // (W * h * 3) * (W * h * 3)], np.uint8).reshape(-1, h, W, 3))
-        st = style(look, det) if look else None
+                                  f"fps={rate:.3f},scale={sw}:{sh}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, timeout=40).stdout
+            z = sw * sh * 3
+            got = list(np.frombuffer(raw[:len(raw) // z * z], np.uint8).reshape(-1, sh, sw, 3))
+            look += got
+            on += [any(s - 0.4 <= s_ + k / rate <= e + 0.4 for s, e in spans) for k in range(len(got))]
+        st = style(look, det, (y0, y1), on) if look else None
         if not st:
             raise RuntimeError("หาตัวหนังสือซับไม่เจอ")
+        look, f_ = [], H / sh
+        st = {**st, "h": st["h"] * f_, "lines": [c * f_ for c in st["lines"]], "y": (st["y"][0] * f_, st["y"][1] * f_)}
+        pad = max(0.10 * H, 3.2 * st["h"])  # เผื่อพื้นที่รอบซับให้ AI เห็นฉาก
+        a = int(max(0, st["y"][0] - pad)) // 2 * 2
+        h = int(min(H, st["y"][1] + pad) - a) // 2 * 2
+        st["lines"] = [c - a for c in st["lines"]]
+        t_look = time.time() - t0
         sel = "+".join(f"between(n,{s},{e - 1})" for s, e in fr)
         rd = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(video), "-vf", f"fps={fps:.5f},select='{sel}',crop={W}:{h}:0:{a}",
                                "-fps_mode", "passthrough", "-t", f"{use[-1][1] + 1:.2f}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
@@ -259,7 +375,9 @@ def clean(video: Path, out: Path, dur: float, band: tuple, windows: list | None 
         wr = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{h}", "-r", f"{fps:.5f}",
                                "-i", "-", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "10", "-pix_fmt", "yuv420p", str(tmp)],
                               stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        size, done, painted = W * h * 3, 0, 0
+        at = [k for s, e in fr for k in range(s, e)] + [fr[-1][1]] * CHUNK  # เฟรมที่อ่าน → เวลาในคลิป
+        last_row: tuple = ([], None)
+        size, done, painted, warm = W * h * 3, 0, 0, 0.0
         every = max(1, round(fps / 6))
         tail = None  # ภาพที่เติมล่าสุดของชุดก่อน (ต่อชุดไม่กระพริบ)
         while True:
@@ -269,7 +387,10 @@ def clean(video: Path, out: Path, dur: float, band: tuple, windows: list | None 
                 break
             F = np.frombuffer(buf[:T * size], np.uint8).reshape(T, h, W, 3)
             ks = sorted(set(range(0, T, every)) | {T - 1})
-            rows = [caption_only(text_boxes(F[k], det), W, st) for k in ks]
+            tt = [at[done + k] / fps for k in ks]
+            raws = [near_lines(F[k], det, st) for k in ks]
+            rows = [caption_only(F[k], r, W, st, any(s - 0.4 <= t <= e + 0.4 for s, e in spans)) for k, r, t in zip(ks, raws, tt)]
+            rows, last_row = fade(rows, raws, [F[k][::16, ::16].astype(np.int16) for k in ks], last_row, W, st)
             rows = steady(rows, W)
             G = []
             for i in range(T):  # ซับเปลี่ยนคำระหว่างจุดที่ตรวจ → รวมกล่องของจุดก่อนและหลัง
@@ -289,7 +410,7 @@ def clean(video: Path, out: Path, dur: float, band: tuple, windows: list | None 
                 keys.append(i)
                 ref[i] = i
             masks = {i: to_mask(list(G[i]), h, W, st["pill"]) for i in keys}
-            fills = dict(zip(keys, paint([F[i] for i in keys], [masks[i] for i in keys]))) if keys else {}
+            fills = dict(zip(keys, paint_near([F[i] for i in keys], [masks[i] for i in keys], int(2 * pad + 2.2 * st["h"])))) if keys else {}
             painted += len(keys)
             res = F.copy()
             sm = {i: soft(masks[i]) for i in keys}
@@ -306,8 +427,11 @@ def clean(video: Path, out: Path, dur: float, band: tuple, windows: list | None 
             wr.stdin.write(res.tobytes())
             done += T
             el = time.time() - t0
-            if el > cap or (done >= CHUNK * 2 and el / done * total > cap * 1.15):
-                raise TimeoutError(f"ต้องใช้ราว {el / done * total:.0f} วิ เกินเพดาน {cap:.0f} วิ")
+            if done <= CHUNK:
+                warm = el  # ชุดแรกรวมเวลาเปิดโมเดล/อุ่นเครื่อง → ไม่เอามาคิดความเร็ว
+            need = warm + (el - warm) / max(1, done - CHUNK) * (total - CHUNK)
+            if done < total and (el > cap or (done >= CHUNK * 4 and need > cap * 1.15)):
+                raise TimeoutError(f"ต้องใช้ราว {need:.0f} วิ เกินเพดาน {cap:.0f} วิ")
         wr.stdin.close()
         wr.wait(timeout=60)
         rd.wait(timeout=20)
@@ -321,15 +445,24 @@ def clean(video: Path, out: Path, dur: float, band: tuple, windows: list | None 
             cur, o = f"b{k + 1}", o + e - s
         P.run(["ffmpeg", "-y", "-v", "error", "-i", str(video), "-i", str(tmp), "-filter_complex", fc.rstrip(";"), "-map", f"[{cur}]", "-map", "0:a?",
                "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", "-c:a", "copy", str(out)], timeout=180)
-        print(f"⏱ 🧽 ลบซับฝังแล้วเติมภาพ: {sum(e - s for s, e in use):.0f} วิของต้นฉบับ · เติม {painted} ภาพ{' (ซับมีแผ่นพื้น)' if st['pill'] else ''} · {time.time() - t0:.1f} วิ")
+        print(f"⏱ 🧽 ลบซับฝังแล้วเติมภาพ: {sum(e - s for s, e in use):.0f} วิของต้นฉบับ · เติม {painted} ภาพ{' (ซับมีแผ่นพื้น)' if st['pill'] else ''} · ซับ {len(st['lines'])} บรรทัด · หาซับ {t_look:.0f} วิ · รวม {time.time() - t0:.1f} วิ")
         return out
     except Exception as e:
         print("🧽 ลบซับไม่ได้ (เบลอแบบเดิม):", str(e)[-160:] or type(e).__name__)
-        out.unlink(missing_ok=True)
+        P.free_file(out)
         return None
     finally:
         for p in (rd, wr):
-            if p and p.poll() is None:
-                p.kill()
-        tmp.unlink(missing_ok=True)
+            if not p:
+                continue
+            try:  # Windows: ต้องรอให้ ffmpeg ปิดจริงก่อน ไม่งั้นลบไฟล์ไม่ได้
+                if p.poll() is None:
+                    p.kill()
+                p.wait(timeout=10)
+                for h_ in (p.stdin, p.stdout):
+                    if h_:
+                        h_.close()
+            except Exception:
+                pass
+        P.free_file(tmp)
         free()
