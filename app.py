@@ -3308,7 +3308,7 @@ def job_report(j: dict) -> str:
     if note:
         lines.append(f"หมายเหตุ: {str(note)[:600]}")
     if sc and any(x.get("opt_match") for x in sc):
-        mw = [k + 1 for k, x in enumerate(sc) if (x.get("opt_match") or {}).get(x.get("img"), 1) < ST.MATCH_WEAK]
+        mw = sorted({k + 1 for k, x in enumerate(sc) if (x.get("opt_match") or {}).get(x.get("img"), 1) < ST.MATCH_WEAK} | {k + 1 for k in ST.weak_scenes(sc)})
         lines.append("🎯 คะแนนภาพตรงบท: " + (f"อาจไม่ตรง ฉาก {', '.join(map(str, mw[:20]))}" if mw else "ผ่านทุกฉาก")
                      + f" (มีคะแนน {sum(1 for x in sc if x.get('opt_match'))}/{len(sc)} ฉาก)")
     if j.get("status") == "error" and j.get("detail"):

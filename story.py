@@ -1133,7 +1133,7 @@ def verify_images(plan: dict, scene_dir: Path, layout: str, style: str, progress
         score = _rank_one(tmp, scene_dir, topic)
         if score is None:
             return changed  # AI ดูภาพไม่ได้ (โควตา/เน็ต) → หยุดตรวจ ใช้ภาพเดิม
-        s["fit"] = score
+        s["fit"], s["fit_img"] = score, img
         if score >= FIT_OK and not force:
             continue
         cands = [img] + [o for o in s.get("options") or [] if o != img]
@@ -1164,7 +1164,7 @@ def verify_images(plan: dict, scene_dir: Path, layout: str, style: str, progress
         best_score = _rank_one(tmp, scene_dir, topic)
         if best_score is not None and tmp["options"][0] != img:
             s["img"] = tmp["options"][0]
-            s["fit"] = best_score
+            s["fit"], s["fit_img"] = best_score, s["img"]
             changed += 1
         s["options"] = list(dict.fromkeys(tmp["options"] + cands))
     dedupe_images(plan, scene_dir)
@@ -1734,7 +1734,8 @@ def weak_scenes(scenes: list[dict]) -> list[int]:
         if x.get("checked") or not x.get("img"):
             continue
         low = (x.get("opt_match") or {}).get(x["img"], 1) < MATCH_WEAK
-        if x.get("unsure") or (low and not x.get("fit10") and not x.get("ref_direct")):
+        bad = x.get("fit_img") == x["img"] and (x.get("fit") if x.get("fit") is not None else 10) <= 4  # AI ดูแล้วให้คะแนนต่ำ แต่หาภาพใหม่ไม่ได้
+        if x.get("unsure") or bad or (low and not x.get("fit10") and not x.get("ref_direct")):
             out.append(k)
     return out
 
