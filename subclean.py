@@ -349,9 +349,11 @@ def clean(video: Path, out: Path, dur: float, band: tuple, windows: list | None 
     try:
         lama, det = _load()
         sw = min(W, 640)
-        sh, rate = round(H * sw / W / 2) * 2, min(3.0, 36 / max(1.0, total / fps))
+        sh = round(H * sw / W / 2) * 2
+        see = [[0.0, dur]] if dur <= 120 else use  # คลิปสั้น: ดูตัวอย่างทั้งคลิป (รู้ครบว่าซับย้ายไปบรรทัดไหนบ้าง)
+        rate = min(3.0, 40 / max(1.0, sum(e - s for s, e in see)))
         look, on = [], []
-        for s_, e_ in use:  # ตัวอย่างเต็มจอกระจายทั้งคลิป (ราว 36 ภาพ)
+        for s_, e_ in see:  # ตัวอย่างเต็มจอกระจายทั้งคลิป (ราว 36 ภาพ)
             raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{s_:.2f}", "-t", f"{e_ - s_:.2f}", "-i", str(video), "-vf",
                                   f"fps={rate:.3f},scale={sw}:{sh}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, timeout=40).stdout
             z = sw * sh * 3
