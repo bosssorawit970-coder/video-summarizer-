@@ -44,6 +44,7 @@ const ICO = {
 const svg = (k, s = 24) => `<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICO[k]}</svg>`;
 
 const tile = (k, c, small) => `<i class="nxIc${small ? " s" : ""}" style="--c:${c}">${svg(k, small ? 20 : 26)}</i>`;  // ไอคอนสีประจำเมนู (จำสีแล้วหาเจอเร็ว)
+const mini = (k, c) => `<i class="nxIc m" style="--c:${c}">${svg(k, 17)}</i>`;  // ขนาดเล็กในปุ่ม
 
 function build() {
   const w = q(".wrap");
@@ -54,14 +55,14 @@ function build() {
       <div><label class="nxL" for="nxText">บท ลิงก์คลิป หรือแค่หัวข้อ</label>
       <textarea id="nxText" rows="5" maxlength="60000" placeholder="แตะแล้ววางได้เลย"></textarea></div>
       <div class="nxFiles" id="nxFiles" hidden></div>
-      <div class="nx2"><button type="button" class="nxLine" id="nxAddPic">+ รูป / คลิป</button><button type="button" class="nxLine" id="nxAddAud">+ ไฟล์เสียง</button></div>
+      <div class="nx2"><button type="button" class="nxLine" id="nxAddPic">${mini("cover", "#0b7f8c")}<span>+ รูป / คลิป</span></button><button type="button" class="nxLine" id="nxAddAud">${mini("pron", "#7a3fd1")}<span>+ ไฟล์เสียง</span></button></div>
       <input type="file" id="nxPicIn" accept="image/*,video/*" multiple hidden><input type="file" id="nxAudIn" accept="audio/*,.wav,.mp3,.m4a,.opus" hidden>
       <div class="nxSay" id="nxSay" aria-live="polite" hidden></div>
       <button type="button" class="nxLine" id="nxChk" hidden></button><div class="nxHint" id="nxChkM" aria-live="polite" hidden></div>
     </div>
-    <div class="nxSeg" id="nxLen"><button type="button" data-l="short" aria-pressed="true">คลิปสั้น<span>แนวตั้ง ราว 1 นาที</span></button><button type="button" data-l="long" aria-pressed="false">คลิปยาว<span>แนวนอน 3 นาทีขึ้นไป</span></button></div>
+    <div class="nxSeg" id="nxLen"><button type="button" data-l="short" aria-pressed="true"><b>${mini("short", "#d92d37")}คลิปสั้น</b><span>แนวตั้ง ราว 1 นาที</span></button><button type="button" data-l="long" aria-pressed="false"><b>${mini("long", "#1f6fd6")}คลิปยาว</b><span>แนวนอน 3 นาทีขึ้นไป</span></button></div>
     <div class="nxLastRow"><span id="nxLast"></span><button type="button" class="nxLink" id="nxChange">เปลี่ยน</button></div>
-    <button type="button" class="nxMain" id="nxGo" disabled>ทำคลิปเลย</button>
+    <button type="button" class="nxMain" id="nxGo" disabled>${svg("ai", 24)}ทำคลิปเลย</button>
     <div id="nxRecent" style="margin-top:14px"></div>
   </section>`));
   const mk = (id, inner) => w.insertBefore(el(`<section id="${id}" class="nxv hidden">${inner}</section>`), q("#s-upload"));
@@ -211,7 +212,7 @@ function homePaint() {
   s.hidden = !r.say; s.classList.toggle("ask", !!r.ask);
   s.innerHTML = r.say ? `<b>${r.ask ? "อีกนิดเดียว:" : "เข้าใจแล้ว:"}</b> ${h(r.say)}${r.alt ? ` <button type="button" data-alt="${r.alt[0]}">${r.alt[1]}</button>` : ""}` : "";
   q("#nxGo").disabled = !r.ok; chkPaint(r);
-  const nf = pics.length; q("#nxAddPic").textContent = nf ? `+ รูป / คลิป (${nf})` : "+ รูป / คลิป"; q("#nxAddAud").textContent = aud ? "เปลี่ยนไฟล์เสียง" : "+ ไฟล์เสียง";
+  const nf = pics.length; q("#nxAddPic span").textContent = nf ? `รูป / คลิป (${nf})` : "+ รูป / คลิป"; q("#nxAddAud span").textContent = aud ? "เปลี่ยนเสียง" : "+ ไฟล์เสียง";
   qa("#nxLen button").forEach(b => b.setAttribute("aria-pressed", b.dataset.l === (r.k === "shots" ? "long" : len)));
   lastPaint();
 }

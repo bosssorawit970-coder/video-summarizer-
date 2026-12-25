@@ -78,6 +78,9 @@ body.nx .nxTool{min-height:124px;background:#fff;border:0;border-radius:16px;pad
 .nxTool b{font:600 16px/1.4 Kanit,sans-serif}.nxTool span{font-size:14px;line-height:1.45;color:var(--muted);font-weight:400}
 .nxIc{display:grid;place-items:center;flex:none;width:46px;height:46px;border-radius:14px;background:var(--c);color:#fff;margin-bottom:8px}
 .nxIc.s{width:36px;height:36px;border-radius:11px;margin:0}
+.nxIc.m{width:28px;height:28px;border-radius:9px;margin:0}
+.nxSeg button>b{display:flex;align-items:center;justify-content:center;gap:8px;font:inherit;margin-bottom:3px}
+body.nx :is(#nxAddPic,#nxAddAud){padding:8px 6px}
 body.nx .nxTool:active{background:#ecedf1}
 .nxRow>span:has(.nxIc){display:flex;align-items:center;gap:12px}
 body.nx .nxRows{background:#fff;border-radius:16px;padding:0 16px;margin:0 0 14px}
