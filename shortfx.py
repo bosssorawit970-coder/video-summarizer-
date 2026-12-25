@@ -6,6 +6,7 @@ import re
 import time
 from pathlib import Path
 
+import graphics as G
 import pipeline as P
 
 SHOT = 3.0        # ความยาวช็อตเป้าหมาย (วิ)
@@ -324,6 +325,10 @@ def cuts(D: float, marks: list[float], first: float = 0.0) -> list[float]:
 NUM = re.compile(r"(?<![\d,.])(\d[\d,]*(?:\.\d+)?)\s*([ก-๙%]*)")
 
 
+def _year(num: str) -> bool:
+    return bool(re.fullmatch(r"1\d{3}|2[0-5]\d\d", num))
+
+
 def numbers(text: str, start: float, dur: float, D: float, after: float = 0.0) -> list[list]:
     """🔢 ตัวเลขในบท → [[เลข, หน่วย, เริ่ม, จบ]] เด้งตอนพูดถึง (ไม่เกิน 4 ตัว)"""
     out = []
@@ -331,6 +336,10 @@ def numbers(text: str, start: float, dur: float, D: float, after: float = 0.0) -
         unit = ""
         if m.group(2):
             unit = (P._words(m.group(2)) or [""])[0].split("\u200b")[0]
+        if unit in G.NO_UNIT:  # "2010 แต่ตอนนี้..." → "แต่" ไม่ใช่หน่วย
+            unit = ""
+        if _year(m.group(1)) and re.search(r"(ปี|ค\.ศ\.|พ\.ศ\.|ศักราช)\s*$", text[:m.start()]):
+            unit = ""
         t = max(after, char_time(text, m.start(), start, dur) - 0.1)
         if t < D - 0.9 and len(unit) <= 10:
             out.append([m.group(1), unit, t, 0.0])
@@ -479,7 +488,7 @@ def number_pop(ass, num: str, unit: str, t0: float, t1: float, W: int, H: int) -
         v, dec = float(num.replace(",", "")), len((num.split(".") + [""])[1])
     except ValueError:
         v, dec = 0.0, 0
-    steps = 8 if v >= 8 and t1 - t0 > 1.2 else 0
+    steps = 8 if v >= 8 and t1 - t0 > 1.2 and (unit or not _year(num)) else 0  # ปี ค.ศ./พ.ศ. ขึ้นทีเดียว ไม่นับ (เคยเห็น 1117 ก่อนถึง 2010)
     for q in range(steps):
         s = f"{v * (q + 1) / (steps + 1):,.{dec}f}"
         s = s if "," in num else s.replace(",", "")

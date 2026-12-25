@@ -171,6 +171,10 @@ def clean(g, narration: str = "", strict: bool = True) -> dict | None:
 _SKIP = set("เพียง มี ประมาณ กว่า ถึง ราว เกือบ แค่ ได้ ถึง ทั้งหมด เป็น คือ ที่ ของ และ ใน กับ".split())
 
 
+NO_UNIT = {"ของ", "ที่", "และ", "ใน", "ซึ่ง", "แต่", "จาก", "เมื่อ", "ก็", "แล้ว", "เขา", "เธอ", "เกิด", "มี", "เป็น", "คือ", "โดย", "หรือ",
+           "จน", "จะ", "ได้", "ไป", "มา", "ว่า", "ตอนนี้", "หลัง", "ก่อน", "นี้", "นั้น", "กับ", "ถึง", "อยู่", "ยัง", "ไม่", "ให้", "เลย"}  # คำต่อท้ายตัวเลขที่ไม่ใช่หน่วย
+
+
 def guess(narration: str) -> dict | None:
     """ไม่มี AI: ถ้าบทมีตัวเลขเด่น ทำกราฟิกตัวเลขให้ (ตัวเลข + หน่วยที่ตามมา + คำนำหน้า)"""
     text = narration or ""
@@ -196,6 +200,8 @@ def guess(narration: str) -> dict | None:
             continue  # ลำดับที่ (ตอนที่ 33 / ครั้งที่ 2) ไม่ใช่สถิติ
         if re.fullmatch(r"(25|19|20)\d\d", value.replace(",", "")):
             continue  # น่าจะเป็นปี
+        if re.fullmatch(r"\d{3,4}", value) and k and re.search(r"(ปี|ค\.ศ\.|พ\.ศ\.|ศักราช)$", "".join(merged[max(0, k - 4):k]).strip()):
+            continue  # ปี 1883 / ค.ศ. 476 = ปี ไม่ใช่สถิติ
         unit = rest
         nxt = merged[k + 1:k + 4]
         if not unit and nxt and re.search(r"[ก-๙A-Za-z%]", nxt[0]):
@@ -205,7 +211,7 @@ def guess(narration: str) -> dict | None:
         if len(value.replace(",", "")) < 2 and not unit:
             continue
         unit = re.split(r"(?<=[ก-๙])(?=ที่|และ|ซึ่ง|แต่|ของ|เลย|เท่านั้น|เมื่อ)", unit)[0]
-        if unit in ("ของ", "ที่", "และ", "ใน", "ซึ่ง", "แต่", "จาก", "เมื่อ", "ก็", "แล้ว", "เขา", "เธอ"):
+        if unit in NO_UNIT:
             unit = ""
         before = [w for w in merged[max(0, k - 4):k] if w not in _SKIP and re.search(r"[ก-๙A-Za-z]", w)]
         label = "".join(before[-2:])
