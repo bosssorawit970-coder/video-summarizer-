@@ -257,3 +257,63 @@ def text_prompt(base: str, top: str = "", main: str = "", accent: str = "", bann
             + "\n".join(lines) +
             "\nSpell the Thai text exactly as written, character by character — do not change, translate or add any words. "
             "No other text, no logos, no watermark. 16:9, 1280x720.")
+
+
+# ───────── 🅰🅱 ชื่อคลิป + ปก 3 แบบ (ไว้ทดสอบใน YouTube Studio) ─────────
+ANGLES = [("ask", "คำถามค้างคา"), ("fact", "ตัวเลขหรือเรื่องจริงที่น่าทึ่ง"), ("scene", "คนกับอารมณ์ในเหตุการณ์")]
+THREE_PROMPT = """You package videos for a Thai YouTube storytelling channel. Make 3 title+thumbnail packages for ONE video, to be A/B tested against each other.
+Video title / topic: {title}
+What the video says: {summary}
+
+Return JSON only: {{"packs": [
+ {{"angle": "ask", "title": "...", "l1": "...", "l2": "...", "accent": "...", "banner": "...", "num": "...", "art": "...", "why": "..."}},
+ {{"angle": "fact", ...}}, {{"angle": "scene", ...}}]}}
+- angle "ask" = an open question the viewer must get answered · "fact" = the most surprising real number/fact in the material · "scene" = a person and their emotion at the turning point.
+- The 3 must be REALLY different: different main subject or moment, different shot, different color mood, different words. Similar ones cannot be compared.
+- title: natural Thai YouTube title, 30-70 characters, no emoji, no ALL-CAPS clickbait. Must not repeat the thumbnail text; the two complete each other.
+- l1, l2: the headline on the thumbnail as ONE intriguing Thai sentence split into two lines, each 4-16 characters.
+- accent: exactly one word copied from l1 or l2 (this word is pink).
+- banner: Thai punchline on a yellow strip, up to 26 characters, contains num when a real number exists.
+- num: the number (or key word) copied from banner, or "".
+- art: English, 45-80 words, concrete scene for an image generator: who/what, expression, action, place, era, light, color palette. The hero is on the RIGHT, face fully visible.
+- why: Thai, under 60 characters, why a viewer would click this one.
+- Use only facts from the material above. Never invent numbers, quotes or events. Never write "Wait What!" or "WHAT IF"."""
+
+
+def cover_prompt(p: dict) -> str:
+    """prompt ปกตามสูตรช่อง (ภาพรวมตัวหนังสือ รอบเดียวจบ)"""
+    acc = f', only the word "{p["accent"]}" is bright pink' if p.get("accent") else ""
+    lines = [f'Headline, two lines stacked tightly: "{p["l1"]}" / "{p["l2"]}" — heavy bold italic condensed Thai letters, white, very thick black outline, drop shadow{acc}.']
+    if p.get("banner"):
+        num = f' Inside it "{p["num"]}" is red with a white outline and clearly bigger than the other words.' if p.get("num") else ""
+        lines.append(f'Right under the headline: a yellow rough brush-stroke strip with black bold Thai text "{p["banner"]}".{num}')
+    return (f"YouTube thumbnail, 16:9, 1280x720. {p['art'].rstrip('. ')}. Cinematic, photorealistic, dramatic light, high contrast, sharp focus. "
+            "The hero is large on the right side and the face is never covered by text.\n"
+            "Text: one single block aligned to the left, about 60% of the image width, every line tilted up about 4 degrees.\n"
+            + "\n".join(lines) +
+            "\nSpell the Thai text exactly as written, character by character. No other text, no logos, no watermark, no channel name. "
+            "Keep the bottom-right corner empty (the video time label goes there).")
+
+
+def three(title: str, summary: str = "") -> list[dict]:
+    """ชื่อ+ปก 3 มุมที่ต่างกันจริง → [{angle, label, title, l1, l2, accent, banner, num, why, prompt}] (อย่างน้อย 2 แบบ ไม่งั้น error)"""
+    with P.gemini_deadline(50):
+        r = P._parse_json(P.ask_ai("gemini", THREE_PROMPT.format(title=title[:200], summary=(summary or "-")[:4000])))
+    out, seen = [], set()
+    label = dict(ANGLES)
+    for p in [x for x in (r.get("packs") or []) if isinstance(x, dict)]:
+        g = {k: re.sub(r"\s+", " ", str(p.get(k) or "")).strip().strip('"“”')[:n]
+             for k, n in (("angle", 10), ("title", 100), ("l1", 26), ("l2", 26), ("accent", 20), ("banner", 40), ("num", 14), ("art", 900), ("why", 90))}
+        if g["angle"] not in label or g["angle"] in seen or not (g["title"] and g["l1"] and g["l2"] and len(g["art"]) > 40):
+            continue
+        if re.search(r"wait\s*,?\s*what|what\s+if", " ".join((g["l1"], g["l2"], g["banner"])), re.I):
+            continue
+        if g["accent"] not in g["l1"] and g["accent"] not in g["l2"]:
+            g["accent"] = ""
+        if g["num"] not in g["banner"]:
+            g["num"] = ""
+        seen.add(g["angle"])
+        out.append({**{k: v for k, v in g.items() if k != "art"}, "label": label[g["angle"]], "prompt": cover_prompt(g)})
+    if len(out) < 2:
+        raise RuntimeError("AI คิดปกไม่ครบ ลองกดใหม่อีกครั้ง")
+    return sorted(out, key=lambda x: [a for a, _ in ANGLES].index(x["angle"]))

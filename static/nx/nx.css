@@ -231,3 +231,27 @@ body.nx .nxSong [data-d].on{background:#c0262d;border-color:#c0262d;color:#fff}
 body.nx .nxMus .nxLine:disabled{opacity:.4}
 body.nx #ytm .urlrow #ytmUrl{flex:1 1 auto;min-width:0}
 body.nx #ytm .urlrow #ytmLoad{flex:0 0 84px}
+
+/* ตรวจบท + ปก 3 แบบ */
+#nxSheet h3{font:600 16.5px/1.45 Kanit,sans-serif;margin:18px 0 6px}
+.nxFixI{display:block;background:#f4f4f6;border-radius:14px;padding:12px 14px;margin:0 0 8px;font-size:15.5px;line-height:1.55;overflow-wrap:anywhere}
+.nxFixI.pick{position:relative;padding-left:48px;cursor:pointer}
+.nxFixI.pick>input{position:absolute;left:14px;top:13px;width:22px;height:22px;margin:0;accent-color:#d92d37}
+.nxFixI.pick:has(input:checked){background:#fdecec}
+.nxFixI b{display:block;font-weight:600;font-size:14px;color:var(--muted)}
+.nxFixI del{display:block;color:var(--muted);text-decoration-color:#b3202a}
+.nxFixI p{margin:2px 0 0;font-size:15.5px;line-height:1.55;color:var(--ink)}.nxFixI p.cut{color:#b3202a;font-weight:600}
+.nxFixI small{display:block;margin-top:4px;font-size:14px;line-height:1.5;color:var(--muted)}
+.nxFixI a,.nxSrc a{color:#1457b0;text-underline-offset:3px}
+.nxNone{padding:2px 0 4px}.nxSrc{overflow-wrap:anywhere}
+body.nx :is(#nxChk,#nxChkM)[hidden]{display:none}
+#nxChkM .nxLink{min-height:0;padding:0 4px;text-decoration:underline;text-underline-offset:3px}
+#nxCvT{width:100%;box-sizing:border-box;font-size:16px}
+.nxCv{border:1px solid var(--line);border-radius:16px;padding:12px;margin:0 0 12px}
+.nxCv .im{position:relative;aspect-ratio:16/9;border-radius:10px;background:linear-gradient(100deg,#23262e 45%,#4a4f5c);overflow:hidden;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;padding:0 0 0 5%;margin-bottom:10px;container-type:inline-size}
+.nxCv .im span{font:italic 800 10cqw/1.28 Kanit,sans-serif;color:#fff;-webkit-text-stroke:1.6cqw #000;paint-order:stroke fill;transform:rotate(-4deg);transform-origin:left;white-space:nowrap}
+.nxCv .im em{font:italic 700 6cqw/1.3 Kanit,sans-serif;color:#111;background:#ffd400;border-radius:4px 14px 6px 12px;padding:.6cqw 3cqw;margin-top:1.6cqw;transform:rotate(-4deg);transform-origin:left;white-space:nowrap}
+.nxCv .im i{font-style:inherit}.nxCv .im .pk{color:#ff4fa3}.nxCv .im .rd{color:#e01616;font-size:1.3em;-webkit-text-stroke:.8cqw #fff}
+.nxCv .im u{position:absolute;right:3%;top:5%;font:500 12.5px "IBM Plex Sans Thai",sans-serif;color:#d5d8e0;text-decoration:none}
+.nxCv>b{font:600 15px/1.4 Kanit,sans-serif;color:var(--muted)}.nxCv>p{margin:2px 0;font-size:16.5px;font-weight:600;line-height:1.5}
+.nxCv>small{display:block;font-size:14px;line-height:1.5;color:var(--muted)}.nxCv .nx2{margin-top:10px}

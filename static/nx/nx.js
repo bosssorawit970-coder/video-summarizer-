@@ -46,6 +46,7 @@ function build() {
       <div class="nx2"><button type="button" class="nxLine" id="nxAddPic">+ รูป / คลิป</button><button type="button" class="nxLine" id="nxAddAud">+ ไฟล์เสียง</button></div>
       <input type="file" id="nxPicIn" accept="image/*,video/*" multiple hidden><input type="file" id="nxAudIn" accept="audio/*,.wav,.mp3,.m4a,.opus" hidden>
       <div class="nxSay" id="nxSay" aria-live="polite" hidden></div>
+      <button type="button" class="nxLine" id="nxChk" hidden></button><div class="nxHint" id="nxChkM" aria-live="polite" hidden></div>
     </div>
     <div class="nxSeg" id="nxLen"><button type="button" data-l="short" aria-pressed="true">คลิปสั้น<span>แนวตั้ง ราว 1 นาที</span></button><button type="button" data-l="long" aria-pressed="false">คลิปยาว<span>แนวนอน 3 นาทีขึ้นไป</span></button></div>
     <div class="nxLastRow"><span id="nxLast"></span><button type="button" class="nxLink" id="nxChange">เปลี่ยน</button></div>
@@ -197,11 +198,97 @@ function homePaint() {
   t.style.height = "auto"; t.style.height = Math.min(document.activeElement === t ? innerHeight * .4 : 118, Math.max(118, t.scrollHeight)) + "px";
   s.hidden = !r.say; s.classList.toggle("ask", !!r.ask);
   s.innerHTML = r.say ? `<b>${r.ask ? "อีกนิดเดียว:" : "เข้าใจแล้ว:"}</b> ${h(r.say)}${r.alt ? ` <button type="button" data-alt="${r.alt[0]}">${r.alt[1]}</button>` : ""}` : "";
-  q("#nxGo").disabled = !r.ok;
+  q("#nxGo").disabled = !r.ok; chkPaint(r);
   const nf = pics.length; q("#nxAddPic").textContent = nf ? `+ รูป / คลิป (${nf})` : "+ รูป / คลิป"; q("#nxAddAud").textContent = aud ? "เปลี่ยนไฟล์เสียง" : "+ ไฟล์เสียง";
   qa("#nxLen button").forEach(b => b.setAttribute("aria-pressed", b.dataset.l === (r.k === "shots" ? "long" : len)));
   lastPaint();
 }
+// ── ตรวจบทก่อนพากย์ (กดเองเท่านั้น ไม่เพิ่มเวลาทำคลิป ไม่ใช้เครดิตเสียง) ──
+const chk = {busy: 0, note: "", was: null};
+const isScript = r => !aud && r.n >= 160 && !r.urls.length && (r.k === "shots" || (r.k === "story" && ["script", "rewrite"].includes(r.sub)));
+function chkPaint(r) {
+  const b = q("#nxChk"), m = q("#nxChkM"), ok = isScript(r); b.hidden = !ok && !chk.busy; b.disabled = !!chk.busy;
+  b.innerHTML = chk.busy ? `กำลังตรวจบท <span id="nxChkT"></span>` : `${svg("check", 20)}ตรวจบทก่อนพากย์`;
+  m.hidden = b.hidden || !chk.note; m.innerHTML = chk.note ? h(chk.note) + (chk.was != null ? ` <button type="button" class="nxLink" id="nxChkU">ใช้บทเดิม</button>` : "") : "";
+  const u = q("#nxChkU"); if (u) u.onclick = () => { q("#nxText").value = chk.was; chk.was = null; chk.note = "กลับไปใช้บทเดิมแล้ว"; homePaint(); };
+}
+async function chkGo() {
+  const text = q("#nxText").value, isLong = read().k === "shots", t0 = Date.now(); chk.busy = 1; chk.note = ""; chk.was = null; homePaint();
+  const tick = setInterval(() => { const e = q("#nxChkT"); if (e) e.textContent = `${Math.round((Date.now() - t0) / 1000)} วิ`; }, 1000);
+  let r = null, err = "";
+  try {
+    const {id} = await jpost("/api/scriptcheck", {text, long: isLong});
+    for (let miss = 0, late = false; !late;) {  // จอดับไปนาน กลับมาแล้วยังถามผลอีกรอบก่อนยอมแพ้
+      late = Date.now() - t0 > 150000;
+      await new Promise(z => setTimeout(z, 1500));
+      const x = await api("/api/scriptcheck?id=" + id).catch(() => { if (++miss > 8) throw new Error("ต่อคอมไม่ได้ ลองอีกครั้ง"); return null; });
+      if (x?.status === "done") { r = x.result; break; } if (x?.status === "error") throw new Error(x.error);
+    }
+    if (!r) err = "ใช้เวลานานเกินไป ลองใหม่อีกครั้ง";
+  } catch (e) { err = e.message || "ตรวจไม่ได้ ลองอีกครั้ง"; }
+  clearInterval(tick); chk.busy = 0; chk.note = err; homePaint();
+  if (r && view !== "nxHome") chk.note = "ตรวจเสร็จแล้ว กดปุ่มอีกครั้งเพื่อดูผล";
+  if (r && view === "nxHome") { if (q("#nxText").value === text) chkSheet(text, r); else { chk.note = "บทเปลี่ยนไปแล้ว กดตรวจใหม่อีกครั้ง"; homePaint(); } }
+}
+function chkSheet(text, r) {
+  const o = r.open, ed = r.items.filter(x => x.group === "edit"), fa = r.items.filter(x => x.group === "fact"), v = r.view, f = r.facts;
+  const link = s => s ? ` <a href="${h(s.url)}" target="_blank" rel="noopener noreferrer">${h(s.title)}</a>` : "";
+  const item = x => x.look ? `<div class="nxFixI"><b>${h(x.kind)}</b><p>${h(x.old)}</p><small>${h(x.why)}${link(x.src)}</small></div>`
+    : `<label class="nxFixI pick"><input type="checkbox" data-i="${x.id}"${x.on ? " checked" : ""}><b>${h(x.kind)}</b><del>${h(x.old)}</del>${x.new ? `<p>${h(x.new)}</p>` : `<p class="cut">ตัดประโยคนี้ออก</p>`}<small>${h(x.why)}${link(x.src)}</small></label>`;
+  const none = t => `<div class="nxHint nxNone">${t}</div>`;
+  const s = sheet(`<h2>ผลตรวจบท</h2><div class="nxHint">เลือกจุดที่อยากแก้ บทจะเปลี่ยนเมื่อกดปุ่มล่างเท่านั้น</div>
+    ${r.edited ? `<h3>เปิดเรื่อง${o?.level ? `: ${h(o.level)}` : ""}</h3>${o?.why ? `<div class="nxHint">${h(o.why)}</div>` : ""}
+    ${o?.new.length ? `<div class="nxOpen"><label class="nxFixI pick"><input type="radio" name="nxOp" value="" checked><b>แบบเดิม</b><p>${h(o.old)}</p></label>${o.new.map((t, i) => `<label class="nxFixI pick"><input type="radio" name="nxOp" value="${i}"><b>แบบที่ ${i + 1}</b><p>${h(t)}</p></label>`).join("")}</div>` : ""}
+    <h3>ช่วงที่น่าแก้</h3>${ed.map(item).join("") || none("ไม่เจอช่วงยืดหรือวกวน")}` : none("ตรวจการเรียบเรียงไม่ได้ตอนนี้ ลองกดตรวจใหม่อีกครั้ง")}
+    <h3>ข้อมูลในบท</h3>${fa.map(item).join("")}${!f.ok ? none("ค้นเว็บเช็กข้อมูลไม่ได้ตอนนี้ ยังไม่ได้ตรวจส่วนนี้") : `${fa.length ? "" : none(`ค้นเว็บ${f.checked ? ` ${f.checked} ข้อ` : "แล้ว"} ไม่เจอจุดที่ผิดชัดเจน`)}${f.sources.length ? `<div class="nxHint nxSrc">เว็บที่ใช้เช็ก:${f.sources.map(link).join(", ")}</div>` : ""}`}
+    ${v.new ? `<h3>มุมมองของช่อง</h3><label class="nxFixI pick"><input type="checkbox" data-v><b>บทยังไม่มีความเห็นของเรา</b><p>${h(v.new)}</p><small>แทรกหลัง “…${h(v.after)}”</small></label>` : ""}
+    <button type="button" class="nxMain" data-x="ok" id="nxChkOk" style="margin-top:14px"></button>`);
+  const n = () => { const k = qa("[data-i]:checked,[data-v]:checked", s).length + (q("[name=nxOp]:checked", s)?.value ? 1 : 0); q("#nxChkOk").textContent = k ? `ใช้ที่เลือก ${k} จุด` : "ใช้บทเดิม"; return k; };
+  s.onchange = n; n();
+  q("#nxChkOk").onclick = () => {
+    const k = n(); if (!k) return sheetClose();
+    const op = q("[name=nxOp]:checked", s)?.value, cuts = [];
+    if (op) cuts.push([o.a, o.b, o.new[+op]]);
+    qa("[data-i]:checked", s).forEach(c => { const x = r.items.find(y => y.id === +c.dataset.i); if (!cuts.some(([a, b]) => x.a < b && a < x.b)) cuts.push([x.a, x.b, x.new]); });
+    let done = cuts.length;
+    if (q("[data-v]:checked", s)) { const c = cuts.find(([a, b]) => a < v.at && v.at <= b); if (c) c[2] = (c[2] + " " + v.new).trim(); else cuts.push([v.at, v.at, " " + v.new]); done++; }
+    let t = text; cuts.sort((a, b) => b[0] - a[0] || b[1] - a[1]).forEach(([a, b, w]) => { if (!w && (!a || t[a - 1] === "\n") && t[b] === "\n") b++; t = t.slice(0, a) + w + t.slice(b); });
+    t = t.replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+    chk.was = text; chk.note = `แก้บทแล้ว ${done} จุด`; q("#nxText").value = t; sheetClose(); homePaint();
+  };
+}
+
+// ── ชื่อคลิป + ปก 3 แบบ ──
+let cov = null;
+async function coverSheet(jid) {
+  const s = sheet(`<h2>ชื่อและปก 3 แบบ</h2><label class="nxL" for="nxCvT">ชื่อคลิป หัวข้อ หรือวางบททั้งบท</label><textarea id="nxCvT" rows="2" maxlength="4000"></textarea>
+    <button type="button" class="nxMain" id="nxCvGo" style="margin-top:8px">คิดให้ 3 แบบ</button><div class="nxHint" id="nxCvM" aria-live="polite" style="margin:8px 2px"></div><div id="nxCvL"></div>
+    <div class="nx2" style="margin-top:12px"><button type="button" class="nxLine" id="nxCvOld">ใส่ตัวหนังสือเอง</button><button type="button" class="nxLine" id="nxCvX">ปิด</button></div>`);
+  s.onchange = null;
+  const T = q("#nxCvT"), M = q("#nxCvM"), old = p => { sheetClose(); q("#thM").classList.remove("hidden"); if (!p) return; q("#thTitle").value = p.title; q("#thPrompt").value = p.prompt; q("#thPromptBox").classList.remove("hidden");
+    q("#thTop").value = ""; q("#thMain").value = p.l1.slice(0, 24); q("#thAcc").value = p.l1.includes(p.accent) ? p.accent : ""; q("#thBan").value = p.banner; q("#thNum").value = p.num; };
+  const paint = () => {
+    q("#nxCvGo").textContent = cov?.packs ? "คิดใหม่อีก 3 แบบ" : "คิดให้ 3 แบบ"; if (!cov?.packs) return q("#nxCvL").innerHTML = "";
+    const hi = (t, a, c) => a && t.includes(a) ? h(t).replace(h(a), `<i class="${c}">${h(a)}</i>`) : h(t);
+    q("#nxCvL").innerHTML = cov.packs.map((p, i) => `<article class="nxCv"><div class="im"><span>${hi(p.l1, p.accent, "pk")}</span><span>${p.l1.includes(p.accent) ? h(p.l2) : hi(p.l2, p.accent, "pk")}</span>${p.banner ? `<em>${hi(p.banner, p.num, "rd")}</em>` : ""}<u>ตัวเอกอยู่ฝั่งนี้</u></div>
+      <b>${i + 1}. ${h(p.label)}</b><p>${h(p.title)}</p>${p.why ? `<small>${h(p.why)}</small>` : ""}
+      <div class="nx2"><button type="button" class="nxAlt" data-cp="${i}">ก๊อป prompt ปก</button><button type="button" class="nxLine" data-ct="${i}">ก๊อปชื่อคลิป</button></div></article>`).join("") +
+      `<a class="nxLine" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">เปิด ChatGPT</a><div class="nxHint" style="margin-top:10px">วาดครบแล้ว ใส่ปกกับชื่อทั้ง 3 แบบใน YouTube Studio บนคอม ที่ A/B testing ให้คนดูตัดสิน ตัวอย่างด้านบนโชว์แค่ข้อความ ภาพจริงมาจาก prompt</div>`;
+  };
+  q("#nxCvOld").onclick = () => old(cov?.packs?.[0]); q("#nxCvX").onclick = sheetClose;
+  q("#nxCvL").onclick = async e => { const b = e.target.closest("[data-cp],[data-ct]"); if (!b) return; const p = cov.packs[+(b.dataset.cp ?? b.dataset.ct)], was = b.textContent;
+    let ok = false; try { await navigator.clipboard.writeText(b.dataset.cp != null ? p.prompt : p.title); ok = true; } catch (x) {}
+    b.textContent = ok ? "ก๊อปแล้ว" : "ก๊อปไม่ได้ ลองอีกครั้ง"; setTimeout(() => b.textContent = was, 1500); };
+  q("#nxCvGo").onclick = async () => { const b = q("#nxCvGo"), t0 = Date.now(); b.disabled = true; b.textContent = "กำลังคิด"; M.textContent = "ไม่เกิน 1 นาที";
+    const sent = T.value.trim();
+    try { const r = await jpost("/api/thumb/three", {title: sent, job: jid || ""}); cov = r; M.textContent = `เสร็จใน ${Math.round((Date.now() - t0) / 1000)} วิ`; }
+    catch (x) { M.textContent = x.message || "คิดไม่ได้ ลองอีกครั้ง"; }
+    if (q("#nxCvGo") === b) { b.disabled = false; paint(); } };
+  const jt = jid ? job?.plan?.title || job?.opts?.title || "" : "";
+  const last = await api("/api/thumb/three").catch(() => ({})); if (q("#nxCvT") !== T) return;
+  cov = last?.packs && (!jid || last.job === jid) ? last : null; if (!T.value) T.value = jt || cov?.title || ""; paint();
+}
+
 function filesPaint() {
   const f = q("#nxFiles"); f.hidden = !pics.length && !aud; f.innerHTML = "";
   pics.forEach((x, i) => { const d = el(`<div class="f">${isVidF(x) ? "คลิป" : ""}<button type="button" aria-label="เอาออก">×</button></div>`);
@@ -395,10 +482,10 @@ async function jobsNow() {
 }
 
 // ───────── เครื่องมือ + ตั้งค่า ─────────
-const TOOLS = [["cover", "ทำปก YouTube", "prompt + ตัวหนังสือ", "#d92d37"], ["song", "วิเคราะห์เพลง", "เล่าความหมายเพลง", "#7a3fd1"], ["game", "ไฮไลต์เกม", "ตัดช่วงมันส์ให้", "#1f6fd6"], ["product", "ป้ายยาสินค้า", "ทำคลิปขายของ", "#b8520a"],
+const TOOLS = [["cover", "ทำปก YouTube", "คิดชื่อและปก 3 แบบ", "#d92d37"], ["song", "วิเคราะห์เพลง", "เล่าความหมายเพลง", "#7a3fd1"], ["game", "ไฮไลต์เกม", "ตัดช่วงมันส์ให้", "#1f6fd6"], ["product", "ป้ายยาสินค้า", "ทำคลิปขายของ", "#b8520a"],
   ["post", "หากระแส เขียนโพสต์", "เรื่องที่คนค้นตอนนี้", "#c2307f"], ["stats", "สถิติช่อง", "คลิปไหนคนดูชอบ", "#14804a"], ["motion", "ภาพนิ่งให้ขยับ", "ทำรูปเป็นวิดีโอ", "#0b7d86"], ["pron", "คำอ่านชื่อเฉพาะ", "สอนให้อ่านถูก", "#4656c9"]];
 async function tool(t) {
-  if (t === "cover") return q(".thOpen").click();
+  if (t === "cover") return coverSheet("");
   if (t === "pron") return pronSheet();
   form = true; formT = TOOLS.find(x => x[0] === t)[1]; setRadio("mode", t === "song" ? "talk" : t); modeChanged(); kindNow = "";
   if (t === "song") { q("#talkStyle0").value = "song"; q("#talkStyle0").dispatchEvent(new Event("change", {bubbles: true})); }
@@ -621,7 +708,9 @@ function wire() {
   document.addEventListener("click", e => { if (e.target.closest("[data-back]")) back(); const j = e.target.closest(".nxJob"); if (j) { location.hash = j.dataset.id; openJob(j.dataset.id); } });
   q("#nxShade").onclick = e => { if (e.target.id === "nxShade") { NX.shut ? NX.shut() : sheetClose(); NX.shut = null; if (view === "nxHome") homePaint(); } };
   addEventListener("keydown", e => { if (e.key === "Escape" && q("#nxShade").classList.contains("on")) q("#nxShade").click(); });
-  q("#nxText").oninput = () => { force = ""; homePaint(); }; q("#nxText").onfocus = homePaint; q("#nxText").onblur = () => setTimeout(homePaint, 180);
+  q("#nxText").oninput = () => { force = ""; if (!chk.busy) { chk.note = ""; chk.was = null; } homePaint(); }; q("#nxText").onfocus = homePaint; q("#nxText").onblur = () => setTimeout(homePaint, 180);
+  q("#nxChk").onclick = chkGo;
+  document.addEventListener("click", e => { const b = on && e.target.closest?.(".thOpen"); if (b) { e.stopPropagation(); e.preventDefault(); coverSheet(job?.id || ""); } }, true);
   q("#nxSay").onclick = e => { const a = e.target.dataset.alt; if (a) { force = a; homePaint(); } };
   q("#nxAddPic").onclick = () => { q("#nxText").blur(); q("#nxPicIn").click(); }; q("#nxAddAud").onclick = () => { q("#nxText").blur(); q("#nxAudIn").click(); };
   q("#nxPicIn").onchange = e => { pics.push(...[...e.target.files].filter(f => !pics.some(p => p.name === f.name && p.size === f.size))); e.target.value = ""; q("#nxText").blur(); filesPaint(); homePaint(); };

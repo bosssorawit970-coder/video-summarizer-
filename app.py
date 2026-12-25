@@ -2477,6 +2477,71 @@ async def thumb_idea(req: Request):
     return JSONResponse({**r, "title": title})
 
 
+def _job_story(j: dict) -> tuple[str, str]:
+    """ชื่อ + เนื้อเรื่องของงาน (บทจริงที่พากย์ ไม่ใช่แค่ชื่อ → ปกตรงเรื่อง)"""
+    p, o = j.get("plan") or {}, j.get("opts") or {}
+    said = " ".join(str(x.get("narration") or "") for x in (p.get("scenes") or p.get("clips") or []) if isinstance(x, dict)) or str(o.get("text") or "")
+    return str(p.get("title") or o.get("title") or Path(j.get("name", "")).stem), (str(p.get("summary") or "") + " " + said).strip()
+
+
+async def thumb_three(req: Request):
+    """🅰🅱 GET = ชุดล่าสุดที่คิดไว้ (สลับไปแอปอื่นแล้วกลับมายังอยู่) · POST = คิดชื่อ+ปก 3 แบบ"""
+    import thumbart as TA
+    keep = THUMB_DIR / "last3.json"
+    if req.method == "GET":
+        try:
+            return JSONResponse(json.loads(keep.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            return JSONResponse({})
+    b = await req.json()
+    title, jid, summary = str(b.get("title") or "").strip()[:4000], str(b.get("job") or ""), ""
+    if jid in jobs:
+        t, summary = _job_story(jobs[jid])
+        title = title or t
+    if len(title) < 4:
+        return JSONResponse({"error": "ใส่ชื่อคลิป หัวข้อ หรือวางบทก่อน"}, status_code=400)
+    if len(title) > 200:  # วางบททั้งบทมา
+        summary = title
+    try:
+        packs = await asyncio.to_thread(TA.three, title, summary)
+    except Exception as e:
+        return JSONResponse({"error": P.error_text(e)[:200]}, status_code=502)
+    r = {"title": title, "job": jid, "packs": packs}
+    THUMB_DIR.mkdir(parents=True, exist_ok=True)
+    keep.write_text(json.dumps(r, ensure_ascii=False), encoding="utf-8")
+    return JSONResponse(r)
+
+
+SCHECK: dict = {}  # 📝 ตรวจบท: รหัส → {status, result} (เก็บ 8 ชุดล่าสุด บทเดิม = ใช้ผลเดิม)
+
+
+async def scriptcheck_api(req: Request):
+    """POST {text, long} → {id} · GET ?id= → สถานะ/ผล"""
+    import scriptcheck as SK
+    if req.method == "GET":
+        return JSONResponse(SCHECK.get(req.query_params.get("id") or "") or {"status": "error", "error": "ไม่เจอผลตรวจ กดตรวจใหม่อีกครั้ง"})
+    b = await req.json()
+    text, long = str(b.get("text") or ""), bool(b.get("long"))
+    if len(text.strip()) < 80:
+        return JSONResponse({"error": "บทสั้นไป วางบททั้งบทก่อน"}, status_code=400)
+    if len(text) > SK.MAX:
+        return JSONResponse({"error": f"บทยาวเกิน {SK.MAX:,} ตัวอักษร ตรวจทีละครึ่งได้"}, status_code=400)
+    k = hashlib.sha1(f"{long}|{text}".encode()).hexdigest()[:16]
+    if (SCHECK.get(k) or {}).get("status") in ("working", "done"):
+        return JSONResponse({"id": k})
+    while len(SCHECK) >= 8:
+        SCHECK.pop(next(iter(SCHECK)))
+    SCHECK[k] = {"status": "working"}
+
+    def run():
+        try:
+            SCHECK[k] = {"status": "done", "result": SK.check(text, long)}
+        except Exception as e:
+            SCHECK[k] = {"status": "error", "error": P.error_text(e)[:200]}
+    threading.Thread(target=run, daemon=True).start()
+    return JSONResponse({"id": k})
+
+
 async def thumb_tprompt(req: Request):
     """prompt แบบให้ AI วาดตัวหนังสือในภาพเลย (จากข้อความที่บอสแก้แล้ว)"""
     import thumbart as TA
@@ -6774,6 +6839,8 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/review/rerender", review_rerender, methods=["POST"]),
     Route("/api/yt", yt_api, methods=["GET", "POST"]),
     Route("/api/thumb/idea", thumb_idea, methods=["POST"]),
+    Route("/api/thumb/three", thumb_three, methods=["GET", "POST"]),
+    Route("/api/scriptcheck", scriptcheck_api, methods=["GET", "POST"]),
     Route("/api/thumb/upload", thumb_upload, methods=["POST"]),
     Route("/api/thumb/tprompt", thumb_tprompt, methods=["POST"]),
     Route("/api/thumb/make", thumb_make, methods=["POST"]),
