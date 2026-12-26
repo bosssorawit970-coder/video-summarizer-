@@ -40,6 +40,7 @@ const ICO = {
   phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/>',
   bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.8h4"/>',
   film: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7.5 4.5v15M16.5 4.5v15M3 9.5h4.5M3 14.5h4.5M16.5 9.5H21M16.5 14.5H21"/>',
+  note: '<path d="M9 18V5.5l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="15.5" r="2.5"/>',
   wind: '<path d="M3 9h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7a2.5 2.5 0 1 1-2.5 2.5"/>',
   layers: '<path d="M12 3.5l9 4.8-9 4.8-9-4.8zM3 12.5l9 4.8 9-4.8M3 16.5l9 4.5 9-4.5"/>',
   screen: '<rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 16.5v4"/>'};
@@ -347,6 +348,15 @@ function lastPaint() {
   q("#nxLast").textContent = (prefs.last?.[k] ? "เหมือนครั้งก่อน: " : "ใช้: ") + parts.join(", ");
 }
 
+// คลังเพลงฟรี "♫ อารมณ์ - ชื่อ.mp3" → จัดกลุ่มตามอารมณ์ในช่องเลือก
+const libOf = n => /^♫ (.+?) - (.+)\.mp3$/.exec(n);
+function musGroups(all) {
+  const g = [["เพลงของฉัน", all.filter(n => n[0] !== "✨" && !libOf(n))], ["เพลงที่โปรแกรมหามา", all.filter(n => n[0] === "✨")]], m = new Map();
+  all.forEach(n => { const l = libOf(n); if (l) m.set(l[1], [...(m.get(l[1]) || []), n]); });
+  return [...g, ...[...m].map(([k, v]) => ["คลังเพลง: " + k, v])].filter(x => x[1].length);
+}
+const musName = n => (libOf(n)?.[2] || n).replace(/\.(mp3|m4a|aac|wav|ogg|opus)$/i, "");
+const musOpts = cur => musGroups(assets.music || []).map(([t, l]) => `<optgroup label="${h(t)}">${l.map(n => `<option value="${h(n)}"${n === cur ? " selected" : ""}>${h(musName(n))}</option>`).join("")}</optgroup>`).join("");
 // ── เพลง: จาก YouTube / ไฟล์ในมือถือ / ฟัง (ใช้ทั้งแผ่นตั้งค่าและหน้าแก้คลิป) ──
 const musBtns = (to, can) => `<div class="nxMus"><button type="button" class="nxLine ytmOpen" data-to="${to}">เพลงจาก YouTube</button><button type="button" class="nxLine" id="nxMusU">+ ไฟล์เพลง</button><button type="button" class="nxLine" id="nxMusH"${can ? "" : " disabled"}>ฟัง</button><button type="button" class="nxLine" id="nxMusD"${(assets.music || []).length ? "" : " disabled"}>ลบ</button></div>`;
 const hearStop = () => { if (NX.au) { NX.au.pause(); NX.au = null; } const b = q("#nxMusH"); if (b) b.textContent = "ฟัง"; };
@@ -361,13 +371,13 @@ function musWire(cur) {
   q("#nxMusD").onclick = () => musicDel(cur());
 }
 // ── ลบเพลงออกจากคลัง: เพลงที่เลือกอยู่ขึ้นก่อน · แตะ "ลบ" แล้วแตะ "ยืนยัน" (ไม่มีหน้าต่างเด้ง) ──
-async function musicDel(cur) {
-  hearStop(); const ed = view === "nxEdit", y = q("#nxSheet").scrollTop, name = n => n.replace(/\.(mp3|m4a|aac|wav|ogg|opus)$/i, "");
-  const all = assets.music || [], mine = all.filter(n => n[0] !== "✨" && n !== cur), auto = all.filter(n => n[0] === "✨" && n !== cur);
+async function musicDel(cur, title) {
+  hearStop(); const ed = view === "nxEdit", y = q("#nxSheet").scrollTop, name = musName, inSet = view === "nxSet";
+  const all = assets.music || [];
   const row = n => `<div class="nxSong" data-n="${h(n)}"><span>${h(name(n))}<small></small></span><button type="button" class="nxLine" data-p>ฟัง</button><button type="button" class="nxLine" data-d>ลบ</button></div>`;
   const part = (t, l) => l.length ? `<div class="nxSongT">${t}</div>${l.map(row).join("")}` : "";
-  const s = sheet(`<h2>ลบเพลง</h2><div class="nxHint">คลิปที่ทำเสร็จแล้วไม่กระทบ</div><div id="nxSongs">${part("เลือกอยู่", all.includes(cur) ? [cur] : [])}${part("เพลงของฉัน", mine)}${part("เพลงที่โปรแกรมหามา", auto)}</div><button type="button" class="nxMain" data-x="ok" id="nxSongX" style="margin-top:12px">เสร็จแล้ว</button>`);
-  q("#nxSongX").onclick = () => { hearStop(); if (ed) { sheetClose(); editPaint(); } else { openSettings(); q("#nxSheet").scrollTop = y; lastPaint(); } };
+  const s = sheet(`<h2>${title || "ลบเพลง"}</h2><div class="nxHint">คลิปที่ทำเสร็จแล้วไม่กระทบ</div><div id="nxSongs">${part("เลือกอยู่", all.includes(cur) ? [cur] : [])}${musGroups(all.filter(n => n !== cur)).map(([t, l]) => part(t, l)).join("")}</div><button type="button" class="nxMain" data-x="ok" id="nxSongX" style="margin-top:12px">เสร็จแล้ว</button>`);
+  q("#nxSongX").onclick = () => { hearStop(); if (inSet) { sheetClose(); setPaint(); } else if (ed) { sheetClose(); editPaint(); } else { openSettings(); q("#nxSheet").scrollTop = y; lastPaint(); } };
   let armed = null, tm = 0; const calm = () => { clearTimeout(tm); if (armed) { armed.classList.remove("on"); armed.textContent = "ลบ"; armed = null; } };
   const quiet = () => { hearStop(); qa("#nxSongs [data-p]").forEach(b => b.textContent = "ฟัง"); };
   q("#nxSongs").onclick = async e => {
@@ -399,21 +409,21 @@ function sheetClose() { hearStop(); q("#nxShade").classList.remove("on"); q("#nx
 const copySel = (id) => { const e = q("#" + id); return e ? [...e.querySelectorAll("option:not([disabled])")].map(o => [o.value, o.textContent.replace(/\s+/g, " ").replace(/\s—.*$/, "").replace(/\s*\(แนะนำ\)/, "").trim(), o.selected]) : []; };
 function openSettings() {
   const k = kindNow || "story", rows = [];
-  const sel = (t, id, opts) => rows.push(`<label class="nxRow"><span>${t}</span><select data-id="${id}">${opts.map(([v, x, s]) => `<option value="${h(v)}"${s ? " selected" : ""}>${h(x)}</option>`).join("")}</select></label>`);
+  const sel = (t, id, opts) => rows.push(`<label class="nxRow"><span>${t}</span><select data-id="${id}">${opts.map(([v, x, s]) => v === null ? x : `<option value="${h(v)}"${s ? " selected" : ""}>${h(x)}</option>`).join("")}</select></label>`);
   const ex = (t, id, opts) => sel(t, id, opts.map(([v, x]) => [v, x, extra[id] === v]));
   const chk = (t, id) => { const e = q("#" + id); if (e && !e.disabled) rows.push(`<label class="nxRow"><span>${t}</span><input type="checkbox" data-id="${id}"${e.checked ? " checked" : ""}></label>`); };
   const rad = (t, n) => { const rs = qa(`#s-upload input[name=${n}]`).filter(r => !r.disabled); if (rs.length) sel(t, "r:" + n, rs.map(r => [r.value, r.closest("label").textContent.replace(/\(.*$|—.*$/s, "").replace(/\s+/g, " ").trim().slice(0, 34), r.checked])); };
   if (k === "shots") {
     if (!aud) sel("เสียงพากย์", "shVoice", copySel("shVoice"));
     ex("ช็อตที่ไม่มีรูป", "nxCutFill", [["web", "หาภาพจริงจากเน็ต"], ["mixed", "ภาพจริง + AI วาด"], ["reuse", "ใช้รูปของบอสซ้ำ"]]);
-    ex("เพลง", "nxCutMusic", [["__auto__", "ตามช่วงเรื่อง"], ["", "ไม่ใส่เพลง"], ...(assets.music || []).map(n => [n, n])]);
+    ex("เพลง", "nxCutMusic", [["__auto__", "ตามช่วงเรื่อง"], ["", "ไม่ใส่เพลง"], [null, musOpts(extra.nxCutMusic)]]);
     rows.push(musBtns("", !!extra.nxCutMusic && extra.nxCutMusic !== "__auto__"));
     ex("เสียงเอฟเฟกต์", "nxCutSfx", [["1", "ใส่เบาๆ"], ["0", "ไม่มีเอฟเฟกต์"]]);
   } else {
     sel("เสียงพากย์", "voice0", copySel("voice0")); sel("ความเร็วพูด", "rate0", copySel("rate0"));
     if (k === "story") { rad("ภาพประกอบ", "image_source"); rad("แบบคลิป", "clip_style"); }
     else ex("ขนาดจอ", "nxLay", [["", "ตามความยาวที่เลือก"], ...Object.entries(cfg.layouts || {})]);
-    sel("เพลง", "music0", copySel("music0")); rows.push(musBtns("music0", !!q("#music0").value)); sel("เสียงเอฟเฟกต์", "sfx0", copySel("sfx0")); chk("ใส่ภาพปกต้นคลิป", "cover0");
+    sel("เพลง", "music0", [["", "ไม่ใส่เพลง"], [null, musOpts(q("#music0").value)]]); rows.push(musBtns("music0", !!q("#music0").value)); sel("เสียงเอฟเฟกต์", "sfx0", copySel("sfx0")); chk("ใส่ภาพปกต้นคลิป", "cover0");
     if (k === "story") { chk("รูปไม่พอ ใช้รูปของฉันซ้ำ", "refOnly"); chk("แทรกคลิปวิดีโอฟรี", "videos"); }
     sel("มาสคอต", "mascot0", copySel("mascot0"));
   }
@@ -521,15 +531,16 @@ async function setPaint() {
   q("#nxUpd").onclick = () => q("#restartBtn").click(); q("#nxPhone") && (q("#nxPhone").onclick = () => q("#phoneBtn").click()); q("#nxPow") && (q("#nxPow").onclick = () => q("#powerBtn").click());
   q("#nxStoreB").onclick = () => { const b = q("#stBox"); q("#nxStore").append(b); b.classList.remove("hidden"); stLoad(); b.scrollIntoView({behavior: "smooth", block: "nearest"}); };
   q("#nxNotify").checked = prefs.notify !== false; q("#nxDepth").checked = prefs.depth !== false; q("#nxBreath").checked = prefs.breath !== false;
-  const [ey, sm, tl, tm] = await Promise.all([api("/api/eyes").catch(() => null), api("/api/smart").catch(() => null), api("/api/aitools").catch(() => null), api("/api/tmdb").catch(() => null)]);
+  const [ey, sm, tl, tm, ml] = await Promise.all([api("/api/eyes").catch(() => null), api("/api/smart").catch(() => null), api("/api/aitools").catch(() => null), api("/api/tmdb").catch(() => null), api("/api/musiclib").catch(() => null)]);
   const tN = (tl?.tools || []).filter(t => !t.have).length, tT = !tl ? "" : tl.status === "working" ? `กำลังโหลด ${tl.pct}%` : tN ? `ยังไม่มี ${tN} ตัว แตะเพื่อโหลด` : `พร้อม ${tl.tools.length} ตัว`;
   if (view !== "nxSet") return;
   const ins = ey?.install?.status === "working", eT = !ey ? "เช็กไม่ได้" : ins ? `กำลังโหลด ${ey.install.log || ""}` : ey.ready ? `พร้อม (${ey.model})` : ey.ollama ? "แตะเพื่อติดตั้ง 3–7 GB" : "ต้องเปิด Ollama ก่อน";
-  q("#nxState").innerHTML = row(["ai", "#7a3fd1"], "AI หลัก (Gemini)", cfg?.providers?.gemini ? "พร้อม" : "ยังไม่ใส่คีย์") + row(["eye", "#0b7f8c"], "ตาสำรองในคอม", eT, ey && !ey.ready && !ins && ey.ollama ? "nxEyes" : "") + row(["chip", "#14804a"], "สมองการ์ดจอ", sm?.ready ? "พร้อม" : "ยังไม่พร้อม") + (tl ? row(["addon", "#b85a00"], "ตัวเสริมภาพและเสียง", tT, tN && tl.status !== "working" ? "nxTl_" : "") : "") + (tm ? row(["film", "#c2264b"], "ภาพหนังและซีรีส์", tm.ready ? "พร้อม" : "แตะเพื่อใส่คีย์ฟรี", "nxTm") : "");
+  q("#nxState").innerHTML = row(["ai", "#7a3fd1"], "AI หลัก (Gemini)", cfg?.providers?.gemini ? "พร้อม" : "ยังไม่ใส่คีย์") + row(["eye", "#0b7f8c"], "ตาสำรองในคอม", eT, ey && !ey.ready && !ins && ey.ollama ? "nxEyes" : "") + row(["chip", "#14804a"], "สมองการ์ดจอ", sm?.ready ? "พร้อม" : "ยังไม่พร้อม") + (tl ? row(["addon", "#b85a00"], "ตัวเสริมภาพและเสียง", tT, tN && tl.status !== "working" ? "nxTl_" : "") : "") + (tm ? row(["film", "#c2264b"], "ภาพหนังและซีรีส์", tm.ready ? "พร้อม" : "แตะเพื่อใส่คีย์ฟรี", "nxTm") : "") + (ml ? row(["note", "#7a3fd1"], "คลังเพลงฟรี", ml.status === "working" ? `กำลังโหลด ${ml.done}/${ml.total || "…"}` : ml.status === "error" ? ml.message : ml.have >= 20 ? `${ml.have} เพลง` : "แตะเพื่อโหลด", ml.status === "working" ? "" : "nxMl") : "");
+  q("#nxMl") && (q("#nxMl").onclick = async () => { if (ml.have < 20) { await jpost("/api/musiclib", {}).catch(() => {}); return setPaint(); } assets = await api("/api/assets").catch(() => assets); musicDel("", "คลังเพลง"); });
   q("#nxTm") && (q("#nxTm").onclick = () => tmSheet(tm));
   q("#nxTl_") && (q("#nxTl_").onclick = async () => { await jpost("/api/aitools", {}).catch(() => {}); setPaint(); });
   q("#nxEyes") && (q("#nxEyes").onclick = async () => { await jpost("/api/eyes", {action: "install"}).catch(() => {}); setPaint(); });
-  if (ins || tl?.status === "working") setTimeout(() => view === "nxSet" && setPaint(), 4000);
+  if (ins || tl?.status === "working" || ml?.status === "working") setTimeout(() => view === "nxSet" && setPaint(), 4000);
 }
 
 function tmSheet(tm) {  // 🎬 คีย์ TMDB: ภาพจากหนัง/ซีรีส์ที่บทพูดถึง
@@ -668,7 +679,7 @@ function editPaint() {
   }
   if (tab === "music") {
     const cur = edOpt.music ?? r.music ?? "", vol = Math.round((edOpt.music_volume ?? r.music_volume ?? .25) * 100);
-    b.innerHTML = `<div class="nxRows"><label class="nxRow"><span>เพลง</span><select id="nxEM"><option value="">ไม่ใส่เพลง</option>${(assets.music || []).map(n => `<option${n === cur ? " selected" : ""}>${h(n)}</option>`).join("")}</select></label>
+    b.innerHTML = `<div class="nxRows"><label class="nxRow"><span>เพลง</span><select id="nxEM"><option value="">ไม่ใส่เพลง</option>${musOpts(cur)}</select></label>
       <label class="nxRow"><span>ความดัง</span><select id="nxEL">${[[10, "เบามาก"], [15, "เบา"], [20, "พอดี"], [25, "ปกติ"], [35, "ดัง"]].map(([v, t]) => `<option value="${v}"${v === vol ? " selected" : ""}>${t}</option>`).join("")}</select></label></div>
       ${musBtns("music", !!cur)}`;
     q("#nxEM").onchange = e => { edOpt.music = e.target.value; hearStop(); q("#nxMusH").disabled = !e.target.value; savePaint(); }; q("#nxEL").onchange = e => { edOpt.music_volume = e.target.value / 100; edOpt.music ??= cur; savePaint(); };

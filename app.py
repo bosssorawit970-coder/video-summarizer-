@@ -79,6 +79,7 @@ import aitools as AT  # noqa: E402
 import upscale as UP  # noqa: E402
 import breath as BR  # noqa: E402
 import series as SR  # noqa: E402
+import musiclib as ML  # noqa: E402
 
 JOBS_DIR = Path(os.environ.get("JOBS_DIR", BASE / "jobs")).resolve()
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
@@ -1232,6 +1233,8 @@ def do_render_story(jid: str) -> None:
         # เครดิตภาพสัญญาอนุญาตเสรี (Wikimedia Commons) ที่ใช้จริง → ใส่ในคำอธิบายคลิป
         plan["credits"] = list(dict.fromkeys(
             c for c in (imagegen.credit_of(d / "scenes" / s_["img"]) for s_ in plan["scenes"] if s_.get("img")) if c))
+        if r.get("music") and (mc := SS_credit(r["music"])):  # 🎵 เพลง CC BY ต้องมีเครดิตในคำอธิบาย (ไม่มี = โดนเคลม)
+            plan["credits"].append(mc)
         save(jid, plan=plan)  # ภาพที่วาดเพิ่มระหว่างตัดต่อ
         if brand.get("mascot") and not MS.is_pack(brand["mascot"]):  # ชุดหลายท่า = ใส่ทีละฉากไปแล้ว
             save(jid, progress=97, message="ใส่มาสคอต")
@@ -1840,6 +1843,8 @@ def _soundscape(jid: str, o: dict, tl: dict, mu) -> str:
         m = _edl_clean(j.get("edl"))["music"]
         if m and all(x.get("auto") for x in m):
             save(jid, edl={**_edl_clean(j.get("edl")), "music": None}, music_credit=None)
+        if o.get("music"):
+            save(jid, music_credit=SS_credit(o["music"]) or None)
     if mu is not None:
         try:
             secs, cands = mu.result(timeout=60)
@@ -5695,6 +5700,19 @@ async def sfxlib_file(req: Request):
     return FileResponse(f, media_type="audio/mp4")
 
 
+def SS_credit(name: str) -> str:
+    """เครดิตของเพลงในคลัง ("" = เพลงของบอสเอง/ไม่ต้องให้เครดิต)"""
+    import soundscape as SS
+    return SS.credits([{"name": str(name)}], ASSETS / "music")
+
+
+async def musiclib_api(req: Request):
+    """🎼 คลังเพลงฟรี: GET = มีกี่เพลง/โหลดถึงไหน · POST = โหลดชุดตั้งต้น (เฉพาะที่ขาด)"""
+    if req.method == "POST":
+        ML.starter(ASSETS / "music")
+    return JSONResponse(ML.status(ASSETS / "music"))
+
+
 async def list_assets(_: Request):
     return JSONResponse({k: sorted(p.name for p in (ASSETS / k).glob("*") if (p.is_file() and p.suffix.lower() in ASSET_EXT[k]) or (k == "mascot" and p.is_dir()))
                          if (ASSETS / k).exists() else [] for k in ASSET_EXT})
@@ -6897,6 +6915,7 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/scenes/{i}/videos", video_scene, methods=["POST"]),
     Route("/api/assets", list_assets, methods=["GET"]),
     Route("/api/musicuse", music_use_api),
+    Route("/api/musiclib", musiclib_api, methods=["GET", "POST"]),
     Route("/api/motion", create_motion, methods=["POST"]),
     Route("/api/jobs/{jid}/retry", retry_job, methods=["POST"]),
     Route("/api/motion/{mid}", get_motion),

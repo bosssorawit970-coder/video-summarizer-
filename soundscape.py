@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
 import musicfind as MF
+import musiclib as ML
 import pipeline as P
 
 XF = 2.0          # เพลงซ้อนกันตอนเปลี่ยนช่วง (วิ)
@@ -28,9 +29,12 @@ Numbered narration lines with start time (seconds):
 {lines}
 
 Split the WHOLE video into {lo}-{hi} consecutive sections where the emotional mood really changes (each at least 25 seconds).
-For each section give 2 short English search queries (2-3 words) for INSTRUMENTAL background music that fits that mood.
-Neighbouring sections must feel different. Reply JSON only:
-{{"sections": [{{"start": <first line number>, "mood": "Thai mood, max 12 chars", "queries": ["...", "..."]}}]}}"""
+For each section give:
+- "feels": 1-3 words chosen ONLY from this list: {feels}
+- "energy": 1 (very calm) to 5 (very intense), judged from what the narration says in that section
+- "queries": 2 short English search queries (2-3 words) for INSTRUMENTAL background music that fits that mood.
+The music sits under a narrator: match the story, never a funny track under a serious part. Neighbouring sections must feel different. Reply JSON only:
+{{"sections": [{{"start": <first line number>, "mood": "Thai mood, max 12 chars", "feels": ["Mysterious"], "energy": 3, "queries": ["...", "..."]}}]}}"""
 
 # เสียงฉาก: (รหัส, ป้ายไทย, คำบรรยายภาพให้การ์ดจอเทียบ, คำค้นเสียง CC0, เสียงในโปรแกรมที่ใช้แทนได้, คำไทยในบท)
 SOUNDS = [
@@ -82,14 +86,16 @@ def sections(lines: list[tuple], total: float, title: str = "", provider: str = 
         try:
             with P.gemini_deadline(cap):
                 raw = P._ask_gemini(SECTION_PROMPT.format(
-                    title=title[:200], lo=lo, hi=hi,
+                    title=title[:200], lo=lo, hi=hi, feels=", ".join(ML.FEELS),
                     lines="\n".join(f"{k + 1}. [{x[0]:.0f}s] {x[2][:140]}" for k, x in enumerate(lines))[:24000]), lite_first=True)
             for s in P._parse_json(raw).get("sections") or []:
                 k = int(s.get("start") or 0) - 1
                 qs = [re.sub(r"[^A-Za-z0-9 \-]", " ", str(q)).strip()[:40] for q in s.get("queries") or []]
                 qs = [q for q in qs if q][:2]
                 if 0 <= k < len(lines) and qs:
-                    out.append({"a": 0.0 if not out else float(lines[k][0]), "mood": str(s.get("mood") or "")[:14], "queries": qs})
+                    fl = [f for f in s.get("feels") or [] if f in ML.FEELS][:3]
+                    out.append({"a": 0.0 if not out else float(lines[k][0]), "mood": str(s.get("mood") or "")[:14], "queries": qs,
+                                "feels": fl, "energy": int(s["energy"]) if str(s.get("energy")) in "12345" and str(s.get("energy")) else 0})
         except Exception as e:
             print("🎼 AI แบ่งช่วงเพลงไม่ได้ ใช้คำในบทแทน:", str(e)[:120])
             out = []
@@ -156,7 +162,7 @@ def hissy(f: Path) -> bool:
 
 def _rank(files: list[Path], text: str) -> list[Path]:
     """การ์ดจอฟังเพลง เทียบกับอารมณ์ · หักเพลงที่มีเสียงร้อง (ชนกับเสียงพากย์)"""
-    files = [f for f in files if not LOUD.search(f.stem) and not hissy(f)]  # แนวตื๊ด/มีเสียงร้อง ชนเสียงพากย์
+    files = [f for f in files if (f.name.startswith(ML.MARK) or not LOUD.search(f.stem)) and not hissy(f)]  # แนวตื๊ด/มีเสียงร้อง ชนเสียงพากย์
     try:
         import smart as SM
         if not files or not SM.ready():
@@ -176,6 +182,12 @@ def fetch_music(secs: list[dict], music_dir: Path, cap: float = 90) -> list[list
     t0 = time.time()
     music_dir.mkdir(parents=True, exist_ok=True)
 
+    lib: list[list[Path]] = [[] for _ in secs]
+    try:  # 🎼 คลังเพลงบรรเลงที่บอกอารมณ์ทุกเพลงก่อน (ตรงบทกว่าค้นด้วยคำ) · ช่วงที่ไม่ได้ค่อยค้นเว็บอื่น
+        lib = ML.pick(secs, music_dir, cap * 0.65)
+    except Exception as e:
+        print("🎼 เลือกจากคลังเพลงไม่ได้:", str(e)[:120])
+
     def one(s: dict) -> list[Path]:
         got: list[Path] = []
         for q in s["queries"]:
@@ -192,21 +204,24 @@ def fetch_music(secs: list[dict], music_dir: Path, cap: float = 90) -> list[list
                 break
         return got
     ex = ThreadPoolExecutor(2)
-    futs = [ex.submit(one, s) for s in secs]
-    wait(futs, timeout=cap)
+    futs = [ex.submit(one, s) if not l else ex.submit(lambda l=l: l) for s, l in zip(secs, lib)]
+    wait(futs, timeout=max(1, cap - (time.time() - t0)))
     ex.shutdown(wait=False, cancel_futures=True)
     return [f.result() if f.done() and not f.cancelled() and not f.exception() else [] for f in futs]
 
 
 def choose_music(secs: list[dict], cands: list[list[Path]], music_dir: Path) -> list[Path | None]:
     """เลือกเพลงของแต่ละช่วง ไม่ซ้ำกัน · ช่วงที่หาไม่ได้ → เพลงฟรีที่มีในคลังแล้ว"""
-    local, used, out = _free_local(music_dir), set(), []
+    free, used, out = _free_local(music_dir), set(), []
     for s, c in zip(secs, cands):
+        local = ML.local_best(s, free)
         c = _rank([x for x in c if x not in used], s["queries"][0]) or _rank([x for x in local if x not in used], s["queries"][0])
         pick = c[0] if c else None
         if pick:
             used.add(pick)
         out.append(pick)
+    ML.note_used(out, music_dir)
+    print("🎼 เพลงตามช่วง:", " · ".join(f"{s['mood']} → {f.stem if f else 'ไม่มี'}" for s, f in zip(secs, out)))
     return out
 
 
