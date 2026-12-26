@@ -24,7 +24,7 @@ Transcript:
 {text}
 
 Think about it like a sharp viewer and use web search to verify. "answer" is the most important field: explain step by step what really happens, the mechanism, and how it ends, with concrete numbers you are sure of, never "it depends" or "the video does not say". Then answer JSON only (no other text), all values in Thai except "query":
-{{"kind": "knowledge|story|news|howto|opinion|other",
+{{"kind": "funny (comedy skit, prank, fail, meme: people watch it to laugh)|knowledge|story|news|howto|opinion|other",
 "promise": "คำถามหรือเรื่องที่ชื่อคลิป/ต้นคลิปสัญญาว่าจะตอบ (ประโยคเดียว)",
 "answered": true or false (does the transcript itself really give that answer, concretely?),
 "cut_off": true or false (does the video end in the middle, before its conclusion?),
@@ -279,7 +279,7 @@ def improve(plan: dict, segs: list[dict], title: str, dur: float, target: float,
     return ok
 
 
-def run(segs: list[dict], title: str, dur: float, target: float, provider: str, want: str, base, tick=None) -> dict:
+def run(segs: list[dict], title: str, dur: float, target: float, provider: str, want: str, base, tick=None, fun=None) -> dict:
     """base() = ตัวเขียนบทเดิม (ดูทั้งคลิป) ทำคู่กัน: คลิปที่มีคำพูดพอ → เสร็จพร้อมๆ กัน · คลิปแทบไม่มีคำพูด → เอาสิ่งที่ AI เห็นจากบทเดิมมาวิจารณ์ต่อ
     บทเดิมล่มแต่บทวิจารณ์ผ่าน = ใช้บทวิจารณ์ · บทวิจารณ์ไม่ผ่าน = บทเดิม"""
     if provider == "none":
@@ -288,7 +288,13 @@ def run(segs: list[dict], title: str, dur: float, target: float, provider: str, 
     new: dict = {}
 
     def work(sg, cap):
-        return improve(new, sg, title, dur, target, provider, look(sg, title, dur, provider, cap * .45), want, cap * .8)
+        info = look(sg, title, dur, provider, cap * .45)
+        if fun and str(info.get("kind") or "").startswith("funny"):  # 🤣 คลิปพูดเยอะแต่เป็นคลิปฮา → แบบปั่น
+            p = fun()
+            if p:
+                new.update(p)
+                return True
+        return improve(new, sg, title, dur, target, provider, info, want, cap * .8)
     ex = ThreadPoolExecutor(1)
     fut = None if thin else ex.submit(work, segs, CAP)
     err, plan = None, None

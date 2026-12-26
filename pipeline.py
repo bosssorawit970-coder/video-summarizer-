@@ -2522,7 +2522,7 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
                  layout, extras, fades, fx, brand) -> None:
     start = float(clip["start"])
     want = float(clip["end"]) - start
-    avail = max(0.1, info["duration"] - start)
+    avail = max(0.1, min(info["duration"] - start, float(clip.get("_max") or 1e9)))  # _max = 🤣 ห้ามกินภาพเกินนี้ (จังหวะพีค)
     narr_dur = probe(narr)["duration"] if narr else 0.0
     lead_in = float(clip.get("_lead_in") or LEAD_IN)
     vertical = layout.startswith("vertical")
@@ -2637,7 +2637,7 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
         vf.append(f"eq=brightness=0.35:enable='between(t,{mark_out:.2f},{mark_out + 0.1:.2f})'")
         vf.append(f"rgbashift=rh=-16:bh=16:enable='between(t,{mark_out:.2f},{mark_out + max(0.25, freeze):.2f})'")
     # 🎵 วิเคราะห์เพลง: ช่วงพากย์ที่มีเพลงคลอเข้าฮุค → ตัดตรงเข้าฮุค ไม่จางดำ/เสียงไม่หาย (เคยวูบดำ+เงียบแว๊บก่อนฮุค)
-    no_in, no_out = clip.get("song") == "hook" or bool(clip.get("_join")), bool(clip.get("lead"))
+    no_in, no_out = clip.get("song") == "hook" or bool(clip.get("_join")), bool(clip.get("lead") or clip.get("_hard"))
     if fades:
         if not clip.get("_first") and not no_in:  # ช็อตแรกไม่จางจากดำ: เฟรมแรกต้องเห็นภาพเลย
             vf.append(f"fade=t=in:st=0:d={FADE}")
@@ -3217,7 +3217,12 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
                       (layout == "original" and int(_i0.get("height") or 0) >= int(_i0.get("width") or 1)))
     hk = next((k for k, c in enumerate(clips) if c.get("song") == "hook"), None)
     one_song = not clean and orig_mode != "none" and hk is not None and any(c.get("lead") for c in clips[:hk])
-    bed = _scene_beds(clips, narrs, src, workdir, src_resolver, progress) if scene_fx and orig_mode == "key" and not one_song else {}
+    fun = any(c.get("fun") for c in clips)
+    if fun:  # 🤣 แบบปั่น: ต่อจุดตัดให้พอดีเสียงพากย์จริง ไม่จางดำระหว่างช่วง
+        import funny as FN
+        clips, narrs = FN.flow(clips, narrs, clips[0].get("th"))
+        n, texts = len(clips), [clean_text(c.get("narration", "")) for c in clips]
+    bed = _scene_beds(clips, narrs, src, workdir, src_resolver, progress) if scene_fx and orig_mode == "key" and not one_song and not fun else {}
     for i, c in enumerate(clips):
         s_path = Path(src_resolver(c["src"])).resolve() if c.get("src") and src_resolver else src
         if s_path not in infos:
@@ -3227,11 +3232,18 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
         f = workdir / f"clip_{i:03}.mp4"
         # orig_mode: "key" = เสียงต้นฉบับเฉพาะฉากสำคัญ (ฉากอื่นพากย์อย่างเดียว) · "all" = เบาๆ ทั้งคลิป · "none" = ปิด
         vol = (1.0 if keeps_original(c) else 0.0) if orig_mode == "key" else (0.0 if orig_mode == "none" else orig_volume)
-        if c.get("orig_vol") is not None and orig_mode != "none":  # 🎵 วิเคราะห์เพลง: ฮุคดังเต็ม · ใต้เสียงพากย์เบาๆ
+        if c.get("orig_vol") is not None and (orig_mode != "none" or fun):  # 🎵 วิเคราะห์เพลง: ฮุคดังเต็ม · ใต้เสียงพากย์เบาๆ
             vol = float(c["orig_vol"])
         if one_song and c.get("song") == "hook":
             vol = 0.0  # เพลงวางทีเดียวทั้งคลิปตอนท้าย (song_mix)
         info_ = infos[s_path]
+        if c.get("fun") == "replay":
+            try:
+                sf = FN.replay(s_path, c, info_, workdir / f"replay_{i:03}.mp4", (probe(narr)["duration"] + LEAD_IN + 0.3) if narr else 0.1, fps)
+                info_ = probe(sf)
+                c, s_path = {**c, "start": 0.0, "end": float(info_["duration"]), "mark": None}, sf
+            except Exception as e:
+                print("🤣 ทำภาพย้ำมุกไม่ได้ ใช้ความเร็วปกติ:", str(e)[-160:])
         if c.get("show") and narr and vol <= 0 and not c.get("song"):  # 🎬 ภาพของช่วงนี้มาจากจุดอื่นของต้นฉบับ (ตรงบทกว่า/ไม่ใช่คนนั่งพูด)
             try:
                 import showmatch as SH

@@ -812,12 +812,25 @@ def analyze_talk(jid: str, src: Path, info: dict) -> dict:
         save(jid, message="🎬 AI กำลังดูทั้งคลิปแล้วเขียนบท (ไม่เกิน 1 นาทีครึ่ง)")
     try:
         want = str(j["opts"].get("note") or "")
+        style, fun = j["opts"].get("talk_style") or "", None  # "" = ดูเองว่าคลิปแนวไหน
+        if has_v and j["opts"]["provider"] != "none" and style != "critic":
+            import funny as FN
+            name, dur = j.get("name") or "", info["duration"]
+            fun = lambda cap=FN.CAP: FN.run(src, video, segs, name, dur, j["opts"]["target_seconds"], j["opts"]["provider"], want, style == "fun", cap=cap)
+            quiet = dur <= 180 and sum(len(s["text"].replace(" ", "")) for s in segs) / max(1.0, dur) < 5  # แทบไม่มีคนพูด
+            if style == "fun" or quiet or (dur <= 180 and FN.TAGS.search(name)):
+                save(jid, message="🤣 AI กำลังดูคลิป หาจังหวะพีค แล้วเขียนคำแซว (ไม่เกิน 1 นาทีครึ่ง)")
+                plan = fun()
+                if plan:
+                    return plan
         base = lambda: P.make_plan(segs, j["opts"]["provider"], j["opts"]["target_seconds"], info["duration"],
                                    title=j.get("name") or "", frames=frames, video=video, want=want)
         import critic as CR  # 🗣 วิจารณ์ + ความเห็นของช่อง + ต้องตอบคำถามที่คลิปตั้งไว้ (ทำคู่กับบทเดิม)
         plan = CR.run(segs, j.get("name") or "", info["duration"], j["opts"]["target_seconds"], j["opts"]["provider"], want, base,
-                      lambda m: save(jid, message=m))
-        if has_v:
+                      lambda m: save(jid, message=m), fun=(lambda: fun(60.0)) if fun and info["duration"] <= 180 else None)
+        if style == "fun" and not plan.get("fun"):
+            plan["note"] = (str(plan.get("note") or "") + " · 🤣 หาจังหวะฮาไม่เจอหรือ AI ไม่ว่าง ใช้แบบวิจารณ์แทน").strip(" ·")
+        if has_v and not plan.get("fun"):
             save(jid, progress=92, message="🎬 เลือกภาพในคลิปให้ตรงบท (ไม่เกิน 45 วิ)")
             SH.match(plan, src, info["duration"], d / "_show")
         return plan
@@ -874,6 +887,8 @@ def _game_clips(j: dict) -> list[dict]:
     o, plan = j.get("opts") or {}, j.get("plan") or {}
     clips = [_cp.deepcopy(c) for c in plan.get("clips") or [] if float(c["end"]) > float(c["start"])]
     if o.get("mode") != "game":
+        if plan.get("fun") and plan.get("th") and clips:  # 🤣 ซับไทยของคำพูดในคลิปต่างประเทศ (เวลาในต้นฉบับ)
+            clips[0]["th"] = plan["th"]
         return clips
     segs = _cue_segs(j)
     for c in clips:
@@ -904,6 +919,11 @@ def _out_fps(j: dict, src: Path) -> int:
 def _best_clip(clips: list[dict]) -> dict:
     rank = G.LABEL_SCORE
     return max(clips, key=lambda c: (float(c.get("score") or 0), rank.get(c.get("label") or "", 0)))
+
+
+def _mvol(j: dict, r: dict) -> float:
+    """🤣 คลิปปั่น: เพลงเบาลงครึ่งหนึ่ง ให้เสียงจริงในคลิปเด่น"""
+    return r.get("music_volume", 0.25) * (0.5 if (j.get("plan") or {}).get("fun") else 1)
 
 
 def _mark(c: dict) -> float:
@@ -995,7 +1015,7 @@ def do_render(jid: str) -> None:
         if music:
             save(jid, progress=98, message="ใส่เพลงประกอบ")
             tmp = d / "output_music.mp4"
-            P.add_music(out, music, r.get("music_volume", 0.25), tmp)
+            P.add_music(out, music, _mvol(j, r), tmp)
             tmp.replace(out)
         if j["opts"].get("mode") == "game":  # 🎮 แพ็กลงคลิป: ภาพทำปก + ข้อความปก + ชื่อ/คำอธิบาย/แท็ก/บท
             try:
@@ -1054,6 +1074,8 @@ def _nosub(jid: str, src: Path, clips: list[dict] | None = None) -> Path:
     if j["opts"].get("mode") != "talk" or j.get("multi") or not src.exists() or j["opts"].get("talk_style") == "song":
         return src  # 🎵 วิเคราะห์เพลง: ตัวหนังสือใน MV/Lyric Video เป็นของคลิปเอง — เบลอแล้วเป็นแถบใหญ่กลางจอ (บอสไม่ชอบ)
     out = job_dir(jid) / "src_nosub.mp4"
+    if (j.get("plan") or {}).get("fun") and not j["plan"].get("th"):
+        return src  # 🤣 ตัวหนังสือในคลิปฮามักเป็นส่วนของมุก · ลบเฉพาะตอนที่เราขึ้นซับไทยทับ
     st = j.get("nosub") or {}
     mt = src.stat().st_mtime
     dur = float(j.get("duration") or 0) or float(P.probe(src).get("duration") or 0)
@@ -1283,7 +1305,7 @@ def do_render_story(jid: str) -> None:
         if music:
             save(jid, progress=98, message="ใส่เพลงประกอบ")
             tmp = d / "output_music.mp4"
-            P.add_music(out, music, r.get("music_volume", 0.25), tmp)
+            P.add_music(out, music, _mvol(j, r), tmp)
             tmp.replace(out)
         if j.get("overlays"):  # ✨ ตัวหนังสือ/สติกเกอร์/เสียงที่บอสใส่จากหน้าตัดต่อ
             save(jid, progress=99, message="ใส่ตัวหนังสือ/สติกเกอร์/เสียงที่เพิ่มไว้")
@@ -4712,7 +4734,7 @@ def do_facebook(jid: str) -> None:
         if music:
             prog(95, "ใส่เพลงประกอบ")
             tmp = d / "facebook_music.mp4"
-            P.add_music(out, music, r.get("music_volume", 0.25), tmp)
+            P.add_music(out, music, _mvol(j, r), tmp)
             tmp.replace(out)
         shutil.rmtree(work, ignore_errors=True)
         save(jid, fb={"status": "done", "progress": 100, "message": "พร้อมแล้ว",
@@ -5048,7 +5070,7 @@ def job_opts(form) -> dict:
         "auto": str(form.get("auto") or "") in ("1", "true", "on"),
         "mode": "game" if form.get("mode") == "game" else "talk",
         "note": str(form.get("note") or "")[:600],
-        "talk_style": "song" if str(form.get("talk_style") or "") == "song" else "",
+        "talk_style": str(form.get("talk_style")) if str(form.get("talk_style") or "") in ("song", "fun", "critic") else "",
     }
     if form.get("mode") == "product":  # 🛒 โหมดสินค้า = งานแบบข้อความ→คลิป ที่ใช้บทป้ายยา
         opts["mode"] = "story"
@@ -5674,6 +5696,10 @@ async def render_job(req: Request):
                           **({"keep_audio": True} if c.get("keep_audio") else {}),
                           **({"orig_vol": max(0.0, min(1.0, _num(c.get("orig_vol"), 0)))} if c.get("orig_vol") is not None else {}),
                           **({"song": str(c.get("song"))[:8]} if c.get("song") else {}),
+                          **({"fun": str(c.get("fun"))[:8]} if c.get("fun") else {}),
+                          **({"stop": _num(c.get("stop"), e)} if c.get("stop") else {}),
+                          **({"peak": True} if c.get("peak") else {}),
+                          **({"where": [min(1.0, max(0.0, _num(v, .5))) for v in c["where"][:2]]} if isinstance(c.get("where"), list) and len(c["where"]) > 1 else {}),
                           **({"fit": True} if c.get("fit") else {}),
                           **({"bed": True} if c.get("bed") else {}),
                           **({"lead": {"t": _num((c.get("lead") or {}).get("t"), 0), "d": max(0.5, min(6.0, _num((c.get("lead") or {}).get("d"), 3)))}} if isinstance(c.get("lead"), dict) else {}),
@@ -5684,7 +5710,7 @@ async def render_job(req: Request):
     if not clips:
         return JSONResponse({"error": "ต้องมีอย่างน้อย 1 ช่วงที่ยาวกว่า 0.5 วินาที"},
                             status_code=400)
-    if not j.get("multi") and (j.get("opts") or {}).get("talk_style") != "song":  # 🎵 วิเคราะห์เพลง: ฮุคเปิดคลิปอยู่ก่อน ห้ามเรียงตามเวลา
+    if not j.get("multi") and (j.get("opts") or {}).get("talk_style") != "song" and not any(c.get("fun") for c in clips):  # 🎵 วิเคราะห์เพลง: ฮุคเปิดคลิปอยู่ก่อน ห้ามเรียงตามเวลา
         clips.sort(key=lambda c: c["start"])
     if (j.get("opts") or {}).get("talk"):  # 🎙️ ซับคำพูดของบอส: คิดใหม่ตามช่วงที่แก้ (เลื่อนเวลา/ลบช็อตได้)
         segs = [x for x in (j.get("transcript") or []) if (x.get("text") or "").strip()]
