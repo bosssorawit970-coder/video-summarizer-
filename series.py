@@ -481,6 +481,13 @@ def _cr(w: dict) -> str:
     return f"ภาพจาก {w['title']} © ผู้สร้าง/ผู้ถือลิขสิทธิ์" + (" (ผ่าน TMDB)" if w.get("film") else "") + f" · {w['url']}"
 
 
+def _blank(im) -> bool:
+    """ภาพเกือบว่าง (โลโก้บนพื้นดำ/ขาวล้วน) → ไม่น่าดูในคลิป"""
+    h = im.convert("L").resize((64, 64)).histogram()
+    k = max(range(256), key=lambda i: h[i])
+    return sum(h[max(0, k - 6):k + 7]) > 0.82 * 4096
+
+
 def _put(url: str, w: dict, out: Path) -> bool:
     try:
         _get(url).save(out)
@@ -492,6 +499,8 @@ def _put(url: str, w: dict, out: Path) -> bool:
 
 
 _NEW = re.compile(r"โปรเจ|ประกาศ|สร้างใหม่|ภาคใหม่|ภาคต่อ|รีเมก|รีเมค|วันฉาย|เปิดตัว|กลับมา|ซีซั่นใหม่")
+# หนัง: "กลับมา/สร้าง" ใช้เล่าเนื้อเรื่องบ่อย (เคยได้โลโก้ภาคหน้าในฉาก "ฮีโร่กลับมารวมตัว") → ต้องพูดถึงภาคใหม่ตรงๆ
+_NEW_FILM = re.compile(r"ภาคใหม่|ภาคต่อ|ภาคหน้า|รีเมก|รีเมค|วันฉาย|เปิดตัว|ซีซั่นใหม่|ประกาศสร้าง|กำลังจะเข้า|กำลังจะมา")
 _MANGA = re.compile(r"มังงะ|ต้นฉบับ|ผู้แต่ง|ผู้เขียน|ผู้สร้าง|อาจารย์|เล่มที่|ตีพิมพ์|นิตยสาร")
 _WHOLE = re.compile(r"อนิเมะ|ทั้งหมด|ตอน|ซีซั่น|ภาค|ออกฉาย|สตูดิโอ")
 
@@ -533,6 +542,7 @@ def fill(scenes: list[dict], series: dict, folder: Path, names, idx: list[int] |
             pass
     ex.shutdown(wait=False, cancel_futures=True)
     ok = [u for u in urls if u in _pics]
+    ok = [u for u in ok if not _blank(_pics[u])] or ok
     fit = _fit([scenes[i] for i in todo], ok, folder)
     faces = {}  # หน้าตัวละครที่บทพูดถึง → ใช้หาภาพจากตอนที่มีตัวละครนั้น
     for i in todo:
@@ -564,7 +574,7 @@ def fill(scenes: list[dict], series: dict, folder: Path, names, idx: list[int] |
             about = sorted((p for p in kind["ep"] if sim[p[2]] is not None), key=lambda p: -sim[p[2]])[:4]
         whole = kind.get("cover", [])[:1 if w.get("film") else None] + (kind.get("banner", []) if wide else [])  # แบนเนอร์ยาวมาก คลิปแนวตั้งเห็นนิดเดียว
         seq = []
-        if _NEW.search(t):
+        if (_NEW_FILM if w.get("film") else _NEW).search(t):
             seq += [p[2] for p in kind.get("new", [])]
         if _MANGA.search(t):
             seq += [p[2] for p in kind.get("manga", [])]
