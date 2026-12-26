@@ -1431,8 +1431,7 @@ def make_plan(segs: list[dict], provider: str, target: float,
         import concurrent.futures as cf
         vprompt = prompt.replace(seen, "") if seen else prompt
         vline = ("- แนบวิดีโอคลิปนี้ทั้งคลิป (ภาพ+เสียง) ดูให้จบว่าแต่ละช่วงเวลาเกิดอะไรขึ้นจริง "
-                 "แล้วเล่าให้ตรงกับภาพในช่วงนั้น\n"
-                 '- เพิ่มคีย์ "skip" ใน JSON: ช่วงวินาทีที่เต็มจอเป็นแผ่นชื่อเรื่อง โลโก้ช่อง โฆษณา หรือหน้าจบ เช่น [[41.5, 48.0]] ไม่มี = []\n')
+                 "แล้วเล่าให้ตรงกับภาพในช่วงนั้น\n")
         vprompt = vprompt.replace("- บทต้องเล่า", vline + "- บทต้องเล่า", 1) if "- บทต้องเล่า" in vprompt \
             else vline + "\n" + vprompt
         part = [{"inline_data": {"mime_type": "video/mp4", "data": base64.b64encode(video.read_bytes()).decode()}}]
@@ -1517,13 +1516,6 @@ def make_plan(segs: list[dict], provider: str, target: float,
     if not clips:
         raise RuntimeError("AI ไม่ได้เลือกช่วงไฮไลต์ที่ใช้ได้ ลองใหม่อีกครั้ง")
     plan = {"title": str(data.get("title", "")), "summary": str(data.get("summary", "")), "clips": clips}
-    if isinstance(data.get("skip"), list) and video:  # แผ่นชื่อเรื่อง/โลโก้เต็มจอ → ไม่หยิบมาเป็นภาพประกอบ (รวมเกินครึ่งคลิป = AI มั่ว ไม่ใช้)
-        try:
-            sk = [[float(a), float(b)] for a, b in data["skip"][:8] if 0 <= float(a) < float(b) <= video_duration + 1]
-            if sk and sum(b - a for a, b in sk) <= 0.4 * video_duration:
-                plan["skip"] = sk
-        except (TypeError, ValueError):
-            pass
     why = check_relevant(plan, title, provider)
     if why:
         raise RuntimeError(f"🧐 บทที่ AI เขียนไม่ตรงกับคลิป ({why}) — หยุดไว้ก่อนไม่ตัดต่อคลิปมั่ว "

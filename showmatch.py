@@ -179,9 +179,15 @@ def match(plan: dict, src: Path, dur: float, work: Path) -> int:
                 if ks and float(np.mean([bad[k] for k in ks])) >= 0.7:
                     clips.remove(c)
                     print(f"🙅 ตัดช่วงคนพูดหน้ากล้องออก {c['start']:.0f}-{c['end']:.0f} วิ")
-        card = np.array([any(a - step <= k * step <= b + step / 2 for a, b in plan.get("skip") or []) for k in range(len(fs))], bool)  # แผ่นชื่อเรื่อง/โลโก้เต็มจอ
-        lum = np.array([float(np.asarray(Image.open(f).convert("L").resize((48, 48))).mean()) for f in fs])  # จอดำ/เฟด
-        card |= lum < 9
+        import eppick as EP
+        ims = [Image.open(f).convert("L") for f in fs]
+        y0, y1 = cb[:2] if cb else (0.7, 1.0)  # ดูเฉพาะเหนือแถบซับ: แผ่นชื่อเรื่อง/ตัวหนังสือใหญ่ของช่องอื่น (วัดจริง 38/38 เฟรม)
+        w, h = ims[0].size
+        box = (0, int(h * .05), w, int(h * (y0 - .02))) if y0 > .4 else (0, int(h * (y1 + .02)), w, int(h * .95))
+        card = np.array([EP._has_text(np.asarray(m.crop(box).resize((480, max(8, (box[3] - box[1]) * 480 // w))))) for m in ims], bool)
+        if card.mean() >= 0.5:  # ป้ายเครดิต/ลายน้ำค้างทั้งคลิป = เลี่ยงไม่ได้
+            card[:] = False
+        card |= np.array([float(np.asarray(m.resize((48, 48))).mean()) < 9 for m in ims])  # จอดำ/เฟด
         if card.mean() < 0.6:
             bad = bad | card
         sh = shots(len(fs), step, dur, cuts, E, bad)

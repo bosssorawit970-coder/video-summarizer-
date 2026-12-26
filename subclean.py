@@ -296,13 +296,16 @@ def to_mask(boxes: list[tuple], H: int, W: int, pill: bool) -> np.ndarray:
     return m
 
 
+WIDE = [0]  # ความกว้างที่ให้ AI เติมในงานนี้ (0 = W_MAX) · คลิปยาวใช้ภาพเล็กลง ไม่งั้นเกินเพดานเวลา
+
+
 def paint(imgs: list[np.ndarray], masks: list[np.ndarray]) -> list[np.ndarray]:
     """เติมภาพตรง mask (ทุกภาพขนาดเท่ากัน)"""
     import torch
     lama, _ = _load()
     dev = next(lama.parameters()).device
     H, W = imgs[0].shape[:2]
-    k = min(1.0, W_MAX / W)
+    k = min(1.0, (WIDE[0] or W_MAX) / W)
     w, h = max(64, int(W * k) // 8 * 8), max(64, int(H * k) // 8 * 8)
     out = []
     step = 6 if dev.type == "cuda" else 1
@@ -373,6 +376,7 @@ def clean(video: Path, out: Path, dur: float, band: tuple, windows: list | None 
     fps = min(60.0, max(10.0, float(info.get("fps") or 30)))
     fr = [(round(s * fps), max(round(s * fps) + 1, round(e * fps))) for s, e in use]
     total = sum(e - s for s, e in fr)
+    WIDE[0] = 400 if total > 900 else 0
     tmp = out.with_suffix(".strip.mp4")
     rd = wr = None
     try:

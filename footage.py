@@ -1299,7 +1299,7 @@ def blur_captions(video: Path, out: Path, dur: float, cb: tuple | None = None) -
         else:
             glue.append([s, e])
     spans = [(s, e) for s, e in glue]
-    whole = sum(e - s for s, e in spans) >= 0.7 * dur or len(spans) > 40
+    whole = sum(e - s for s, e in spans) >= 0.35 * dur or len(spans) > 40  # ตัวจับซับบางๆ พลาดบางประโยค → มีซับเกินหนึ่งในสาม = เบลอตลอด (กันซับซ้อน)
     en = "" if whole else ":enable='" + "+".join(f"between(t,{s:.2f},{e:.2f})" for s, e in spans) + "'"
     i0 = P.probe(video)
     W, H = int(i0["width"]) // 2 * 2, int(i0["height"]) // 2 * 2
