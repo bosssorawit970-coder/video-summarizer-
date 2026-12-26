@@ -374,12 +374,21 @@ def _dhash(g: np.ndarray) -> int:
     return int("".join("1" if x else "0" for x in b), 2)
 
 
-def _small_text(im) -> float:
-    """เนื้อเพลง/เครดิตตัวเล็กขอบบน-ล่าง (ดูทีละครึ่งภาพให้ตัวหนังสือใหญ่ขึ้น) · วัดจริง: มีตัวหนังสือ ≥ 13.6 · ไม่มี ≤ 11.4"""
-    import footage as FT
-    w, h = im.size
-    b = int(h * .24)
-    return max(FT.text_score(im.crop((x, y, x + w // 2, y + b))) for x in (0, w // 4, w // 2) for y in (0, h - b))
+def _has_text(g) -> bool:
+    """ซับ/เนื้อเพลง/เครดิต รวมตัวเล็ก (ภาพเทากว้าง 480) · วัดจากภาพจริง 1,267 ใบ: มีตัวหนังสือ ≥ 15 · ไม่มี ≤ 14 · ~3 มิลลิวินาที"""
+    a = np.asarray(g, np.uint8)
+    p = np.pad(a, 2, mode="edge")
+    v = np.minimum.reduce([p[k:k + a.shape[0]] for k in range(5)])
+    mn = np.minimum.reduce([v[:, k:k + a.shape[1]] for k in range(5)])
+    m = (a > 200) & (a - np.minimum(mn, a) > 110)
+    t = m[:, 1:] & ~m[:, :-1]
+    if t.sum() < 60:
+        return False
+    w = t.shape[1]
+    c = np.cumsum(np.pad(t, ((0, 0), (1, 0))), 1, dtype=np.int32)
+    hw = w // 2
+    tr = np.max([c[:, x + hw] - c[:, x] for x in (0, w // 4, w - hw)], 0).astype(np.float32)
+    return float(np.convolve(tr, np.ones(5), "valid").max() / 5) >= 14.5
 
 
 def _keys(ep: int, v: Path, out: Path) -> list[dict]:
@@ -387,20 +396,19 @@ def _keys(ep: int, v: Path, out: Path) -> list[dict]:
     from PIL import Image, ImageFilter
     import footage as FT
     out.mkdir(parents=True, exist_ok=True)
-    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-skip_frame", "nokey", "-show_entries", "frame=best_effort_timestamp_time",
-                        "-of", "csv=p=0", str(v)], capture_output=True, text=True, timeout=120)
-    ts = [float(x.strip(", ")) for x in r.stdout.split() if re.match(r"[\d.]+", x)]
+    ts: list[float] = []
     for sync in (["-fps_mode", "passthrough"], ["-vsync", "0"]):  # ffmpeg ใหม่ตัด -vsync ออกแล้ว · รุ่นเก่าไม่รู้จัก -fps_mode
-        r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-skip_frame", "nokey", "-i", str(v), "-an", *sync, "-vf", "scale=480:-2", "-q:v", "4", str(out / f"e{ep:04}_%05d.jpg")],
+        r = subprocess.run(["ffmpeg", "-y", "-hide_banner", "-nostats", "-skip_frame", "nokey", "-i", str(v), "-an", *sync, "-vf", "scale=480:-2,showinfo", "-q:v", "4", str(out / f"e{ep:04}_%05d.jpg")],
                            capture_output=True, timeout=240)
-        if not r.returncode:
+        ts = [float(x) for x in re.findall(rb"pts_time:\s*([\d.]+)", r.stderr)]
+        if not r.returncode and ts:
             break
     fs = sorted(out.glob("e*.jpg"))
     n = min(len(ts), len(fs))
     dur = float(P.probe(v)["duration"] or 0)
     t0, t1 = FT.usable_span(dur)
     try:  # โลโก้/ซับฝังของช่องอื่น → จำกรอบที่ต้องตัดไว้ใช้ตอนตัดคลิป
-        smp = fs[: n][:: max(1, n // 120)]
+        smp = fs[: n][:: max(1, n // 60)]
         box, _ = (None, []) if FT.LOOSE[0] else FT.sub_crop(smp)
     except Exception:
         box = None
@@ -413,7 +421,7 @@ def _keys(ep: int, v: Path, out: Path) -> list[dict]:
             with Image.open(fs[k]) as im:
                 g = im.convert("L")
                 sm = np.asarray(g.resize((96, 54)), np.float32)
-                tx = FT.text_score(im) >= FT.TEXT_T or _small_text(im) >= 12.5
+                tx = _has_text(g)
                 sharp = float(np.asarray(g.resize((192, 108)).filter(ImageFilter.FIND_EDGES), np.float32).var())
                 h = _dhash(np.asarray(g.resize((17, 16)), np.float32))
         except Exception:
