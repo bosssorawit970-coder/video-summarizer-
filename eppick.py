@@ -726,6 +726,23 @@ def sheet(segs: list[list[tuple[int, float]]], fr: list[dict], doubt: set[int], 
     im.save(out, quality=85)
 
 
+def _official(series: dict | None, lines: list[str], must: list[list[int]], taken: list[int], own: Path) -> dict[int, str]:
+    """ประโยคที่พูดถึงโปรเจกต์ใหม่/มังงะต้นฉบับ → ภาพทางการของเรื่อง ภาพละครั้ง · {ประโยค: ชื่อไฟล์}"""
+    import hashlib
+    import series as SR
+    w, out = ((series or {}).get("works") or [None])[0], {}
+    if not w:
+        return out
+    for kinds, rx in ((("new",), re.compile(r"โปรเจ|ประกาศ|รีเมก|รีเมค|ภาคใหม่|อนิเมะใหม่|ภาพวาดใหม่")), (("manga",), SR._MANGA)):
+        ps = [p for p in w["pics"] if p[0] in kinds][:3]
+        idx = sorted((i for i, t in enumerate(lines) if rx.search(t) and i not in taken and i not in out and not must[i]), key=lambda i: (-len(rx.findall(lines[i])), i))
+        for p, i in zip(ps, idx):
+            f = own / f"auto_{hashlib.sha1(p[2].encode()).hexdigest()[:10]}.jpg"
+            if f.is_file() or SR._put(p[2], w, f):
+                out[i] = f.name
+    return out
+
+
 def run(d: Path, sh: list[dict], urls: list[str], title: str, series: dict | None, photos: list[Path], store: Path, wk: Path, say=lambda p, m: None, cap: float = CAP) -> dict | None:
     """แก้ sh ในตัว (own ของแต่ละช็อต) → สรุปผล · None = ไม่เข้าเงื่อนไข/ทำไม่ได้ ให้ใช้วิธีเดิม"""
     import castcheck as CC
@@ -861,12 +878,18 @@ def run(d: Path, sh: list[dict], urls: list[str], title: str, series: dict | Non
             say(82 + 15 * done[0] / len(body), f"📺 ตัดฉาก {done[0]}/{len(body)}")
     with ThreadPoolExecutor(3) as ex:
         nms = list(ex.map(make, range(len(body))))
+    off = _official(series, lines, must, [i for i, g in enumerate(seg) if g and fr[g[0][0]]["ep"] == PHOTO], own)
     n = 0
     for i, (x, f) in enumerate(zip(body, nms)):
         if x.get("pin"):
             continue
         for key in ("own", "auto", "auto_alts", "hold", "srs"):
             x.pop(key, None)
+        if i in off:  # ประโยคข่าว/ต้นฉบับ → ภาพประกาศ/ปกมังงะทางการ
+            x["auto"], x["doubt"] = off[i], False
+            doubt.discard(i)
+            n += 1
+            continue
         if f:
             x["own"] = f
             n += 1
