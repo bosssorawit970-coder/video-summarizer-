@@ -3001,6 +3001,12 @@ def do_footage(jid: str, o: dict) -> None:
             save(jid, foot_found=urls)
         urls = FT.same_once(urls)
         print(f"🎬 คลิปต้นฉบับ {len(urls)} ลิงก์")
+        if o.get("only"):  # 📥 โหลดคลิปเก็บไว้เลือกฉากเอง ไม่จับคู่
+            t_f = time.time()
+            got = FT.fetch(urls, d / "footage_pick", lambda p, m: prog(p, m), cap=900)
+            print(f"⏱ 📥 โหลดตอนไว้เลือกฉาก {len(got)}/{len(urls)} · {time.time() - t_f:.0f} วิ")
+            save(jid, foot={"status": "done", "progress": 100, "message": f"โหลดแล้ว {len(got)} คลิป", "matched": 0, "total": 0})
+            return
         t_f = time.time()
         vids = FT.fetch(urls, d / "footage", lambda p, m: prog(10 + p * 0.2, m))
         print(f"⏱ 🎬 โหลดคลิปต้นฉบับ {len(vids)}/{len(urls)} คลิป {time.time() - t_f:.0f} วิ")
@@ -3121,7 +3127,7 @@ async def footage_export(req: Request):
         return JSONResponse({"error": "ต้องตั้งค่าคีย์ Gemini ก่อน (AI ต้องดูภาพในคลิป)"}, status_code=400)
     save(jid, foot={"status": "working", "progress": 0, "message": "รอคิว"})
     executor.submit(do_footage, jid, {"urls": urls, "replace": bool(body.get("replace")), "auto": auto,
-                                      "loose": bool(body.get("loose"))})
+                                      "loose": bool(body.get("loose")), "only": bool(body.get("only"))})
     return JSONResponse({"ok": True})
 
 

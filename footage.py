@@ -458,6 +458,8 @@ def expand(urls: list[str], minutes: float = 1.0, title: str = "", lines: list[s
             out.append(u)
             continue
         n = max(2, min(8, round(minutes / 1.4)))
+        ep = re.search(r"#ep=([\d,]+)", u)  # 🎯 ระบุตอนเองได้: ลิงก์เพลย์ลิสต์#ep=1,25,34 (ดูจาก "ตอน 25" ในชื่อคลิป)
+        u = u.split("#")[0]
         try:
             import yt_dlp
             o = {"quiet": True, "no_warnings": True, "extract_flat": True, "skip_download": True, "playlistend": 400}
@@ -465,7 +467,13 @@ def expand(urls: list[str], minutes: float = 1.0, title: str = "", lines: list[s
                 es = [e for e in ((y.extract_info(u, download=False) or {}).get("entries") or []) if e and e.get("id")]
             es = [e for e in es if 40 <= float(e.get("duration") or 300) <= 3600 and "private" not in str(e.get("title") or "").lower()]
             k = min(n, len(es))
-            pick = [es[i] for i in _episodes(es, k, title, lines or [])] if k else []
+            if ep:
+                want = list(dict.fromkeys(int(x) for x in ep[1].split(",") if x))[:48]
+                no = {int(m[1]): e for e in reversed(es) if (m := re.search(r"(?:ตอน(?:ที่)?|EP\.?|Episode)\s*0*(\d+)", str(e.get("title") or ""), re.I))}
+                pick = [no[x] for x in want if x in no]
+                k = 0
+            else:
+                pick = [es[i] for i in _episodes(es, k, title, lines or [])] if k else []
             print(f"📃 เพลย์ลิสต์ {len(es)} คลิป → ใช้ {len(pick)}: " + " · ".join((str(es.index(e) + 1) + ") " + str(e.get("title") or "")[-24:]) for e in pick))
             out += [f"https://www.youtube.com/watch?v={e['id']}" for e in pick] or [u]
         except Exception as e:
@@ -477,7 +485,7 @@ def expand(urls: list[str], minutes: float = 1.0, title: str = "", lines: list[s
 FETCH_CAP = 420.0  # ⏱ โหลดคลิปประกอบรวมกันไม่เกินนี้ — ที่โหลดไม่ทันข้ามไป
 
 
-def fetch(urls: list[str], outdir: Path, progress=lambda p, m: None) -> list[Path]:
+def fetch(urls: list[str], outdir: Path, progress=lambda p, m: None, cap: float = 0) -> list[Path]:
     """ดาวน์โหลดลิงก์ทั้งหมด (≤720p) พร้อมกันทีละ 3 → ไฟล์ src_1.mp4, src_2.mp4 …"""
     from concurrent.futures import ThreadPoolExecutor, wait
     outdir.mkdir(parents=True, exist_ok=True)
@@ -485,7 +493,8 @@ def fetch(urls: list[str], outdir: Path, progress=lambda p, m: None) -> list[Pat
 
     def one(k: int, u: str) -> Path | None:
         dst = outdir / f"src_{k}.mp4"
-        if dst.exists() and dst.stat().st_size > 0:
+        mark = dst.with_suffix(".url")  # ไฟล์เก่าของลิงก์อื่น → โหลดใหม่ (เดิมเปลี่ยนลิงก์แล้วยังได้คลิปเก่า)
+        if dst.exists() and dst.stat().st_size > 0 and (not mark.exists() or mark.read_text(encoding="utf-8") == u):
             return dst
         tmp = outdir / f"dl_{k}"
         shutil.rmtree(tmp, ignore_errors=True)
@@ -498,6 +507,7 @@ def fetch(urls: list[str], outdir: Path, progress=lambda p, m: None) -> list[Pat
             f, title = P.download_url(u, tmp, p_)
             dst.with_suffix(".txt").write_text(str(title or "")[:200], encoding="utf-8")  # ชื่อคลิป = หลักฐานว่าใครอยู่ในคลิป
             shutil.move(str(f), dst)
+            mark.write_text(u, encoding="utf-8")
             return dst
         except Exception as e:
             print(f"โหลดลิงก์ที่ {k} ไม่ได้:", str(e)[:200])
@@ -508,7 +518,7 @@ def fetch(urls: list[str], outdir: Path, progress=lambda p, m: None) -> list[Pat
             shutil.rmtree(tmp, ignore_errors=True)
     ex = ThreadPoolExecutor(3)
     fs = [ex.submit(one, k, u) for k, u in enumerate(urls, 1)]
-    wait(fs, timeout=FETCH_CAP)
+    wait(fs, timeout=cap or FETCH_CAP)
     late = sum(not f.done() for f in fs)
     if late:
         print(f"⏱ โหลดคลิปประกอบเกิน {FETCH_CAP / 60:.0f} นาที — ข้าม {late} คลิป")
