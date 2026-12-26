@@ -1824,7 +1824,7 @@ def _music_start(jid: str, shots: list[dict], total: float, o: dict):
 
     def run():
         secs = SS.sections(lines, total, str((jobs[jid].get("opts") or {}).get("title") or ""),
-                           "gemini" if os.environ.get("GEMINI_API_KEY") else "")
+                           "gemini" if os.environ.get("GEMINI_API_KEY") else "", cap=60)  # ทำคู่กับการตัดฉาก รอได้ ไม่ทำให้คลิปช้า
         return secs, SS.fetch_music(secs, ASSETS / "music")
     ex = ThreadPoolExecutor(1)
     f = ex.submit(run)
@@ -1847,7 +1847,7 @@ def _soundscape(jid: str, o: dict, tl: dict, mu) -> str:
             save(jid, music_credit=SS_credit(o["music"]) or None)
     if mu is not None:
         try:
-            secs, cands = mu.result(timeout=60)
+            secs, cands = mu.result(timeout=130)
             starts = [float(s["a"]) for s in tl["scenes"]]
             for k, s in enumerate(secs):  # เปลี่ยนเพลงตรงรอยต่อฉาก
                 if k:

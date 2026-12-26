@@ -110,8 +110,10 @@ def sections(lines: list[tuple], total: float, title: str = "", provider: str = 
                 marks.append(t)
         for k, a in enumerate(marks):
             b = marks[k + 1] if k + 1 < len(marks) else total
-            mood, qs = _mood_words(" ".join(x[2] for x in lines if a <= x[0] < b))
-            out.append({"a": a, "mood": mood, "queries": list(qs)})
+            tx = " ".join(x[2] for x in lines if a <= x[0] < b)
+            mood, qs = _mood_words(tx)
+            s = {"a": a, "mood": mood, "queries": list(qs)}
+            out.append(ML.settle(s, tx) if ML.by_words(tx)[1] >= 2 else s)
     out.sort(key=lambda s: s["a"])
     keep: list[dict] = []
     for s in out:  # ช่วงสั้นเกิน → รวมกับช่วงก่อน · อารมณ์เดิมติดกัน → ช่วงเดียว
@@ -123,6 +125,7 @@ def sections(lines: list[tuple], total: float, title: str = "", provider: str = 
     keep[0]["a"] = 0.0
     for k, s in enumerate(keep):
         s["b"] = keep[k + 1]["a"] if k + 1 < len(keep) else total
+        ML.settle(s, " ".join(x[2] for x in lines if s["a"] - 0.5 <= x[0] < s["b"] - 0.5))
     return keep
 
 
