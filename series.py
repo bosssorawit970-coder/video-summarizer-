@@ -286,7 +286,7 @@ def _film(kind: str, n: int) -> dict:
             for x in (_tm(f"/collection/{int(c['id'])}", language="en-US").get("parts") or [])[:8]:
                 if x.get("id") != n:
                     add("new" if late(x) else "rel", x.get("title") or "", x.get("poster_path"), "w780")
-                    add("ep", x.get("title") or "", x.get("backdrop_path"), "w1280")
+                    add("new" if late(x) else "rel", x.get("title") or "", x.get("backdrop_path"), "w1280")
         except Exception:
             pass
     for k in (1, 2, 3):
@@ -581,7 +581,8 @@ def fill(scenes: list[dict], series: dict, folder: Path, names, idx: list[int] |
         seq += cs + ([p[2] for p in rank(whole)] if _WHOLE.search(t) else [])
         if not weak_ok and not mention(s, works):  # บทแค่พูดถึงอนิเมะผ่านๆ → ใส่เฉพาะฉากที่เอ่ยชื่อ ที่เหลือหาภาพแบบเดิม
             continue
-        seq += [p[2] for p in (about if like else rank(about))] + [p[2] for p in rank(kind.get("ep", []) + whole + kind.get("manga", []) + kind.get("new", []) + kind.get("rel", []))]
+        seq += [p[2] for p in (about if like else rank(about))] + [p[2] for p in rank(kind.get("ep", []) + whole + kind.get("manga", []) + ([] if w.get("film") else kind.get("new", [])))]
+        seq += [p[2] for p in rank(kind.get("rel", []))] + [p[2] for p in kind.get("new", [])]  # หนังภาคอื่นในชุด = ใช้เมื่อภาพของเรื่องนี้หมดแล้ว
         seq = list(dict.fromkeys(seq))
         seq = [u for u in seq if u not in used] or seq
         outs, got = list(names(i, 4)), []
