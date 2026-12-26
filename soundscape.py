@@ -74,6 +74,18 @@ def _mood_words(text: str) -> tuple[str, list[str]]:
     return (names[best[1]], MF.MOODS[best[1]][1]) if best[0] else ("เล่าเรื่อง", MF.DEFAULT_Q)
 
 
+def _tidy(out: list[dict], total: float) -> list[dict]:
+    """ช่วงสั้นเกิน → รวมกับช่วงก่อน · อารมณ์เดิมติดกัน (ไม่ยาวเกิน) → ช่วงเดียว"""
+    keep: list[dict] = []
+    for s in sorted(out, key=lambda s: s["a"]):
+        if keep and (s["a"] - keep[-1]["a"] < MIN_SEC or s["queries"] == keep[-1]["queries"] and s["a"] - keep[-1]["a"] < 120):
+            continue
+        keep.append(s)
+    while len(keep) > 1 and total - keep[-1]["a"] < MIN_SEC:
+        keep.pop()
+    return keep
+
+
 def sections(lines: list[tuple], total: float, title: str = "", provider: str = "", cap: float = 25) -> list[dict]:
     """แบ่งเรื่องเป็นช่วงตามอารมณ์ → [{a, b, mood, queries}] ครอบทั้งคลิป · lines = [(เริ่ม, จบ, ข้อความ, หัวข้อบท?)]"""
     lines = [x for x in lines if x[2]]
@@ -118,14 +130,10 @@ def sections(lines: list[tuple], total: float, title: str = "", provider: str = 
             mood, qs = _mood_words(tx)
             s = {"a": a, "mood": mood, "queries": list(qs)}
             out.append(ML.settle(s, tx) if ML.by_words(tx)[1] >= 2 else s)
-    out.sort(key=lambda s: s["a"])
-    keep: list[dict] = []
-    for s in out:  # ช่วงสั้นเกิน → รวมกับช่วงก่อน · อารมณ์เดิมติดกัน → ช่วงเดียว
-        if keep and (s["a"] - keep[-1]["a"] < MIN_SEC or s["queries"] == keep[-1]["queries"] and s["a"] - keep[-1]["a"] < 120):
-            continue
-        keep.append(s)
-    while len(keep) > 1 and total - keep[-1]["a"] < MIN_SEC:
-        keep.pop()
+    keep = _tidy(out, total)
+    if len(keep) < lo:  # AI ให้จุดเริ่มเพี้ยน (กระจุกต้น/ท้ายเรื่อง) ตัดแล้วเหลือช่วงเดียว → แบ่งจากคำในบท
+        w = _tidy(ML.split(lines, total, hi, MIN_SEC), total)
+        keep = w if len(w) > len(keep) else keep
     keep[0]["a"] = 0.0
     for k, s in enumerate(keep):
         s["b"] = keep[k + 1]["a"] if k + 1 < len(keep) else total
