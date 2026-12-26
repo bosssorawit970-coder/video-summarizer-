@@ -194,6 +194,44 @@ def refs(w: dict, ks: list[int], folder: Path, n0: int = 0) -> list[dict]:
     return [{**x, "code": f"R{n0 + i + 1}"} for i, x in enumerate(got)]
 
 
+def eye(files: list[Path], w: dict, folder: Path) -> dict[tuple[int, str], tuple[float, float]]:
+    """👁 การ์ดจอเทียบภาพกับหน้าทางการของตัวละครทุกคนในเรื่อง → {(ตัวละคร, ไฟล์): (เหมือนแค่ไหน, ห่างจากคนอื่นที่เหมือนสุดเท่าไร)}
+    ไม่ใช้โควตา · ราว 5-15 วิ · การ์ดจอ/โมเดลไม่พร้อม = {}"""
+    try:
+        import numpy as np
+        import smart as SM
+        if not files or not SM.ready() or not SM._eye():
+            return {}
+        rf, im = [], []
+        chars = [k for k, c in enumerate(w["chars"]) if c.get("pic")]
+        for g in range(0, len(chars), 16):
+            for x in refs(w, chars[g:g + 16], folder):
+                rf += [x["k"]] * len(x["one"])
+                im += x["one"]
+        if len(set(rf)) < 3:
+            return {}
+        S = SM.eye_image([_pic(f) for f in files]) @ SM.eye_image(im).T
+        own, out = np.array(rf), {}
+        ks = sorted(set(rf))
+        B = np.stack([S[:, own == k].max(1) for k in ks], 1)
+        for i, f in enumerate(files):
+            for j, k in enumerate(ks):
+                out[k, f.name] = (float(B[i, j]), float(B[i, j] - np.delete(B[i], j).max()))
+        return out
+    except Exception as e:
+        print("👁 การ์ดจอเทียบหน้าไม่ได้:", str(e)[:120])
+        return {}
+
+
+def verdict(v: tuple[float, float] | None, main: bool = False) -> bool | None:
+    """วัดจริงกับ REBORN!: ภาพถูกคน ห่าง ≥ -.012 · คนละคน ≤ -.02 (ฮิบาริ/ซันซัส −.06) · ชัดมากคนเดียว ≥ +.035
+    True = ใช่แน่ · False = ไม่ใช่ · None = ให้ AI ที่ดูภาพตัดสิน (ตัวเอกอยู่ในฉากรวมบ่อย → ปล่อยกว้างกว่า)"""
+    if not v:
+        return None
+    s, d = v
+    return True if s >= 0.8 and d >= 0.035 else False if d <= (-0.06 if main else -0.02) else None
+
+
 def _key(name: str) -> set:
     """Kyouya Hibari = Hibari Kyoya"""
     return {re.sub(r"(.)\1", r"\1", x.replace("ou", "o")) for x in re.findall(r"[a-z]{3,}", name.lower())}
@@ -211,9 +249,10 @@ def merge(cast: dict, who: dict, texts: list[str], w: dict, folder: Path, n0: in
         hit = len(a & _key(cast[best]["name"])) if best else 0
         if hit and (hit >= 2 or not fam) and best not in ident.values():
             ident[k] = best
+            cast[best]["k"] = k
         else:
             ident[k] = f"A{k}"
-            cast[ident[k]] = {"name": w["chars"][k]["name"], "look": w["chars"][k].get("look") or "see the R portrait", "same": set()}
+            cast[ident[k]] = {"name": w["chars"][k]["name"], "look": w["chars"][k].get("look") or "see the R portrait", "same": set(), "k": k}
     for i, q in enumerate(nm):
         if q:
             mine = [ident[k] for k in q]
@@ -344,11 +383,15 @@ def gate(shots: list[dict], own: Path, wd: Path, series: dict | None, say=lambda
         st["sec"] = round(time.time() - t0)
         return st
     img = {f.name: f for f in pool}
+    look = eye(pool, w, wd / "refs")
     left = lambda: cap - (time.time() - t0)
     sure: dict[tuple[int, str], bool] = {}
 
     def has(k: int, n: str) -> bool:
         """คนนี้อยู่ในภาพนี้ไหม: ผลเทียบทีละคู่ชนะผลที่ดูรวม"""
+        e = verdict(look.get((k, n)), k in main)
+        if e is not None:
+            return e if not e or k not in main else sure.get((k, n), True)
         if (k, n) in sure:
             return sure[k, n]
         return k in (seen.get(n) or {}).get("who", [])
@@ -360,9 +403,9 @@ def gate(shots: list[dict], own: Path, wd: Path, series: dict | None, say=lambda
             return face[n] in nd[i][0] + nd[i][1]
         if i in soft and not (set((seen.get(n) or {}).get("who", [])) - main):
             return True  # ประโยคเล่าต่อ: ภาพบรรยากาศ/ตัวเอก ใช้ได้
-        if n not in seen and not any((k, n) in sure for k in nd[i][0]):
+        if n not in seen and not any((k, n) in sure or (k, n) in look for k in nd[i][0]):
             return True  # ไม่ได้คำตอบ = ไม่ตัดสิน
-        if (seen.get(n) or {}).get("group") and not any(sure.get((k, n)) for k in nd[i][0]):
+        if (seen.get(n) or {}).get("group") and not any(sure.get((k, n)) and has(k, n) for k in nd[i][0]):
             return len(nm[i]) >= 3
         return any(has(k, n) for k in nd[i][0] + nd[i][1])
     dur = [float(x.get("end") or 0) - float(x.get("start") or 0) for x in body]
@@ -373,8 +416,8 @@ def gate(shots: list[dict], own: Path, wd: Path, series: dict | None, say=lambda
 
     def options(k: int, i: int) -> list[str]:
         near = {cur[q] for q in range(len(body)) if q != i and abs(t[q] - t[i]) < FAR}
-        c = [n for n, v in seen.items() if has(k, n) and (not v["group"] or sure.get((k, n))) and n not in near and use[n] < 3]
-        return sorted(c, key=lambda n: (not sure.get((k, n)), use[n], v0(n) != k, len(seen[n]["who"]), not n.startswith("foot_"), n))
+        c = [n for n, v in seen.items() if has(k, n) and (not v["group"] or sure.get((k, n)) or verdict(look.get((k, n)))) and n not in near and use[n] < 3]
+        return sorted(c, key=lambda n: (not (sure.get((k, n)) or verdict(look.get((k, n)))), use[n], v0(n) != k, len(seen[n]["who"]), not n.startswith("foot_"), n))
 
     def v0(n: str) -> int:
         return (seen[n]["who"] or [-1])[0]
@@ -384,10 +427,10 @@ def gate(shots: list[dict], own: Path, wd: Path, series: dict | None, say=lambda
             for k in nd[i][0]:
                 if (i in soft or k in main and len(nd[i][0]) == 1 and turn == 0) and ok(cur[i], i):
                     continue  # ตัวเอกที่ดูรวมแล้วตรง ไม่ต้องเทียบซ้ำ
-                ask_ += [(k, img[n]) for n in [cur[i], *(options(k, i)[:3] if not ok(cur[i], i) or k not in main else [])] if n in img and (k, n) not in sure]
+                ask_ += [(k, img[n]) for n in [cur[i], *(options(k, i)[:3] if not ok(cur[i], i) or k not in main else [])] if n in img and (k, n) not in sure and verdict(look.get((k, n)), k in main) is None]
         if turn < 2:  # 🖼 ตัวประกอบที่ยังไม่มีภาพ → ลองรูปของบอสที่ดูรวมแล้วไม่ชัดว่าเป็นใคร
             for k in dict.fromkeys(k for i in todo if not ok(cur[i], i) for k in nd[i][0] if k not in main and not options(k, i)):
-                ask_ += [(k, f) for n, f in img.items() if not n.startswith(("foot_", "auto_")) and (k, n) not in sure and not (seen.get(n) or {}).get("group")
+                ask_ += [(k, f) for n, f in img.items() if not n.startswith(("foot_", "auto_")) and (k, n) not in sure and verdict(look.get((k, n))) is None and not (seen.get(n) or {}).get("group")
                          and not set((seen.get(n) or {}).get("who", [])) & main and not any(v and q[1] == n for q, v in sure.items())][:9]
         ask_ = sorted(dict.fromkeys(ask_), key=lambda q: q[0] in main)[:66 if not turn else 42]  # ตัวประกอบก่อน (ผิดคนแล้วเห็นชัด)
         if ask_ and left() > 12:
@@ -401,7 +444,7 @@ def gate(shots: list[dict], own: Path, wd: Path, series: dict | None, say=lambda
             hit = ""
             for k in nd[i][0]:
                 c = options(k, i)
-                c = [n for n in c if sure.get((k, n))] or (c if turn < 2 and k in main else [])
+                c = [n for n in c if sure.get((k, n)) or verdict(look.get((k, n)))] or (c if turn < 2 and k in main else [])
                 if c:
                     hit = c[0]
                 elif turn and k in have:  # ภาพทางการของตัวละคร (รอบแรกลองหาในรูปของบอส/ฟุตเทจก่อน)

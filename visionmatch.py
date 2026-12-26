@@ -288,7 +288,8 @@ def ask(texts: list[str], tiles: list[dict], title: str, cap: float = 150, say=l
         t0 += time.time() - tn  # เวลาอ่านป้ายแยกเพดานของตัวเอง ไม่กินเวลาจับคู่
     refs = refs if cast else []
     say(f"Gemini ดูว่าภาพ {len(tiles)} ใบคือใคร/อะไร")
-    seen, has, bad = {}, {}, set()
+    seen, has, bad, texty = {}, {}, set(), set()
+    anime = anime or (known or {}).get("anime")
     try:
         d = _call(IDENT.format(title=(title or "-")[:200], cast=_castlist(cast)) + ("\nThe first sheets hold PROVEN references (R codes), trust them over your own memory, compare face, hair and scars, the art style may differ (do not report R tiles): "
                   + ", ".join(f"{x['code']} = {x['who']} {cast[x['who']]['name']}" for x in refs) if refs else ""),
@@ -299,8 +300,27 @@ def ask(texts: list[str], tiles: list[dict], title: str, cap: float = 150, say=l
             if c in codes:
                 seen[c] = str(v.get("is") or "")[:90]
                 has[c] = {q for q in (str(w).upper() for w in v.get("who") or []) if q in cast}
+                if v.get("text") is True or v.get("host") is True:
+                    texty.add(c)
                 if c[0] == "V" and (v.get("text") is True or v.get("host") is True or (cast and not has[c])):  # ฉากที่ไม่มีใครในเรื่องเลย/มีตัวหนังสือฝัง → ทิ้ง (รูปที่บอสให้มาไม่ทิ้ง)
                     bad.add(c)
+        if anime and cast:  # 👁 การ์ดจอเทียบหน้ากับภาพทางการอีกแรง (AI เคยเห็นซันซัสเป็นฮิบาริ)
+            import castcheck as CC
+            img = {t["code"]: Path(t["img"]) for t in tiles if t["code"] in has}
+            kid = {v["k"]: c for c, v in cast.items() if "k" in v}
+            ev = CC.eye(list(img.values()), anime, (work or next(iter(img.values())).parent) / "refs")
+            fix = 0
+            for c, f in img.items():
+                for k, q in kid.items():
+                    e = CC.verdict(ev.get((k, f.name)), q == main or sum(q in v for v in who.values()) >= 5)
+                    if e is False and q in has[c] or e and q not in has[c]:
+                        (has[c].discard if e is False else has[c].add)(q)
+                        fix += 1
+                if c[0] == "V" and has[c] and c in bad and c not in texty:
+                    bad.discard(c)
+                elif c[0] == "V" and not has[c]:
+                    bad.add(c)
+            print(f"👁 การ์ดจอเทียบหน้า {len(img)} ภาพ · แก้ชื่อ {fix} จุด")
     except Exception as e:
         print("🎯 Gemini ระบุภาพไม่ได้ (จับคู่ต่อเลย):", str(e)[:160])
         cast = {}
@@ -346,7 +366,7 @@ def ask(texts: list[str], tiles: list[dict], title: str, cap: float = 150, say=l
         for i in want:
             soft[i] = [c for c in sorted((c for c in order if c in good and has.get(c) and c not in got.get(i, [])), key=lambda c: (fit(c, i), c[0] == "V")) if fit(c, i) < 9]
     return {"tiles": {c: v + (f" [{nm(c)}]" if has.get(c) else "") for c, v in seen.items() if c in good}, "lines": got, "soft": soft,
-            "fit": fit, "good": good, "cast": cast, "who": who, "main": main, "refs": refs, "need": need} if got else None
+            "fit": fit, "good": good, "cast": cast, "who": who, "main": main, "refs": refs, "need": need, "anime": anime} if got else None
 
 
 def text_check(files: list[Path], work: Path, cap: float = 45) -> set[Path]:
