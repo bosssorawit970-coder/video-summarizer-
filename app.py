@@ -1504,7 +1504,7 @@ def _find_missing(jid: str, sh: list[dict], body: list[dict], lens: list[float],
     prog(96, f"🔎 Gemini ดู {len(sc)} ฉากใหม่")
     tiles = [{"code": f"V{k + 1}", "img": s["img"]} for k, s in enumerate(sc)]
     r = VM.ask([x["text"] for x in body], tiles, o.get("title") or "", max(25, cap - (time.time() - t0)), only=set(miss), known=who)
-    n = 0
+    n, old = 0, {}
     if r:
         want = {i: r["lines"].get(k) or [] for i, k in enumerate(miss)}
         codes = VM.choose(want, len(miss), [lens[k] for k in miss], {f"V{k + 1}": {"key": f"V{k + 1}", "len": s["len"]} for k, s in enumerate(sc)})
@@ -1514,10 +1514,20 @@ def _find_missing(jid: str, sh: list[dict], body: list[dict], lens: list[float],
             p, out = sc[int(c[1:]) - 1], d / "own" / f"foot_{sh.index(body[k]):03}.mp4"
             try:
                 FT.cut_at(p["video"], p["start"], max(1.6, min(p["len"], lens[k] + 0.8)), out)
+                old[k] = (body[k].get("own"), body[k].get("doubt"))
                 body[k]["own"], body[k]["doubt"] = out.name, False
                 n += 1
             except Exception as e:
                 print("🔎 ตัดฉากไม่ได้:", str(e)[:100])
+        if n:  # 🧹 คลิปที่เพิ่งหา: มีซับ/โลโก้/หน้ายูทูบเบอร์ → ไม่ใช้ กลับไปใช้ภาพเดิม
+            bad = {f.name for f in VM.text_check(sorted({d / "own" / body[k]["own"] for k in old}), _work(d, "work_foot3") / "txt", 40)}
+            for k, (o_, dt) in old.items():
+                if body[k]["own"] in bad:
+                    body[k].pop("own", None)
+                    if o_:
+                        body[k]["own"] = o_
+                    body[k]["doubt"] = True if dt or not o_ else dt
+                    n -= 1
     shutil.rmtree(_work(d, "work_foot3"), ignore_errors=True)
     print(f"⏱ 🔎 หาฉากที่ขาด {len(miss)} ช็อต → ได้ {n} · {time.time() - t0:.0f} วิ")
     return n

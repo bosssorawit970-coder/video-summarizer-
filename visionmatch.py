@@ -34,7 +34,9 @@ For EVERY tile: "is" = what it really shows, max 9 words, with action or mood;
 "who" = cast ids that are clearly visible as the main subject, [] when none of them is (extras, other people, cars, food, rooms, weddings, landscapes, blur).
 Be strict: a dark-haired man in a suit is not automatically the main character. Compare with the P photos and the "look" column. If unsure, leave him out.
 "text" = true if burned-in subtitles, credits, a title card or a channel logo is visible.
-Reply JSON only: {{"tiles": {{"P1": {{"is": "...", "who": ["C1"], "text": false}}}}}}"""
+"host" = true if a YouTuber, streamer or presenter who is not part of the story is visible: talking to the camera, in a bedroom/studio,
+or as a small face-cam bubble or box over other pictures.
+Reply JSON only: {{"tiles": {{"P1": {{"is": "...", "who": ["C1"], "text": false, "host": false}}}}}}"""
 
 NAMES = """You identify who is who in source footage by EVIDENCE, not by guessing from looks. Documentary title: {title}
 Cast:
@@ -60,6 +62,7 @@ Reply JSON only: {{"tiles": {{"T1": ["C1"], "T2": ["?"]}}}}"""
 
 TEXTCHK = """Every tile is one frame of a video clip, with a yellow code. List the codes of tiles where text was burned into the video:
 subtitles in any language, credits, titles, channel names or logos. Text that is part of the filmed scene (signs, screens, clothes) does not count.
+Also list tiles where a YouTuber, streamer or presenter talks to the camera or sits in a small face-cam bubble.
 Reply JSON only: {{"text": ["T3"]}}"""
 
 PROMPT = """You edit a Thai YouTube documentary and you know pop culture, history, sports, films and TV very well.
@@ -288,7 +291,7 @@ def ask(texts: list[str], tiles: list[dict], title: str, cap: float = 150, say=l
             if c in codes:
                 seen[c] = str(v.get("is") or "")[:90]
                 has[c] = {q for q in (str(w).upper() for w in v.get("who") or []) if q in cast}
-                if c[0] == "V" and (v.get("text") is True or (cast and not has[c])):  # ฉากที่ไม่มีใครในเรื่องเลย/มีตัวหนังสือฝัง → ทิ้ง (รูปที่บอสให้มาไม่ทิ้ง)
+                if c[0] == "V" and (v.get("text") is True or v.get("host") is True or (cast and not has[c])):  # ฉากที่ไม่มีใครในเรื่องเลย/มีตัวหนังสือฝัง → ทิ้ง (รูปที่บอสให้มาไม่ทิ้ง)
                     bad.add(c)
     except Exception as e:
         print("🎯 Gemini ระบุภาพไม่ได้ (จับคู่ต่อเลย):", str(e)[:160])
