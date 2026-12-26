@@ -1062,6 +1062,7 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
       <label class="f">🎬 ลิงก์วิดีโอประกอบ <span class="hint">(ไม่บังคับ · สูงสุด 5 ลิงก์ · ต้องมีคีย์ Gemini)</span></label>
       <textarea id="shFootUrls" rows="2" placeholder="วางลิงก์ YouTube/TikTok ฯลฯ บรรทัดละลิงก์ เช่น คลิปแข่ง ตัวอย่างหนัง คลิปเกม — AI ดูคลิปแล้วตัดช่วงที่ตรงกับแต่ละประโยคมาใส่ให้"></textarea>
       <label class="hint" style="display:flex;gap:6px;align-items:center;margin:6px 2px 0"><input type="checkbox" id="shFootAuto"> 🤖 ให้ AI ค้นคลิปจาก YouTube ให้เอง (ช้าขึ้น 2-5 นาที)</label>
+      <div class="hint" style="margin:4px 2px 0">📺 อนิเมะ/ซีรีส์: วางลิงก์เพลย์ลิสต์รวมทุกตอน → โปรแกรมเลือกตอนตามเนื้อหาให้เอง ฉากไม่ซ้ำ (~10-15 นาที เพดาน 20)</div>
       <div class="hint" style="margin:4px 2px 0">ช็อตที่มีรูป/คลิปของบอสแล้วจะไม่ถูกแทน · ช็อตที่ AI หาช่วงที่ตรงไม่เจอจะปล่อยไว้ตามเดิม · คลิปที่มีลิขสิทธิ์อาจโดนเคลม</div>
       <label class="f">ให้ AI แนะนำภาพแต่ละช็อต</label>
       <select id="shAI"><option value="gemini">Gemini (ฟรี)</option><option value="claude">Claude</option><option value="none">ไม่ต้อง — เอาแค่แบ่งช็อต+เวลา+ซับ</option></select>
@@ -3617,6 +3618,7 @@ function footView(c) {
   const st = c?.status;
   $("#footBtn").disabled = $("#footAutoBtn").disabled = st === "working";
   $("#footMsg").innerHTML = st === "working" ? `⏳ ${c.progress || 0}% · ${esc(c.message || "")}`
+    : st === "done" && c.how === "episodes" && job.ep ? `✅ เลือกฉากจาก ${job.ep.eps.length} ตอน ครบ ${c.matched}/${c.total} ช็อต ไม่ใช้ฉากซ้ำ (${Math.ceil(job.ep.total / 60)} นาที)` + (job.ep.doubt.length ? `<br>👀 ควรดูเอง ${job.ep.doubt.length} ช็อต: ${job.ep.doubt.slice(0, 40).join(", ")}` : "")
     : st === "done" ? `✅ ใส่คลิปให้ ${c.matched}/${c.total} ช็อต${c.how === "smart" ? " (🧠 การ์ดจอเลือก)" : ""} (ช็อตที่ไม่มั่นใจปล่อยไว้ตามเดิม) — ดูในตารางช็อตด้านล่าง` + ((job.foot_found || []).length ? `<br>คลิปที่ AI หาเจอ: ${job.foot_found.map((u, i) => `<a href="${esc(u)}" target="_blank">${i + 1}</a>`).join(" · ")}` : "")
     : st === "error" ? `<span class="err">ทำไม่สำเร็จ: ${esc(c.message)}</span>` : "";
 }

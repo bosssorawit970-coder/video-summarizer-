@@ -3011,6 +3011,8 @@ def _ep_footage(jid: str, urls: list[str], prog) -> bool:
         photos = [f for f in AC._pool(d / "own") if not f.name.startswith(("foot_", AC.AUTO))]
         st = EP.run(d, sh, [str(u) for u in urls], title, SR.of_shots(jobs[jid].get("name") or "", sh) or None, photos, JOBS_DIR / "_eps", wk, prog)
         if not st:
+            if jobs[jid].get("ep"):
+                save(jid, ep=None)
             return False
         (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
         nd = len(st["doubt"])
