@@ -239,7 +239,7 @@ def arcs_of(eps: list[dict], title: str, memo: Path, cap: float = 60) -> list[di
 _SLOW: dict[str, float] = {}
 
 
-def _gem(pr: str, parts: list | None, cap: float, each: float = 26) -> dict:
+def _gem(pr: str, parts: list | None, cap: float, each: float = 26, big: bool = False) -> dict:
     """ถาม Gemini แบบไม่รอค้าง: รอบละไม่เกิน each วิ ไม่ตอบ/503 = สลับรุ่นลองใหม่ทันที (ช่วงค่ำรุ่นเดียวค้างทีละ 60 วิ ทั้งที่รุ่นข้างๆ ตอบใน 8 วิ)"""
     import os
     import urllib.error
@@ -251,7 +251,8 @@ def _gem(pr: str, parts: list | None, cap: float, each: float = 26) -> dict:
                        "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"}}).encode()
     while (left := cap - (time.time() - t0)) > 6:
         ms = list(P.gemini_models() or P.GEMINI_FALLBACK)
-        ms = [m for m in ms if "lite" in m][:3] + [m for m in ms if "lite" not in m][:1]
+        lite, full = [m for m in ms if "lite" in m], [m for m in ms if "lite" not in m]
+        ms = full[:3] if big and full else lite[:3] + full[:1]  # big = งานเขียน/คิด เอาเฉพาะรุ่นใหญ่ (คนเรียกมีรุ่นเล็กสำรองคู่ไว้)
         if not ms:
             raise RuntimeError("โควตา Gemini วันนี้หมดทุกรุ่น")
         m = min(ms, key=lambda x: (time.time() - _SLOW.get(x, 0) < 90, _SLOW.get(x, 0), ms.index(x)))  # รุ่นที่เพิ่งค้าง/503 ไว้ทีหลัง

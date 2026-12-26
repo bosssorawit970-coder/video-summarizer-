@@ -811,9 +811,12 @@ def analyze_talk(jid: str, src: Path, info: dict) -> dict:
     if video:
         save(jid, message="🎬 AI กำลังดูทั้งคลิปแล้วเขียนบท (ไม่เกิน 1 นาทีครึ่ง)")
     try:
-        plan = P.make_plan(segs, j["opts"]["provider"], j["opts"]["target_seconds"],
-                           info["duration"], title=j.get("name") or "", frames=frames, video=video,
-                           want=str(j["opts"].get("note") or ""))
+        want = str(j["opts"].get("note") or "")
+        base = lambda: P.make_plan(segs, j["opts"]["provider"], j["opts"]["target_seconds"], info["duration"],
+                                   title=j.get("name") or "", frames=frames, video=video, want=want)
+        import critic as CR  # 🗣 วิจารณ์ + ความเห็นของช่อง + ต้องตอบคำถามที่คลิปตั้งไว้ (ทำคู่กับบทเดิม)
+        plan = CR.run(segs, j.get("name") or "", info["duration"], j["opts"]["target_seconds"], j["opts"]["provider"], want, base,
+                      lambda m: save(jid, message=m))
         if has_v:
             save(jid, progress=92, message="🎬 เลือกภาพในคลิปให้ตรงบท (ไม่เกิน 45 วิ)")
             SH.match(plan, src, info["duration"], d / "_show")
