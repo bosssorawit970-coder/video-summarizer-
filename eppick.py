@@ -36,14 +36,25 @@ EPISODES (code | title | synopsis):
 NARRATION (it tells the story in order; lines marked * need an answer, the others are context):
 {lines}
 
+STORY ARCS of the series:
+{arcs}
+
 The line codes L1, L2 ... and the episode codes E1, E2 ... are unrelated numberings: line L71 has nothing to do with episode E71.
 For every line marked * think in this order:
 "topic": what the line is about, in English, max 9 words. Resolve pronouns from the lines before; name the characters, the arc and the fight, spelled as in the synopses.
+"arc": code of the arc that part of the narration is telling, "" when it is not telling the story (news, author, opinions, greetings).
 "eps": the 1-3 episodes, best first, where exactly that topic is on screen, by the evidence of the titles and synopses
    (first meeting of a character = the early episode where he appears; a named arc or fight = the episodes of that arc or fight; the summary of an arc = its key episodes).
    Neighbouring lines about one topic share episodes. Lines that are not about the story (news, dates, the author, opinions, goodbye): episodes with a scene in a fitting mood.
 "see": the ideal picture for that line, plain English, max 14 words: hair, clothes, age, action, place. Things a camera can see; no abstract words.
-Reply JSON only: {{"lines": [{{"id": "L1", "topic": "...", "eps": ["E12", "E13"], "see": "..."}}]}}"""
+Reply JSON only: {{"lines": [{{"id": "L1", "topic": "...", "arc": "A2", "eps": ["E12", "E13"], "see": "..."}}]}}"""
+
+ARCS = """Series: "{title}". Episode list (code | title | synopsis):
+{eps}
+
+Split the series into its story arcs in order, as fans know them (3-12 arcs; split very long arcs into their parts, e.g. training / raid / final battle).
+"name": arc name in English + main opponents or key characters; "from"/"to": first and last episode code. The arcs follow each other without gaps.
+Reply JSON only: {{"arcs": [{{"name": "...", "from": "E1", "to": "E19"}}]}}"""
 
 PICK = """You are the picture editor of a Thai video essay about the series "{title}". You know the series and its characters well.
 The first sheets hold R tiles: official portraits, proof of who is who: {refs}
@@ -148,8 +159,8 @@ def _tok(t: str) -> list[str]:
     return [x for x in re.findall(r"[a-z]{3,}", str(t).lower().replace("'s", "")) if x not in _STOP]
 
 
-def by_words(lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict], title: str = "") -> list[list[int]]:
-    """ไม่ใช้ AI: ชื่อตัวละคร + คำค้นอังกฤษของช็อต (และช็อตข้างเคียง) เทียบเรื่องย่อแบบ BM25 → 3 ตอนต่อประโยค"""
+def _bm(lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict], title: str = "") -> list[list[float]]:
+    """ไม่ใช้ AI: ชื่อตัวละคร + คำอังกฤษของช็อต (และช็อตข้างเคียง) เทียบเรื่องย่อแบบ BM25 → คะแนนทุกตอน ต่อประโยค"""
     skip = set(_tok(title))
     docs = [Counter(_tok(e["title"] + " " + e["title"] + " " + e["syn"])) for e in eps]
     dl = [sum(d.values()) or 1 for d in docs]
@@ -172,9 +183,54 @@ def by_words(lines: list[str], qs: list[str], names: list[list[str]], eps: list[
         for d, L, e in zip(docs, dl, eps):
             s = sum(g * idf.get(x, 0) * d[x] * 2.2 / (d[x] + 1.2 * (.8 + .2 * L / avg)) for x, g in q.items() if x in d)
             sc.append(s * (1.25 if new and any(x in d for x in new) and e["n"] <= min(e2["n"] for d2, e2 in zip(docs, eps) if any(x in d2 for x in new)) + 2 else 1))
-        top = sorted(range(len(eps)), key=lambda k: -sc[k])[:3]
-        out.append([eps[k]["n"] for k in top if sc[k] > max(1.5, .45 * sc[top[0]])])
+        out.append(sc)
     return out
+
+
+def _arcs_text(arcs: list[dict]) -> str:
+    return "\n".join(f"A{k + 1} | {a['name']} | E{a['from']}-E{a['to']}" for k, a in enumerate(arcs)) or "(unknown)"
+
+
+def arcs_of(eps: list[dict], title: str, memo: Path, cap: float = 60) -> list[dict]:
+    """เรื่องนี้แบ่งเป็นภาคอะไร ตอนไหนถึงไหน (ถามครั้งเดียวต่อเรื่อง จำไว้ใช้กับคลิปต่อไป) · ไม่ได้ = []"""
+    try:
+        if memo.is_file():
+            return json.loads(memo.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    top, t0 = eps[-1]["n"], time.time()
+
+    def ok(d: dict) -> list[dict]:
+        num = lambda v: int(m[0]) if (m := re.search(r"\d+", str(v))) else 0
+        out = [{"name": str(x.get("name") or "")[:90], "from": num(x.get("from")), "to": num(x.get("to"))} for x in d.get("arcs") or []]
+        out = sorted((a for a in out if a["name"] and 0 < a["from"] <= a["to"] <= top), key=lambda a: a["from"])
+        cover = len({n for a in out for n in range(a["from"], a["to"] + 1)})
+        return out if len(out) >= 2 and cover >= .7 * top else []
+
+    def text(n: int) -> str:
+        return ARCS.format(title=title, eps="\n".join(f"E{e['n']} | {e['title'][:50]} | {e['syn'][:n]}" for e in eps))
+    got: list[dict] = []
+    ex = ThreadPoolExecutor(2)
+
+    def local() -> dict:
+        import eyes as EY
+        return P._parse_json(EY.ask(text(max(0, min(110, 26000 // len(eps) - 60))), None, timeout=cap + 30)) if EY.ready() else {}
+    fs = [ex.submit(lambda: _gem(text(max(60, min(200, 40000 // len(eps)))), None, cap)), ex.submit(local)]
+    ex.shutdown(wait=False)
+    for f, by in zip(fs, ("Gemini", "AI ในคอม")):  # Gemini ก่อน · ล่ม = ใช้ของ AI ในคอมที่ถามคู่กันไว้
+        try:
+            got = ok(f.result(timeout=max(2, cap + 32 - (time.time() - t0))))
+        except Exception as e:
+            print(f"📺 แบ่งภาคด้วย {by} ไม่ได้:", str(e)[:120])
+        if got:
+            print(f"⏱ 📺 แบ่งภาคได้ {len(got)} ภาค ({by}) {time.time() - t0:.0f} วิ: " + " · ".join(f"{a['name'][:28]} {a['from']}-{a['to']}" for a in got))
+            try:
+                memo.parent.mkdir(parents=True, exist_ok=True)
+                memo.write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
+            except OSError:
+                pass
+            break
+    return got
 
 
 def _gem(pr: str, parts: list | None, cap: float, big: bool = False, each: float = 26) -> dict:
@@ -223,7 +279,7 @@ def _read(d: dict, b: list[int], have: set[int]) -> dict[int, dict]:
         i = num(x.get("id")) - 1
         if i in b:
             e = [n for q in x.get("eps") or [] if (n := num(q)) in have]
-            g[i] = {"eps": list(dict.fromkeys(e))[:3], "see": str(x.get("see") or "").strip()[:160], "topic": str(x.get("topic") or x.get("t") or "").strip()[:120]}
+            g[i] = {"eps": list(dict.fromkeys(e))[:3], "see": str(x.get("see") or "").strip()[:160], "topic": str(x.get("topic") or x.get("t") or "").strip()[:120], "arc": num(x.get("arc") or x.get("a") or "")}
     same = sum(bool(v["eps"]) and abs(v["eps"][0] - i - 1) <= 1 for i, v in g.items())
     if len(g) >= 6 and same > .3 * len(g):
         print(f"📺 AI สับสนเลขประโยคกับเลขตอน {same}/{len(g)} — ใช้หัวข้อเทียบเรื่องย่อแทน")
@@ -232,39 +288,57 @@ def _read(d: dict, b: list[int], have: set[int]) -> dict[int, dict]:
     return g
 
 
-def _mix(got: dict[int, dict], lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict], title: str) -> list[list[int]]:
-    """เลขตอนจาก AI + หัวข้อ/ชื่อตัวละครเทียบเรื่องย่อ (คนละทางกัน ตรงกัน = มั่นใจ) · ประโยคที่ AI ไม่ได้ตอบ = ตามประโยคข้างเคียง"""
-    n = len(lines)
+def _mix(got: dict[int, dict], lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict], title: str, arcs: list[dict]) -> list[list[int]]:
+    """รวมหลักฐาน 3 ทาง → 3 ตอนต่อประโยค: ภาคที่กำลังเล่า (กรอบ) · หัวข้อ/ชื่อตัวละครเทียบเรื่องย่อ · เลขตอนที่ AI บอก"""
+    n, no = len(lines), [e["n"] for e in eps]
     main = {x for x, c in Counter(x for g in names for x in set(g)).most_common(2) if c >= 5}  # ตัวเอกอยู่ทุกตอน ไม่ช่วยชี้ตอน
     names = [[x for x in g if x not in main] for g in names]
     top = [(got.get(i) or {}).get("topic") or "" for i in range(n)]
-    words = by_words(lines, top, names, eps, title)
+    B = _bm(lines, top, names, eps, title)
     text = {e["n"]: set(_tok(e["title"] + " " + e["syn"])) for e in eps}
     df = Counter(x for t in text.values() for x in t)
     rare = [{x for nm in names[i] for x in _tok(nm) if 0 < df[x] < .18 * len(eps)} for i in range(n)]  # ชื่อตัวละครที่ไม่ได้อยู่ทุกตอน
-    out: list[list[int]] = []
+    arc: list[int] = [k - 1 if 0 < (k := int((got.get(i) or {}).get("arc") or 0)) <= len(arcs) else -1 for i in range(n)]
+    for i in range(n):  # AI ไม่ได้ตอบประโยคนี้ → ภาคเดียวกับประโยคก่อนและหลัง ถ้าตรงกัน (หรือมีข้างเดียว)
+        if i not in got:
+            a = next((arc[q] for q in range(i - 1, max(-1, i - 9), -1) if q in got), -1)
+            b = next((arc[q] for q in range(i + 1, min(n, i + 9)) if q in got), -1)
+            arc[i] = a if a == b or b < 0 else b if a < 0 else min(a, b)
+    run, out = [0.5] * n, []
+    i = 0
+    while i < n:  # เล่าภาคเดียวกันติดๆ กัน → ไล่ตามลำดับเรื่องในภาคนั้น
+        j = i
+        while j + 1 < n and arc[j + 1] == arc[i]:
+            j += 1
+        for q in range(i, j + 1):
+            run[q] = (q - i + .5) / (j - i + 1)
+        i = j + 1
     for i in range(n):
-        a, sc = (got.get(i) or {}).get("eps") or [], Counter()
-        for r, e in enumerate(a):  # AI บอกตอนที่เรื่องย่อไม่มีตัวละครที่ประโยคเอ่ยชื่อเลย = เชื่อน้อยลง
-            sc[e] += (1.0, .8, .65)[r] * (.55 if rare[i] and not rare[i] & text[e] else 1)
-        for r, e in enumerate(words[i]):
-            sc[e] += (.7, .5, .35)[r]
-            for q in a:
-                if e != q and abs(e - q) <= 2:  # ตอนติดกัน = ศึก/ช่วงเดียวกัน
-                    sc[q] += .3
+        g, sc = got.get(i) or {}, Counter()
+        a = arcs[arc[i]] if arc[i] >= 0 else None
+        inn = (lambda e: a["from"] <= e <= a["to"]) if a else (lambda e: True)
+        for r, e in enumerate(g.get("eps") or []):
+            sc[e] += (1.0, .8, .65)[r] * (.55 if rare[i] and not rare[i] & text[e] else 1) * (1 if inn(e) else .45)
+        b = sorted(((v, e) for v, e in zip(B[i], no) if inn(e)), reverse=True)[:3]
+        for r, (v, e) in enumerate(b):
+            if v > max(1.5, .45 * b[0][0]):
+                sc[e] += (.75, .55, .4)[r]
+                for q in g.get("eps") or []:
+                    if e != q and abs(e - q) <= 2:  # ตอนติดกัน = ศึก/ช่วงเดียวกัน
+                        sc[q] += .3
+        if a and (ins := [e for e in no if inn(e)]):
+            sc[ins[min(len(ins) - 1, int(run[i] * len(ins)))]] += .35
         out.append([e for e, _ in sc.most_common(3)])
     for i in range(n):
-        if not (got.get(i) or {}).get("eps") and not rare[i]:
-            near = [q for d in range(1, 8) for q in (i - d, i + d) if 0 <= q < n and (got.get(q) or {}).get("eps")][:2]
-            e = [x for q in near for x in out[q][:2]] + out[i]
-            if e:
-                out[i] = list(dict.fromkeys(e))[:3]
+        if not out[i]:
+            near = [q for d in range(1, 12) for q in (i - d, i + d) if 0 <= q < n and out[q]][:2]
+            out[i] = list(dict.fromkeys(x for q in near for x in out[q][:2]))[:3]
     return out
 
 
-def plan(lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict], have: set[int], title: str, cap: float = 110, ask=None, memo: Path | None = None) -> dict:
+def plan(lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict], have: set[int], title: str, cap: float = 110, ask=None, memo: Path | None = None, arcs: list[dict] | None = None) -> dict:
     """→ {"eps": [[เลขตอน]] ต่อประโยค, "see": [คำบรรยายภาพอังกฤษ], "ai": กี่ประโยคที่ AI ตอบ}"""
-    ok = [e for e in eps if e["n"] in have]
+    ok, arcs = [e for e in eps if e["n"] in have], arcs or []
     room = max(90, min(330, 60000 // max(1, len(ok))))
     ep = "\n".join(f"E{e['n']} | {e['title'][:60]} | {e['syn'][:room]}" for e in ok)
     got: dict[int, dict] = {}
@@ -277,7 +351,7 @@ def plan(lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict
         sig = {}
     loc: dict[int, dict] = {}
     lx = ThreadPoolExecutor(1)
-    lf = lx.submit(_topics_local, lines, title, got, loc, t0 + cap + 25) if not ask and len(got) < len(lines) else None  # 🖥 AI ในคอมทำคู่กันไป เผื่อ Gemini ไม่ตอบ
+    lf = lx.submit(_topics_local, lines, title, got, loc, t0 + cap + 25, arcs) if not ask and len(got) < len(lines) else None  # 🖥 AI ในคอมทำคู่กันไป เผื่อ Gemini ไม่ตอบ
 
     def one(b):
         b = [i for i in b if i not in got]
@@ -289,7 +363,7 @@ def plan(lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict
                 return
             try:
                 ln = "\n".join(f"{'*' if q in b else ' '} L{q + 1}. {lines[q][:200]}" for q in range(max(0, b[0] - 12), min(len(lines), b[-1] + 5)))
-                pr = PLAN.format(title=title, eps=ep, lines=ln)
+                pr = PLAN.format(title=title, eps=ep, lines=ln, arcs=_arcs_text(arcs))
                 g = _read(ask(pr) if ask else _gem(pr, None, left, big=not k), b, have)
                 got.update(g)
                 if len(g) >= 0.6 * len(b):
@@ -318,16 +392,19 @@ def plan(lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict
         lx.shutdown(wait=False)
     see = [(g := got.get(i) or {}).get("see") or " ".join(x for x in (g.get("topic"), qs[i]) if x)[:200] for i in ids]
     print(f"⏱ 📺 วางแผนตอน: Gemini {ng} + AI ในคอม {len(got) - ng} จาก {len(lines)} ประโยค · {time.time() - t0:.0f} วิ")
-    return {"eps": _mix(got, lines, qs, names, ok, title), "see": see, "ai": len(got), "raw": {i + 1: v for i, v in sorted(got.items())}}
+    return {"eps": _mix(got, lines, qs, names, ok, title, arcs), "see": see, "ai": len(got), "raw": {i + 1: v for i, v in sorted(got.items())}, "arcs": arcs}
 
 
-TOPIC = """Thai video essay about the series "{title}". For every line marked * write "t": what it is about in English, max 8 words;
-resolve pronouns from the lines before; name the characters, arc and fight in romaji/English as fans write them.
+TOPIC = """Thai video essay about the series "{title}". Story arcs:
+{arcs}
+
+For every line marked * give "t": what it is about in English, max 8 words (resolve pronouns from the lines before; name the characters, arc and fight, spelled as in the arc list);
+"a": code of the arc this part of the narration is telling, "" when it is not telling the story (news, author, opinions, greetings).
 {lines}
-Reply JSON only: {{"lines": [{{"id": "L1", "t": "..."}}]}}"""
+Reply JSON only: {{"lines": [{{"id": "L1", "t": "...", "a": "A2"}}]}}"""
 
 
-def _topics_local(lines: list[str], title: str, got: dict, out: dict, until: float) -> None:
+def _topics_local(lines: list[str], title: str, got: dict, out: dict, until: float, arcs: list[dict]) -> None:
     """🖥 AI ในคอม: หัวข้อของแต่ละประโยค ทีละ 12 ประโยค (เลขตอนหาจากเรื่องย่อเอง) · หยุดเมื่อ Gemini ตอบครบ"""
     import eyes as EY
     if not EY.ready():
@@ -340,7 +417,7 @@ def _topics_local(lines: list[str], title: str, got: dict, out: dict, until: flo
             break
         ln = "\n".join(f"{'*' if q in b else ' '} L{q + 1}. {lines[q][:170]}" for q in range(max(0, b[0] - 3), b[-1] + 1))
         try:
-            d = P._parse_json(EY.ask(TOPIC.format(title=title, lines=ln), None, timeout=min(60, until - time.time())))
+            d = P._parse_json(EY.ask(TOPIC.format(title=title, lines=ln, arcs=_arcs_text(arcs)), None, timeout=min(60, until - time.time())))
             out.update(_read(d, b, set()))
         except Exception as e:
             print("📺 AI ในคอมอ่านบทพลาดหนึ่งช่วง:", str(e)[:120])
@@ -420,7 +497,7 @@ def _keys(ep: int, v: Path, out: Path) -> list[dict]:
             with Image.open(fs[k]) as im:
                 g = im.convert("L")
                 sm = np.asarray(g.resize((96, 54)), np.float32)
-                tx = _has_text(g)
+                tx = _has_text(g) or im.mode == "RGB" and _has_text(np.asarray(im).max(2))  # สีเด่นสุด: จับเนื้อเพลงตัวสีฟ้า/ม่วง
                 sharp = float(np.asarray(g.resize((192, 108)).filter(ImageFilter.FIND_EDGES), np.float32).var())
                 h = _dhash(np.asarray(g.resize((17, 16)), np.float32))
         except Exception:
@@ -877,7 +954,9 @@ def run(d: Path, sh: list[dict], urls: list[str], title: str, series: dict | Non
     nm = CC.named(lines, w, 20) if w else [[] for _ in lines]
     names = [[w["chars"][k]["name"] for k in g] for g in nm]
     must = [q for q, _ in CC.needs(nm)]
-    pl = plan(lines, qs, names, eps, set(no), title, min(110, left() * .15), memo=d / "ep_plan.json")
+    wid = (series or {}).get("works", [{}])[0]
+    arcs = arcs_of(eps, wid.get("title") or title, store / f"arcs_{'tm' if wid.get('film') else 'al'}_{wid.get('id')}.json", 60)
+    pl = plan(lines, qs, names, eps, set(no), title, min(110, left() * .15), memo=d / "ep_plan.json", arcs=arcs)
     try:
         import eyes as EY
         EY.free()  # คืนการ์ดจอให้ขั้นดูฉาก
@@ -1011,7 +1090,7 @@ def run(d: Path, sh: list[dict], urls: list[str], title: str, series: dict | Non
               photos=sum(fr[j]["ep"] == PHOTO for j in use), ai_pick=len(ai), doubt=sorted(i + 1 for i in doubt), total=round(time.time() - t0))
     try:
         sheet(seg, fr, doubt, d / "ep_sheet.jpg")
-        (d / "ep_report.json").write_text(json.dumps({**st, "raw": pl["raw"], "lines": [{"id": i + 1, "text": lines[i], "len": round(lens[i], 1), "plan": pl["eps"][i], "see": pl["see"][i], "need": [w["chars"][k]["name"] for k in must[i]] if w else [],
+        (d / "ep_report.json").write_text(json.dumps({**st, "raw": pl["raw"], "arcs": pl["arcs"], "lines": [{"id": i + 1, "text": lines[i], "len": round(lens[i], 1), "plan": pl["eps"][i], "see": pl["see"][i], "need": [w["chars"][k]["name"] for k in must[i]] if w else [],
                                           "ai": i in ai, "seg": [[fr[j]["ep"], round(fr[j]["t"], 1), round(a, 1)] for j, a in seg[i]], "doubt": i in doubt} for i in range(len(body))]}, ensure_ascii=False, indent=1), encoding="utf-8")
     except Exception as e:
         print("📺 เขียนรายงานไม่ได้:", str(e)[:100])
