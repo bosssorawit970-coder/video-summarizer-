@@ -27,6 +27,7 @@ Score every candidate 0-10 for how well a viewer SEES what that sentence says:
 If the line names a person or character and the picture shows someone else: at most 2.
 An obviously modern photo for a sentence set in the past: at most 4.
 Something odd that the sentence does not mention steals the attention (a cat at the table, a posing model, a logo): at most 4.
+An awkward close-up of a body part (crotch, chest, bottom), a blurred or unrecognisable picture: at most 2.
 {lines}
 Reply JSON only: {{"lines": [{{"id": 1, "scores": {{"12": 7, "13": 3}}}}]}} with every line and every candidate."""
 
