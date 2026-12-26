@@ -4913,7 +4913,7 @@ def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
             "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver", "music_credit", "pic_credit", "vis", "imgchk", "timeline", "qc",
-            "cut_opts", "overlays", "ovl", "edl", "edl_applied", "edlw", "gfx_auto")
+            "cut_opts", "overlays", "ovl", "edl", "edl_applied", "edlw", "gfx_auto", "ep")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
     try:
