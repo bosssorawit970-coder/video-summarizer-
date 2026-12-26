@@ -1511,7 +1511,7 @@ def _find_missing(jid: str, sh: list[dict], body: list[dict], lens: list[float],
         for i, (k, c) in enumerate(zip(miss, codes)):
             if not c or c not in want[i]:  # เอาเฉพาะที่ Gemini บอกว่าตรงกับประโยคนี้เอง
                 continue
-            p, out = sc[int(c[1:]) - 1], d / "own" / f"foot_{sh.index(body[k]):03}.mp4"
+            p, out = sc[int(c[1:]) - 1], d / "own" / f"foot_{sh.index(body[k]):03}b.mp4"  # คนละชื่อกับรอบแรก (ช็อตอื่นอาจใช้ไฟล์เดิมอยู่)
             try:
                 FT.cut_at(p["video"], p["start"], max(1.6, min(p["len"], lens[k] + 0.8)), out)
                 old[k] = (body[k].get("own"), body[k].get("doubt"))
