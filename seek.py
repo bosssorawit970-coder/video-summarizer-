@@ -20,6 +20,7 @@ Do this for scene {ids}:
 - "search": 2-4 English words that a photo of that thing would be tagged with: visible nouns and looks only ("kiwi bird forest", "sliced kiwi fruit"),
   never what happened to it (not "kiwi fruit renamed after bird"). No commas. A real person, place, event, film or product: its exact English name.
   Never a name, country or year that the story does not mention. An abstract sentence: something concrete from the story's subject.
+  A story set in the past: say the era ("old wooden sailing ship", "vintage classroom"), so no modern photo turns up.
 Every scene needs a different search.
 Reply JSON only: {{"scenes": [{{"id": 1, "en": "...", "see": "...", "search": "..."}}]}}"""
 

@@ -73,6 +73,7 @@ Step 2 — for EACH scene write:
   object, year or action it mentions), not only the main person's name. When the main person appears in many scenes,
   add the scene's own subject ("Rocafonda Mataro neighbourhood", "La Masia academy Barcelona", "Euro 2024 final trophy");
   never give two scenes the same search words.
+  A story set in the past: say the era in the search ("vintage classroom 1900s", "old wooden sailing ship"), so no modern photo turns up.
 {graphic_rules}
 {mood_rules}
 {badge_rules}
