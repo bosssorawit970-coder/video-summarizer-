@@ -972,7 +972,7 @@ def do_render(jid: str) -> None:
             tag = CV.tag_from_top(brand.get("top", "")) or (best.get("label") or "").title()
             lay = r.get("layout", "original")
             if not _covers(jid, frames, lay.startswith("vertical") or (lay == "original" and _tall(frames)), title,
-                           j["plan"].get("summary", ""), tag, work, brand):
+                           "คลิปฮา ห้ามบอกหรือใบ้ว่าเกิดอะไรขึ้น ให้ชวนลุ้น" if j["plan"].get("fun") else j["plan"].get("summary", ""), tag, work, brand):
                 raise RuntimeError("ทำปกแบบใหม่ไม่ได้")
         except Exception as e:
             print("ทำปกแบบใหม่ไม่ได้ ใช้แบบเรียบ:", e)

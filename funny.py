@@ -35,7 +35,13 @@ Answer JSON only:
 "hurt": true if someone seems seriously injured or it is really tragic,
 "gags": [{{"from": s where the needed setup starts, "peak": [start, end] of the peak (1-5 s, include the reaction right after), "to": s where it stops being interesting, "before": "Thai: what the viewer sees before the peak", "hit": "Thai: what happens at the peak", "x": 0-1, "y": 0-1 (where on screen the peak happens), "score": 1-10}}],
 "end": s where the real footage ends (exclude end card, subscribe screen, black)}}
-At most 4 gags, in time order, not overlapping. Seconds must be precise."""
+One continuous clip: 1-3 gags. A compilation of separate clips: the 5-8 funniest ones, "from"/"to" = that clip only. Time order, not overlapping. Seconds must be precise.
+All Thai text must be correctly spelled everyday Thai."""
+
+LOOK = """These are frames of moments cut from one funny video. For each gag G1..G{n} the frames are in time order, with labels: setup, peak, after.
+Overall: {what}
+Describe only what is really visible, in correctly spelled everyday Thai. Answer JSON only:
+{{"gags": [{{"g": 1, "before": "what is seen in setup", "hit": "what happens at the peak", "after": "what is seen after the peak ('' if nothing new)", "x": 0-1, "y": 0-1 (centre of the funny subject in the peak frames, 0,0 = top left), "ok": true if something funny or striking really happens here}}]}}"""
 
 WRITE = """คุณเป็นคนพากย์คลิปฮาในยูทูบไทย พูดเหมือนเพื่อนที่นั่งดูอยู่ข้างๆ แล้วแซวสด
 คลิปนี้: {what}
@@ -88,6 +94,105 @@ def loud_at(src: Path) -> list[tuple[float, float]]:
     return sorted(out)
 
 
+def cuts(src: Path, dur: float) -> list[float]:
+    """จุดเปลี่ยนฉากของต้นฉบับ (เทียบสี+ภาพย่อห่างกัน 0.4 วิ · วัดกับคลิปรวม 35 ฉาก เจอครบ)"""
+    import numpy as np
+    w, h, g = 18, 32, 3
+    r = subprocess.run(["ffmpeg", "-v", "error", "-t", "180", "-i", str(src), "-an", "-vf", f"fps=8,scale={w}:{h}:flags=area", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], capture_output=True, timeout=60).stdout
+    n = len(r) // (w * h * 3)
+    if n < 12:
+        return [0.0, dur]
+    x = np.frombuffer(r[:n * w * h * 3], np.uint8).reshape(n, h, w, 3).astype(np.float32)
+    hs = np.stack([np.concatenate([np.histogram(f[..., c], 16, (0, 256))[0] for c in range(3)]) for f in x]).astype(np.float32) / (w * h)
+    s = np.abs(hs[g:] - hs[:-g]).sum(1) / 3 + np.abs(x[g:] - x[:-g]).mean((1, 2, 3)) / 127.5
+    pk = [(k + 2) / 8 for k in range(len(s)) if s[k] > 1.3 and s[k] == s[max(0, k - 5):k + 6].max()]
+    return [0.0] + [round(c, 2) for c in pk if .5 < c < dur - .5] + [dur]
+
+
+PICK = """This video is a compilation of {n} separate funny clips. Title: {title}
+You get one strip per clip, labelled S1..S{n}. Each strip shows 6 frames f1..f6 of that clip in time order (left to right).
+Pick the {k} funniest clips where the joke is clearly visible in the frames (fall, fail, silly pose, surprise, funny face). Skip clips that are dark, blurry or where nothing funny is visible.
+Describe only what is really visible, in correctly spelled everyday Thai. Answer JSON only:
+{{"fit": true, "what": "Thai: one sentence, what this compilation is", "why": "Thai: why it is fun", "hurt": false,
+"gags": [{{"s": strip number, "peak": [first peak frame 1-6, last peak frame 1-6], "before": "what is seen before the peak", "hit": "what happens at the peak", "after": "what is seen after, or ''", "x": 0-1, "y": 0-1 (centre of the funny subject inside one frame, 0,0 = top left), "score": 1-10}}]}}"""
+
+
+def compile_(src: Path, shot: list[float], title: str, cap: float) -> dict:
+    """คลิปรวมหลายคลิป: โค้ดแบ่งฉากเอง แล้วให้ AI เลือกจากแถบภาพของแต่ละฉาก → เวลาไม่คลาด (ดูวิดีโอยาวแล้ว AI จำเวลาสลับกัน)"""
+    import eppick as EP
+    sh = [(a, b) for a, b in zip(shot, shot[1:]) if b - a >= 1.6][:40]
+    parts, k = [], min(8, max(5, len(sh) // 3))
+
+    def strip(s):
+        a, b = s
+        r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{a + .15:.2f}", "-t", f"{b - a - .2:.2f}", "-i", str(src), "-an", "-vf", f"fps={6.4 / (b - a - .2):.4f},scale=-2:230,tile=6x1", "-frames:v", "1", "-q:v", "5", "-f", "mjpeg", "-"], capture_output=True, timeout=25)
+        return r.stdout
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(6) as ex:
+        for i, im in enumerate(ex.map(strip, sh), 1):
+            if im:
+                parts += [{"text": f"S{i}"}, {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(im).decode()}}]
+    d = EP._gem(PICK.format(n=len(sh), k=k, title=title[:200] or "-"), parts, cap, 34)
+    out, seen = [], set()
+    for g in d.get("gags") or []:
+        try:
+            i = int(g["s"]) - 1
+            a, b = sh[i]
+            p, q = (min(6, max(1, int(v))) for v in g["peak"][:2])
+            xy = [min(.85, max(.15, float(g[c]))) for c in "xy"]
+            sc = float(g.get("score") or 5)
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+        if i in seen:
+            continue
+        seen.add(i)
+        u = (b - a) / 6
+        pa, pb = a + (p - 1) * u, a + max(p, q) * u
+        pb = min(b - .05, max(pb, pa + 1.2))
+        pa = max(a, min(pa, pb - 1.2))
+        pb = min(pb, pa + 3.5)
+        out.append({"from": round(max(a + .1, pa - 5), 2), "peak": [round(max(a + .1, pa), 2), round(pb, 2)], "to": round(min(b - .05, pb + 3), 2),
+                    "before": str(g.get("before") or ""), "hit": str(g.get("hit") or ""), "after": str(g.get("after") or ""), "xy": xy, "score": sc})
+    d["gags"] = sorted(out, key=lambda g: g["from"])
+    return d
+
+
+def verify(src: Path, d: dict, cap: float) -> None:
+    """ดูภาพจริงของแต่ละมุกอีกรอบ: คลิปยาว AI จำเวลาสลับกัน (เคยแซวแมวติดถุงทับภาพคนเต้น) → เขียนใหม่จากสิ่งที่เห็น + จุดซูม"""
+    import eppick as EP
+    parts, gs = [], d["gags"]
+    for i, g in enumerate(gs, 1):
+        a, (p, q), b = g["from"], g["peak"], g["to"]
+        ts = [("setup", a + .15), ("setup", (a + p) / 2), ("peak", p + .15 * (q - p)), ("peak", (p + q) / 2), ("peak", q - .1), ("after", (q + b) / 2), ("after", b - .15)]
+        if len(gs) > 4:
+            ts = [ts[0], ts[2], ts[3], ts[4], ts[6]]
+        for lab, t in ts:
+            if lab == "after" and b - q < .5 or lab == "setup" and p - a < .4:
+                continue
+            r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0, t):.2f}", "-i", str(src), "-frames:v", "1", "-vf", "scale=-2:320", "-q:v", "5", "-f", "mjpeg", "-"], capture_output=True, timeout=15)
+            if r.stdout:
+                parts += [{"text": f"G{i} {lab}"}, {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(r.stdout).decode()}}]
+    t0 = time.time()
+    try:
+        got = EP._gem(LOOK.format(n=len(gs), what=d.get("what") or "-"), parts, cap, 22).get("gags") or []
+    except Exception as e:
+        print("🤣 ดูภาพมุกซ้ำไม่ได้:", str(e)[:100])
+        return
+    for x in got:
+        try:
+            g = gs[int(x["g"]) - 1]
+            for k in ("before", "hit", "after"):
+                g[k] = str(x.get(k) or g.get(k) or "")
+            g["xy"] = [min(.85, max(.15, float(x[k]))) for k in "xy"]
+            if x.get("ok") is False:
+                g["score"] = min(g["score"], 2)
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+    if len(gs) > 2:
+        d["gags"] = [g for g in gs if g["score"] > 2] or gs[:1]
+    print(f"⏱ 🤣 ดูภาพจริงของมุกซ้ำ {time.time() - t0:.0f} วิ → {len(d['gags'])} มุก · " + " | ".join(g["hit"][:40] for g in d["gags"]))
+
+
 def _parts(video: Path) -> list[dict]:
     return [{"inline_data": {"mime_type": "video/mp4", "data": base64.b64encode(video.read_bytes()).decode()}}]
 
@@ -105,7 +210,16 @@ def _stills(src: Path, dur: float) -> list[dict]:
 
 def watch(src: Path, video: Path | None, segs: list[dict], title: str, dur: float, cap: float = 50) -> dict:
     t0 = time.time()
-    loud = loud_at(src)
+    loud, shot = loud_at(src), cuts(src, dur)
+    long_ = sorted(b - a for a, b in zip(shot, shot[1:]))
+    if video and len(shot) >= 8 and 1.5 <= long_[len(long_) // 2] <= 15 and sum(_n(x["text"]) for x in segs) / max(1, dur) < 6:
+        try:
+            d = compile_(src, shot, title, cap * .8)
+            if len(d["gags"]) >= 3:
+                print(f"⏱ 🤣 คลิปรวม {len(shot) - 1} ฉาก เลือก {len(d['gags'])} มุก · {time.time() - t0:.0f} วิ · " + " | ".join(f"{g['peak'][0]:.0f}s {g['hit'][:36]}" for g in d["gags"]))
+                return d
+        except Exception as e:
+            print("🤣 เลือกมุกจากคลิปรวมไม่ได้ (ดูทั้งคลิปแทน):", str(e)[:120])
     pr = WATCH.format(title=title[:200] or "-", dur=dur, loud=", ".join(f"{t:.1f}" for t, _ in loud) or "-",
                       text="\n".join(f"[{s['start']:.1f}-{s['end']:.1f}] {s['text']}" for s in segs)[:3500] or "(no speech)")
     d: dict = {}
@@ -119,19 +233,22 @@ def watch(src: Path, video: Path | None, segs: list[dict], title: str, dur: floa
         import eyes as EY
         if EY.ready():
             d = P._parse_json(EY.ask(pr, _stills(src, dur), timeout=max(15, cap - (time.time() - t0))))
-    d["gags"] = tidy(d, loud, dur)
+    d["gags"] = tidy(d, loud, dur, shot)
+    if d["gags"] and d.get("fit") is not False:
+        verify(src, d, 28)
     print(f"⏱ 🤣 ดูคลิป: {str(d.get('what'))[:90]} · เข้าแนวปั่น: {d.get('fit')} · มุก {len(d['gags'])} · พีค {[g['peak'] for g in d['gags']]} · {time.time() - t0:.0f} วิ")
     return d
 
 
-def tidy(d: dict, loud: list, dur: float) -> list[dict]:
+def tidy(d: dict, loud: list, dur: float, shot: list[float] | None = None) -> list[dict]:
     """ตัวเลขจาก AI → มุกที่ใช้ได้จริง: เวลาอยู่ในคลิป ไม่ทับกัน พีคยาว 1-5 วิ และขยับไปคลุมจุดเสียงพุ่งที่ใกล้ที่สุด"""
     try:
         end = min(dur, float(d.get("end") or dur))
     except (TypeError, ValueError):
         end = dur
-    if end < .4 * dur:
+    if end < .4 * dur or end > dur - 3.5:  # ท้ายคลิปสั้นๆ มักเป็นมุกปิดของเขาเอง ไม่ใช่หน้าจบช่อง
         end = dur
+    many = len(d.get("gags") or []) > 3  # คลิปรวม: แต่ละมุกอยู่ในฉากของมันเอง
     out: list[dict] = []
     for g in d.get("gags") or []:
         try:
@@ -144,10 +261,19 @@ def tidy(d: dict, loud: list, dur: float) -> list[dict]:
         a, b = max(0.0, a), min(end, b)
         if a >= end - .3:
             continue
-        near = [t_ for t_, _ in loud if a - 1.5 <= t_ <= b + 1.5]
+        s0, s1 = 0.0, end
+        if many and shot:  # ฉากที่ทับกับพีคมากที่สุด → ปู/ตบอยู่ในฉากเดียวกัน
+            s0, s1 = max(zip(shot, shot[1:]), key=lambda s: min(b, s[1]) - max(a, s[0]))
+            s1 = min(s1, end)
+            a, b = max(a, s0), min(b, s1)
+            f, t = max(s0, min(f, a - 5) if a - s0 < 7 else a - 5), min(s1, b + 3)
+            if a - s0 < .8 and s1 - s0 > 3:  # พีคติดต้นฉาก = เวลาคลาด → กลางฉากไปท้ายฉาก
+                a, b = s0 + .45 * (s1 - s0), min(s1, s0 + .45 * (s1 - s0) + 3)
+                t = min(s1, b + 3)
+        near = [t_ for t_, _ in loud if max(s0, a - 1.5) <= t_ <= min(s1, b + 1.5)]
         if near:
             a, b = min(a, near[0] - .4), max(b, near[-1] + .9)
-        a, b = max(0.0, a), min(end, max(b, a + 1.2))
+        a, b = max(s0, a), min(s1, max(b, a + 1.2))
         if b - a > 5.5:
             b = a + 5.5
         f = max(out[-1]["to"] if out else 0.0, min(f, a))
@@ -155,7 +281,9 @@ def tidy(d: dict, loud: list, dur: float) -> list[dict]:
         if a < f:
             continue
         out.append({"from": round(f, 2), "peak": [round(a, 2), round(b, 2)], "to": round(t, 2), "before": str(g.get("before") or ""), "hit": str(g.get("hit") or ""), "xy": xy, "score": sc})
-    return out[:4]
+    if out and not many and end - out[-1]["to"] < 6:  # ภาพหลังมุกสุดท้ายยังเหลือ → ใช้ปิดคลิป ไม่ค้างภาพ
+        out[-1]["to"] = round(end, 2)
+    return out[:8]
 
 
 # ───────── วางช่องแซว ─────────
@@ -187,7 +315,7 @@ def slots(gags: list[dict], segs: list[dict]) -> list[dict]:
         a, pk = g["from"], g["peak"]
         pre = pk[0] - a
         t = a
-        if i == 0 or pre >= 2.0:  # ประโยคเปิด: คลิปแรกต้องมีเสมอ (พีคมาเร็ว = ค้างภาพแรกระหว่างพูด)
+        if i == 0 or pre >= 1.8:  # ประโยคเปิด: คลิปแรกต้องมีเสมอ (พีคมาเร็ว = ค้างภาพแรกระหว่างพูด)
             r = min(3.4, max(1.8, pre - .4))
             out.append({"k": "pre", "g": i, "t": a, "room": r})
             t = a + r + 2.6
@@ -200,9 +328,10 @@ def slots(gags: list[dict], segs: list[dict]) -> list[dict]:
                 t += .5
         if i == best:
             out.append({"k": "again", "g": i, "t": pk[0], "room": min(2.4, pk[1] - pk[0]) / SLOWMO - .5})
-        elif i < len(gags) - 1 and g["to"] - pk[1] >= 1.5:
+        elif i < len(gags) - 1 and g["to"] - pk[1] >= (1.0 if pre < 2 else 2.2):
             out.append({"k": "react", "g": i, "t": pk[1], "room": min(2.6, g["to"] - pk[1])})
-    out.append({"k": "close", "g": len(gags) - 1, "t": gags[-1]["peak"][1], "room": 4.0})
+    left = gags[-1]["to"] - gags[-1]["peak"][1]
+    out.append({"k": "close", "g": len(gags) - 1, "t": gags[-1]["peak"][1], "room": min(4.0, left) if left > 2.2 else 3.6})
     for s in out:
         s["max"] = max(16, int(s["room"] * CPS))
     return out
@@ -225,7 +354,7 @@ def write(d: dict, gags: list[dict], sl: list[dict], segs: list[dict], provider:
     t0 = time.time()
     left = lambda: cap - (time.time() - t0)
     name = {"pre": "ก่อนพีค", "react": "หลังพีคมุกนี้", "again": "ย้ำมุก (ภาพสโลว์ซ้ำ)", "close": "ปิดคลิป"}
-    gtx = "".join(f"มุก {i}: ก่อนพีคเห็น {g['before']} · ตอนพีค {g['hit']}\n" for i, g in enumerate(gags, 1))
+    gtx = "".join(f"มุก {i}: ก่อนพีคเห็น {g['before']} · ตอนพีค {g['hit']}" + (f" · หลังพีคเห็น {g['after']}" if g.get("after") else "") + "\n" for i, g in enumerate(gags, 1))
     stx = "\n".join(f"ช่อง {i} [{name[s['k']]} มุก {s['g'] + 1}] ไม่เกิน {s['max']} ตัวอักษร" for i, s in enumerate(sl, 1))
     used = [s for s in segs if any(g["from"] - .2 <= s["start"] < g["to"] for g in gags)][:40]
     th = ""
@@ -283,7 +412,7 @@ def clips(gags: list[dict], sl: list[dict], lines: dict) -> list[dict]:
             e = max(e, s["t"] + .5)
             out.append({"start": round(s["t"], 2), "end": round(e, 2), "narration": say[i], "orig_vol": DUCK, "fun": "say", "stop": pk[0]})
             at = e
-        real(min(at, pk[0]), pk[1], score=100 * g["score"], mark=round(pk[0] + .35 * (pk[1] - pk[0]), 2), peak=True)
+        real(min(at, pk[0]), pk[1], score=100 * g["score"], mark=round(max(g["from"], pk[0] - .15), 2), peak=True)
         at = pk[1]
         for i, s in enumerate(sl, 1):
             if s["g"] != g_i or s["k"] == "pre":
@@ -294,9 +423,14 @@ def clips(gags: list[dict], sl: list[dict], lines: dict) -> list[dict]:
                 out.append({"start": round(m - h, 2), "end": round(m + h, 2), "narration": say[i], "orig_vol": .5, "fun": "replay", "where": g["xy"]})
             else:
                 e = min(g["to"], at + _n(say[i]) / CPS + .5)
-                if e - at < .5:  # ภาพหมดแล้ว → ปิดคลิปบนภาพหลังพีค (ค้างเฟรมท้าย)
-                    at = max(g["from"], pk[1] - .6)
-                    e = pk[1]
+                if s["k"] == "close" and g["to"] - at < min(2.2, _n(say[i]) / CPS):  # ภาพหลังพีคไม่พอ → ปิดบนภาพช่วงปูของมุกเด็ด ไม่ค้างเฟรม
+                    b = max(gags, key=lambda x: x["score"])
+                    b = b if b["to"] - b["from"] > 2.5 else max(gags, key=lambda x: x["to"] - x["from"])
+                    at, e = b["from"], b["to"]
+                    out.append({"start": round(at, 2), "end": round(e, 2), "narration": say[i], "orig_vol": .2, "fun": "say", "stop": e})
+                    continue
+                if e - at < .5:
+                    continue
                 out.append({"start": round(at, 2), "end": round(e, 2), "narration": say[i], "orig_vol": DUCK, "fun": "say", "stop": max(g["to"], e)})
                 at = e
         if g_i < len(gags) - 1:
@@ -309,7 +443,7 @@ def run(src: Path, video: Path | None, segs: list[dict], title: str, dur: float,
     """แผนตัดต่อแบบปั่น · None = ไม่ใช่แนวนี้ หรือ AI ไม่ว่าง"""
     t0 = time.time()
     try:
-        d = seen or watch(src, video, segs, title, dur, cap * .55)
+        d = seen or watch(src, video, segs, title, dur, cap * .5)
         if not d["gags"] or not (force or d.get("fit") is not False):
             return None
         g = trim(d["gags"], max(15.0, target))
