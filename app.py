@@ -1555,6 +1555,8 @@ def _match_new(jid: str) -> None:
     def prog(pct, msg):
         save(jid, foot={"status": "working", "progress": round(pct), "message": msg})
     try:
+        if _ep_footage(jid, list((jobs[jid].get("opts") or {}).get("foot_urls") or []), prog):  # 📺 มีเพลย์ลิสต์: เลือกตอน+ฉากใหม่ (ตอนที่โหลดแล้วไม่โหลดซ้ำ)
+            return
         sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
         vids = [f for k in ("footage", "footage2") if (d / k).is_dir() for f in sorted((d / k).iterdir()) if f.suffix.lower() in VID_EXT]
         n = _vis_footage(jid, sh, vids, prog)

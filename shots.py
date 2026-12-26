@@ -147,10 +147,11 @@ def suggest(shots: list[dict], provider: str, title: str = "", progress=lambda p
     body = [s for s in shots if not s.get("head")]
     if provider in ("", "none"):
         return 0
-    got = 0
-    for k in range(0, len(body), 35):
-        part = body[k:k + 35]
-        progress(78 + 12 * k / max(1, len(body)), f"AI แนะนำภาพช็อต {k + 1}-{k + len(part)} จาก {len(body)}")
+    from concurrent.futures import ThreadPoolExecutor
+    done = [0]
+
+    def one(k: int) -> int:
+        part, got = body[k:k + 35], 0
         lines = "\n".join(f"{k + n + 1} · {s['text'][:200]}" for n, s in enumerate(part))
         data = {}
         for t in range(2):  # เคยพลาดชุดแรกชุดเดียว → 35 ช็อตแรกไม่มีคำค้นภาพเลย
@@ -174,7 +175,12 @@ def suggest(shots: list[dict], provider: str, title: str = "", progress=lambda p
                 s["search"] = str(it.get("search") or "")[:120]
                 s["onscreen"] = str(it.get("onscreen") or "")[:60]
                 got += 1
-    return got
+        done[0] += len(part)
+        progress(78 + 12 * done[0] / max(1, len(body)), f"AI แนะนำภาพ {done[0]}/{len(body)} ช็อต")
+        return got
+    progress(78, f"AI แนะนำภาพ {len(body)} ช็อต")
+    with ThreadPoolExecutor(3) as ex:  # ถามพร้อมกัน (เดิมทีละชุด คลิป 11 นาทีเสีย 3.5 นาที)
+        return sum(ex.map(one, range(0, len(body), 35)))
 
 
 # ───────────────────────── 4) ไฟล์ผลลัพธ์ ─────────────────────────

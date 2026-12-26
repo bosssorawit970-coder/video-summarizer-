@@ -289,7 +289,11 @@ def _keys(ep: int, v: Path, out: Path) -> list[dict]:
     r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-skip_frame", "nokey", "-show_entries", "frame=best_effort_timestamp_time",
                         "-of", "csv=p=0", str(v)], capture_output=True, text=True, timeout=120)
     ts = [float(x.strip(", ")) for x in r.stdout.split() if re.match(r"[\d.]+", x)]
-    P.run(["ffmpeg", "-y", "-v", "error", "-skip_frame", "nokey", "-i", str(v), "-an", "-vsync", "0", "-vf", "scale=480:-2", "-q:v", "4", str(out / f"e{ep:04}_%05d.jpg")], timeout=180)
+    for sync in (["-fps_mode", "passthrough"], ["-vsync", "0"]):  # ffmpeg ใหม่ตัด -vsync ออกแล้ว · รุ่นเก่าไม่รู้จัก -fps_mode
+        r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-skip_frame", "nokey", "-i", str(v), "-an", *sync, "-vf", "scale=480:-2", "-q:v", "4", str(out / f"e{ep:04}_%05d.jpg")],
+                           capture_output=True, timeout=240)
+        if not r.returncode:
+            break
     fs = sorted(out.glob("e*.jpg"))
     n = min(len(ts), len(fs))
     dur = float(P.probe(v)["duration"] or 0)
