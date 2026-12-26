@@ -94,7 +94,7 @@ def sections(lines: list[tuple], total: float, title: str = "", provider: str = 
                 qs = [q for q in qs if q][:2]
                 if 0 <= k < len(lines) and qs:
                     fl = [f for f in s.get("feels") or [] if f in ML.FEELS][:3]
-                    out.append({"a": 0.0 if not out else float(lines[k][0]), "mood": str(s.get("mood") or "")[:14], "queries": qs,
+                    out.append({"a": 0.0 if not out else float(lines[k][0]), "mood": ML.thai_mood(str(s.get("mood") or ""), fl), "queries": qs,
                                 "feels": fl, "energy": int(s["energy"]) if str(s.get("energy")) in "12345" and str(s.get("energy")) else 0})
         except Exception as e:
             print("🎼 AI แบ่งช่วงเพลงไม่ได้ ใช้คำในบทแทน:", str(e)[:120])
@@ -170,6 +170,8 @@ def _rank(files: list[Path], text: str) -> list[Path]:
         E = SM.audio_emb(files)
         q = SM.audio_text_emb([f"{text} instrumental background music", "a person singing vocals", "speech, a person talking"])
         sc = E @ q[0] - 0.6 * (E @ q[1:].T).max(1).clip(0)
+        for k, f in enumerate(files):  # คลังเพลงเรียงตามอารมณ์ที่คนแต่งระบุมาแล้ว → การ์ดจอเปลี่ยนลำดับเมื่อต่างชัดเท่านั้น
+            sc[k] -= 0.03 * k if f.name.startswith(ML.MARK) else 0
         ok = E @ q[0] > (E @ q[1:].T).max(1)  # ฟังแล้วเหมือนมีคนร้อง/พูดมากกว่าดนตรี = ไม่ใช้
         return [files[k] for k in (-sc).argsort() if ok[k]]
     except Exception as e:

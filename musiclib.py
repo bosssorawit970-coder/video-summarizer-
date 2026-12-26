@@ -43,6 +43,9 @@ MOODS = [
 THAI = {"เศร้า": ["Somber", "Calming"], "ลึกลับ": ["Mysterious", "Suspenseful"], "ยิ่งใหญ่": ["Epic", "Intense"], "ฮึกเหิม": ["Driving", "Uplifting"],
         "อบอุ่น": ["Relaxed", "Bright"], "ล้ำสมัย": ["Mystical", "Mysterious"], "ย้อนอดีต": ["Somber", "Mystical"], "ขำขัน": ["Humorous", "Bouncy"],
         "เล่าเรื่อง": ["Grooving", "Relaxed"]}
+FEEL_TH = {"Mysterious": "ลึกลับ", "Suspenseful": "ลุ้น", "Eerie": "หลอน", "Unnerving": "น่ากลัว", "Dark": "มืดหม่น", "Epic": "ยิ่งใหญ่", "Intense": "เข้มข้น",
+           "Action": "ตื่นเต้น", "Driving": "เร่งเร้า", "Aggressive": "ดุดัน", "Somber": "เศร้า", "Calming": "สงบ", "Relaxed": "ผ่อนคลาย", "Uplifting": "มีหวัง",
+           "Bright": "สดใส", "Bouncy": "สนุก", "Grooving": "เพลินๆ", "Humorous": "ขำขัน", "Mystical": "เวทมนตร์"}
 OPP = {"Humorous": 2.5, "Bouncy": 1.5, "Bright": 1.2, "Aggressive": 1.5, "Unnerving": 1.5, "Eerie": 1.2, "Epic": 0.8, "Somber": 0.8, "Dark": 0.6, "Grooving": 0.7}
 _lock = threading.Lock()
 _mem: list[dict] = []
@@ -226,6 +229,13 @@ def _used(root: Path, add: list[str] | None = None) -> list[str]:
         except OSError:
             pass
     return got
+
+
+def thai_mood(m: str, feels: list[str]) -> str:
+    """ป้ายอารมณ์บนไทม์ไลน์เป็นไทยเสมอ (AI ในเครื่องชอบตอบอังกฤษ)"""
+    if re.search(r"[ก-๙]", m):
+        return m[:14]
+    return next((FEEL_TH[f] for f in feels if f in FEEL_TH), "เล่าเรื่อง")
 
 
 def feels_of(s: dict) -> list[str]:
