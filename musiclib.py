@@ -299,6 +299,8 @@ def settle(s: dict, text: str) -> dict:
         s["feels"], s["mood"] = list(fl), thai_mood("", fl)
         s["queries"] = [f"{fl[0].lower()} cinematic", f"{fl[-1].lower()} background"]
         s["energy"] = {"Intense": 5, "Epic": 5, "Somber": 1, "Mysterious": 2, "Eerie": 2, "Uplifting": 3, "Humorous": 3, "Mystical": 2, "Relaxed": 2}.get(fl[0], 0)
+    elif fl and n >= 3 and lead >= 1:  # เห็นตรงกันบางส่วน (AI ว่า เศร้า+น่ากลัว · บทว่าเศร้า) → ตัดส่วนที่บทไม่รองรับออก
+        s["feels"] = [f for f in ai if f in fl] + [f for f in fl if f not in ai][:1]
     return s
 
 
