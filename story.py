@@ -1815,15 +1815,18 @@ def fix_weak(plan: dict, scene_dir: Path) -> tuple[int, list[int]]:
     คืน (จำนวนฉากที่เปลี่ยน, เลขฉากที่ยังไม่ตรงและไม่มีตัวเลือกดีกว่า)"""
     swapped, still = 0, []
     used = {x.get("img") for x in plan.get("scenes") or []}
+    seen = [_ahash(scene_dir / n) for n in used if n]  # ภาพเดียวกันคนละชื่อไฟล์ก็นับว่าซ้ำ
     for k, x in enumerate(plan.get("scenes") or []):
         m = x.get("opt_match") or {}
         cur = m.get(x.get("img"))
         if cur is None or cur >= MATCH_WEAK or x.get("img_locked") or x.get("ref_direct") or x.get("ref") or x.get("footage"):
             continue
-        best = max(((v, n) for n, v in m.items() if n != x.get("img") and n not in used and (scene_dir / poster(n)).is_file()), default=None)
+        cand = sorted(((v, n) for n, v in m.items() if n != x.get("img") and n not in used and (scene_dir / poster(n)).is_file()), reverse=True)
+        best = next(((v, n) for v, n in cand if not any(_same(_ahash(scene_dir / n), h) for h in seen)), None)
         if best and best[0] >= MATCH_WEAK + 0.01 and best[0] - cur >= 0.015:
             print(f"🎯 ฉาก {k + 1}: เปลี่ยนภาพที่ไม่ตรง ({cur:.3f}) เป็นตัวเลือกที่ตรงกว่า ({best[0]:.3f})")
             used.add(best[1])
+            seen.append(_ahash(scene_dir / best[1]))
             x["img"] = best[1]
             swapped += 1
         else:

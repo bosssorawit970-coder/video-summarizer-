@@ -855,6 +855,9 @@ def _fill_mixed(scenes: list[dict], sc: list[dict], sd: Path, topic: str, progre
                         queries[grp[k]] = str(it["search"])[:80]
         except Exception as e:
             print("AI แยกภาพจริง/วาดไม่ได้ ใช้กติกาง่ายๆ แทน:", str(e)[-160:])
+    if P.answered_by() == "big":
+        import eyes as EY
+        EY.free()  # คืนการ์ดจอก่อนเลือก/วาดภาพ
     for i in want:
         if i not in kinds:  # ไม่มี AI → ช็อตที่มีชื่อ/ปีในคำค้น = ภาพจริง ที่เหลือวาดจากคำค้น
             q = sc[i].get("search") or ""

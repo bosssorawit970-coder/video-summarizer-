@@ -736,7 +736,10 @@ def _gpu_busy_painting() -> bool:
     """การ์ดจอกำลังถือโมเดลวาดภาพอยู่ → Ollama จะช้ามาก (หน่วยความจำ 8GB ไม่พอทั้งคู่) อย่าให้งานเล็กไปรอ"""
     try:
         import imagegen
-        return imagegen._pipe is not None
+        if imagegen._pipe is None:
+            return False
+        # การ์ดจอ 8 GB: โมเดลวาดภาพกินการ์ดจอเฉพาะตอนกำลังวาด (เดิมวาดไป 1 ครั้ง = AI ในคอมถูกข้ามจนกว่าจะเปิดโปรแกรมใหม่)
+        return not imagegen._offload or imagegen._lock.locked()
     except Exception:
         return False
 

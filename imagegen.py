@@ -38,6 +38,7 @@ if os.environ.get("IMAGE_MODEL"):
 _pipe = None
 _pipe_err: str | None = None
 _model = ""
+_offload = False  # โหลดขึ้นการ์ดจอทีละส่วน → ตอนไม่ได้วาด โมเดลอยู่ใน RAM ไม่กินการ์ดจอ
 _lock = threading.Lock()
 
 
@@ -52,9 +53,12 @@ def _small_vram(torch) -> bool:
 def _fit_gpu(pipe, torch):
     """VRAM น้อย → ย้ายเฉพาะส่วนที่กำลังใช้ขึ้นการ์ดจอทีละส่วน (ตัวอ่านคำสั่ง → ตัววาด → ตัวถอดภาพ) ไม่ล้น
     VRAM เยอะ → ใส่การ์ดจอทั้งชุด (เร็วสุด) · ทำ offload ไม่ได้ (ไม่มี accelerate) → แบบเดิม"""
+    global _offload
+    _offload = False
     if _small_vram(torch):
         try:
             pipe.enable_model_cpu_offload()
+            _offload = True
             print("การ์ดจอ VRAM น้อย → โหลดโมเดลขึ้นการ์ดจอทีละส่วน (กันล้นไป RAM)")
             return pipe
         except Exception as e:

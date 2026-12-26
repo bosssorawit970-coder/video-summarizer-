@@ -565,6 +565,9 @@ def _analyze_story(jid: str) -> dict:
             SK.fix(plan, ST.FACTS.t or "", lambda m: save(jid, step="plan", progress=18, message=m), provider=o["provider"])
         except Exception as e:
             print("🔎 ตรวจคำค้นภาพไม่ได้:", str(e)[-150:])
+        if P.answered_by() == "big":  # รุ่นใหญ่ในคอมเพิ่งใช้การ์ดจอ → คืนก่อนหาภาพ/วาดภาพ
+            import eyes as EY
+            EY.free()
     if source:
         plan["source"] = {k: source[k] for k in ("site", "url", "title")}
     if o.get("editorial"):  # 📰 สารคดีนิตยสาร: ทุกฉากใช้ภาพจริง (Wikimedia Commons ก่อน) ไม่ให้ AI วาดหน้าคนจริง

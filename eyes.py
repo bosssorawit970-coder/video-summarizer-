@@ -84,6 +84,18 @@ def ready() -> bool:
     return bool(model()) and not P._gpu_busy_painting()
 
 
+def free() -> None:
+    """คืนการ์ดจอทันที (ก่อนขั้นวาดภาพ/การ์ดจอเลือกภาพ) — ไม่ได้โหลดอยู่ก็ไม่มีผล"""
+    if not _M["name"]:
+        return
+    try:
+        req = urllib.request.Request(f"{P.OLLAMA_URL}/api/generate", data=json.dumps({"model": _M["name"], "keep_alive": 0}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=8).read()
+    except Exception as e:
+        print("คืนการ์ดจอจากตาสำรองไม่ได้:", str(e)[:100])
+
+
 def ask(prompt: str, parts: list | None = None, timeout: float = 60, name: str = "", keep: str = "60s") -> str:
     """ถามพร้อมภาพ · parts รูปแบบเดียวกับที่ส่ง Gemini ({"text"} / {"inline_data"}) · ข้อความก่อนภาพ = ป้ายของภาพนั้น"""
     name = name or model() or ""
