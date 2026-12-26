@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-CAP = 40.0          # เพดานเวลาต่อคลิป (วิ)
+CAP = 75.0          # เพดานเวลาต่อคลิป (วิ)
 W_MAX = 960         # ความกว้างที่ LaMa ทำงาน (ภาพใหญ่กว่านี้ย่อลง เติมเฉพาะตรงซับ ที่เหลือคมเท่าเดิม)
 CHUNK = 48          # อ่านทีละกี่เฟรม
 _m: dict = {}

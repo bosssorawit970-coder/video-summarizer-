@@ -1301,9 +1301,12 @@ def blur_captions(video: Path, out: Path, dur: float, cb: tuple | None = None) -
     spans = [(s, e) for s, e in glue]
     whole = sum(e - s for s, e in spans) >= 0.7 * dur or len(spans) > 40
     en = "" if whole else ":enable='" + "+".join(f"between(t,{s:.2f},{e:.2f})" for s, e in spans) + "'"
-    fc = (f"[0:v]split[a][b];[b]crop=iw:trunc(ih*{y1 - y0:.4f}/2)*2:0:trunc(ih*{y0:.4f}/2)*2,"
-          f"boxblur=luma_radius=min(h\\,w)/4:luma_power=3,eq=brightness=-0.06[bl];"
-          f"[a][bl]overlay=0:trunc(H*{y0:.4f}/2)*2{en}[v]")
+    i0 = P.probe(video)
+    W, H = int(i0["width"]) // 2 * 2, int(i0["height"]) // 2 * 2
+    top, bh = int(H * y0) // 2 * 2, max(8, int(H * (y1 - y0)) // 2 * 2)
+    bh = min(bh, H - top)  # ย่อเล็กแล้วขยาย = เบลอ (ตัวเลขตายตัว — boxblur เดิมล้มกับคลิปบางขนาดบนคอมบอส → ซับอังกฤษซ้อนซับไทย)
+    fc = (f"[0:v]split[a][b];[b]crop={W}:{bh}:0:{top},scale={max(4, W // 40)}:{max(2, bh // 40)}:flags=area,scale={W}:{bh}:flags=bicubic,"
+          f"drawbox=c=black@0.15:t=fill[bl];[a][bl]overlay=0:{top}{en}[v]")
     try:
         P.run(["ffmpeg", "-y", "-hide_banner", "-i", str(video), "-filter_complex", fc, "-map", "[v]", "-map", "0:a?",
                "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-c:a", "copy", str(out)], timeout=180)
@@ -1311,6 +1314,6 @@ def blur_captions(video: Path, out: Path, dur: float, cb: tuple | None = None) -
               + ("ทั้งคลิป" if whole else f"{len(spans)} ช่วง"))
         return out
     except Exception as e:
-        print("เบลอซับฝังไม่ได้ (ใช้คลิปเดิม):", str(e)[-150:])
+        print("เบลอซับฝังไม่ได้ (ใช้คลิปเดิม):", str(e)[:500])
         out.unlink(missing_ok=True)
         return None

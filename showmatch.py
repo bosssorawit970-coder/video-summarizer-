@@ -146,6 +146,7 @@ def match(plan: dict, src: Path, dur: float, work: Path) -> int:
     """ใส่ c["show"] ให้ช่วงที่ควรเปลี่ยนภาพ → จำนวนช่วงที่เปลี่ยน"""
     import footage as FT
     import smart as SM
+    from PIL import Image
     clips = plan.get("clips") or []
     talk = [c for c in clips if not c.get("keep_audio") and (c.get("narration") or "").strip()]
     if len(talk) < 1 or dur < 12 or dur > 3 * 3600 or not SM.ready():
@@ -178,10 +179,15 @@ def match(plan: dict, src: Path, dur: float, work: Path) -> int:
                 if ks and float(np.mean([bad[k] for k in ks])) >= 0.7:
                     clips.remove(c)
                     print(f"🙅 ตัดช่วงคนพูดหน้ากล้องออก {c['start']:.0f}-{c['end']:.0f} วิ")
+        card = np.array([any(a - step <= k * step <= b + step / 2 for a, b in plan.get("skip") or []) for k in range(len(fs))], bool)  # แผ่นชื่อเรื่อง/โลโก้เต็มจอ
+        lum = np.array([float(np.asarray(Image.open(f).convert("L").resize((48, 48))).mean()) for f in fs])  # จอดำ/เฟด
+        card |= lum < 9
+        if card.mean() < 0.6:
+            bad = bad | card
         sh = shots(len(fs), step, dur, cuts, E, bad)
         if len(sh) < 2:
             return 0
-        res = pick(clips, S, sh, step, GAIN if frac >= 0.15 else 0.07)
+        res = pick(clips, S, sh, step, 0.0 if plan.get("critic") else GAIN if frac >= 0.15 else 0.07)  # บทวิจารณ์ไม่ได้เล่าตามเวลา → เลือกภาพตามที่พูดเต็มที่
         n = 0
         for c, p in zip(clips, res):
             c.pop("show", None)

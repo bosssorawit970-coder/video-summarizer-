@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pipeline as P
 
 CAP = 110.0
-CPS = 11.5  # ตัวอักษร (ไม่นับช่องว่าง) ต่อวินาที
+CPS = 13.0  # วัดจากคลิปจริง: Paxa 13 · Edge เร็ว 10% 14.7 · ตัวอักษร (ไม่นับช่องว่าง) ต่อวินาที
 
 LOOK = """Watch out for clickbait. A Thai channel wants to react to and review the video below. Read the title and the transcript.
 Title: {title}
@@ -44,7 +44,7 @@ WRITE = """คุณคือเจ้าของช่อง YouTube ไทย
 คำถอดเสียงต้นฉบับ (เลขท่อน · เวลา):
 {text}
 
-เขียนบทพากย์ใหม่ทั้งคลิป {n} ท่อน รวมประมาณ {chars} ตัวอักษร (ท่อนละ 45-150) เรียงตามนี้
+เขียนบทพากย์ใหม่ทั้งคลิป {n} ท่อน รวมไม่เกิน {ask} ตัวอักษร ท่อนละ 1-2 ประโยคสั้น ไม่เกิน {each} ตัวอักษร (hook กับ close ไม่เกิน 70) เรียงตามนี้
 1. hook: 1 ท่อน ตั้งคำถามหรือภาพที่ชวนอึ้งที่สุด ห้ามขึ้นต้นด้วย "คลิปนี้"
 2. fact: 2-3 ท่อน เฉพาะเรื่องที่น่าทึ่งที่สุดในคลิป ใช้ตัวเลข/ชื่อจริงจากคลิป ห้ามเล่าเรื่องที่คนรู้อยู่แล้ว
 3. answer: 1-2 ท่อน ตอบ "{promise}" ให้ชัดว่าเกิดอะไรขึ้น จบยังไง คนฟังต้องได้คำตอบโดยไม่ต้องเดา{gap}
@@ -53,7 +53,9 @@ WRITE = """คุณคือเจ้าของช่อง YouTube ไทย
 6. close: 1 ท่อนสั้น ถามคนดูด้วยคำถามเฉพาะของเรื่องนี้ ที่ตอบได้ด้วยประโยคเดียว
 
 กติกา
-- ภาษาพูดลื่นๆ เหมือนเล่าให้เพื่อนฟัง แต่ละท่อนต่อกัน ไม่ซ้ำความ แทนตัวเองว่า "เรา" ห้ามใช้ ผม/ฉัน/บอส ห้ามอีโมจิ
+- คำถอดเสียงมาจากเครื่อง อาจถอดผิด นั่นไม่ใช่ความผิดของคลิป ห้ามติเรื่องนี้ และห้ามพูดคำว่า ทรานสคริปต์/คำถอดเสียง/บทความอ้างอิง/ข้อมูลเสริม ในบท
+- ห้ามติเรื่องที่ไม่แน่ใจ ห้ามพูดขัดกันเอง เรื่องที่ยังไม่ได้ยืนยันให้พูดเผื่อไว้ (น่าจะ/ตามหลักแล้ว)
+- ภาษาพูดลื่นๆ เหมือนเล่าให้เพื่อนฟัง แต่ละท่อนต่อกัน ไม่ซ้ำความ แทนตัวเองว่า "เรา" ห้ามใช้ ผม/ฉัน/บอส ห้ามลงท้าย ครับ/ค่ะ ห้ามอีโมจิ
 - ตัวเลขเขียนให้อ่านง่าย · ห้ามแต่งข้อเท็จจริงที่ไม่มีในคลิปหรือในข้อมูลเสริม · เรื่องแต่ง/อนิเมะ ห้ามเดาเนื้อเรื่องที่ไม่ได้เล่า
 - seg = ท่อนของคำถอดเสียงที่ภาพเข้ากับบทท่อนนั้นที่สุด · see = ภาพที่ควรเห็น ภาษาอังกฤษไม่เกิน 12 คำ เป็นสิ่งที่น่าจะมีในคลิป
 {fix}
@@ -64,9 +66,11 @@ WRITE = """คุณคือเจ้าของช่อง YouTube ไทย
 JUDGE = """คำถาม: {promise}
 บทพากย์: {story}
 
-อ่านบทอย่างเดียวแล้วตอบ JSON: {{"got": true/false (บทตอบคำถามนี้ชัดๆ ไหม ไม่ใช่แค่ตั้งคำถามซ้ำหรือบอกให้ไปคิดเอง), "view": true/false (มีความเห็นส่วนตัวของผู้เล่าที่เลือกข้างและมีเหตุผลไหม), "why": "ขาดอะไร สั้นๆ"}}"""
+อ่านบทอย่างเดียวแล้วตอบ JSON: {{"got": true/false (บทตอบคำถามนี้ชัดๆ ไหม ไม่ใช่แค่ตั้งคำถามซ้ำหรือบอกให้ไปคิดเอง), "view": true/false (มีความเห็นส่วนตัวของผู้เล่าที่เลือกข้างและมีเหตุผลไหม), "odd": ["ประโยคที่ขัดกันเองในบท หรือผิดหลักความจริงชัดเจน พร้อมบอกว่าผิดตรงไหน (ไม่มี = เว้นว่าง · ความเห็นไม่ต้องตรวจ)"], "why": "ขาดอะไร สั้นๆ"}}
+ข้อมูลที่ยืนยันแล้วไว้เทียบ: {ref}"""
 
 OPINION = re.compile(r"ส่วนตัว|เรามองว่า|เราคิดว่า|เรารู้สึก|เราว่า|ถ้าเป็นเรา|สำหรับเรา|เราเชื่อ|เราไม่ (?:เชื่อ|เห็นด้วย)|เราไม่เห็นด้วย|เราชอบ|เรากลัว")
+META = re.compile(r"ทรานสคริป|ทรานสคลิป|คำถอดเสียง|transcript|บทความอ้างอิง|ข้อมูลเสริม|วิกิพีเดีย", re.I)
 _n = lambda t: len(re.sub(r"\s", "", t or ""))
 
 
@@ -108,7 +112,7 @@ def look(segs: list[dict], title: str, dur: float, provider: str, cap: float = 6
         except Exception as e:
             print("🗣 ค้นเว็บไม่ได้:", str(e)[:100])
     if not d:
-        d = _ask(pr.replace("use web search to verify", "use only what you are certain of"), provider, max(12, cap - (time.time() - t0)))
+        d = _ask(pr.replace("use web search to verify", "use only what you are certain of"), provider, max(12, cap - (time.time() - t0)), True)
     if not web and d.get("kind") in ("knowledge", "news") and d.get("query"):  # ค้นเว็บไม่ได้ → วิกิพีเดียช่วยยืนยัน
         try:
             import source as SRC
@@ -154,7 +158,7 @@ def faults(d: dict, chars: int, answer: bool) -> list[str]:
     if tot < .72 * chars:
         out.append(f"บทสั้นไป ได้ {tot} จาก {chars} ตัวอักษร")
     if tot > 1.3 * chars:
-        out.append(f"บทยาวไป ได้ {tot} จาก {chars} ตัวอักษร")
+        out.append(f"บทยาวไป ได้ {tot} จาก {chars} ตัวอักษร ให้ตัดท่อน " + " ".join(f"{i}({_n(x['narration'])})" for i, x in enumerate(b, 1) if _n(x["narration"]) > chars / len(b)) + " ให้สั้นลง")
     if answer and "answer" not in roles:
         out.append("ไม่มีท่อน answer ที่ตอบคำถาม")
     if "critique" not in roles:
@@ -163,11 +167,14 @@ def faults(d: dict, chars: int, answer: bool) -> list[str]:
         out.append('ไม่มีความเห็นส่วนตัวที่พูดชัดๆ เช่น "ส่วนตัวเรามองว่า"')
     if any(re.search(r"(?<![ก-๙])(?:ผม|ฉัน|ดิฉัน|บอส)(?![ก-๙])", x["narration"]) for x in b):
         out.append("ใช้คำว่า ผม/ฉัน/บอส ให้ใช้ เรา")
+    if any(META.search(x["narration"]) for x in b):
+        out.append("พูดถึงทรานสคริปต์/บทความอ้างอิง ซึ่งคนดูไม่เห็น ให้ตัดออก")
     return out
 
 
 def _place(b: list[dict], segs: list[dict], dur: float) -> list[dict]:
     """บทแต่ละท่อน → ช่วงเวลาในต้นฉบับ เรียงไปข้างหน้า ไม่ทับกัน (หน้าแก้บทเรียงตามเวลา) · ภาพจริงให้ขั้นเลือกภาพจับคู่จาก see อีกที"""
+    dur = max(.8 * dur, dur - 1.5)  # ท้ายต้นฉบับมักเฟดดำ
     need = [_n(x["narration"]) / CPS + 1.2 for x in b]
     k = min(1.0, .97 * dur / sum(need))  # ต้นฉบับสั้นกว่าบท → บีบช่วงลง ตัวตัดต่อยืดภาพให้เอง
     need = [max(1.2, v * k) for v in need]
@@ -220,24 +227,29 @@ def improve(plan: dict, segs: list[dict], title: str, dur: float, target: float,
                     facts=" | ".join(map(str, d.get("facts") or [])) + (("\nบทความอ้างอิง: " + d["wiki"]) if d.get("wiki") else "") or "-",
                     doubts=" | ".join(map(str, d.get("doubts") or [])) or "- (หาเองจากคำถอดเสียง)",
                     want=f"ความเห็นที่เจ้าของช่องฝากไว้ ต้องอยู่ในท่อน opinion ตามความหมายเดิม: {want.strip()[:500]}\n" if want.strip() else "",
-                    text=txt, n=n, chars=chars, gap=gap)
-        best, bad, fix = None, ["x"] * 99, ""
+                    text=txt, n=n, ask=int(chars * .74), each=int(chars * .74 / n * 1.25), gap=gap)
+        best, bad, fix, miss = None, ["x"] * 99, "", 1e9
         for turn in range(3):
             if left() < 14:
                 break
             got = _ask(WRITE.format(**base, fix=fix), provider, min(left(), 46), big=not turn)
+            for x in got.get("beats") or []:
+                if isinstance(x, dict):
+                    x["narration"] = re.sub(r"\s*(?:ครับ|ค่ะ|คะ)(?=[\s?!.,]|$)", "", str(x.get("narration") or "")).strip()
             f = faults(got, chars, bool(ans))
             if not f and left() > 10:  # 👀 ให้ AI อีกตัวอ่านเฉพาะบท: ได้คำตอบจริงไหม
                 try:
-                    v = _ask(JUDGE.format(promise=base["promise"], story=" ".join(str(x.get("narration")) for x in got["beats"])[:4000]), provider, min(16, left()))
+                    v = _ask(JUDGE.format(promise=base["promise"], ref=(ans + " " + str(d.get("wiki") or base["facts"]))[:2500], story=" ".join(str(x.get("narration")) for x in got["beats"])[:4000]), provider, min(16, left()))
                     if ans and v.get("got") is False:
                         f.append("คนอ่านบอกว่ายังไม่ได้คำตอบ: " + str(v.get("why"))[:120])
+                    f += ["ประโยคนี้ผิด/ขัดกันเอง: " + str(o)[:160] for o in (v.get("odd") or [])[:2] if len(str(o)) > 12]
                     if v.get("view") is False:
                         f.append("ความเห็นส่วนตัวยังไม่ชัด: " + str(v.get("why"))[:120])
                 except Exception:
                     pass
-            if len(f) < len(bad):
-                best, bad = got, f
+            off = abs(sum(_n(x.get("narration")) for x in got.get("beats") or [] if isinstance(x, dict)) - chars)
+            if (len(f), off) < (len(bad), miss):  # ผ่านเท่ากัน → เอาอันที่ความยาวใกล้เป้ากว่า
+                best, bad, miss = got, f, off
             if not f:
                 break
             print("🗣 บทยังไม่ผ่าน แก้อีกรอบ:", " · ".join(f)[:240])
@@ -251,6 +263,8 @@ def improve(plan: dict, segs: list[dict], title: str, dur: float, target: float,
             if want.strip():
                 P.put_opinion(plan["clips"], want, provider)
             plan["critic"] = {"promise": base["promise"], "answered": bool(d.get("answered")), "cut_off": bool(d.get("cut_off")), "web": d.get("web") or [], "left": bad if bad != ["x"] * 99 else []}
+            if not d.get("answered") and ans and (d.get("wiki") or not d.get("web")):
+                plan["check"] = "🗣 คลิปต้นฉบับไม่ได้เฉลยเอง AI ตอบให้จากความรู้ทั่วไปและยังค้นเว็บยืนยันไม่ได้ ช่วยอ่านท่อนที่ตอบก่อนลงคลิป"
             ok = True
             print(f"⏱ 🗣 เขียนบทแบบวิจารณ์ {len(b)} ท่อน ~{P.est_seconds(plan['clips']):.0f} วิ · รอบที่ {turn + 1} · {time.time() - t0:.0f} วิ")
     except Exception as e:

@@ -163,7 +163,8 @@ def download_url(url: str, outdir: Path, progress: Progress) -> tuple[Path, str]
     opts = {
         "outtmpl": str(outdir / "source.%(ext)s"),
         # ไม่เกิน 720p พอสำหรับคลิปสรุป และโหลดเร็ว
-        "format": "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b",
+        "format": "bv*+ba/b",
+        "format_sort": ["res:720"],  # นับด้านสั้น: คลิปแนวตั้งได้ 720x1280 (เดิมจำกัด "ความสูง" 720 → คลิปตั้งได้แค่ 360x640 ภาพแตก)
         "merge_output_format": "mp4",
         "noplaylist": True,
         "quiet": True, "no_warnings": True, "noprogress": True,
@@ -265,7 +266,7 @@ def _ytdlp_fresh(url: str, outdir: Path, progress) -> tuple[Path, str] | None:
     progress(1, "🔄 ลองโหลดคลิปใหม่ด้วยตัวโหลดเวอร์ชันล่าสุด")
     try:
         p = subprocess.run([sys.executable, "-m", "yt_dlp", "--no-playlist", "--no-warnings", "-q",
-                            "-f", "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b", "--merge-output-format", "mp4",
+                            "-f", "bv*+ba/b", "-S", "res:720", "--merge-output-format", "mp4",
                             "--retries", "5", "-o", str(outdir / "source.%(ext)s"), "--print", "after_move:title", url],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=150)
     except Exception as e:
@@ -1430,7 +1431,8 @@ def make_plan(segs: list[dict], provider: str, target: float,
         import concurrent.futures as cf
         vprompt = prompt.replace(seen, "") if seen else prompt
         vline = ("- แนบวิดีโอคลิปนี้ทั้งคลิป (ภาพ+เสียง) ดูให้จบว่าแต่ละช่วงเวลาเกิดอะไรขึ้นจริง "
-                 "แล้วเล่าให้ตรงกับภาพในช่วงนั้น\n")
+                 "แล้วเล่าให้ตรงกับภาพในช่วงนั้น\n"
+                 '- เพิ่มคีย์ "skip" ใน JSON: ช่วงวินาทีที่เต็มจอเป็นแผ่นชื่อเรื่อง โลโก้ช่อง โฆษณา หรือหน้าจบ เช่น [[41.5, 48.0]] ไม่มี = []\n')
         vprompt = vprompt.replace("- บทต้องเล่า", vline + "- บทต้องเล่า", 1) if "- บทต้องเล่า" in vprompt \
             else vline + "\n" + vprompt
         part = [{"inline_data": {"mime_type": "video/mp4", "data": base64.b64encode(video.read_bytes()).decode()}}]
@@ -1515,6 +1517,13 @@ def make_plan(segs: list[dict], provider: str, target: float,
     if not clips:
         raise RuntimeError("AI ไม่ได้เลือกช่วงไฮไลต์ที่ใช้ได้ ลองใหม่อีกครั้ง")
     plan = {"title": str(data.get("title", "")), "summary": str(data.get("summary", "")), "clips": clips}
+    if isinstance(data.get("skip"), list) and video:  # แผ่นชื่อเรื่อง/โลโก้เต็มจอ → ไม่หยิบมาเป็นภาพประกอบ (รวมเกินครึ่งคลิป = AI มั่ว ไม่ใช้)
+        try:
+            sk = [[float(a), float(b)] for a, b in data["skip"][:8] if 0 <= float(a) < float(b) <= video_duration + 1]
+            if sk and sum(b - a for a, b in sk) <= 0.4 * video_duration:
+                plan["skip"] = sk
+        except (TypeError, ValueError):
+            pass
     why = check_relevant(plan, title, provider)
     if why:
         raise RuntimeError(f"🧐 บทที่ AI เขียนไม่ตรงกับคลิป ({why}) — หยุดไว้ก่อนไม่ตัดต่อคลิปมั่ว "
