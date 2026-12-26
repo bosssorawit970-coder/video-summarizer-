@@ -609,6 +609,60 @@ def _note(out: Path, video: Path, s: float, length: float) -> None:
         pass
 
 
+def bars(f: Path) -> tuple[int, int, int, int] | None:
+    """⬛ ขอบดำที่ฝังมาในคลิป (ซ้าย/ขวา/บน/ล่าง) → (กว้าง, สูง, x, y) ของส่วนที่มีภาพจริง · ไม่มี = None
+    ต้องดำสนิทตลอดคลิป และตัดกับภาพเป็นเส้นตรงชัด (ฉากกลางคืนที่มืดจริงไม่โดนตัด)"""
+    import subprocess
+    try:
+        i = P.probe(f)
+        W, H = int(i["width"]), int(i["height"])
+        w, h = 320, max(2, round(320 * H / W / 2) * 2)
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(f), "-vf", f"fps=2,scale={w}:{h}:flags=area,format=gray", "-frames:v", "10",
+                              "-f", "rawvideo", "-"], capture_output=True, timeout=30).stdout
+        a = np.frombuffer(raw, np.uint8)
+        a = a[:len(a) // (w * h) * w * h].reshape(-1, h, w).astype(np.float32)
+        if len(a) < 2:
+            return None
+
+        def side(v: np.ndarray, m: np.ndarray, lim: float) -> int:
+            """v = ความสว่างสูงสุดของแถว/คอลัมน์ · m = เฉลี่ย → จำนวนแถวที่เป็นขอบดำ"""
+            k = 0
+            while k < len(v) * lim and v[k] < 20:
+                k += 1
+            if not 2 <= k < len(v) * lim:
+                return 0
+            return k + 2 if m[k + 2:k + 8].mean() - m[:max(1, k - 1)].mean() > 14 and v[k + 2:k + 8].min() > 45 else 0
+        c, cm = np.percentile(a, 98, axis=(0, 1)), a.mean(axis=(0, 1))
+        r, rm = np.percentile(a, 98, axis=(0, 2)), a.mean(axis=(0, 2))
+        x0, x1 = side(c, cm, 0.4), side(c[::-1], cm[::-1], 0.4)
+        y0, y1 = side(r, rm, 0.25), side(r[::-1], rm[::-1], 0.25)
+        if not (x0 or x1 or y0 or y1):
+            return None
+        s = W / w
+        x, y = int(np.ceil(x0 * s / 2)) * 2, int(np.ceil(y0 * s / 2)) * 2
+        cw, ch = int((W - x - x1 * s) // 2) * 2, int((H - y - y1 * s) // 2) * 2
+        return (cw, ch, x, y) if cw >= 120 and ch >= 120 else None
+    except Exception as e:
+        print("ตรวจขอบดำไม่ได้:", str(e)[-100:])
+        return None
+
+
+def _trim_bars(out: Path) -> None:
+    """ตัดขอบดำออกจากคลิปที่ตัดมาแล้ว (~0.3 วิ/คลิป · ไม่มีขอบดำ = ไม่เข้ารหัสซ้ำ)"""
+    b = bars(out)
+    if not b:
+        return
+    tmp = out.with_name(out.stem + "_nb.mp4")
+    try:
+        P.run(["ffmpeg", "-y", "-v", "error", "-i", str(out), "-an", "-vf", f"crop={b[0]}:{b[1]}:{b[2]}:{b[3]},format=yuv420p",
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", str(tmp)])
+        tmp.replace(out)
+        print(f"⬛ ตัดขอบดำ {out.name}: เหลือ {b[0]}x{b[1]}")
+    except Exception as e:
+        print("ตัดขอบดำไม่ได้ (ใช้คลิปเดิม):", str(e)[-100:])
+        tmp.unlink(missing_ok=True)
+
+
 def cut(video: Path, t: float, length: float, out: Path) -> Path:
     """ตัดคลิปรอบจุดที่ AI เลือก (เริ่มก่อน 1 วิ) ไม่มีเสียง + ภาพตัวอย่าง .png"""
     dur = P.probe(video)["duration"]
@@ -621,6 +675,7 @@ def cut(video: Path, t: float, length: float, out: Path) -> Path:
     P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{s:.2f}", "-i", str(video), "-t", f"{length:.2f}", "-an",
            "-vf", _crop_vf(video) + "scale='min(1280,iw)':-2,fps=30,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
            str(out)])
+    _trim_bars(out)
     P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{min(1.0, length / 2):.2f}", "-i", str(out), "-frames:v", "1",
            "-vf", "scale=640:-2", str(out.with_suffix(".png"))])
     _note(out, video, s, length)
@@ -949,6 +1004,7 @@ def cut_at(video: Path, start: float, length: float, out: Path) -> Path:
     P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{s:.2f}", "-i", str(video), "-t", f"{length:.2f}", "-an",
            "-vf", _crop_vf(video) + "scale='min(1280,iw)':-2,fps=30,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
            str(out)])
+    _trim_bars(out)
     P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{min(1.0, length / 2):.2f}", "-i", str(out), "-frames:v", "1",
            "-vf", "scale=640:-2", str(out.with_suffix(".png"))])
     _note(out, video, s, length)

@@ -80,6 +80,7 @@ import upscale as UP  # noqa: E402
 import breath as BR  # noqa: E402
 import series as SR  # noqa: E402
 import musiclib as ML  # noqa: E402
+import variety as VR  # noqa: E402
 
 JOBS_DIR = Path(os.environ.get("JOBS_DIR", BASE / "jobs")).resolve()
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
@@ -1776,6 +1777,25 @@ def _prep_images(jid: str, shots: list[dict], total: float, fill: str, fresh: bo
     import story as ST
     d, wd = job_dir(jid), _work(job_dir(jid), "work_prep")
     vis = bool(jobs[jid].get("vis"))
+    if fill in ("mixed", "web") and float(jobs[jid].get("created") or 0) > VR.SINCE and (fresh or not jobs[jid].get("vary")):
+        try:  # 🔁 คลิปซ้ำ/ไม่ตรงประโยค → ภาพนิ่งที่ตรงแทน (เพดาน 4 นาที · ครั้งแรกของงาน)
+            if fresh:  # หาใหม่ทั้งหมด: ล้างภาพที่โปรแกรมหาไว้ก่อน แล้วไม่ให้ขั้นถัดไปทิ้งภาพที่เพิ่งหา
+                for x in shots:
+                    for key in ("auto", "auto_alts", "srs", "hold"):
+                        x.pop(key, None)
+                (d / "shots.json").write_text(json.dumps(shots, ensure_ascii=False), encoding="utf-8")
+                fresh = False
+            st = VR.run(shots, d / "own", _work(d, "work_vary"), str((jobs[jid].get("opts") or {}).get("title") or jobs[jid].get("name") or ""),
+                        empties=vis, series=SR.of_shots(jobs[jid].get("name") or "", shots) or None, say=lambda m: prog(3, "🔁 " + m))
+            if st["changed"]:
+                (d / "shots.json").write_text(json.dumps(shots, ensure_ascii=False), encoding="utf-8")
+            save(jid, shots=_shots_public(shots), vary=st)
+        except Exception as e:
+            traceback.print_exc()
+            print("🔁 ตรวจภาพซ้ำไม่ได้ (ใช้ภาพเดิม):", str(e)[-150:])
+            shots = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+        finally:
+            shutil.rmtree(_work(d, "work_vary"), ignore_errors=True)
     if vis:  # Gemini จับคู่ทั้งเรื่องแล้ว → ไม่เอาภาพสต็อกจากเน็ตมาแทรก (เคยได้รูปชนเผ่าใส่หน้ากากแทนตัวละคร)
         fill = "reuse"
     try:
