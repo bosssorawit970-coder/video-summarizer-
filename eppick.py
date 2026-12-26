@@ -176,6 +176,22 @@ def by_words(lines: list[str], qs: list[str], names: list[list[str]], eps: list[
     return out
 
 
+def _race(pr: str, left: float) -> dict:
+    """ถามรุ่นใหญ่กับรุ่นเล็กพร้อมกัน: รุ่นใหญ่ตอบทันใน ~50 วิ = ใช้ (รู้เนื้อเรื่องดีกว่า) · ไม่ทัน/ล่ม = ใช้รุ่นเล็ก"""
+    from concurrent.futures import wait
+
+    def go(lite: bool, sec: float) -> dict:
+        with P.gemini_deadline(sec):
+            return P._parse_json(P._ask_gemini_core(pr, None, lite_first=lite))
+    ex = ThreadPoolExecutor(2)
+    big, small = ex.submit(go, False, min(left, 50)), ex.submit(go, True, left)
+    ex.shutdown(wait=False)
+    wait([big], timeout=min(left, 52))
+    if big.done() and not big.exception() and (big.result() or {}).get("lines"):
+        return big.result()
+    return small.result(timeout=max(1, left))
+
+
 def plan(lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict], have: set[int], title: str, cap: float = 110, ask=None) -> dict:
     """→ {"eps": [[เลขตอน]] ต่อประโยค, "see": [คำบรรยายภาพอังกฤษ], "ai": กี่ประโยคที่ AI ตอบ}"""
     ok = [e for e in eps if e["n"] in have]
@@ -196,8 +212,7 @@ def plan(lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict
                 if ask:
                     d = ask(pr)
                 else:
-                    with P.gemini_deadline(left):
-                        d = P._parse_json(P._ask_gemini_core(pr, None, lite_first=True))
+                    d = _race(pr, left)
                 n = 0
                 for x in d.get("lines") or []:
                     i = int(x.get("id") or 0) - 1
