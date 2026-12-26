@@ -130,6 +130,10 @@ def pick(clips: list[dict], S, sh: list[dict], step: float, gain: float = GAIN) 
             near = twice + [tuple(p[:2]) for p in parts] + ([tuple(p[:2]) for p in out[-1]] if out and out[-1] else [])
             again = [[score(row, a, b), a, b] for s in good for a, b in free(s, near)]
             got += take(again, row, need - got, parts, 1.35, twice)
+        if got < need * 0.85 and good and any(x["bad"] for x in sh):  # ภาพดีมีน้อย → วนรอบสามแบบซูมต่างกัน ดีกว่าปล่อยคนนั่งพูดหน้ากล้องยาวๆ (เว้นภาพที่เพิ่งขึ้นจอ)
+            near = [tuple(p[:2]) for p in parts] + ([tuple(p[:2]) for p in out[-1]] if out and out[-1] else [])
+            again = [[score(row, a, b), a, b] for s in good for a, b in free(s, near)]
+            got += take(again, row, need - got, parts, 1.6, [])
         if got < need * 0.7:  # ยังไม่พอจริงๆ → เติมด้วยช่วงเดิม
             t = max(PART, need - got)
             own = next(([s["a"], s["b"]] for s in sorted(sh, key=lambda s: s["a"] - s["b"])
