@@ -610,6 +610,7 @@ def _analyze_story(jid: str) -> dict:
         try:
             main_ = SR.is_main(srs, plan["scenes"])
             na = SR.fill(plan["scenes"], srs, d / "scenes", lambda i, n_: ST.next_names(d / "scenes", i, n_), weak_ok=main_,
+                         wide=o["render"].get("layout") == "original",
                          progress=lambda m: save(jid, step="images", progress=24, message=_tm(m)))
             if na:
                 plan["series"] = [w["title"] for w in srs["works"]]

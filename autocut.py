@@ -815,7 +815,7 @@ def _fill_series(scenes: list[dict], sc: list[dict], sd: Path, topic: str, progr
         if not s:
             return 0
         tmp = [{"narration": x.get("text") or "", "search": x.get("search") or ""} for x in sc]
-        n = SR.fill(tmp, s, sd, lambda i, k: ST.next_names(sd, i, k), idx=want, cap=40, progress=lambda m: progress(3, m))
+        n = SR.fill(tmp, s, sd, lambda i, k: ST.next_names(sd, i, k), idx=want, cap=40, wide=True, progress=lambda m: progress(3, m))
         for i in want:
             if tmp[i].get("img"):
                 scenes[i].update(img=tmp[i]["img"], options=tmp[i]["options"], search=tmp[i]["search"], series=tmp[i]["series"], img_locked=True)

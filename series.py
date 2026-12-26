@@ -266,20 +266,24 @@ def who(s: dict, w: dict) -> list[int]:
     """ตัวละครที่ฉากนี้พูดถึง (เรียง: ชื่อในบทไทยก่อน แล้วค่อยชื่อในคำค้นของ AI · ตัวที่ชื่อเดียวกับเรื่องไว้ท้าย)"""
     th = _TONE.sub("", str(s.get("narration") or s.get("text") or ""))
     en = f" {s.get('search') or ''} {s.get('image') or ''} ".lower()
+    for t in sorted(w["names"], key=len, reverse=True):  # ตัดชื่อเรื่องออกก่อน ("Katekyo Hitman Reborn 2010" ไม่ได้พูดถึงตัว Reborn)
+        if len(re.findall(r"[a-z]+", t.lower())) > 1:
+            en = re.sub(r"\W+".join(map(re.escape, re.findall(r"[a-z0-9]+", t.lower()))) or "$^", " ", en)
     raw = th.lower()
     tw = {x for t in w["names"] for x in re.findall(r"[a-z]{4,}", t.lower())}
     got = []
     for k, c in enumerate(w["chars"]):
         if "_re" not in c:
             c["_re"] = _char_re(c, tw)
-        ws = {x for x in re.findall(r"[a-z]{4,}", " ".join([c["name"], *c["alt"]]).lower())} - _COMMON
+        # ฉายายาวๆ ไม่นับ ("Strongest Vongola Guardian" เคยทำให้คำว่า Vongola ไปได้ภาพฮิบาริ)
+        ws = {x for x in re.findall(r"[a-z]{4,}", " ".join([c["name"], *[a for a in c["alt"] if " " not in a.strip()]]).lower())} - _COMMON
         first = min((m.start() for r in c["_re"] if (m := r.search(th))), default=None)
         if first is None:
             first = min((m.start() for x in ws if (m := re.search(rf"\b{x}\b", raw))), default=None)
         if first is not None:
             got.append((bool(ws & tw), 0, first, k))
-        elif any(re.search(rf"\b{x}\b", en) for x in ws - tw):
-            got.append((False, 1, k, k))
+        elif (hit := [m.start() for x in ws if (m := re.search(rf"\b{x}\b", en))]):
+            got.append((bool(ws & tw), 1, min(hit), k))
     return [g[-1] for g in sorted(got)]
 
 
@@ -330,7 +334,7 @@ def _which(s: dict, works: list[dict], last: int) -> int:
 
 
 def fill(scenes: list[dict], series: dict, folder: Path, names, idx: list[int] | None = None, progress=None, cap: float = CAP,
-         locked: bool = True, weak_ok: bool = True, avoid=()) -> int:
+         locked: bool = True, weak_ok: bool = True, avoid=(), wide: bool = False) -> int:
     """🎌 ใส่ภาพของเรื่องลงฉากที่ยังไม่มีภาพ (ไม่แตะฉากที่มีรูปของบอส/ฟุตเทจแล้ว)
     ลำดับ: ภาพตัวละครที่พูดถึง → ปกโปรเจกต์ใหม่/มังงะ/อนิเมะตามเนื้อหา → ภาพจากตอนที่การ์ดจอว่าตรงบทสุด · ไม่ใช้ภาพซ้ำถ้ายังมีภาพอื่น
     names(i, n) → ชื่อไฟล์ว่าง · คืนจำนวนฉากที่ได้ภาพ"""
@@ -355,6 +359,12 @@ def fill(scenes: list[dict], series: dict, folder: Path, names, idx: list[int] |
     ex.shutdown(wait=False, cancel_futures=True)
     ok = [u for u in urls if u in _pics]
     fit = _fit([scenes[i] for i in todo], ok, folder)
+    faces = {}  # หน้าตัวละครที่บทพูดถึง → ใช้หาภาพจากตอนที่มีตัวละครนั้น
+    for i in todo:
+        w = works[_which(scenes[i], works, 0)]
+        for k in who(scenes[i], w)[:2]:
+            faces[w["chars"][k]["pic"]] = 1
+    like = _alike(list(faces), [p[2] for w in works for p in w["pics"] if p[0] == "ep" and p[2] in ok], max(2.0, cap * 0.8 - (time.time() - t0)))
     used: set[str] = set(avoid)
     n, last = 0, 0
     for r, i in enumerate(todo):
@@ -373,7 +383,9 @@ def fill(scenes: list[dict], series: dict, folder: Path, names, idx: list[int] |
                 kind.setdefault(p[0], []).append(p)
         rank = lambda ps: sorted(ps, key=lambda p: -fit.get((r, p[2]), 0))
         about = [p for p in kind.get("ep", []) if any(x in p[1].lower() for a in nm for x in a.split() if len(x) > 3)]
-        whole = kind.get("cover", []) + kind.get("banner", [])
+        if cs and any((cs[0], p[2]) in like for p in kind.get("ep", [])):  # ภาพนิ่งจากตอนที่หน้าเหมือนตัวละครนี้ที่สุด
+            about = sorted(kind["ep"], key=lambda p: -like.get((cs[0], p[2]), 0))[:4]
+        whole = kind.get("cover", []) + (kind.get("banner", []) if wide else [])  # แบนเนอร์ยาวมาก คลิปแนวตั้งเห็นนิดเดียว
         seq = []
         if _NEW.search(t):
             seq += [p[2] for p in kind.get("new", [])]
@@ -382,7 +394,7 @@ def fill(scenes: list[dict], series: dict, folder: Path, names, idx: list[int] |
         seq += cs + ([p[2] for p in rank(whole)] if _WHOLE.search(t) else [])
         if not weak_ok and not mention(s, works):  # บทแค่พูดถึงอนิเมะผ่านๆ → ใส่เฉพาะฉากที่เอ่ยชื่อ ที่เหลือหาภาพแบบเดิม
             continue
-        seq += [p[2] for p in rank(about)] + [p[2] for p in rank(kind.get("ep", []) + whole + kind.get("manga", []) + kind.get("new", []))]
+        seq += [p[2] for p in (about if like else rank(about))] + [p[2] for p in rank(kind.get("ep", []) + whole + kind.get("manga", []) + kind.get("new", []))]
         seq = list(dict.fromkeys(seq))
         seq = [u for u in seq if u not in used] or seq
         outs, got = list(names(i, 4)), []
@@ -405,6 +417,43 @@ def fill(scenes: list[dict], series: dict, folder: Path, names, idx: list[int] |
             n += 1
     print(f"⏱ 🎌 ใช้ภาพจากเรื่องจริง {n} ฉาก ใน {time.time() - t0:.1f} วิ (เพดาน {cap:.0f} วิ)")
     return n
+
+
+def _alike(faces: list[str], urls: list[str], cap: float) -> dict:
+    """การ์ดจอเทียบหน้าตัวละครกับภาพจากแต่ละตอน → {(หน้า, ภาพ): ความเหมือน} · ไม่มีการ์ดจอ → {}"""
+    if not faces or not urls:
+        return {}
+    try:
+        import smart as SM
+        if not SM.ready():
+            return {}
+        import tempfile
+        with ThreadPoolExecutor(6) as ex:
+            list(ex.map(lambda u: _try(u, min(6.0, cap)), faces))
+        faces = [u for u in faces if u in _pics]
+        with tempfile.TemporaryDirectory(prefix="series_") as t:
+            fs = []
+            for k, u in enumerate(faces + urls):
+                fs.append(Path(t) / f"{k:03}.jpg")
+                im = _pics[u]
+                if k < len(faces):  # ภาพตัวละครเป็นแนวตั้ง → เอาครึ่งบนที่เห็นหน้า
+                    im = im.crop((0, 0, im.width, min(im.height, im.width)))
+                im.save(fs[-1], quality=90)
+            E = SM.image_emb(fs)
+        n = len(faces)
+        S = E[:n] @ E[n:].T
+        S = S - S.mean(0, keepdims=True) if n > 1 else S  # ภาพที่เหมือนทุกคน = ไม่ใช่ตัวละครนี้
+        return {(f, u): float(S[a][b]) for a, f in enumerate(faces) for b, u in enumerate(urls)}
+    except Exception as e:
+        print("🎌 การ์ดจอเทียบหน้าตัวละครไม่ได้:", str(e)[-100:])
+        return {}
+
+
+def _try(u: str, t: float) -> None:
+    try:
+        _get(u, t)
+    except Exception:
+        pass
 
 
 def _fit(scenes: list[dict], urls: list[str], folder: Path) -> dict:
