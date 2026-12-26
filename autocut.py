@@ -1070,6 +1070,14 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         print(f"⏱ 🎬 เตรียมตัดต่อคลิปยาว {time.time() - t_:.1f} วิ · ช็อตยาวใช้ 2 ภาพ {ns} ฉาก")
     except Exception as e:
         print("เตรียมภาพหลายช็อต/ปรับสีไม่ได้:", str(e)[-200:])
+    if sfx and (brand or {}).get("sfx_pro"):  # 🔊 เสียงเปลี่ยนฉากน้อยจุด ห่างกันพอ ไม่ชนเสียงเปิดบท
+        import sfxpro as SP
+        want = [2 if x.get("mood") == "shock" or (x.get("graphic") or {}).get("type") else 1 if ST.scene_style(x, k).get("sfx") else 0 for k, x in enumerate(scenes)]
+        at = [float(s["a"]) for s in sc]
+        on = SP.plan(at, want, [float(t) for t in (brand or {}).get("sfx_heads") or []])
+        for k in on:
+            scenes[k]["_fx1"] = 1
+        print(f"🔊 เสียงเปลี่ยนฉาก {len(on)} จุด (จากที่ใส่ได้ {sum(map(bool, want))})")
     nsp = _user_splits(scenes, sc, sd, own_dir)
     if layout == "original":
         _user_gfx(scenes, sc, sd, own_dir.parent / "gfx_cache", progress)

@@ -79,6 +79,7 @@ import aitools as AT  # noqa: E402
 import upscale as UP  # noqa: E402
 import breath as BR  # noqa: E402
 import series as SR  # noqa: E402
+import sfxpro as SP  # noqa: E402
 import musiclib as ML  # noqa: E402
 import variety as VR  # noqa: E402
 
@@ -1359,6 +1360,16 @@ def _match_own(sh: list[dict], ref_dir: Path, d: Path, prog, title: str = "", ou
     return n
 
 
+def _anime(jid: str, shots: list[dict]) -> dict | None:
+    """🎭 เรื่องอนิเมะของคลิปนี้ (ใช้ภาพตัวละครทางการเทียบหน้า) · ไม่ใช่อนิเมะ/ต่อเน็ตไม่ได้ = None"""
+    try:
+        import castcheck as CC
+        return CC.work_of(SR.of_shots(jobs[jid].get("name") or "", shots))
+    except Exception as e:
+        print("🎭 หาข้อมูลตัวละครไม่ได้:", str(e)[:120])
+        return None
+
+
 def _vis_footage(jid: str, sh: list[dict], vids: list[Path], prog) -> int | None:
     """🎯 รูปของบอส + ฉากจากคลิปต้นฉบับ → Gemini เลือกให้ทุกช็อตพร้อมกันโดยรู้ทั้งเรื่อง · None = Gemini ไม่ว่าง (ใช้วิธีเดิม)"""
     import autocut as AC
@@ -1375,7 +1386,7 @@ def _vis_footage(jid: str, sh: list[dict], vids: list[Path], prog) -> int | None
         return None
     lens = [float(x.get("end") or 0) - float(x.get("start") or 0) for x in body]
     r = VM.assign([x["text"] for x in body], lens, photos, sc, (jobs[jid].get("opts") or {}).get("title") or "",
-                  say=lambda m: prog(62, "🎯 " + m), videos=vids, work=wk / "names")
+                  say=lambda m: prog(62, "🎯 " + m), videos=vids, work=wk / "names", anime=_anime(jid, body))
     if r["how"] != "gemini":
         return None
     n, made = 0, {}
@@ -1793,7 +1804,7 @@ def _prep_images(jid: str, shots: list[dict], total: float, fill: str, fresh: bo
     import imgcheck as IC
     import story as ST
     d, wd = job_dir(jid), _work(job_dir(jid), "work_prep")
-    vis = bool(jobs[jid].get("vis"))
+    vis, fresh0 = bool(jobs[jid].get("vis")), fresh
     if fill in ("mixed", "web") and float(jobs[jid].get("created") or 0) > VR.SINCE and (fresh or not jobs[jid].get("vary")):
         try:  # 🔁 คลิปซ้ำ/ไม่ตรงประโยค → ภาพนิ่งที่ตรงแทน (เพดาน 4 นาที · ครั้งแรกของงาน)
             if fresh:  # หาใหม่ทั้งหมด: ล้างภาพที่โปรแกรมหาไว้ก่อน แล้วไม่ให้ขั้นถัดไปทิ้งภาพที่เพิ่งหา
@@ -1813,6 +1824,19 @@ def _prep_images(jid: str, shots: list[dict], total: float, fill: str, fresh: bo
             shots = json.loads((d / "shots.json").read_text(encoding="utf-8"))
         finally:
             shutil.rmtree(_work(d, "work_vary"), ignore_errors=True)
+    import castcheck as CC
+    if float(jobs[jid].get("created") or 0) > CC.SINCE and (fresh0 or not jobs[jid].get("castchk")):
+        try:  # 🎭 ประโยคที่เอ่ยชื่อใคร ภาพต้องเป็นคนนั้น (อนิเมะ/มังงะ · เพดาน 100 วิ · ครั้งแรกของงาน)
+            st = CC.gate(shots, d / "own", _work(d, "work_cast"), SR.of_shots(jobs[jid].get("name") or "", shots) or None, say=lambda m: prog(4, "🎭 " + m))
+            if st["fixed"] or st["left"]:
+                (d / "shots.json").write_text(json.dumps(shots, ensure_ascii=False), encoding="utf-8")
+            save(jid, shots=_shots_public(shots), castchk=st)
+        except Exception as e:
+            traceback.print_exc()
+            print("🎭 ตรวจตัวละครไม่ได้ (ใช้ภาพเดิม):", str(e)[-150:])
+            shots = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+        finally:
+            shutil.rmtree(_work(d, "work_cast"), ignore_errors=True)
     if vis:  # Gemini จับคู่ทั้งเรื่องแล้ว → ไม่เอาภาพสต็อกจากเน็ตมาแทรก (เคยได้รูปชนเผ่าใส่หน้ากากแทนตัวละคร)
         fill = "reuse"
     try:
@@ -1946,8 +1970,13 @@ def _soundscape(jid: str, o: dict, tl: dict, mu) -> str:
                 if vid and key[i0] not in seen and b - a > 0.8:
                     todo.append({"a": a, "b": b, "si": list(s["is"]), "frame": (d / "own" / nm).with_suffix(".png"),
                                  "text": " ".join(f"{sh[i].get('text') or ''} {sh[i].get('show') or ''}" for i in s["is"])})
+            newer = float(j.get("created") or 0) > SP.SINCE
+            if newer:  # 🔊 เสียงฉากสั้นๆ 2 วิ/ไฟไหม้สังเคราะห์ฟังแล้วกาก → เฉพาะฟุตเทจจริงที่ยาวพอ (อนิเมะไม่ใส่)
+                todo = [] if todo and _anime(jid, sh) else [x for x in todo if x["b"] - x["a"] >= 3.5]
             real, todo = SS.real_items(todo, ASSETS / "scene_sfx", jid)
             new = real + SS.scene_items(todo, ASSETS / "scene_sfx")
+            if newer:
+                new = [{**x, "vol": min(x["vol"], 0.35)} for x in new if not str(x["fx"]).startswith("amb:")]
             done = OV.clean(keep + new)
             save(jid, overlays=done, amb_seen=sorted(now))
             n = sum(1 for x in done if x.get("auto"))
@@ -1999,6 +2028,8 @@ def _motions(jid: str, o: dict) -> str:
         cuts = _edl_clean(j.get("edl_applied"))["cuts"]
         for x in got:
             x["t"], x["snd"] = _cut_map(cuts, x["t"]), bool(o.get("sfx", True))
+            if float(j.get("created") or 0) > SP.SINCE:
+                x["pro"] = True
         save(jid, overlays=OV.clean([x for x in ov if not x.get("mg")] + got), mg_done=True)
         print(f"⏱ ✨ เลือกกราฟิกโมชั่น {len(got)} จุด {time.time() - t0:.0f} วิ")
         return f"กราฟิกโมชั่น {len(got)} จุด" if got else ""
@@ -2065,6 +2096,8 @@ def do_autocut(jid: str, o: dict) -> None:
         r = AC.build(shots, d / j["source"], total, d / "own", _work(d, "work_cut"), tmp,
                      fill=fill, subtitles=o.get("subtitles", True), sfx=o.get("sfx", True),
                      brand={"sfx_lib": True, "amb_bed": False, "gfx_style": o.get("gfx_style") or "neon",
+                            **({"sfx_pro": 1, "sfx_heads": [float(x.get("start") or 0) for x in shots if x.get("head")]}
+                               if float(j.get("created") or 0) > SP.SINCE else {}),  # 🔊 เสียงเอฟเฟกต์ชุดใหม่ (งานเก่าใช้เสียงเดิม)
                             **({"depth": 1} if _depth_on(j) else {})},
                      music=asset_path("music", o.get("music") or ""),
                      music_volume=o.get("music_volume", 0.2), progress=prog, endscreen=bool(o.get("endscreen")),

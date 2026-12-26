@@ -242,7 +242,7 @@ def _blocks(ids: list[int], fn, cap: float) -> list:
 
 
 def ask(texts: list[str], tiles: list[dict], title: str, cap: float = 150, say=lambda m: None, only: set[int] | None = None,
-        videos: list[Path] | None = None, work: Path | None = None, known: dict | None = None) -> dict | None:
+        videos: list[Path] | None = None, work: Path | None = None, known: dict | None = None, anime: dict | None = None) -> dict | None:
     """tiles = [{code, img}] → {"tiles": {code: คำบรรยาย}, "lines": {i: [code, …]}, "soft": {i: [code, …]}} · ใช้ไม่ได้ = None
     lines = Gemini เลือก และผ่านด่าน "ภาพต้องมีตัวละคร/ของเดียวกับที่ประโยคพูดถึง" (ตรวจด้วยโค้ด) · soft = ตัวเดียวกันแต่ Gemini ไม่ได้เลือก"""
     import footage as FT
@@ -274,15 +274,23 @@ def ask(texts: list[str], tiles: list[dict], title: str, cap: float = 150, say=l
         cast, who = {}, {}
     if len(who) < 0.6 * len(texts):
         cast, who = {}, {}
-    if cast and videos and work and not refs:
-        tn = time.time()
-        refs = names(cast, title, videos, work, 45, say)
+    if cast and not refs and (anime or (videos and work)):
+        tn, port = time.time(), []
+        if anime and work:  # 🎭 อนิเมะ: ภาพหน้าตัวละครทางการ = หลักฐานว่าใครเป็นใคร (เคยเอาซันซัสไปเป็นฮิบาริ)
+            try:
+                import castcheck as CC
+                say("เทียบหน้าตัวละครกับภาพทางการ")
+                port = CC.merge(cast, who, texts, anime, work / "refs")
+            except Exception as e:
+                print("🎭 ภาพอ้างอิงตัวละครใช้ไม่ได้:", str(e)[:120])
+        refs = names(cast, title, videos, work, 45, say) if videos and work else []
+        refs = port + [{**x, "code": f"R{len(port) + i + 1}"} for i, x in enumerate(refs)]
         t0 += time.time() - tn  # เวลาอ่านป้ายแยกเพดานของตัวเอง ไม่กินเวลาจับคู่
     refs = refs if cast else []
     say(f"Gemini ดูว่าภาพ {len(tiles)} ใบคือใคร/อะไร")
     seen, has, bad = {}, {}, set()
     try:
-        d = _call(IDENT.format(title=(title or "-")[:200], cast=_castlist(cast)) + ("\nThe first sheet holds PROVEN references, trust them over your own memory (do not report R tiles): "
+        d = _call(IDENT.format(title=(title or "-")[:200], cast=_castlist(cast)) + ("\nThe first sheets hold PROVEN references (R codes), trust them over your own memory, compare face, hair and scars, the art style may differ (do not report R tiles): "
                   + ", ".join(f"{x['code']} = {x['who']} {cast[x['who']]['name']}" for x in refs) if refs else ""),
                   FT._sheets(refs) + parts, max(20, cap * 0.5 - (time.time() - t0)))
         for c, v in (d.get("tiles") or {}).items():
@@ -304,8 +312,10 @@ def ask(texts: list[str], tiles: list[dict], title: str, cap: float = 150, say=l
     def need(i: int) -> list:
         return who.get(i) or ([main] if main in cast else [])
 
-    def fit(c: str, i: int) -> int:
-        return fits(has.get(c) or set(), need(i), cast, c[0] == "P")
+    sure = {x["who"] for x in refs}
+
+    def fit(c: str, i: int) -> int:  # รูปของบอสที่ระบุตัวไม่ได้ ใช้ได้ถ้าคนที่ประโยคพูดถึงไม่มีภาพอ้างอิงให้เทียบ
+        return fits(has.get(c) or set(), need(i), cast, c[0] == "P" and not (i in who and who[i] and who[i][0] in sure))
     lines = "\n".join(f"{i + 1}. {t[:220]}" for i, t in enumerate(texts))
     desc = "\n".join(f"{c}: {seen[c]}" + (f" [{nm(c)}]" if has.get(c) else "") for c in order if c in seen and c in good) or "-"
     want = sorted(only) if only is not None else list(range(len(texts)))
@@ -472,7 +482,7 @@ def by_order(n: int, codes: list[str]) -> list[str]:
 
 
 def assign(texts: list[str], lens: list[float], photos: list[Path], scenes: list[dict], title: str = "",
-           say=lambda m: None, cap: float = 150, videos: list[Path] | None = None, work: Path | None = None) -> dict:
+           say=lambda m: None, cap: float = 150, videos: list[Path] | None = None, work: Path | None = None, anime: dict | None = None) -> dict:
     """photos = รูป/คลิปของบอส (ตามลำดับที่อัป) · scenes = [{video, start, len, img}] จาก footage.scene_pool
     → {"pick": [Path | scene | None ต่อช็อต], "seen": {ชื่อไฟล์: คำบรรยาย}, "how": "gemini"|"order"}"""
     tiles, src, info = [], {}, {}
@@ -496,7 +506,7 @@ def assign(texts: list[str], lens: list[float], photos: list[Path], scenes: list
         return {"pick": [None] * len(texts), "seen": {}, "how": "none", "doubt": set()}
     import story as ST
     t0 = time.time()
-    r = ask(texts, tiles, title, cap, say, videos=videos, work=work) if ST.vision_ready() else None
+    r = ask(texts, tiles, title, cap, say, videos=videos, work=work, anime=anime) if ST.vision_ready() else None
     pc = [t["code"] for t in tiles if t["code"][0] == "P"]
     loc = None
     if not r and pc and not scenes:  # 👀 Gemini ล่ม → ตาสำรองในคอมดูรูปแทน (เดิมเรียงตามลำดับโดยไม่ดูภาพ)

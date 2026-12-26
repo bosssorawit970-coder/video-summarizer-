@@ -2650,6 +2650,10 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     cues = sorted(kin_cues + cues)
     if scene.get("fx_user") and not fx:  # 🔇 บอสเลือก "ไม่มีเอฟเฟกต์" = ฉากนี้ไม่มีเสียงเอฟเฟกต์เลย (รวมเสียงตึ้ง/ฟิ้วอัตโนมัติ)
         cues = []
+    pro = bool((brand or {}).get("sfx_pro")) and not scene.get("fx_user")  # 🎬 คลิปยาว: เสียงชุดใหม่ ฉากละไม่เกินเสียงเดียว เฉพาะฉากที่จัดคิวไว้
+    if pro:
+        import sfxpro as SP
+        cues = SP.one(cues) if scene.get("_fx1") else []
     if scene.get("_noheavy"):  # 🔇 ลดเสียงตึ้ง: ฉากนี้ไม่ตึ้ง (ฉากใกล้ๆ ตึ้งไปแล้ว)
         cues = [c for c in cues if c[1] not in HEAVY]
     if cues and (brand or {}).get("sfx_calm", True):  # ไม่ให้เสียงเอฟเฟกต์ถี่ยิบในฉากเดียว (ห่างกัน ≥0.6 วิ · ไม่เกิน 3 เสียง)
@@ -2859,6 +2863,9 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         if not use_lib and not scene.get("fx_user"):  # ปิด "ใช้ชุดเสียงของฉัน" → ไม่ใช้เสียงคลังที่ AI เลือก
             cues = [c for c in cues if not c[1].startswith("lib:")]
         for _, nm in cues:
+            if pro and (got := SP.pick(nm, i)):
+                sounds[nm] = got
+                continue
             if nm in sounds and not (use_lib and nm in SUB_LIB):
                 continue
             f = SL.path(nm) if nm.startswith("lib:") else (SL.substitute(nm, i) if use_lib and nm in SUB_LIB else None)
@@ -2873,7 +2880,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         labels = []
         if sounds:
             for name in dict.fromkeys(n for _, n in cues):
-                inputs += ["-i", str(sounds[name][0])]; idx[name] = n_in; n_in += 1
+                inputs += [*(["-ss", "0.22"] if pro and name == "whoosh" else []), "-i", str(sounds[name][0])]; idx[name] = n_in; n_in += 1
             for k, (t, name) in enumerate(cues):
                 ms = int(t * 1000)
                 parts.append(f"[{idx[name]}:a]{norm},volume={sounds[name][1]:.2f},adelay={ms}|{ms},apad[fx{k}]")

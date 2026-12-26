@@ -47,6 +47,8 @@ def clean(items: list) -> list[dict]:
                 x = {"kind": "motion", "t": round(t, 2), "d": d, **m, "snd": it.get("snd") is not False}
                 if it.get("mg"):
                     x["mg"] = True
+                if it.get("pro"):  # เสียงเปิดบทชุดใหม่
+                    x["pro"] = True
                 if str(it.get("no") or "").isdigit():
                     x["no"] = int(it["no"])
                 out.append(x)
@@ -122,6 +124,12 @@ def apply(base: Path, items: list[dict], out: Path, workdir: Path, progress=lamb
     fxs = [(x, f) for x, f in fxs if f]
     for x in motions:  # เสียงฟิ้วเบาๆ เฉพาะเปิดบท/เทียบสองฝั่ง
         if x.get("snd", True) and x["style"] in ("chapter", "versus"):
+            if x.get("pro"):  # 🎬 ลมเข้า→ตุบลึกนุ่ม ให้จังหวะตุบตรงตอนชื่อบทขึ้น
+                import sfxpro as SP
+                got = SP.pick("chapter" if x["style"] == "chapter" else "whoosh", int(x["t"]))
+                if got:
+                    fxs.append(({"t": max(0.0, x["t"] - 0.4), "d": 3, "fx": "whoosh", "g": round(got[1], 2)}, got[0]))
+                    continue
             f = sfx_file("whoosh", workdir)
             if f:
                 fxs.append(({"t": x["t"], "d": 1, "fx": "whoosh", "low": True}, f))
@@ -179,7 +187,7 @@ def apply(base: Path, items: list[dict], out: Path, workdir: Path, progress=lamb
                 parts.append(f"[f{k}]")
                 continue
             inputs += ["-i", str(f)]
-            achain += f"[{n_}:a]aresample=44100,aformat=channel_layouts=stereo,volume={0.22 if x.get('low') else 0.45},adelay={ms}|{ms}[f{k}];"
+            achain += f"[{n_}:a]aresample=44100,aformat=channel_layouts=stereo,volume={x.get('g') or (0.22 if x.get('low') else 0.45)},adelay={ms}|{ms}[f{k}];"
             parts.append(f"[f{k}]")
         achain += (f"[0:a]aresample=44100,aformat=channel_layouts=stereo[a0];[a0]{''.join(parts)}"
                    f"amix=inputs={len(parts) + 1}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[ao];")
