@@ -91,14 +91,14 @@ _CON = str.maketrans({**dict.fromkeys("กขคฆ", "k"), **dict.fromkeys("จ
                       **dict.fromkeys("ฝฟ", "f"), **dict.fromkeys("นณ", "n"), **dict.fromkeys("รลฬ", "l"), "ม": "m", "ย": "y", "ญ": "y", "ว": "w", "ห": "h", "ฮ": "h", "ง": "n"})
 
 
-def _alike(word: str, c: dict) -> bool:
+def _alike(word: str, c: dict, least: float = 0.65, lo: int = 1) -> bool:
     """คำไทยที่ AI ชี้ ออกเสียงใกล้ชื่อตัวละครจริงไหม (แรมโบ้~Lambo · ซันซัส~Xanxus · วองโกเล่≠Reborn)"""
     from difflib import SequenceMatcher
     a = re.sub(r"[^a-z]", "", re.sub(r".์", "", word).translate(_CON))
     for n in [c["name"], *c["name"].split(), *[x for x in c.get("alt") or [] if x.isascii()]]:
         b = re.sub(r"[aeiou]", "", re.sub(r"(.)\1", r"\1", n.lower().replace("ts", "s").replace("ch", "c").replace("sh", "s").replace("ph", "f").replace("th", "t").replace("ng", "n")))
         b = re.sub(r"[^a-z]", "", b).translate(str.maketrans({"x": "s", "z": "s", "j": "c", "g": "k", "q": "k", "d": "t", "p": "b", "v": "w", "r": "l"}))
-        if a and b and SequenceMatcher(None, a, b).ratio() >= 0.65:
+        if len(a) >= lo and b and SequenceMatcher(None, a, b).ratio() >= least:
             return True
     return False
 
@@ -131,7 +131,15 @@ def named(lines: list[str], w: dict, cap: float = 25, ask=None) -> list[list[int
             if len(ks) == 1 and not any(r.search(t) for _, r in rx):  # คำที่รายชื่อจริงจับได้แล้ว เชื่อรายชื่อก่อน
                 rx.append((next(iter(ks)), re.compile(re.escape(t))))
     except Exception as e:
-        print("🎭 AI ช่วยอ่านชื่อไม่ได้ (ใช้เฉพาะชื่อที่สะกดตรง):", str(e)[:100])
+        print("🎭 AI ช่วยอ่านชื่อไม่ได้ (เทียบเสียงพยัญชนะเอง):", str(e)[:100])
+        for f in flat:  # แรมโบ้ = Lambo · ซันซัส = Xanxus: พยัญชนะตรงทุกตัว และเป็นคำที่เว้นวรรคแยกไว้หลังคำอย่าง คือ/ชื่อ/ถึง
+            ws = f.split()
+            for a, t in zip(["", *ws], ws):
+                near = bool(re.search(r"(คือ|ชือ|ถึง|กับ|มี|และ|อย่าง|อยาง)$", a))
+                if near and re.fullmatch(r"[ก-๙]{4,14}", t) and not any(x.search(t) for _, x in rx):
+                    ks = [k for k, c in enumerate(w["chars"]) if _alike(t, c, 1.0, 3)]
+                    if len(ks) == 1:
+                        rx.append((ks[0], re.compile(re.escape(t))))
     out = []
     for f in flat:
         at: dict[int, int] = {}
@@ -378,12 +386,16 @@ def gate(shots: list[dict], own: Path, wd: Path, series: dict | None, say=lambda
                    and not (f.suffix.lower() == ".png" and any(f.with_suffix(v).is_file() for v in VID))
                    and (not f.name.startswith("auto_") or f.name in cur)}, key=lambda f: (f.name not in cur, f.name))[:168]
     seen = identify(pool, w, rf, max(30, cap * 0.4), ask)
+    img = {f.name: f for f in pool}
+    look = eye(pool, w, wd / "refs")
+    if look:  # Gemini ไม่ตอบบางภาพ → ใช้ผลจากการ์ดจอแทน (เฉพาะที่เหมือนคนนั้นที่สุดชัดๆ)
+        for n in img:
+            if n not in seen:
+                seen[n] = {"who": [k for k in have if (v := look.get((k, n))) and v[0] >= 0.76 and v[1] >= 0.01], "group": False, "blind": True}
     if len(seen) < 0.4 * len(pool):
         print("🎭 ดูหน้าตัวละครได้ไม่ครบ — ใช้ภาพเดิม")
         st["sec"] = round(time.time() - t0)
         return st
-    img = {f.name: f for f in pool}
-    look = eye(pool, w, wd / "refs")
     left = lambda: cap - (time.time() - t0)
     sure: dict[tuple[int, str], bool] = {}
 
@@ -405,6 +417,8 @@ def gate(shots: list[dict], own: Path, wd: Path, series: dict | None, say=lambda
             return True  # ประโยคเล่าต่อ: ภาพบรรยากาศ/ตัวเอก ใช้ได้
         if n not in seen and not any((k, n) in sure or (k, n) in look for k in nd[i][0]):
             return True  # ไม่ได้คำตอบ = ไม่ตัดสิน
+        if (seen.get(n) or {}).get("blind") and any(verdict(look.get((k, n)), k in main) is None and (k, n) not in sure for k in nd[i][0] + nd[i][1]):
+            return True  # AI ไม่ได้ดู และการ์ดจอไม่แน่ใจ → ไม่ตัดสิน
         if (seen.get(n) or {}).get("group") and not any(sure.get((k, n)) and has(k, n) for k in nd[i][0]):
             return len(nm[i]) >= 3
         return any(has(k, n) for k in nd[i][0] + nd[i][1])
