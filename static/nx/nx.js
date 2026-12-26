@@ -214,12 +214,15 @@ function homePaint() {
   if (k !== kindNow) { kindNow = k; useMode(k); r = read(); }  // เสียงของโหมดนี้มาก่อน แล้วค่อยบอกเครดิต
   t.style.height = "auto"; t.style.height = Math.min(document.activeElement === t ? innerHeight * .4 : 118, Math.max(118, t.scrollHeight)) + "px";
   s.hidden = !r.say; s.classList.toggle("ask", !!r.ask);
-  s.innerHTML = r.say ? `<b>${r.ask ? "อีกนิดเดียว:" : "เข้าใจแล้ว:"}</b> ${h(r.say)}${r.alt ? ` <button type="button" data-alt="${r.alt[0]}">${r.alt[1]}</button>` : ""}` : "";
+  s.innerHTML = r.say ? `<b>${r.ask ? "อีกนิดเดียว:" : "เข้าใจแล้ว:"}</b> ${h(r.say)}${r.alt ? ` <button type="button" data-alt="${r.alt[0]}">${r.alt[1]}</button>` : ""}${k === "talk" ? styleSel() : ""}` : "";
+  if (q("#nxSty")) q("#nxSty").onchange = e => { q("#talkStyle0").value = e.target.value; q("#talkStyle0").dispatchEvent(new Event("change", {bubbles: true})); };
   q("#nxGo").disabled = !r.ok; chkPaint(r);
   const nf = pics.length; q("#nxAddPic span").textContent = nf ? `รูป / คลิป (${nf})` : "+ รูป / คลิป"; q("#nxAddAud span").textContent = aud ? "เปลี่ยนเสียง" : "+ ไฟล์เสียง";
   qa("#nxLen button").forEach(b => b.setAttribute("aria-pressed", b.dataset.l === (r.k === "shots" ? "long" : len)));
   lastPaint();
 }
+// 🤣 แนวของคลิปที่สรุป: ปกติโปรแกรมดูคลิปแล้วเลือกให้เอง
+const styleSel = () => `<label class="nxRow nxSty"><span>แนวคลิป</span><select id="nxSty">${[["", "เลือกให้เอง"], ["critic", "เล่า + วิจารณ์"], ["fun", "ปั่น / รีแอค"]].map(([v, t]) => `<option value="${v}"${v === (q("#talkStyle0")?.value || "") ? " selected" : ""}>${t}</option>`).join("")}</select></label>`;
 // ── ตรวจบทก่อนพากย์ (กดเองเท่านั้น ไม่เพิ่มเวลาทำคลิป ไม่ใช้เครดิตเสียง) ──
 const chk = {busy: 0, note: "", was: null};
 const isScript = r => !aud && r.n >= 160 && !r.urls.length && (r.k === "shots" || (r.k === "story" && ["script", "rewrite"].includes(r.sub)));
@@ -473,7 +476,7 @@ async function start() {
   NX.sent = true; b.click();
 }
 function startDone() {  // งานเข้าแล้ว → ล้างช่อง
-  q("#nxText").value = ""; pics = []; aud = null; force = ""; NX.autoCut = null; q("#note").value = ""; filesPaint();
+  q("#nxText").value = ""; pics = []; aud = null; force = ""; NX.autoCut = null; q("#note").value = ""; if (q("#talkStyle0")) q("#talkStyle0").value = ""; filesPaint();
 }
 
 // ───────── รายการงาน ─────────
