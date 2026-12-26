@@ -173,7 +173,7 @@ def by_words(lines: list[str], qs: list[str], names: list[list[str]], eps: list[
             s = sum(g * idf.get(x, 0) * d[x] * 2.2 / (d[x] + 1.2 * (.8 + .2 * L / avg)) for x, g in q.items() if x in d)
             sc.append(s * (1.25 if new and any(x in d for x in new) and e["n"] <= min(e2["n"] for d2, e2 in zip(docs, eps) if any(x in d2 for x in new)) + 2 else 1))
         top = sorted(range(len(eps)), key=lambda k: -sc[k])[:3]
-        out.append([eps[k]["n"] for k in top if sc[k] > 0])
+        out.append([eps[k]["n"] for k in top if sc[k] > max(1.5, .45 * sc[top[0]])])
     return out
 
 
@@ -211,20 +211,32 @@ def _read(d: dict, b: list[int], have: set[int]) -> dict[int, dict]:
 
 
 def _mix(got: dict[int, dict], lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict], title: str) -> list[list[int]]:
-    """เลขตอนจาก AI + หัวข้อภาษาอังกฤษของ AI เทียบเรื่องย่อ (คนละทางกัน ตรงกัน = มั่นใจ)"""
-    top = [f"{(got.get(i) or {}).get('topic') or qs[i]} {(got.get(i) or {}).get('topic') or ''}" for i in range(len(lines))]
+    """เลขตอนจาก AI + หัวข้อ/ชื่อตัวละครเทียบเรื่องย่อ (คนละทางกัน ตรงกัน = มั่นใจ) · ประโยคที่ AI ไม่ได้ตอบ = ตามประโยคข้างเคียง"""
+    n = len(lines)
+    main = {x for x, c in Counter(x for g in names for x in set(g)).most_common(2) if c >= 5}  # ตัวเอกอยู่ทุกตอน ไม่ช่วยชี้ตอน
+    names = [[x for x in g if x not in main] for g in names]
+    top = [(got.get(i) or {}).get("topic") or "" for i in range(n)]
     words = by_words(lines, top, names, eps, title)
-    out = []
-    for i in range(len(lines)):
+    text = {e["n"]: set(_tok(e["title"] + " " + e["syn"])) for e in eps}
+    df = Counter(x for t in text.values() for x in t)
+    rare = [{x for nm in names[i] for x in _tok(nm) if 0 < df[x] < .18 * len(eps)} for i in range(n)]  # ชื่อตัวละครที่ไม่ได้อยู่ทุกตอน
+    out: list[list[int]] = []
+    for i in range(n):
         a, sc = (got.get(i) or {}).get("eps") or [], Counter()
-        for r, e in enumerate(a):
-            sc[e] += (1.0, .8, .65)[r]
+        for r, e in enumerate(a):  # AI บอกตอนที่เรื่องย่อไม่มีตัวละครที่ประโยคเอ่ยชื่อเลย = เชื่อน้อยลง
+            sc[e] += (1.0, .8, .65)[r] * (.55 if rare[i] and not rare[i] & text[e] else 1)
         for r, e in enumerate(words[i]):
             sc[e] += (.7, .5, .35)[r]
             for q in a:
                 if e != q and abs(e - q) <= 2:  # ตอนติดกัน = ศึก/ช่วงเดียวกัน
                     sc[q] += .3
         out.append([e for e, _ in sc.most_common(3)])
+    for i in range(n):
+        if not (got.get(i) or {}).get("eps") and not rare[i]:
+            near = [q for d in range(1, 8) for q in (i - d, i + d) if 0 <= q < n and (got.get(q) or {}).get("eps")][:2]
+            e = [x for q in near for x in out[q][:2]] + out[i]
+            if e:
+                out[i] = list(dict.fromkeys(e))[:3]
     return out
 
 
