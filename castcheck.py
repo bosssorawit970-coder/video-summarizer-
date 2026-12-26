@@ -318,7 +318,15 @@ def gate(shots: list[dict], own: Path, wd: Path, series: dict | None, say=lambda
     have = {x["k"]: x["one"] for x in rf}
     if not rf:
         return st
-    todo = [i for i, q in enumerate(nm) if q and not body[i].get("pin") and not (isinstance(body[i].get("gfx"), dict) and body[i]["gfx"].get("kind") and not body[i]["gfx"].get("auto"))]
+    main = {k for k, n in Counter(k for q in nm for k in set(q)).most_common(2) if n >= 5}
+    soft: dict[int, list[int]] = {}  # ประโยคถัดไปที่เล่าต่อโดยไม่เอ่ยชื่อ ("ยังมีฮิบาริ…" → "เขาคือ…") → ห้ามเป็นตัวประกอบคนอื่น
+    for i in range(1, len(nm)):
+        src = nm[i - 1] or (soft.get(i - 1, []) if i > 1 and nm[i - 2] else [])  # ต่อได้ไม่เกิน 2 ประโยค
+        q = [k for k in src if k not in main]
+        if not nm[i] and 1 <= len(q) <= 2 and re.match(r"\s*(แต่|และ|เขา|เธอ|ซึ่ง|โดย|จน|แถม|ทั้งยัง|คน[นี]|ชายคน|เด็กคน)", body[i]["text"]):
+            soft[i] = q
+            nd[i] = (q, list(main))
+    todo = [i for i, q in enumerate(nm) if (q or i in soft) and not body[i].get("pin") and not (isinstance(body[i].get("gfx"), dict) and body[i]["gfx"].get("kind") and not body[i]["gfx"].get("auto"))]
     pool = sorted({f for f in own.iterdir() if f.suffix.lower() in (*VID, ".jpg", ".jpeg", ".png", ".webp") and _pic(f).is_file()
                    and not (f.suffix.lower() == ".png" and any(f.with_suffix(v).is_file() for v in VID))
                    and (not f.name.startswith("auto_") or f.name in cur)}, key=lambda f: (f.name not in cur, f.name))[:168]
@@ -342,6 +350,8 @@ def gate(shots: list[dict], own: Path, wd: Path, series: dict | None, say=lambda
             return False
         if n in face:
             return face[n] in nd[i][0] + nd[i][1]
+        if i in soft and not (set((seen.get(n) or {}).get("who", [])) - main):
+            return True  # ประโยคเล่าต่อ: ภาพบรรยากาศ/ตัวเอก ใช้ได้
         if n not in seen and not any((k, n) in sure for k in nd[i][0]):
             return True  # ไม่ได้คำตอบ = ไม่ตัดสิน
         if (seen.get(n) or {}).get("group") and not any(sure.get((k, n)) for k in nd[i][0]):
@@ -360,19 +370,18 @@ def gate(shots: list[dict], own: Path, wd: Path, series: dict | None, say=lambda
 
     def v0(n: str) -> int:
         return (seen[n]["who"] or [-1])[0]
-    main = {k for k, n in Counter(k for q in nm for k in set(q)).most_common(2) if n >= 5}
     for turn in range(3):  # เทียบทีละคู่ → สลับ → เทียบภาพที่สลับมาใหม่อีกรอบ
         ask_ = []
         for i in todo:
             for k in nd[i][0]:
-                if k in main and len(nd[i][0]) == 1 and turn == 0 and ok(cur[i], i):
+                if (i in soft or k in main and len(nd[i][0]) == 1 and turn == 0) and ok(cur[i], i):
                     continue  # ตัวเอกที่ดูรวมแล้วตรง ไม่ต้องเทียบซ้ำ
                 ask_ += [(k, img[n]) for n in [cur[i], *(options(k, i)[:3] if not ok(cur[i], i) or k not in main else [])] if n in img and (k, n) not in sure]
         if turn < 2:  # 🖼 ตัวประกอบที่ยังไม่มีภาพ → ลองรูปของบอสที่ดูรวมแล้วไม่ชัดว่าเป็นใคร
             for k in dict.fromkeys(k for i in todo if not ok(cur[i], i) for k in nd[i][0] if k not in main and not options(k, i)):
                 ask_ += [(k, f) for n, f in img.items() if not n.startswith(("foot_", "auto_")) and (k, n) not in sure and not (seen.get(n) or {}).get("group")
-                         and not set((seen.get(n) or {}).get("who", [])) & main and not any(v and q[1] == n for q, v in sure.items())][:12]
-        ask_ = sorted(dict.fromkeys(ask_), key=lambda q: q[0] in main)[:60 if not turn else 36]  # ตัวประกอบก่อน (ผิดคนแล้วเห็นชัด)
+                         and not set((seen.get(n) or {}).get("who", [])) & main and not any(v and q[1] == n for q, v in sure.items())][:9]
+        ask_ = sorted(dict.fromkeys(ask_), key=lambda q: q[0] in main)[:66 if not turn else 42]  # ตัวประกอบก่อน (ผิดคนแล้วเห็นชัด)
         if ask_ and left() > 12:
             sure.update(pairs(ask_, w, rf, wd / "pair", min(40, left()), ask))
         bad = [i for i in todo if not ok(cur[i], i)]
@@ -387,7 +396,7 @@ def gate(shots: list[dict], own: Path, wd: Path, series: dict | None, say=lambda
                 c = [n for n in c if sure.get((k, n))] or (c if turn < 2 and k in main else [])
                 if c:
                     hit = c[0]
-                elif k in have:  # ภาพทางการของตัวละคร
+                elif turn and k in have:  # ภาพทางการของตัวละคร (รอบแรกลองหาในรูปของบอส/ฟุตเทจก่อน)
                     for f in have[k]:
                         a = f"auto_{hashlib.sha1(f.read_bytes()).hexdigest()[:10]}.jpg"
                         if use[a] < 3 and not any(cur[q] == a and abs(t[q] - t[i]) < FAR for q in range(len(body)) if q != i):
