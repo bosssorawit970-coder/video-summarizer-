@@ -191,6 +191,7 @@ def match(plan: dict, src: Path, dur: float, work: Path) -> int:
         card = np.array([EP._has_text(np.asarray(m.crop(box).resize((480, max(8, (box[3] - box[1]) * 480 // w))))) for m in ims], bool)
         if card.mean() >= 0.5:  # ป้ายเครดิต/ลายน้ำค้างทั้งคลิป = เลี่ยงไม่ได้
             card[:] = False
+        card |= np.r_[card[1:], False] | np.r_[False, card[:-1]]  # เผื่อป้ายที่กำลังเลื่อนเข้า/ออก (เคยโผล่ครึ่งวิต้นคลิป)
         card |= np.array([float(np.asarray(m.resize((48, 48))).mean()) < 9 for m in ims])  # จอดำ/เฟด
         if card.mean() < 0.6:
             bad = bad | card

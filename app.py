@@ -906,6 +906,14 @@ def _best_clip(clips: list[dict]) -> dict:
     return max(clips, key=lambda c: (float(c.get("score") or 0), rank.get(c.get("label") or "", 0)))
 
 
+def _mark(c: dict) -> float:
+    """วินาทีที่ใช้ทำปก: มีภาพที่เลือกให้ตรงบท (show) → กลางภาพนั้น · จังหวะเด็ด (mark) ที่ไม่ใช่แค่ต้นช่วง → ใช้ mark"""
+    m = c.get("mark")
+    if c.get("show") or not m or abs(float(m) - float(c["start"])) < 0.01:
+        return SH.middle(c)
+    return float(m)
+
+
 def _resolve(rel: str) -> Path:
     """ช็อตจากต้นฉบับของงานอื่น (คลิปรวมหลายเกม): "<งาน>/source.mp4" """
     return JOBS_DIR / rel
@@ -939,7 +947,7 @@ def do_render(jid: str) -> None:
             frames = []
             for k, c in enumerate(_spread(clips, 3, best)):  # เฟรมจังหวะเด็ด + ช่วงอื่นๆ
                 csrc = _resolve(c["src"]) if c.get("src") else src
-                t_ = float(c.get("mark") or SH.middle(c))
+                t_ = _mark(c)
                 frames.append(CV.grab_frame(csrc, t_, work / f"cframe_{k}.png"))
             tag = CV.tag_from_top(brand.get("top", "")) or (best.get("label") or "").title()
             lay = r.get("layout", "original")
@@ -951,7 +959,7 @@ def do_render(jid: str) -> None:
             try:
                 best = _best_clip(clips)
                 bsrc = _resolve(best["src"]) if best.get("src") else src
-                t_ = float(best.get("mark") or SH.middle(best))
+                t_ = _mark(best)
                 P.make_thumbnail(bsrc, t_, r.get("layout", "original"),
                                  j["plan"].get("title") or Path(j.get("name", "")).stem,
                                  best.get("label") or "", thumb, work, brand)
