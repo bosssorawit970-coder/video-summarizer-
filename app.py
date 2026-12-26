@@ -1328,7 +1328,7 @@ def _shots_public(sh: list[dict]) -> list[dict]:
             for x in sh]
 
 
-def _match_own(sh: list[dict], ref_dir: Path, d: Path, prog, title: str = "", out: dict | None = None) -> int:
+def _match_own(sh: list[dict], ref_dir: Path, d: Path, prog, title: str = "", out: dict | None = None, later: bool = False) -> int:
     """จับคู่รูป/คลิปของบอสกับช็อต (AI ดูภาพ+ประโยค · AI ไม่ว่าง = เรียงตามลำดับชื่อไฟล์) → shot["own"]"""
     import story as ST
     own = d / "own"
@@ -1343,8 +1343,12 @@ def _match_own(sh: list[dict], ref_dir: Path, d: Path, prog, title: str = "", ou
             refs.append(dst)
     shutil.rmtree(ref_dir, ignore_errors=True)
     body = [x for x in sh if not x.get("head")]
-    if not refs or not body:
+    if not refs or not body or later:
         return 0
+    return _match_photos(sh, body, refs, prog, title, out)
+
+
+def _match_photos(sh: list[dict], body: list[dict], refs: list[Path], prog, title: str, out: dict | None = None) -> int:
     prog(97, f"🖼 จับคู่รูป/คลิปของบอส {len(refs)} ไฟล์กับประโยค")
     import visionmatch as VM
     r = VM.assign([x["text"] for x in body], [float(x.get("end") or 0) - float(x.get("start") or 0) for x in body], refs, [], title,
@@ -1709,7 +1713,8 @@ def do_shots(jid: str) -> None:
         if o.get("ref_dir") and Path(o["ref_dir"]).is_dir():
             try:
                 how: dict = {}
-                _match_own(sh, Path(o["ref_dir"]), d, prog, o.get("title") or "", how)
+                later = any(re.search(r"[?&]list=", str(u)) for u in o.get("foot_urls") or [])  # 📺 มีเพลย์ลิสต์: จับคู่รูปพร้อมฉากจากตอนทีเดียว (เดิมทำสองรอบ เสียไป ~5 นาที)
+                _match_own(sh, Path(o["ref_dir"]), d, prog, o.get("title") or "", how, later)
                 save(jid, vis=how.get("how") == "gemini")
             except Exception as e:
                 print("จับคู่รูปของบอสไม่ได้:", e)
@@ -1717,7 +1722,8 @@ def do_shots(jid: str) -> None:
         SH.guide_video(sh, audio, total, d / "guide.mp4", d, prog)
         warn = "" if n or o.get("provider") == "none" else "AI แนะนำภาพไม่ได้ (โควตาหมด/ไม่มีคีย์) — ได้ตารางช็อต+เวลา+ซับครบ แต่ช่องภาพที่แนะนำว่าง"
         warn = " · ".join(w for w in (vwarn, warn) if w)
-        fo = {"urls": o.get("foot_urls") or [], "auto": bool(o.get("foot_auto")), "replace": False}
+        fo = {"urls": o.get("foot_urls") or [], "auto": bool(o.get("foot_auto")), "replace": False,
+              "photos_later": bool(o.get("ref_dir")) and any(re.search(r"[?&]list=", str(u)) for u in o.get("foot_urls") or [])}
         extra = {"foot": {"status": "working", "progress": 0, "message": "เตรียมหาช่วงจากคลิปที่ส่งมา"}} \
             if fo["urls"] or fo["auto"] else {}
         save(jid, status="done", step="done", progress=100, message="เสร็จแล้ว!", output_duration=total,
@@ -1805,7 +1811,10 @@ def _prep_images(jid: str, shots: list[dict], total: float, fill: str, fresh: bo
     import story as ST
     d, wd = job_dir(jid), _work(job_dir(jid), "work_prep")
     vis, fresh0 = bool(jobs[jid].get("vis")), fresh
-    if fill in ("mixed", "web") and float(jobs[jid].get("created") or 0) > VR.SINCE and (fresh or not jobs[jid].get("vary")):
+    ep = bool(jobs[jid].get("ep"))  # 📺 เลือกฉากตามตอน: ไม่ซ้ำและเทียบหน้าแล้ว → ข้ามสองด่านนี้ (~4 นาที)
+    if ep:
+        fresh = fresh0 = False
+    if fill in ("mixed", "web") and not ep and float(jobs[jid].get("created") or 0) > VR.SINCE and (fresh or not jobs[jid].get("vary")):
         try:  # 🔁 คลิปซ้ำ/ไม่ตรงประโยค → ภาพนิ่งที่ตรงแทน (เพดาน 4 นาที · ครั้งแรกของงาน)
             if fresh:  # หาใหม่ทั้งหมด: ล้างภาพที่โปรแกรมหาไว้ก่อน แล้วไม่ให้ขั้นถัดไปทิ้งภาพที่เพิ่งหา
                 for x in shots:
@@ -1825,7 +1834,7 @@ def _prep_images(jid: str, shots: list[dict], total: float, fill: str, fresh: bo
         finally:
             shutil.rmtree(_work(d, "work_vary"), ignore_errors=True)
     import castcheck as CC
-    if float(jobs[jid].get("created") or 0) > CC.SINCE and (fresh0 or not jobs[jid].get("castchk")):
+    if not ep and float(jobs[jid].get("created") or 0) > CC.SINCE and (fresh0 or not jobs[jid].get("castchk")):
         try:  # 🎭 ประโยคที่เอ่ยชื่อใคร ภาพต้องเป็นคนนั้น (อนิเมะ/มังงะ · เพดาน 3 นาที · ครั้งแรกของงาน)
             st = CC.gate(shots, d / "own", _work(d, "work_cast"), SR.of_shots(jobs[jid].get("name") or "", shots) or None, say=lambda m: prog(4, "🎭 " + m))
             if st["fixed"] or st["left"]:
@@ -2093,6 +2102,10 @@ def do_autocut(jid: str, o: dict) -> None:
         mu = _music_start(jid, shots, total, o)
         UP.prepare(d / "own", [x.get(k_) or "" for x in shots for k_ in ("own", "hold", "auto")], 1920, 1080, progress=lambda m: prog(1, m))  # 🔎 รูปเล็ก → คมขึ้น
         tmp = d / "final.part.mp4"
+        from concurrent.futures import ThreadPoolExecutor
+        mx = ThreadPoolExecutor(1)
+        mf = mx.submit(_motions, jid, o)  # ✨ เลือกกราฟิกโมชั่นไปพร้อมกับตัดฉาก (เดิมรอหลังตัดเสร็จ ~45 วิ)
+        mx.shutdown(wait=False)
         r = AC.build(shots, d / j["source"], total, d / "own", _work(d, "work_cut"), tmp,
                      fill=fill, subtitles=o.get("subtitles", True), sfx=o.get("sfx", True),
                      brand={"sfx_lib": True, "amb_bed": False, "gfx_style": o.get("gfx_style") or "neon",
@@ -2120,7 +2133,7 @@ def do_autocut(jid: str, o: dict) -> None:
         (d / "final_base.mp4").unlink(missing_ok=True)  # ✨ ของที่บอสใส่เพิ่ม (ตัวหนังสือ/สติกเกอร์/เสียง) ใส่ใหม่ลงคลิปที่ตัดใหม่
         prog(96, "🎼 ใส่เพลงตามช่วง + เสียงในฉากวิดีโอ")
         note = _soundscape(jid, o, r["tl"], mu)
-        mo = _motions(jid, o)
+        mo = mf.result()
         note = " · ".join(x for x in (note, mo) if x)
         save(jid, cut={**(j.get("cut") or {}), "music": o.get("music") or "", "music_volume": o.get("music_volume", 0.2)})
         if _edl_on(j):
@@ -2982,6 +2995,35 @@ def _foot_slots(sh: list[dict], body: list[int]) -> list[int]:
     return out
 
 
+def _ep_footage(jid: str, urls: list[str], prog) -> bool:
+    """📺 เพลย์ลิสต์ของซีรีส์/อนิเมะ → เลือกตอนตามเนื้อหา + ฉากไม่ซ้ำ (eppick) · False = ไม่เข้าเงื่อนไข ใช้วิธีเดิม"""
+    if not any(re.search(r"[?&]list=", str(u)) for u in urls):
+        return False
+    import autocut as AC
+    import eppick as EP
+    d, wk = job_dir(jid), _work(job_dir(jid), "work_ep")
+    try:
+        sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+        title = str((jobs[jid].get("opts") or {}).get("title") or jobs[jid].get("name") or "")
+        (d / "own").mkdir(exist_ok=True)
+        photos = [f for f in AC._pool(d / "own") if not f.name.startswith(("foot_", AC.AUTO))]
+        st = EP.run(d, sh, [str(u) for u in urls], title, SR.of_shots(jobs[jid].get("name") or "", sh) or None, photos, JOBS_DIR / "_eps", wk, prog)
+        if not st:
+            return False
+        (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
+        nd = len(st["doubt"])
+        save(jid, shots=_shots_public(sh), vis=True, imgchk=None, ep=st,
+             foot={"status": "done", "progress": 100, "matched": st["matched"], "total": st["shots"], "how": "episodes",
+                   "message": f"เลือกฉากจาก {len(st['eps'])} ตอน ไม่ใช้ซ้ำ" + (f" · ไม่มั่นใจ {nd} ช็อต" if nd else "")})
+        return True
+    except Exception as e:
+        traceback.print_exc()
+        print("📺 เลือกฉากตามตอนไม่สำเร็จ ใช้วิธีเดิม:", str(e)[-200:])
+        return False
+    finally:
+        shutil.rmtree(wk, ignore_errors=True)
+
+
 def do_footage(jid: str, o: dict) -> None:
     """🎬 ลิงก์คลิปต้นฉบับ → AI หาช่วงที่ตรงกับแต่ละช็อต → ใส่เป็นคลิปประกอบของช็อตนั้น"""
     import footage as FT
@@ -2991,6 +3033,18 @@ def do_footage(jid: str, o: dict) -> None:
         save(jid, foot={"status": "working", "progress": round(pct), "message": msg})
     FT.LOOSE[0] = bool(o.get("loose"))  # บอสสั่งเองว่าไม่ซีเรียสโลโก้/ซับ (เฉพาะรอบนี้)
     try:
+        if not o.get("only") and not o.get("replace") and _ep_footage(jid, list(o["urls"]), prog):
+            return
+        if o.get("photos_later"):  # 📺 ไม่เข้าเงื่อนไขเลือกตามตอน → จับคู่รูปของบอสแบบเดิมก่อน
+            import autocut as AC
+            sh1 = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+            b1 = [x for x in sh1 if not x.get("head")]
+            p1 = [f for f in AC._pool(d / "own") if not f.name.startswith(("foot_", AC.AUTO))]
+            if p1 and b1 and not any(x.get("own") for x in b1):
+                how1: dict = {}
+                _match_photos(sh1, b1, p1, prog, j["opts"].get("title") or "", how1)
+                (d / "shots.json").write_text(json.dumps(sh1, ensure_ascii=False), encoding="utf-8")
+                save(jid, vis=how1.get("how") == "gemini", shots=_shots_public(sh1))
         sh_ = json.loads((d / "shots.json").read_text(encoding="utf-8"))
         urls = FT.expand(list(o["urls"]), float(j.get("output_duration") or 60) / 60, j["opts"].get("title") or "",
                          [str(x.get("chapter") if x.get("head") else x.get("text") or "") for x in sh_])

@@ -1,0 +1,867 @@
+"""📺 คลิปยาวเล่าอนิเมะ/ซีรีส์ + ลิงก์เพลย์ลิสต์ → เลือกตอนตามเนื้อหาแต่ละช่วง แล้วเลือกฉากให้ตรงประโยค ไม่ใช้ซ้ำ (ธ.ค. 2026)
+เดิม: หยิบ 8 ตอนจาก 204 มาใช้ทั้งคลิป → ภาพวน 64 จาก 158 ช็อต ช่วงวาเรีย/มิลฟีโอเร่ไม่มีภาพเลย
+1. episodes(): เรื่องย่อทุกตอนจาก Kitsu (อนิเมะ · ไม่ต้องมีคีย์) หรือ TMDB (หนัง/ซีรีส์)
+2. plan(): AI อ่านบท + เรื่องย่อ → แต่ละประโยคควรใช้ตอนไหน และควรเห็นภาพอะไร · AI ไม่ว่าง = เทียบชื่อตัวละคร/คำสำคัญกับเรื่องย่อเอง
+3. pool(): ดูเฉพาะภาพเปลี่ยนฉาก (keyframe) ของตอนที่เลือก ~2-3 วิ/ตอน · ตัดเพลงเปิด/ปิด เครดิต จอมืดออก
+4. match(): การ์ดจอคัดฉากที่เข้าข่าย → AI ดูภาพเลือก → แต่ละฉากใช้ได้ครั้งเดียว · ฉากสั้นกว่าประโยค = ต่อหลายฉาก ไม่วนซ้ำ
+⏱ เพดานรวม CAP วินาที · เกินเวลา = ใช้ผลเท่าที่มี แล้วบอกว่าประโยคไหนไม่มั่นใจ"""
+from __future__ import annotations
+
+import json
+import math
+import re
+import subprocess
+import time
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+
+import pipeline as P
+
+CAP = 1200.0        # ⏱ เลือกตอน + โหลด + ดูฉาก + เลือกฉาก + ตัด รวมกันไม่เกิน 20 นาที
+MAX_EPS = 30        # โหลดมากสุดกี่ตอน (~7 วิ/ตอน)
+MIN_LIST = 12       # เพลย์ลิสต์สั้นกว่านี้ใช้วิธีเดิม
+TOPK = 7            # ให้ AI ดูกี่ฉากต่อประโยค
+PHOTO, EXTRA = 0, 9000  # ep พิเศษ: รูปของบอส · คลิปเดี่ยวที่บอสส่งลิงก์มา
+SEG_MIN = 1.3       # ฉากสั้นกว่านี้ไม่ใช้ (วิ)
+
+PLAN = """You are the footage researcher of a Thai YouTube video essay about the series "{title}". You know the series well.
+Episode list (number | title | synopsis):
+{eps}
+
+Full Thai narration, numbered (the story it tells runs in order):
+{lines}
+
+For every line id listed at the end decide what the viewer should SEE while that line is spoken:
+"eps": 1-3 episode numbers, best first, where exactly that is on screen (first meeting = the early episode where they meet, a named fight or arc = the episodes of that fight or arc).
+   Use the synopses as evidence. A line that continues the previous thought stays in the same episodes. Spread over different episodes when several fit; never answer one favourite episode for everything.
+   Lines that are not about a scene (news, release dates, the author, opinions, goodbye): episodes with a scene in a fitting mood.
+"see": the picture in plain English, max 14 words: who (name + look: hair, clothes), doing what, where. Concrete things a camera can see, no abstract words, no text.
+Reply JSON only: {{"lines": [{{"id": 1, "eps": [1, 2], "see": "..."}}]}}
+Line ids to answer: {ids}"""
+
+PICK = """You are the picture editor of a Thai video essay about the series "{title}". You know the series and its characters well.
+The first sheets hold R tiles: official portraits, proof of who is who: {refs}
+The other sheets hold scene tiles, each with a yellow code. For every line you get candidate codes.
+
+{lines}
+
+For each line list the candidate codes that honestly show what the line talks about, best first, max 4:
+- a line that names a character needs THAT character clearly visible (compare with the R portraits: hair, scars, clothes);
+- the action or mood must fit the words; prefer clear, well composed pictures over tiny figures, blur, empty rooms or half faces;
+- never list a tile with credits, subtitles, a logo or a title card, unless the line talks about the title of the show;
+- no candidate fits = [].
+Reply JSON only: {{"lines": [{{"id": 1, "pick": ["S12", "S7"]}}]}}"""
+
+
+# ───────── ข้อมูลตอน ─────────
+
+def _get(url: str, t: float = 12) -> dict:
+    r = urllib.request.Request(url, headers={"User-Agent": "sarupclip/1.0 (personal short-video maker)", "Accept": "application/vnd.api+json"})
+    with urllib.request.urlopen(r, timeout=t) as f:
+        return json.loads(f.read())
+
+
+_eps: dict = {}
+
+
+def episodes(series: dict | None) -> list[dict]:
+    """เรื่องหลักของคลิป → [{n, title, syn}] เรียงตามเลขตอน (นับต่อเนื่องทุกซีซั่น) · ไม่มีข้อมูล = []"""
+    ws = (series or {}).get("works") or []
+    if not ws:
+        return []
+    w = ws[0]
+    k = f"{'tm' if w.get('film') else 'al'}:{w['id']}"
+    if k in _eps:
+        return _eps[k]
+    out: list[dict] = []
+    try:
+        if w.get("film"):
+            import series as SR
+            if "/tv/" in str(w.get("url")):
+                d = SR._tm(f"/tv/{w['id']}", language="en-US")
+                ss = [s["season_number"] for s in d.get("seasons") or [] if s.get("season_number")][:12]
+                with ThreadPoolExecutor(4) as ex:
+                    for s in ex.map(lambda n: SR._tm(f"/tv/{w['id']}/season/{n}", language="en-US"), ss):
+                        out += [{"n": len(out) + i + 1, "title": e.get("name") or "", "syn": e.get("overview") or ""} for i, e in enumerate(s.get("episodes") or [])]
+        else:
+            q = urllib.parse.urlencode({"filter[externalSite]": "anilist/anime", "filter[externalId]": w["id"], "include": "item"})
+            ids = [x["id"] for x in _get("https://kitsu.io/api/edge/mappings?" + q).get("included") or [] if x.get("type") == "anime"]
+            if ids:
+                page = lambda o: _get(f"https://kitsu.io/api/edge/anime/{ids[0]}/episodes?page%5Blimit%5D=20&page%5Boffset%5D={o}&sort=number")
+                first = page(0)
+                tot = min(1200, int((first.get("meta") or {}).get("count") or 0))
+                with ThreadPoolExecutor(6) as ex:
+                    ds = [first, *ex.map(page, range(20, tot, 20))]
+                out = [{"n": int(a["number"]), "title": a.get("canonicalTitle") or "", "syn": a.get("synopsis") or ""}
+                       for d in ds for x in d.get("data") or [] if (a := x.get("attributes") or {}).get("number")]
+    except Exception as e:
+        print("📺 โหลดเรื่องย่อตอนไม่ได้:", str(e)[:140])
+    out = sorted({e["n"]: e for e in out}.values(), key=lambda e: e["n"])
+    if out:
+        _eps[k] = out
+        print(f"📺 {w['title']}: {len(out)} ตอน มีเรื่องย่อ {sum(bool(e['syn']) for e in out)}")
+    return out
+
+
+_EPNO = re.compile(r"(?:ตอน(?:ที่)?|\bEP(?:isode)?\.?|第|#)\s*0*(\d{1,4})", re.I)
+
+
+def playlist(url: str) -> list[dict]:
+    import yt_dlp
+    o = {"quiet": True, "no_warnings": True, "extract_flat": True, "skip_download": True, "playlistend": 1200}
+    with yt_dlp.YoutubeDL(o) as y:
+        es = [e for e in ((y.extract_info(url, download=False) or {}).get("entries") or []) if e and e.get("id")]
+    return [e for e in es if "private" not in str(e.get("title") or "").lower() and "deleted video" not in str(e.get("title") or "").lower()]
+
+
+def number(es: list[dict], eps: list[dict]) -> dict[int, dict]:
+    """เลขตอน → คลิปในเพลย์ลิสต์ · อ่านเลขจากชื่อคลิป · ไม่มีเลข = ใช้ลำดับ เมื่อจำนวนเท่ากับจำนวนตอนจริงพอดี"""
+    full = [e for e in es if float(e.get("duration") or 1200) >= 480]  # ตัวอย่าง/คลิปสั้นไม่ใช่ตอนเต็ม
+    top = eps[-1]["n"] if eps else 0
+    no: dict[int, dict] = {}
+    dup = 0
+    for e in full:
+        m = _EPNO.search(str(e.get("title") or ""))
+        if m and 0 < int(m[1]) <= top:
+            dup += int(m[1]) in no
+            no.setdefault(int(m[1]), e)
+    if len(no) >= max(MIN_LIST, 0.6 * len(full)) and dup <= 0.1 * len(full):
+        return no
+    if len(full) >= MIN_LIST and abs(len(full) - len(eps)) <= 1:
+        return {eps[i]["n"]: e for i, e in enumerate(full[:len(eps)])}
+    return {}
+
+
+# ───────── วางแผน: ประโยคไหนใช้ตอนไหน ─────────
+
+_STOP = set("the a an and or of to in on at is are was were be been has have had his her their its he she they it that this with for from by as who what when "
+            "but not into after before then them him all one two out up off down over also anime scene katekyo hitman episode series show season character".split())
+
+
+def _tok(t: str) -> list[str]:
+    return [x for x in re.findall(r"[a-z]{3,}", str(t).lower().replace("'s", "")) if x not in _STOP]
+
+
+def by_words(lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict], title: str = "") -> list[list[int]]:
+    """ไม่ใช้ AI: ชื่อตัวละคร + คำค้นอังกฤษของช็อต (และช็อตข้างเคียง) เทียบเรื่องย่อแบบ BM25 → 3 ตอนต่อประโยค"""
+    skip = set(_tok(title))
+    docs = [Counter(_tok(e["title"] + " " + e["title"] + " " + e["syn"])) for e in eps]
+    dl = [sum(d.values()) or 1 for d in docs]
+    avg = sum(dl) / max(1, len(dl))
+    df = Counter(x for d in docs for x in d)
+    idf = {x: math.log(1 + (len(docs) - n + .5) / (n + .5)) if n < .18 * len(docs) else .05 for x, n in df.items()}  # ตัวเอกอยู่แทบทุกตอน ไม่ช่วยบอกตอน
+    out, seen = [], set()
+    for i in range(len(lines)):
+        q: Counter = Counter()
+        for off, g in ((0, 1.0), (-1, .45), (1, .35), (-2, .25), (2, .15)):
+            if 0 <= i + off < len(lines):
+                for x in set(_tok(qs[i + off])) - skip:
+                    q[x] += g
+                for nm in names[i + off]:
+                    for x in set(_tok(nm)):
+                        q[x] += 2.2 * g
+        new = [x for nm in names[i] for x in _tok(nm) if x not in seen]
+        seen |= set(new)
+        sc = []
+        for d, L, e in zip(docs, dl, eps):
+            s = sum(g * idf.get(x, 0) * d[x] * 2.2 / (d[x] + 1.2 * (.8 + .2 * L / avg)) for x, g in q.items() if x in d)
+            sc.append(s * (1.25 if new and any(x in d for x in new) and e["n"] <= min(e2["n"] for d2, e2 in zip(docs, eps) if any(x in d2 for x in new)) + 2 else 1))
+        top = sorted(range(len(eps)), key=lambda k: -sc[k])[:3]
+        out.append([eps[k]["n"] for k in top if sc[k] > 0])
+    return out
+
+
+def plan(lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict], have: set[int], title: str, cap: float = 110, ask=None) -> dict:
+    """→ {"eps": [[เลขตอน]] ต่อประโยค, "see": [คำบรรยายภาพอังกฤษ], "ai": กี่ประโยคที่ AI ตอบ}"""
+    ok = [e for e in eps if e["n"] in have]
+    words = by_words(lines, qs, names, ok, title)
+    ln = "\n".join(f"{i + 1}. {t[:200]}" for i, t in enumerate(lines))
+    room = max(90, min(330, 60000 // max(1, len(ok))))
+    ep = "\n".join(f"{e['n']} | {e['title'][:60]} | {e['syn'][:room]}" for e in ok)
+    got: dict[int, dict] = {}
+    t0 = time.time()
+
+    def one(b):
+        for k in range(2):
+            left = cap - (time.time() - t0)
+            if left < 15:
+                return
+            try:
+                pr = PLAN.format(title=title, eps=ep, lines=ln, ids=", ".join(str(i + 1) for i in b))
+                if ask:
+                    d = ask(pr)
+                else:
+                    with P.gemini_deadline(left):
+                        d = P._parse_json(P._ask_gemini_core(pr, None, lite_first=True))
+                n = 0
+                for x in d.get("lines") or []:
+                    i = int(x.get("id") or 0) - 1
+                    if i in b:
+                        e = [int(q) for q in x.get("eps") or [] if str(q).isdigit() and int(q) in have]
+                        got[i] = {"eps": list(dict.fromkeys(e))[:3], "see": str(x.get("see") or "").strip()[:160]}
+                        n += 1
+                if n >= 0.6 * len(b):
+                    return
+            except Exception as e:
+                print("📺 AI วางแผนตอนพลาดหนึ่งช่วง:", str(e)[:140])
+    ids = list(range(len(lines)))
+    size = 40 if len(ids) > 60 else max(1, len(ids))
+    bl = [ids[i:i + size] for i in range(0, len(ids), size)]
+    if len(bl) > 1 and len(bl[-1]) < 12:
+        bl[-2] += bl.pop()
+    with ThreadPoolExecutor(4) as ex:
+        list(ex.map(one, bl))
+    miss = [i for i in ids if i not in got]
+    if miss and not ask:
+        got.update(_plan_local(miss, lines, words, ok, title, have, max(0, cap + 100 - (time.time() - t0))))
+    e_, see = [], []
+    for i in ids:
+        g = got.get(i) or {}
+        e_.append((g.get("eps") or []) or words[i])
+        see.append(g.get("see") or qs[i])
+    print(f"⏱ 📺 วางแผนตอน: AI ตอบ {len(got)}/{len(lines)} ประโยค · {time.time() - t0:.0f} วิ")
+    return {"eps": e_, "see": see, "ai": len(got), "words": words}
+
+
+def _plan_local(miss: list[int], lines: list[str], words: list[list[int]], eps: list[dict], title: str, have: set[int], cap: float) -> dict:
+    """Gemini ไม่ว่าง → AI ในคอม ทีละ 10 ประโยค (ให้ดูชื่อทุกตอน + เรื่องย่อของตอนที่คำตรงกัน)"""
+    import eyes as EY
+    t0, got = time.time(), {}
+    if cap < 20 or not EY.ready():
+        return got
+    by = {e["n"]: e for e in eps}
+    for a in range(0, len(miss), 10):
+        b, left = miss[a:a + 10], cap - (time.time() - t0)
+        if left < 12:
+            break
+        near = {n for i in b for q in range(i - 3, i + 4) if 0 <= q < len(words) for n in words[q]}
+        ep = "\n".join(f"{e['n']} | {e['title'][:44]} | {by[e['n']]['syn'][:230] if e['n'] in near else ''}" for e in eps)
+        ln = "\n".join(f"{q + 1}. {lines[q][:180]}" for q in range(max(0, b[0] - 4), min(len(lines), b[-1] + 3)))
+        try:
+            d = P._parse_json(EY.ask(PLAN.format(title=title, eps=ep, lines=ln, ids=", ".join(str(i + 1) for i in b)), None, timeout=min(left, 70)))
+            for x in d.get("lines") or []:
+                i = int(x.get("id") or 0) - 1
+                if i in b:
+                    e = [int(q) for q in x.get("eps") or [] if str(q).isdigit() and int(q) in have]
+                    got[i] = {"eps": list(dict.fromkeys([*e[:2], *words[i][:1]]))[:3], "see": str(x.get("see") or "").strip()[:160]}
+        except Exception as e:
+            print("📺 AI ในคอมวางแผนพลาดหนึ่งช่วง:", str(e)[:120])
+    return got
+
+
+def budget(pl: list[list[int]], lens: list[float], n: int) -> list[int]:
+    """เลือกไม่เกิน n ตอนให้ทุกประโยคมีตอนของตัวเอง และตอนที่ใช้หลายประโยคได้ก่อน"""
+    left = {i: 1.0 for i, e in enumerate(pl) if e}
+    out: list[int] = []
+    while len(out) < n:
+        g: Counter = Counter()
+        for i, need in left.items():
+            for r, e in enumerate(pl[i]):
+                if e not in out:
+                    g[e] += need * lens[i] * (1.0, .55, .3)[min(r, 2)]
+        if not g:
+            break
+        e = max(g, key=lambda x: (g[x], -x))
+        out.append(e)
+        for i in left:
+            if e in pl[i]:
+                left[i] *= (.25, .45, .65)[min(pl[i].index(e), 2)]
+    return sorted(out)
+
+
+# ───────── ฉากจากแต่ละตอน ─────────
+
+def _dhash(g: np.ndarray) -> int:
+    b = (g[:, 1:] > g[:, :-1]).flatten()
+    return int("".join("1" if x else "0" for x in b), 2)
+
+
+def _keys(ep: int, v: Path, out: Path) -> list[dict]:
+    """ภาพเปลี่ยนฉากทั้งตอน → [{ep, video, t, img, h, ...}]"""
+    from PIL import Image, ImageFilter
+    import footage as FT
+    out.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-skip_frame", "nokey", "-show_entries", "frame=best_effort_timestamp_time",
+                        "-of", "csv=p=0", str(v)], capture_output=True, text=True, timeout=120)
+    ts = [float(x.strip(", ")) for x in r.stdout.split() if re.match(r"[\d.]+", x)]
+    P.run(["ffmpeg", "-y", "-v", "error", "-skip_frame", "nokey", "-i", str(v), "-an", "-vsync", "0", "-vf", "scale=480:-2", "-q:v", "4", str(out / f"e{ep:04}_%05d.jpg")], timeout=180)
+    fs = sorted(out.glob("e*.jpg"))
+    n = min(len(ts), len(fs))
+    dur = float(P.probe(v)["duration"] or 0)
+    t0, t1 = FT.usable_span(dur)
+    try:  # โลโก้/ซับฝังของช่องอื่น → จำกรอบที่ต้องตัดไว้ใช้ตอนตัดคลิป
+        smp = fs[: n][:: max(1, n // 120)]
+        box, _ = (None, []) if FT.LOOSE[0] else FT.sub_crop(smp)
+    except Exception:
+        box = None
+    res = []
+    for k in range(n):
+        t, nx = ts[k], ts[k + 1] if k + 1 < n else dur
+        if not t0 <= t <= t1:
+            continue
+        try:
+            with Image.open(fs[k]) as im:
+                g = im.convert("L")
+                sm = np.asarray(g.resize((96, 54)), np.float32)
+                tx = FT.text_score(im)
+                sharp = float(np.asarray(g.resize((192, 108)).filter(ImageFilter.FIND_EDGES), np.float32).var())
+                h = _dhash(np.asarray(g.resize((17, 16)), np.float32))
+        except Exception:
+            continue
+        lo, hi = np.percentile(sm, (3, 97))
+        flat = float((np.abs(sm - np.median(sm)) < 6).mean())
+        res.append({"ep": ep, "video": v, "t": t, "nx": nx, "img": fs[k], "h": h, "mean": float(sm.mean()), "range": float(hi - lo), "sharp": sharp,
+                    "text": tx >= FT.TEXT_T, "flat": flat, "box": box})
+    return res
+
+
+def _far(a: int, b: int) -> int:
+    return (a ^ b).bit_count()
+
+
+def songs(fr: list[dict]) -> int:
+    """เพลงเปิด/ปิด โลโก้คั่น โฆษณาหัวคลิป = ภาพเดียวกันโผล่หลายตอน → ทำเครื่องหมาย "song" (รวมภาพที่อยู่ระหว่างกลาง)"""
+    by: dict[int, list[dict]] = defaultdict(list)
+    for f in fr:
+        by[f["ep"]].append(f)
+    if len(by) < 3:
+        return 0
+    H = np.array([[int(c) for c in f"{f['h']:0256b}"] for f in fr], np.int8) * 2 - 1
+    E = np.array([f["ep"] for f in fr])
+    S = (H.astype(np.float32) @ H.astype(np.float32).T) / 256  # 1 = เหมือนเป๊ะ
+    for i, f in enumerate(fr):
+        same = set(E[S[i] > .80].tolist()) - {f["ep"]}
+        f["rep"] = len(same)
+    for g in by.values():
+        hit = [f for f in g if f["rep"] >= 2 or (f["rep"] and len(by) <= 6)]
+        for a, b in zip(hit, hit[1:]):
+            if b["t"] - a["t"] <= 14:
+                for f in g:
+                    if a["t"] <= f["t"] <= b["t"]:
+                        f["song"] = True
+        for f in hit:
+            f["song"] = True
+    return sum(bool(f.get("song")) for f in fr)
+
+
+def pool(vids: dict[int, Path], work: Path, say=lambda p, m: None, cap: float = 240, per: int = 210) -> list[dict]:
+    """ตอน → ฉากที่ใช้ได้ (ไม่มืด ไม่เบลอ ไม่มีตัวหนังสือ ไม่ใช่เพลงเปิด/ปิด ไม่ซ้ำกันเอง)"""
+    from concurrent.futures import wait
+    t0, done = time.time(), [0]
+
+    def one(a):
+        try:
+            return _keys(a[0], a[1], work / f"e{a[0]:04}")
+        except Exception as e:
+            print(f"📺 ดูตอน {a[0]} ไม่ได้:", str(e)[:120])
+            return []
+        finally:
+            done[0] += 1
+            say(100 * done[0] / len(vids), f"ดูฉากของแต่ละตอน {done[0]}/{len(vids)}")
+    ex = ThreadPoolExecutor(4)
+    fs = [ex.submit(one, a) for a in vids.items()]
+    wait(fs, timeout=cap)
+    ex.shutdown(wait=False, cancel_futures=True)
+    fr = [f for q in fs if q.done() and not q.cancelled() for f in q.result()]
+    ns = songs(fr)
+    out = []
+    for ep in vids:
+        g = [f for f in fr if f["ep"] == ep]
+        if not g:
+            continue
+        lo = float(np.percentile([f["sharp"] for f in g], 8))
+        keep: list[dict] = []
+        tt = np.array([f["t"] for f in g if f["text"]])
+        for f in g:
+            if len(tt) and (np.abs(tt - f["t"]) < 9).sum() >= 3:  # กลางช่วงเครดิต/เนื้อเพลง (บางภาพตัวหนังสือจางจนตรวจไม่เจอ)
+                continue
+            if f.get("song") or f["text"] or f["mean"] < 22 or f["mean"] > 246 or f["range"] < 45 or f["sharp"] < lo or f["flat"] > .8:
+                continue
+            if any(_far(f["h"], q["h"]) <= 14 for q in keep[-12:]):  # ภาพเดิมกลับมา (ตัดสลับสองคนคุยกัน)
+                continue
+            keep.append(f)
+        if len(keep) > per:
+            keep = [keep[int(i * len(keep) / per)] for i in range(per)]
+        out += keep
+    print(f"⏱ 📺 ดู {len(vids)} ตอน {len(fr)} ภาพ · เพลงเปิด/ปิด/คั่น {ns} · ใช้ได้ {len(out)} ฉาก · {time.time() - t0:.0f} วิ")
+    return out
+
+
+def shot_len(video: Path, t: float, most: float = 8.0) -> float:
+    """จากจุด t ภาพต่อเนื่องได้กี่วิก่อนตัดฉาก"""
+    w, h, fps = 64, 36, 12
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-t", f"{most:.2f}", "-i", str(video), "-an", "-vf", f"fps={fps},scale={w}:{h},format=rgb24",
+                          "-f", "rawvideo", "-"], capture_output=True, timeout=40).stdout
+    a = np.frombuffer(raw, np.uint8)
+    a = a[:len(a) // (w * h * 3) * w * h * 3].reshape(-1, h, w, 3).astype(np.float32)
+    if len(a) < 4:
+        return 0.0
+    d = np.abs(a[1:] - a[:-1]).mean((1, 2, 3))
+    for k in range(1, len(d)):
+        near = np.median(d[max(0, k - 5):k + 6])
+        if d[k] > 14 and d[k] > 3.2 * near + 4:
+            return (k + 1) / fps - .04
+    return len(a) / fps
+
+
+# ───────── เลือกฉาก ─────────
+
+def scores(fr: list[dict], see: list[str], lines: list[str], pl: list[list[int]], must: list[list[int]], ev: dict, I=None, T=None) -> np.ndarray:
+    """(ประโยค, ฉาก) → คะแนน: ภาพตรงคำบรรยาย + เป็นตอนที่วางแผนไว้ + เห็นตัวละครที่ประโยคเอ่ยชื่อ"""
+    import smart as SM
+    I = SM.eye_image([f["img"] for f in fr]) if I is None else I
+    T = (0.7 * SM.eye_text(see) + 0.3 * SM.eye_text(lines)) if T is None else T
+    S = I @ T.T  # (ฉาก, ประโยค)
+    S = (S - .6 * S.mean(1, keepdims=True)).T  # ภาพที่ "เข้ากับทุกประโยค" ไม่ได้เปรียบ
+    S -= S.mean(1, keepdims=True)
+    ep = np.array([f["ep"] for f in fr])
+    allow = [set(e) | {q for k in (i - 1, i + 1, i - 2, i + 2) if 0 <= k < len(pl) for q in pl[k][:2]} for i, e in enumerate(pl)]
+    for i, e in enumerate(pl):
+        b = np.full(len(fr), -.05, np.float32)
+        b[np.isin(ep, list(allow[i]))] = 0
+        b[ep == PHOTO] = .035  # รูปที่บอสให้มา = ภาพที่บอสอยากเห็น
+        b[ep >= EXTRA] = 0
+        for r, n in enumerate(e):
+            b[ep == n] = (.05, .04, .03)[min(r, 2)]
+        S[i] += b
+        for q, k in enumerate(must[i][:2]):
+            for j, f in enumerate(fr):
+                v = ev.get((k, f["img"].name))
+                if v:
+                    S[i, j] += float(np.clip(1.2 * v[1] + .4 * (v[0] - .78), -.07, .07)) * (1 if not q else .5)
+    return S
+
+
+def shortlist(S: np.ndarray, fr: list[dict], k: int = TOPK) -> list[list[int]]:
+    """แต่ละประโยค → k ฉากที่คะแนนดีสุด ไม่เอาฉากติดๆ กันจากจุดเดียวกัน · ฉากที่หลายประโยคแย่งกันมีสำรองให้"""
+    out, load = [], Counter()
+    for i in range(len(S)):
+        got: list[int] = []
+        for j in np.argsort(-(S[i] - np.array([.006 * load[q] for q in range(S.shape[1])], np.float32)))[:120]:
+            j = int(j)
+            if any(fr[j]["ep"] == fr[q]["ep"] and abs(fr[j]["t"] - fr[q]["t"]) < 2.5 for q in got):
+                continue
+            got.append(j)
+            if len(got) >= k:
+                break
+        for j in got:
+            load[j] += 1
+        out.append(got)
+    return out
+
+
+def ai_pick(lines: list[str], see: list[str], cand: list[list[int]], fr: list[dict], title: str, refs: list[dict], names: list[list[str]], cap: float = 240,
+            say=lambda p, m: None, ask=None, block: int = 13, extra: float = 200) -> dict[int, list[int]]:
+    """AI ดูภาพผู้เข้ารอบของทุกประโยค → {ประโยค: [ฉากที่ตรง เรียงดีสุดก่อน]} · ประโยคที่ไม่มีในคำตอบ = AI ไม่ได้ดู"""
+    import footage as FT
+    t0, out, done = time.time(), {}, [0]
+    ids = [i for i in range(len(lines)) if cand[i]]
+    bl = [ids[i:i + block] for i in range(0, len(ids), block)]
+
+    def one(b):
+        fs = list(dict.fromkeys(j for i in b for j in cand[i]))
+        code = {j: f"S{n + 1}" for n, j in enumerate(fs)}
+        back = {c: j for j, c in code.items()}
+        use = {n for i in b for n in names[i]}
+        rf = [x for x in refs if x["name"] in use][:9]
+        parts = FT._sheets([{"code": f"R{n + 1}", "img": x["img"]} for n, x in enumerate(rf)]) + FT._sheets([{"code": code[j], "img": fr[j]["img"]} for j in fs])
+        ln = "\n".join(f"{i + 1}. \"{lines[i][:200]}\" — wanted: {see[i][:140]} — candidates: {', '.join(code[j] for j in cand[i])}" for i in b)
+        pr = PICK.format(title=title, refs=", ".join(f"R{n + 1} = {x['name']}" for n, x in enumerate(rf)) or "(none)", lines=ln)
+        for k in range(2):
+            left = cap - (time.time() - t0)
+            if left < 12:
+                return
+            try:
+                if ask:
+                    d = ask(pr, parts)
+                else:
+                    with P.gemini_deadline(min(left, 75)):
+                        d = P._parse_json(P._ask_gemini_core(pr, parts, lite_first=True))
+                g = {}
+                for x in d.get("lines") or []:
+                    i = int(x.get("id") or 0) - 1
+                    if i in b:
+                        g[i] = [back[c] for c in dict.fromkeys(str(v).strip().upper() for v in x.get("pick") or []) if c in back and back[c] in cand[i]][:4]
+                if len(g) >= .6 * len(b):
+                    out.update(g)
+                    break
+            except Exception as e:
+                print("📺 AI เลือกฉากพลาดหนึ่งช่วง:", str(e)[:140])
+        done[0] += 1
+        say(100 * done[0] / len(bl), f"AI ดูภาพเทียบประโยค {done[0]}/{len(bl)} ชุด")
+    with ThreadPoolExecutor(3) as ex:
+        list(ex.map(one, bl))
+    miss = [i for i in ids if i not in out]
+    if miss and not ask:
+        import eyes as EY
+        n0, t1 = len(out), time.time()
+        order = sorted(miss, key=lambda i: (not names[i], i))  # ประโยคที่เอ่ยชื่อคนก่อน (ผิดแล้วเห็นชัด)
+        for a in range(0, len(order), 2):
+            left = cap + extra - (time.time() - t0)
+            if left < 12 or not EY.ready():
+                break
+            b = order[a:a + 2]
+            fs = list(dict.fromkeys(j for i in b for j in cand[i][:6]))[:12]
+            code = {j: f"S{n + 1}" for n, j in enumerate(fs)}
+            back = {c: j for j, c in code.items()}
+            use = {n for i in b for n in names[i]}
+            rf = [x for x in refs if x["name"] in use][:4]
+            ln = "\n".join(f"{i + 1}. \"{lines[i][:200]}\" — wanted: {see[i][:140]} — candidates: {', '.join(code[j] for j in cand[i][:6] if j in code)}" for i in b)
+            try:
+                parts = (FT._sheets([{"code": f"R{n + 1}", "img": x["img"]} for n, x in enumerate(rf)]) if rf else []) + FT._sheets([{"code": code[j], "img": fr[j]["img"]} for j in fs])
+                d = P._parse_json(EY.ask(PICK.format(title=title, refs=", ".join(f"R{n + 1} = {x['name']}" for n, x in enumerate(rf)) or "(none)", lines=ln), parts, timeout=min(45, left)))
+                for x in d.get("lines") or []:
+                    i = int(x.get("id") or 0) - 1
+                    if i in b:
+                        out[i] = [back[c] for c in dict.fromkeys(str(v).strip().upper() for v in x.get("pick") or []) if c in back and back[c] in cand[i]][:4]
+            except Exception as e:
+                print("📺 AI ในคอมเลือกฉากพลาด:", str(e)[:120])
+            say(100 * (a + 2) / len(order), f"AI ในคอมดูภาพ {min(len(order), a + 2)}/{len(order)} ประโยค")
+        print(f"⏱ 📺 AI ในคอมช่วยเลือก {len(out) - n0}/{len(miss)} ประโยค · {time.time() - t1:.0f} วิ")
+    print(f"⏱ 📺 AI เลือกฉาก {len(out)}/{len(ids)} ประโยค · ไม่มีฉากที่ตรงในตัวเลือก {sum(not v for v in out.values())} · {time.time() - t0:.0f} วิ")
+    return out
+
+
+def assign(S: np.ndarray, cand: list[list[int]], ai: dict[int, list[int]], fr: list[dict], lens: list[float], E: np.ndarray | None = None, slen=None, ban: set = frozenset(), memo: dict | None = None) -> tuple[list[list[tuple[int, float]]], set[int]]:
+    """→ ([[(ฉาก, กี่วิ)] ต่อประโยค], {ประโยคที่ไม่มั่นใจ}) · ฉากหนึ่งใช้ครั้งเดียวทั้งคลิป และไม่เอาภาพที่หน้าตาเหมือนกันมาก"""
+    n = len(cand)
+    memo = {} if memo is None else memo
+    slen = slen or (lambda j: 60.0 if fr[j]["ep"] == PHOTO else shot_len(fr[j]["video"], fr[j]["t"] + .04))
+
+    def L(j: int) -> float:
+        if j not in memo:
+            memo[j] = slen(j)
+        return memo[j]
+    first = sorted({j for i in range(n) for j in (ai.get(i) or cand[i])[:3]} - set(memo))
+    with ThreadPoolExecutor(4) as ex:
+        for j, v in zip(first, ex.map(slen, first)):
+            memo[j] = v
+    used: list[tuple[int, float]] = []  # (ฉาก, ความยาวที่ใช้)
+
+    def free(j: int) -> bool:
+        for q, d in used:
+            if fr[q]["ep"] == PHOTO or fr[j]["ep"] == PHOTO:
+                if q == j or fr[q]["h"] == fr[j]["h"]:
+                    return False
+                continue
+            if q == j or fr[q]["ep"] == fr[j]["ep"] and fr[q]["t"] - .5 < fr[j]["t"] < fr[q]["t"] + d + .5:
+                return False
+            if fr[q]["ep"] == fr[j]["ep"] and 0 < fr[q]["t"] - fr[j]["t"] < min(2.0, L(j)):
+                return False
+            if E is not None and float(E[q] @ E[j]) > .955 or _far(fr[q]["h"], fr[j]["h"]) <= 20:
+                return False
+        return True
+    out: list[list[tuple[int, float]]] = [[] for _ in range(n)]
+    doubt: set[int] = set()
+    ok = {i: [j for j in ai.get(i) or [] if (i, j) not in ban] for i in range(n)}
+    rank = {i: [j for j in dict.fromkeys([*ok[i], *cand[i], *map(int, np.argsort(-S[i])[:60])]) if (i, j) not in ban] for i in range(n)}
+    good = {i: len(ok[i]) for i in range(n)}
+    order = sorted(range(n), key=lambda i: (good[i] or 9, i))  # ประโยคที่มีตัวเลือกน้อยได้เลือกก่อน
+    for i in order:
+        for pos, j in enumerate(rank[i]):
+            if free(j) and L(j) >= min(SEG_MIN, lens[i]):
+                take = min(L(j), lens[i])
+                if lens[i] - take < 1.0:  # เศษไม่ถึงวิ ไม่ต้องหาอีกฉาก
+                    take = lens[i]
+                out[i].append((j, take))
+                used.append((j, take))
+                if i in ai and pos >= good[i]:
+                    doubt.add(i)
+                break
+        else:
+            doubt.add(i)
+    for i in range(n):  # ฉากสั้นกว่าประโยค → ต่อฉากถัดไปที่ตรง (สูงสุด 3)
+        while out[i] and len(out[i]) < 3:
+            left = lens[i] - sum(d for _, d in out[i])
+            if left < .6:
+                break
+            pick = next((j for pos, j in enumerate(rank[i][:24]) if fr[j]["ep"] != PHOTO and free(j) and L(j) >= SEG_MIN and (pos < good[i] or not good[i] or S[i, j] > S[i, out[i][0][0]] - .05)), None)
+            if pick is None:
+                break
+            take = min(L(pick), max(left, SEG_MIN))
+            if left - take < 1.0:
+                take = max(left, SEG_MIN)
+            if left < SEG_MIN:  # แบ่งเวลาจากฉากแรกให้พอ
+                j0, d0 = out[i][-1]
+                out[i][-1] = (j0, d0 - (SEG_MIN - left))
+            out[i].append((pick, take))
+            used.append((pick, take))
+        if out[i] and (gap := lens[i] - sum(d for _, d in out[i])) > .05:  # หาฉากต่อไม่ได้แล้ว → ปล่อยฉากสุดท้ายเล่นต่อ
+            out[i][-1] = (out[i][-1][0], out[i][-1][1] + gap)
+    return out, doubt
+
+
+def cut(seg: list[tuple[int, float]], fr: list[dict], out: Path, pad: float = 1.0) -> Path:
+    """ต่อฉากของประโยคเดียวเป็นคลิปเดียว + ภาพตัวอย่าง · ฉากสุดท้ายเผื่อ pad วิ ไว้ให้รอยต่อ"""
+    import footage as FT
+    ins, fc = [], ""
+    for q, (j, d) in enumerate(seg):
+        f = fr[j]
+        d = d + (pad if q == len(seg) - 1 else 0)
+        ins += ["-ss", f"{f['t'] + .04:.2f}", "-t", f"{d:.3f}", "-i", str(f["video"])]
+        b = f.get("box")
+        crop = f"crop=iw*{b[2]:.4f}:ih*{b[2]:.4f}:iw*{b[0]:.4f}:ih*{b[1]:.4f}," if b else ""
+        fc += f"[{q}:v]{crop}scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,fps=30,setsar=1,format=yuv420p,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=0.5,trim=duration={d:.3f}[v{q}];"
+    fc += "".join(f"[v{q}]" for q in range(len(seg))) + f"concat=n={len(seg)}:v=1:a=0[v]"
+    P.run(["ffmpeg", "-y", "-v", "error", *ins, "-filter_complex", fc, "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", str(out)], timeout=120)
+    P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{min(1.0, seg[0][1] / 2):.2f}", "-i", str(out), "-frames:v", "1", "-vf", "scale=640:-2", str(out.with_suffix(".png"))])
+    FT._note(out, fr[seg[0][0]]["video"], fr[seg[0][0]]["t"], sum(d for _, d in seg))
+    return out
+
+
+# ───────── ทั้งกระบวนการ ─────────
+
+def _store(folder: Path, keep_gb: float = 8.0) -> None:
+    """คลังตอนที่โหลดไว้ (ใช้ซ้ำได้เมื่อทำคลิปเรื่องเดิม) เกินขนาด → ลบตอนที่ไม่ได้ใช้นานสุด"""
+    import shutil
+    try:
+        if shutil.disk_usage(folder).free < 20e9:
+            keep_gb = 2.0
+        fs = sorted(folder.glob("*.mp4"), key=lambda f: -f.stat().st_mtime)
+        tot = 0.0
+        for f in fs:
+            tot += f.stat().st_size / 1e9
+            if tot > keep_gb:
+                f.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def download(want: list[tuple[int, str]], folder: Path, tmp: Path, say=lambda p, m: None, cap: float = 420) -> dict[int, Path]:
+    """[(เลขตอน, รหัส YouTube)] เรียงตามความสำคัญ → {เลขตอน: ไฟล์} · โหลดพร้อมกัน 4 · หมดเวลา = เอาเท่าที่ได้"""
+    import os
+    import shutil
+    import threading
+    from concurrent.futures import wait
+    folder.mkdir(parents=True, exist_ok=True)
+    got: dict[int, Path] = {}
+    stop = threading.Event()
+
+    def one(a):
+        n, vid = a
+        dst = folder / f"{vid}.mp4"
+        if dst.is_file() and dst.stat().st_size > 1e6:
+            os.utime(dst)
+            got[n] = dst
+            return
+        if stop.is_set():
+            return
+        t = tmp / f"dl_{n}"
+        shutil.rmtree(t, ignore_errors=True)
+        t.mkdir(parents=True)
+        try:
+            f, _ = P.download_url(f"https://www.youtube.com/watch?v={vid}", t, lambda p, m: None)
+            shutil.move(str(f), dst)
+            if not stop.is_set():
+                got[n] = dst
+        except Exception as e:
+            print(f"📺 โหลดตอน {n} ไม่ได้:", str(e)[:120])
+        finally:
+            shutil.rmtree(t, ignore_errors=True)
+            say(100 * len(got) / len(want), f"โหลดตอนที่เลือก {len(got)}/{len(want)}")
+    t0 = time.time()
+    ex = ThreadPoolExecutor(4)
+    fs = [ex.submit(one, a) for a in want]
+    wait(fs, timeout=cap)
+    stop.set()
+    ex.shutdown(wait=False, cancel_futures=True)
+    print(f"⏱ 📺 โหลด {len(got)}/{len(want)} ตอน · {time.time() - t0:.0f} วิ")
+    return dict(sorted(got.items()))
+
+
+def _photos(files: list[Path], VID=(".mp4", ".mov", ".m4v", ".webm", ".mkv")) -> list[dict]:
+    from PIL import Image
+    out = []
+    for k, f in enumerate(files):
+        p = f.with_suffix(".png") if f.suffix.lower() in VID else f
+        try:
+            with Image.open(p) as im:
+                h = _dhash(np.asarray(im.convert("L").resize((17, 16)), np.float32))
+            out.append({"ep": PHOTO, "video": f, "own": f.name, "t": k * 1000.0, "nx": 0, "img": p, "h": h, "box": None})
+        except Exception:
+            pass
+    return out
+
+
+def sheet(segs: list[list[tuple[int, float]]], fr: list[dict], doubt: set[int], out: Path) -> None:
+    """แผ่นรวมภาพทุกประโยค (ไว้ตรวจด้วยตา) · กรอบแดง = ไม่มั่นใจ"""
+    from PIL import Image, ImageDraw
+    cols, w, h = 12, 160, 90
+    im = Image.new("RGB", (cols * w, math.ceil(len(segs) / cols) * h), "black")
+    dr = ImageDraw.Draw(im)
+    for i, s in enumerate(segs):
+        x, y = i % cols * w, i // cols * h
+        for q, (j, _) in enumerate(s[:3]):
+            with Image.open(fr[j]["img"]) as a:
+                ww = w // len(s[:3])
+                a = a.convert("RGB").resize((w, h))
+                im.paste(a.crop(((w - ww) // 2, 0, (w - ww) // 2 + ww, h)) if len(s) > 1 else a, (x + q * ww, y))
+        dr.text((x + 3, y + 2), str(i + 1), fill="yellow", stroke_width=2, stroke_fill="black")
+        if i in doubt:
+            dr.rectangle((x, y, x + w - 2, y + h - 2), outline="red", width=3)
+    im.save(out, quality=85)
+
+
+def run(d: Path, sh: list[dict], urls: list[str], title: str, series: dict | None, photos: list[Path], store: Path, wk: Path, say=lambda p, m: None, cap: float = CAP) -> dict | None:
+    """แก้ sh ในตัว (own ของแต่ละช็อต) → สรุปผล · None = ไม่เข้าเงื่อนไข/ทำไม่ได้ ให้ใช้วิธีเดิม"""
+    import castcheck as CC
+    import footage as FT
+    import smart as SM
+    t0 = time.time()
+    left = lambda: cap - (time.time() - t0)
+    lists = [u for u in urls if re.search(r"[?&]list=", u) and not re.search(r"[?&]v=|youtu\.be/[\w-]{6,}", u)]
+    body = [x for x in sh if not x.get("head") and (x.get("text") or "").strip()]
+    if not lists or len(body) < 20 or not SM.ready():
+        return None
+    eps = episodes(series)
+    if len(eps) < MIN_LIST:
+        return None
+    say(1, "📺 อ่านรายชื่อตอนในเพลย์ลิสต์")
+    no: dict[int, dict] = {}
+    for u in lists:
+        try:
+            for n, e in number(playlist(u.split("#")[0]), eps).items():
+                no.setdefault(n, e)
+        except Exception as e:
+            print("📺 อ่านเพลย์ลิสต์ไม่ได้:", str(e)[:120])
+    if len(no) < MIN_LIST:
+        print(f"📺 จับคู่เลขตอนกับเพลย์ลิสต์ได้ {len(no)} ตอน — ใช้วิธีเดิม")
+        return None
+    st: dict = {"list": len(no), "sec": {}}
+
+    def lap(k: str, t: float) -> None:
+        st["sec"][k] = round(time.time() - t)
+    lines = [x["text"] for x in body]
+    lens = [max(.5, float(body[i + 1].get("start") or 0) - float(x.get("start") or 0)) if i + 1 < len(body) else max(1.0, float(x.get("end") or 0) - float(x.get("start") or 0))
+            for i, x in enumerate(body)]
+    lens = [min(v, 15.0) for v in lens]
+    qs = [f"{x.get('search') or ''} {x.get('show') or ''}".strip() for x in body]
+    say(3, "📺 AI อ่านบทเทียบเรื่องย่อทุกตอน")
+    t = time.time()
+    w = CC.work_of(series)
+    nm = CC.named(lines, w, 20) if w else [[] for _ in lines]
+    names = [[w["chars"][k]["name"] for k in g] for g in nm]
+    must = [q for q, _ in CC.needs(nm)]
+    pl = plan(lines, qs, names, eps, set(no), title, min(110, left() * .15))
+    st["ai_plan"] = pl["ai"]
+    pick = budget(pl["eps"], lens, max(10, min(MAX_EPS, round(len(body) / 5))))
+    lap("plan", t)
+    load = Counter(e for q in pl["eps"] for e in q)
+    print("📺 ตอนที่เลือก:", ", ".join(map(str, pick)))
+    t = time.time()
+    vids = download([(n, no[n]["id"]) for n in sorted(pick, key=lambda n: -load[n])], store, wk / "dl", lambda p, m: say(8 + p * .22, "📺 " + m), min(400, left() * .4))
+    if len(vids) < min(6, len(pick)):
+        return None
+    solo = [u for u in urls if u not in lists][:4]
+    if solo and left() > 300:
+        for k, f in enumerate(FT.fetch(solo, d / "footage", cap=90)):
+            vids[EXTRA + k] = f
+    lap("load", t)
+    t = time.time()
+    fr = pool(vids, wk / "keys", lambda p, m: say(30 + p * .15, "📺 " + m), min(240, left() * .35))
+    if len(fr) < 1.5 * len(body):
+        return None
+    fr += _photos(photos)
+    lap("look", t)
+    t = time.time()
+    say(46, f"📺 การ์ดจอดู {len(fr)} ฉาก")
+    I = SM.eye_image([f["img"] for f in fr], lambda p, m: say(46 + p * .12, "📺 " + m))
+    X = I[:, :-1] / np.maximum(1e-6, np.linalg.norm(I[:, :-1], axis=1, keepdims=True))
+    ev = CC.eye([f["img"] for f in fr], w, wk / "refs") if w else {}
+    S = scores(fr, pl["see"], lines, pl["eps"], must, ev, I)
+    cand = shortlist(S, fr)
+    lap("gpu", t)
+    t = time.time()
+    ks = [k for k, _ in Counter(k for q in nm for k in q).most_common()]
+    rf = CC.refs(w, ks, wk / "refs") if w and ks else []
+    refs = [{"name": w["chars"][x["k"]]["name"], "img": x["img"]} for x in rf]
+    ai = ai_pick(lines, pl["see"], cand, fr, title, refs, names, min(200, left() * .4), lambda p, m: say(58 + p * .17, "📺 " + m), extra=min(200, max(0, left() * .3)))
+    lap("pick", t)
+    t, ban, memo = time.time(), set(), {}
+    seg, doubt = assign(S, cand, ai, fr, lens, X, ban=ban, memo=memo)
+    sure: dict = {}
+    main = {k for k, n in Counter(k for q in nm for k in set(q)).most_common(2) if n >= 5}
+    for turn in range(3):  # 🎭 ประโยคที่เอ่ยชื่อใคร ภาพต้องเป็นคนนั้น — เทียบกับภาพทางการทีละคู่ ผิด = เลือกฉากถัดไป
+        if not rf or left() < 150:
+            break
+        ask_, bad = [], []
+        for i, q in enumerate(must):
+            for k in q[:1]:
+                if not any(x["k"] == k for x in rf):
+                    continue
+                js = [j for j, _ in seg[i]]
+                v = [CC.verdict(ev.get((k, fr[j]["img"].name)), k in main) for j in js]
+                known = [sure.get((k, fr[j]["img"].name)) for j in js]
+                if True in v or True in known:
+                    continue
+                un = [j for j, a, b in zip(js, v, known) if a is None and b is None]
+                if un:
+                    ask_ += [(k, fr[j]["img"]) for j in un]
+                else:
+                    bad.append(i)
+                    ban |= {(i, j) for j in js}
+        if ask_:
+            sure.update(CC.pairs(ask_, w, rf, wk / f"pair{turn}", min(60, left() * .3)))
+            for i, q in enumerate(must):
+                for k in q[:1]:
+                    js = [j for j, _ in seg[i]]
+                    if js and all(sure.get((k, fr[j]["img"].name)) is False or CC.verdict(ev.get((k, fr[j]["img"].name)), k in main) is False for j in js):
+                        bad.append(i)
+                        ban |= {(i, j) for j in js}
+        st[f"wrong{turn}"] = len(set(bad))
+        if not bad:
+            break
+        seg, doubt = assign(S, cand, ai, fr, lens, X, ban=ban, memo=memo)
+    doubt |= set(locals().get("bad") or [])
+    lap("check", t)
+    t = time.time()
+    own = d / "own"
+    own.mkdir(exist_ok=True)
+    done = [0]
+
+    def make(i: int) -> str:
+        s = seg[i]
+        if not s:
+            return ""
+        if fr[s[0][0]]["ep"] == PHOTO:
+            return fr[s[0][0]]["own"]
+        out = own / f"foot_{sh.index(body[i]):03}.mp4"
+        try:
+            cut(s, fr, out)
+            return out.name
+        except Exception as e:
+            print(f"📺 ตัดฉากของช็อต {i + 1} ไม่ได้:", str(e)[:120])
+            return ""
+        finally:
+            done[0] += 1
+            say(82 + 15 * done[0] / len(body), f"📺 ตัดฉาก {done[0]}/{len(body)}")
+    with ThreadPoolExecutor(3) as ex:
+        nms = list(ex.map(make, range(len(body))))
+    n = 0
+    for i, (x, f) in enumerate(zip(body, nms)):
+        if x.get("pin"):
+            continue
+        for key in ("own", "auto", "auto_alts", "hold", "srs"):
+            x.pop(key, None)
+        if f:
+            x["own"] = f
+            n += 1
+        x["doubt"] = i in doubt or not f
+    lap("cut", t)
+    use = [j for s in seg for j, _ in s]
+    st.update(shots=len(body), matched=n, eps=sorted({fr[j]["ep"] for j in use if fr[j]["ep"] not in (PHOTO,)}), scenes=len(use), distinct=len(set(use)),
+              photos=sum(fr[j]["ep"] == PHOTO for j in use), ai_pick=len(ai), doubt=sorted(i + 1 for i in doubt), total=round(time.time() - t0))
+    try:
+        sheet(seg, fr, doubt, d / "ep_sheet.jpg")
+        (d / "ep_report.json").write_text(json.dumps({**st, "lines": [{"id": i + 1, "text": lines[i], "len": round(lens[i], 1), "plan": pl["eps"][i], "see": pl["see"][i], "need": [w["chars"][k]["name"] for k in must[i]] if w else [],
+                                          "ai": i in ai, "seg": [[fr[j]["ep"], round(fr[j]["t"], 1), round(a, 1)] for j, a in seg[i]], "doubt": i in doubt} for i in range(len(body))]}, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception as e:
+        print("📺 เขียนรายงานไม่ได้:", str(e)[:100])
+    _store(store)
+    print(f"⏱ 📺 เลือกฉากจาก {len(st['eps'])} ตอน · {n}/{len(body)} ช็อต · {st['distinct']} ฉากไม่ซ้ำ · รูปบอส {st['photos']} · ไม่มั่นใจ {len(doubt)} · {st['total']} วิ {st['sec']}")
+    return st
