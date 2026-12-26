@@ -312,6 +312,14 @@ def _dhash(g: np.ndarray) -> int:
     return int("".join("1" if x else "0" for x in b), 2)
 
 
+def _small_text(im) -> float:
+    """เนื้อเพลง/เครดิตตัวเล็กขอบบน-ล่าง (ดูทีละครึ่งภาพให้ตัวหนังสือใหญ่ขึ้น) · วัดจริง: มีตัวหนังสือ ≥ 13.6 · ไม่มี ≤ 11.4"""
+    import footage as FT
+    w, h = im.size
+    b = int(h * .24)
+    return max(FT.text_score(im.crop((x, y, x + w // 2, y + b))) for x in (0, w // 4, w // 2) for y in (0, h - b))
+
+
 def _keys(ep: int, v: Path, out: Path) -> list[dict]:
     """ภาพเปลี่ยนฉากทั้งตอน → [{ep, video, t, img, h, ...}]"""
     from PIL import Image, ImageFilter
@@ -343,7 +351,7 @@ def _keys(ep: int, v: Path, out: Path) -> list[dict]:
             with Image.open(fs[k]) as im:
                 g = im.convert("L")
                 sm = np.asarray(g.resize((96, 54)), np.float32)
-                tx = FT.text_score(im)
+                tx = FT.text_score(im) >= FT.TEXT_T or _small_text(im) >= 12.5
                 sharp = float(np.asarray(g.resize((192, 108)).filter(ImageFilter.FIND_EDGES), np.float32).var())
                 h = _dhash(np.asarray(g.resize((17, 16)), np.float32))
         except Exception:
@@ -351,7 +359,7 @@ def _keys(ep: int, v: Path, out: Path) -> list[dict]:
         lo, hi = np.percentile(sm, (3, 97))
         flat = float((np.abs(sm - np.median(sm)) < 6).mean())
         res.append({"ep": ep, "video": v, "t": t, "nx": nx, "img": fs[k], "h": h, "mean": float(sm.mean()), "range": float(hi - lo), "sharp": sharp,
-                    "text": tx >= FT.TEXT_T, "flat": flat, "box": box})
+                    "text": tx, "flat": flat, "box": box})
     return res
 
 
