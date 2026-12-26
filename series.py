@@ -249,7 +249,7 @@ def _char_re(c: dict, tw: set = frozenset()) -> list:
     out = []
     if c["name"].lower() == "narrator":
         return out
-    for w in dict.fromkeys(re.findall(r"[a-z]{4,}", " ".join([c["name"], *[a for a in c["alt"] if " " not in a]]).lower())):
+    for w in dict.fromkeys(re.findall(r"[a-z]{4,}", " ".join([c["name"], *[a for a in c["alt"] if a.strip().isalpha()]]).lower())):
         if w in ("chan", "sama", "kun", "sensei", "senpai"):
             continue
         jp = _thai_jp(w)
@@ -276,7 +276,7 @@ def who(s: dict, w: dict) -> list[int]:
         if "_re" not in c:
             c["_re"] = _char_re(c, tw)
         # ฉายายาวๆ ไม่นับ ("Strongest Vongola Guardian" เคยทำให้คำว่า Vongola ไปได้ภาพฮิบาริ)
-        ws = {x for x in re.findall(r"[a-z]{4,}", " ".join([c["name"], *[a for a in c["alt"] if " " not in a.strip()]]).lower())} - _COMMON
+        ws = {x for x in re.findall(r"[a-z]{4,}", " ".join([c["name"], *[a for a in c["alt"] if a.strip().isalpha()]]).lower())} - _COMMON
         first = min((m.start() for r in c["_re"] if (m := r.search(th))), default=None)
         if first is None:
             first = min((m.start() for x in ws if (m := re.search(rf"\b{x}\b", raw))), default=None)
@@ -284,6 +284,8 @@ def who(s: dict, w: dict) -> list[int]:
             got.append((bool(ws & tw), 0, first, k))
         elif (hit := [m.start() for x in ws if (m := re.search(rf"\b{x}\b", en))]):
             got.append((bool(ws & tw), 1, min(hit), k))
+    if any(g[1] == 0 for g in got):  # บทไทยเอ่ยชื่อแล้ว → ไม่ต้องเดาจากคำบรรยายภาพของ AI
+        got = [g for g in got if g[1] == 0]
     return [g[-1] for g in sorted(got)]
 
 
