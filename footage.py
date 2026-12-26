@@ -420,14 +420,44 @@ def same_once(urls: list[str]) -> list[str]:
     return out
 
 
-def expand(urls: list[str], minutes: float = 1.0) -> list[str]:
-    """📃 ลิงก์เพลย์ลิสต์ → หลายคลิปกระจายทั้งเพลย์ลิสต์ (เดิมใช้แค่คลิปแรก) · คลิปยาวขึ้น = ใช้หลายตอนขึ้น สูงสุด 5"""
+PICKEP = """A Thai video essay needs scenes from a series. Below: the narration outline, then the numbered playlist.
+Using what you know about the series, choose the {n} playlist numbers whose episodes contain the scenes the narration talks about
+(first meeting, each arc, each named fight or character). Cover the WHOLE outline from start to end, not only the beginning; no trailers or recaps if real episodes exist.
+Title: {title}
+Outline:
+{script}
+
+Playlist:
+{items}
+Reply JSON only: {{"pick": [1, 24, 57]}}"""
+
+
+def _episodes(es: list[dict], n: int, title: str, lines: list[str]) -> list[int]:
+    """เลือกตอนที่มีฉากในบท (AI รู้จักเรื่อง) · ไม่ได้ = กระจายเท่าๆ กัน"""
+    even = [round(i * (len(es) - 1) / max(1, n - 1)) for i in range(n)]
+    if len(es) <= n or not lines:
+        return even
+    try:
+        items = "\n".join(f"{i + 1}. {str(e.get('title') or '')[:70]}" for i, e in enumerate(es[:400]))
+        step = max(1, len(lines) // 90)
+        with P.picture_words(), P.gemini_deadline(30):
+            d = P._parse_json(P._ask_gemini(PICKEP.format(n=n, title=title or "-", script="\n".join(x[:110] for x in lines[::step])[:9000], items=items), lite_first=True))
+        got = list(dict.fromkeys(int(x) - 1 for x in d.get("pick") or [] if str(x).isdigit() and 0 < int(x) <= len(es)))[:n]
+        if len(got) >= max(2, n // 2):
+            return sorted(got)
+    except Exception as e:
+        print("AI เลือกตอนไม่ได้ (กระจายเท่าๆ กัน):", str(e)[:120])
+    return even
+
+
+def expand(urls: list[str], minutes: float = 1.0, title: str = "", lines: list[str] | None = None) -> list[str]:
+    """📃 ลิงก์เพลย์ลิสต์ → หลายคลิปกระจายทั้งเพลย์ลิสต์ (เดิมใช้แค่คลิปแรก) · คลิปยาวขึ้น = ใช้หลายตอนขึ้น สูงสุด 8 · AI เลือกตอนที่ตรงกับบท"""
     out: list[str] = []
     for u in urls:
         if not (re.search(r"[?&]list=", u) and not re.search(r"[?&]v=|youtu\.be/[\w-]{6,}", u)):
             out.append(u)
             continue
-        n = max(2, min(5, round(minutes / 2.2)))
+        n = max(2, min(8, round(minutes / 1.4)))
         try:
             import yt_dlp
             o = {"quiet": True, "no_warnings": True, "extract_flat": True, "skip_download": True, "playlistend": 400}
@@ -435,8 +465,8 @@ def expand(urls: list[str], minutes: float = 1.0) -> list[str]:
                 es = [e for e in ((y.extract_info(u, download=False) or {}).get("entries") or []) if e and e.get("id")]
             es = [e for e in es if 40 <= float(e.get("duration") or 300) <= 3600 and "private" not in str(e.get("title") or "").lower()]
             k = min(n, len(es))
-            pick = [es[round(i * (len(es) - 1) / max(1, k - 1))] for i in range(k)]
-            print(f"📃 เพลย์ลิสต์ {len(es)} คลิป → ใช้ {len(pick)}: " + " · ".join(str(e.get("title") or "")[:30] for e in pick))
+            pick = [es[i] for i in _episodes(es, k, title, lines or [])] if k else []
+            print(f"📃 เพลย์ลิสต์ {len(es)} คลิป → ใช้ {len(pick)}: " + " · ".join((str(es.index(e) + 1) + ") " + str(e.get("title") or "")[-24:]) for e in pick))
             out += [f"https://www.youtube.com/watch?v={e['id']}" for e in pick] or [u]
         except Exception as e:
             print("อ่านเพลย์ลิสต์ไม่ได้ (ใช้คลิปแรก):", str(e)[:150])
@@ -835,14 +865,14 @@ Reply JSON only: {{"text": [1, 2], "logo": []}}"""
 _LOOKED: dict = {}
 
 
-def second_look(v: Path, files: list, t0: float, t1: float) -> tuple[list[tuple[float, bool]], float] | None:
+def second_look(v: Path, files: list, times: list, t0: float, t1: float) -> tuple[list[tuple[float, bool]], float] | None:
     """👀 ก่อนทิ้งคลิปทั้งไฟล์เพราะ "มีซับ/โลโก้": ให้ AI ดูภาพจริงอีกรอบ (ตัวตรวจด้วยพิกเซลเข้าใจผิดกับการ์ตูน —
     เส้นขอบขาวดำ ฉากนิ่ง → เคยทิ้งรีบอร์นตอน 1 ที่ภาพสะอาดทั้งตอน) · ~5-15 วิ เฉพาะคลิปที่กำลังจะโดนทิ้ง
     → ([(เวลา, มีตัวหนังสือไหม)], สัดส่วนภาพที่มีโลโก้) · AI ใช้ไม่ได้ = None (ทิ้งแบบเดิม)"""
     key = (str(v), v.stat().st_size if Path(v).exists() else 0)
     if key in _LOOKED:
         return _LOOKED[key]
-    use = [(k / FPS_SMART, f) for k, f in enumerate(files) if t0 <= k / FPS_SMART <= t1]
+    use = [(t, f) for t, f in zip(times, files) if t0 <= t <= t1]
     n = min(len(use), 48 if t1 - t0 > 150 else 24)
     if n < 6:
         return None
@@ -877,7 +907,10 @@ def second_look(v: Path, files: list, t0: float, t1: float) -> tuple[list[tuple[
     return r
 
 
-def _frames_of(vi: int, v: Path, work: Path) -> list[dict]:
+THIN_OVER, THIN_KEEP, THIN_SEG = 480.0, 420.0, 30.0   # คลิปยาวเกิน 8 นาที: ดู 7 นาทีที่กระจายทั้งเรื่อง (ท่อนละ 30 วิ) — เร็วขึ้น 3 เท่า ฉากให้เลือกยังเหลือเฟือ
+
+
+def _frames_of(vi: int, v: Path, work: Path, thin: bool = False) -> list[dict]:
     from PIL import Image, ImageFilter
     out: list[dict] = []
     dur = P.probe(v)["duration"]
@@ -891,10 +924,20 @@ def _frames_of(vi: int, v: Path, work: Path) -> list[dict]:
     t0, t1 = usable_span(dur)
     clean = False  # AI ยืนยันแล้วว่าไม่มีโลโก้มุมจอ
     files = sorted(d.glob("f_*.jpg"))
+    T = [k / FPS_SMART for k in range(len(files))]  # เวลาจริงของแต่ละเฟรม
+    if thin and dur > THIN_OVER:
+        per = dur / (THIN_KEEP / THIN_SEG)
+        keep = [k for k in range(len(files)) if T[k] % per < THIN_SEG]
+        files, T = [files[k] for k in keep], [T[k] for k in keep]
     _SUBC.pop(str(v), None)
     _ANCH.pop(str(v), None)
     box, lab = (None, []) if LOOSE[0] else sub_crop(files)
-    _LABEL[str(v)] = [k / FPS_SMART for k in lab]
+    seen = None
+    if box:  # ก่อนครอปทิ้ง 15-30% ของภาพ: มีซับจริงไหม (การ์ตูน/ฉากนิ่งหลอกตัวตรวจได้)
+        seen = second_look(v, files, T, t0, t1)
+        if seen and sum(s for _, s in seen[0]) <= 0.2 * len(seen[0]):
+            box, lab = None, []
+    _LABEL[str(v)] = [T[k] for k in lab]
     if box:  # ✂️ จากตรงนี้ไปทุกขั้นดูเฉพาะภาพที่ครอปแล้ว = ภาพที่จะขึ้นคลิปจริง
         _SUBC[str(v)] = box
         print(f"✂️ คลิป {v.name}: มีซับ/ป้ายฝัง → ครอปออก เหลือ {box[2] * 100:.0f}% ของภาพ")
@@ -905,13 +948,12 @@ def _frames_of(vi: int, v: Path, work: Path) -> list[dict]:
                     im.crop((int(w * box[0]), int(h * box[1]), int(w * (box[0] + box[2])), int(h * (box[1] + box[2])))).resize((w, h)).save(f, quality=88)
             except Exception:
                 continue
-    mid = [f for k, f in enumerate(files) if t0 <= k / FPS_SMART <= t1]
-    pers, pz = persist_scan(files, [t0 <= k / FPS_SMART <= t1 for k in range(len(files))])
+    mid = [f for f, t in zip(files, T) if t0 <= t <= t1]
+    pers, pz = persist_scan(files, [t0 <= t <= t1 for t in T])
     if pz == 0.0 and LOOSE[0]:
         pz = 1.0
-    seen = None
     if pz == 0.0:
-        seen = second_look(v, files, t0, t1)
+        seen = seen or second_look(v, files, T, t0, t1)
         if seen and seen[1] <= 0.15:
             pz = 1.0
             clean = True
@@ -929,7 +971,7 @@ def _frames_of(vi: int, v: Path, work: Path) -> list[dict]:
     texty = _TEXTY[str(v)] = []
     prev = None
     for k, f in enumerate(files):
-        t = k / FPS_SMART
+        t = T[k]
         if t > dur - 0.3:
             break
         try:
@@ -957,7 +999,7 @@ def _frames_of(vi: int, v: Path, work: Path) -> list[dict]:
         _LABEL[str(v)] = sorted(set(_LABEL[str(v)]) | set(texty))
     body = [x for x in mine if not x["edge"]]
     if body and sum(x["texty"] for x in body) >= (0.6 if box else 0.35) * len(body) and not LOOSE[0]:
-        seen = seen or second_look(v, files, t0, t1)
+        seen = seen or second_look(v, files, T, t0, t1)
         if seen and sum(s for _, s in seen[0]) <= 0.3 * len(seen[0]):  # เข้าใจผิด: ใช้ผลที่ AI ดูแทน (ช่วงเพลงเปิด/เครดิตท้ายยังไม่ใช้)
             for x in mine:
                 x["texty"] = min(seen[0], key=lambda s: abs(s[0] - x["t"]))[1]
@@ -973,14 +1015,14 @@ def _frames_of(vi: int, v: Path, work: Path) -> list[dict]:
     return out
 
 
-def _smart_frames(videos: list[Path], work: Path, progress=lambda p, m: None) -> list[dict]:
+def _smart_frames(videos: list[Path], work: Path, progress=lambda p, m: None, thin: bool = False) -> list[dict]:
     """ทุกคลิป → เฟรมทุก 0.5 วิ (224px) + ความคมชัด/ความสว่าง · ดูพร้อมกันทีละ 3 คลิป"""
     from concurrent.futures import ThreadPoolExecutor
     done = [0]
 
     def one(a):
         try:
-            return _frames_of(a[0], a[1], work)
+            return _frames_of(a[0], a[1], work, thin)
         except Exception as e:
             print(f"ดูคลิป {Path(a[1]).name} ไม่ได้:", str(e)[-150:])
             return []
@@ -1104,7 +1146,7 @@ def smart_match(queries: list[str], lens: list[float], videos: list[Path], work:
 
 def scene_pool(videos: list[Path], work: Path, n: int = 72, progress=lambda p, m: None) -> list[dict]:
     """ทุกคลิป → ฉากที่สะอาด (ไม่มีซับฝัง/โลโก้/หัวท้ายช่อง/มืด/เบลอ) กระจายทั่วเรื่อง → [{video, start, len, img}] ให้ Gemini เลือก"""
-    fr = _smart_frames(videos, work, progress)
+    fr = _smart_frames(videos, work, progress, thin=True)
     if not fr:
         return []
     sharp = np.array([f["sharp"] for f in fr], np.float32)

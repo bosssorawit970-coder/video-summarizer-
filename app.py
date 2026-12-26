@@ -2948,7 +2948,9 @@ def do_footage(jid: str, o: dict) -> None:
         save(jid, foot={"status": "working", "progress": round(pct), "message": msg})
     FT.LOOSE[0] = bool(o.get("loose"))  # บอสสั่งเองว่าไม่ซีเรียสโลโก้/ซับ (เฉพาะรอบนี้)
     try:
-        urls = FT.expand(list(o["urls"]), float(j.get("output_duration") or 60) / 60)
+        sh_ = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+        urls = FT.expand(list(o["urls"]), float(j.get("output_duration") or 60) / 60, j["opts"].get("title") or "",
+                         [str(x.get("chapter") if x.get("head") else x.get("text") or "") for x in sh_])
         if o.get("auto"):  # 🤖 ให้ AI ค้น YouTube เอง
             sh0 = json.loads((d / "shots.json").read_text(encoding="utf-8"))
             urls += FT.auto_urls([x.get("text", "") for x in sh0 if not x.get("head")], j["opts"].get("title") or "",
