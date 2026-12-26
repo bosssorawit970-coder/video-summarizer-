@@ -2,13 +2,14 @@
 1. การ์ดจอเทียบคลิปที่หามาว่าหน้าตาเหมือนกันไหม (เรือลำเดิม มุมเดิม = ซ้ำ แม้ตัดคนละช่วง)
 2. AI ให้คะแนนว่าแต่ละคลิป "แสดงสิ่งที่ประโยคพูด" แค่ไหน (แค่เป็นเรื่องเดียวกันไม่พอ)
 3. ช็อตที่ซ้ำ/ไม่ตรง/ไม่มีภาพ → หาภาพนิ่งจากเน็ต (คำค้นจาก seek.py) แล้วให้ AI เทียบกับคลิปเดิม → เปลี่ยนเฉพาะที่ดีกว่าจริง
-ไม่แตะ: ภาพของบอส · ช็อตที่ปักหมุด · ช็อตกราฟิก · ไม่วาดภาพ AI
+ไม่แตะ: ภาพของบอสที่ใช้ไม่เกิน 3 ครั้ง · ช็อตที่ปักหมุด · ช็อตกราฟิก · ไม่วาดภาพ AI
 ⏱ ราว 1–2 นาที เพดาน 4 นาที · AI/การ์ดจอใช้ไม่ได้ = ใช้ของเดิม"""
 from __future__ import annotations
 
 import hashlib
 import shutil
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
@@ -16,6 +17,7 @@ import pipeline as P
 
 SINCE = 1798256500          # งานที่สร้างก่อนมีฟีเจอร์นี้ไม่แตะ
 SAME, LIKE = 0.93, 0.88     # ภาพเดียวกัน / หน้าตาเหมือนกัน (วัดจริง: เรือลำเดิม .94–.99 · เรือคนละลำ .77–.81)
+REUSE = 3                   # รูปของบอส 1 รูปใช้ได้กี่ครั้งต่อคลิปก่อนหาภาพอื่นมาแทน
 FAR_S, FAR_N = 45.0, 10     # ภาพหน้าตาเดิมกลับมาได้ถ้าห่างเกินนี้ (วินาที และจำนวนช็อต)
 VID = (".mp4", ".mov", ".m4v", ".webm", ".mkv")
 
@@ -154,19 +156,23 @@ def run(shots: list[dict], own: Path, wd: Path, title: str = "", empties: bool =
         g = g if isinstance(g, dict) else {}
         return not shots[body[k]].get("pin") and (not g or (bool(g.get("auto")) and g.get("kind") != "map"))  # กราฟิกอื่นวางทับภาพ → ยังต้องมีภาพที่ตรง
     foot = [k for k in range(len(body)) if img[k].startswith("foot_") and free(k) and pic(own / img[k]).is_file()]
+    mine = [k for k in range(len(body)) if img[k] and not img[k].startswith(("foot_", "auto_")) and free(k) and pic(own / img[k]).is_file()]
     empty = [k for k in range(len(body)) if empties and not img[k] and not shots[body[k]].get("auto") and not shots[body[k]].get("hold")
              and free(k) and float(shots[body[k]].get("end") or 0) - t[k] >= 1.4]
-    st = {"dup": 0, "weak": 0, "empty": len(empty), "changed": 0, "sec": 0}
-    if not foot and not empty:
+    use: Counter = Counter(img[k] for k in mine)
+    busy = [k for k in mine if use[img[k]] > REUSE]  # 🖼 รูปของบอสที่วนใช้หลายรอบ (รูปน้อยกว่าบท) → เก็บครั้งที่ตรงที่สุดไว้ ที่เหลือหาภาพอื่น
+    st = {"dup": 0, "weak": 0, "empty": len(empty), "reuse": 0, "changed": 0, "sec": 0}
+    if not foot and not empty and not busy:
         return st
     say("ตรวจว่าคลิปซ้ำกัน/ตรงประโยคไหม")
     score = [5.0] * len(body)
-    for g in range(0, len(foot), 36):
-        part = foot[g:g + 36]
-        r = judge(title, [(lines[k], [own / img[k]]) for k in part], min(40, max(15, left() * 0.25)))
-        for k, v in zip(part, r or []):
-            if v[0] >= 0:
-                score[k] = v[0]
+    al = foot + busy
+    bl = [al[g:g + 36] for g in range(0, len(al), 36)]
+    with ThreadPoolExecutor(3) as ex:
+        for part, r in zip(bl, ex.map(lambda p: judge(title, [(lines[k], [own / img[k]]) for k in p], 45), bl)):
+            for k, v in zip(part, r or []):
+                if v[0] >= 0:
+                    score[k] = v[0]
     dup: set[int] = set()
     S = looks([own / img[k] for k in foot])
     if S is not None:
@@ -174,9 +180,18 @@ def run(shots: list[dict], own: Path, wd: Path, title: str = "", empties: bool =
         M = {a: {b: S[pos[a]][pos[b]] for b in foot} for a in foot}
         dup = repeats(M, foot, t, score)
     weak = {k for k in foot if score[k] < 5.5} - dup
-    st.update(dup=len(dup), weak=len(weak))
-    want = sorted(dup | weak | set(empty), key=lambda k: (k not in dup, score[k]))[:max(12, int(cap / 5))]
-    print(f"🔁 คลิปที่หามา {len(foot)} ช็อต · ซ้ำ {len(dup)} · ไม่ตรงประโยค {len(weak)} · ไม่มีภาพ {len(empty)}")
+    kept: dict[str, list[int]] = {}
+    again: set[int] = set()
+    for k in sorted(busy, key=lambda k: (-score[k], k)):
+        q = kept.setdefault(img[k], [])
+        if len(q) < REUSE and all(abs(t[k] - t[o]) >= FAR_S for o in q):
+            q.append(k)
+        else:
+            again.add(k)
+    dup |= again
+    st.update(dup=len(dup) - len(again), weak=len(weak), reuse=len(again))
+    want = sorted(dup | weak | set(empty), key=lambda k: (k not in dup, score[k]))[:max(12, int(cap / (2.5 if series else 5)))]
+    print(f"🔁 คลิปที่หามา {len(foot)} ช็อต · ซ้ำ {st['dup']} · ไม่ตรงประโยค {len(weak)} · ไม่มีภาพ {len(empty)} · รูปบอสวนซ้ำ {len(again)}")
     if not want or left() < 40:
         st["sec"] = round(time.time() - t0)
         return st

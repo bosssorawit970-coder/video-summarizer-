@@ -169,6 +169,7 @@ def download_url(url: str, outdir: Path, progress: Progress) -> tuple[Path, str]
         "quiet": True, "no_warnings": True, "noprogress": True,
         "progress_hooks": [hook],
         "retries": 5, "fragment_retries": 5,
+        "http_chunk_size": 10 * 1024 * 1024,  # โหลดทีละ 10 MB — ไม่งั้น YouTube บีบความเร็ว (ตอนเต็ม 60 MB เคยใช้ 8 นาทีครึ่ง)
         # YouTube ต้องใช้ตัวรัน JavaScript (deno หรือ node) — yt-dlp ข้ามเองถ้าไม่มี
         "js_runtimes": {"deno": {}, "node": {}},
     }

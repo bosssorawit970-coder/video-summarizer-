@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import io
+import re
 import shutil
 
 import numpy as np
@@ -407,30 +408,82 @@ def _clean_len(video: Path, start: float, length: float) -> float:
     return max(0.0, end - start)
 
 
+def same_once(urls: list[str]) -> list[str]:
+    """คลิป YouTube เดียวกันคนละรูปแบบลิงก์ (youtu.be / watch?v=) → เหลือลิงก์เดียว"""
+    out, seen = [], set()
+    for u in urls:
+        m = re.search(r"(?:[?&]v=|youtu\.be/|/shorts/)([\w-]{11})", u)
+        k = m.group(1) if m else u
+        if k not in seen:
+            seen.add(k)
+            out.append(u)
+    return out
+
+
+def expand(urls: list[str], minutes: float = 1.0) -> list[str]:
+    """📃 ลิงก์เพลย์ลิสต์ → หลายคลิปกระจายทั้งเพลย์ลิสต์ (เดิมใช้แค่คลิปแรก) · คลิปยาวขึ้น = ใช้หลายตอนขึ้น สูงสุด 5"""
+    out: list[str] = []
+    for u in urls:
+        if not (re.search(r"[?&]list=", u) and not re.search(r"[?&]v=|youtu\.be/[\w-]{6,}", u)):
+            out.append(u)
+            continue
+        n = max(2, min(5, round(minutes / 2.2)))
+        try:
+            import yt_dlp
+            o = {"quiet": True, "no_warnings": True, "extract_flat": True, "skip_download": True, "playlistend": 400}
+            with yt_dlp.YoutubeDL(o) as y:
+                es = [e for e in ((y.extract_info(u, download=False) or {}).get("entries") or []) if e and e.get("id")]
+            es = [e for e in es if 40 <= float(e.get("duration") or 300) <= 3600 and "private" not in str(e.get("title") or "").lower()]
+            k = min(n, len(es))
+            pick = [es[round(i * (len(es) - 1) / max(1, k - 1))] for i in range(k)]
+            print(f"📃 เพลย์ลิสต์ {len(es)} คลิป → ใช้ {len(pick)}: " + " · ".join(str(e.get("title") or "")[:30] for e in pick))
+            out += [f"https://www.youtube.com/watch?v={e['id']}" for e in pick] or [u]
+        except Exception as e:
+            print("อ่านเพลย์ลิสต์ไม่ได้ (ใช้คลิปแรก):", str(e)[:150])
+            out.append(u)
+    return same_once(out)
+
+
+FETCH_CAP = 420.0  # ⏱ โหลดคลิปประกอบรวมกันไม่เกินนี้ — ที่โหลดไม่ทันข้ามไป
+
+
 def fetch(urls: list[str], outdir: Path, progress=lambda p, m: None) -> list[Path]:
-    """ดาวน์โหลดลิงก์ทั้งหมด (≤720p) → ไฟล์ src_1.mp4, src_2.mp4 …"""
+    """ดาวน์โหลดลิงก์ทั้งหมด (≤720p) พร้อมกันทีละ 3 → ไฟล์ src_1.mp4, src_2.mp4 …"""
+    from concurrent.futures import ThreadPoolExecutor, wait
     outdir.mkdir(parents=True, exist_ok=True)
-    got = []
-    for k, u in enumerate(urls, 1):
+    pct = [0.0] * len(urls)
+
+    def one(k: int, u: str) -> Path | None:
         dst = outdir / f"src_{k}.mp4"
         if dst.exists() and dst.stat().st_size > 0:
-            got.append(dst)
-            continue
+            return dst
         tmp = outdir / f"dl_{k}"
         shutil.rmtree(tmp, ignore_errors=True)
         tmp.mkdir()
+
+        def p_(p, m):
+            pct[k - 1] = p
+            progress(sum(pct) / len(urls), f"โหลดคลิปที่ {k}/{len(urls)}: {m}")
         try:
-            f, title = P.download_url(u, tmp, lambda p, m, k=k: progress((k - 1 + p / 100) / len(urls) * 100,
-                                                                          f"โหลดคลิปที่ {k}/{len(urls)}: {m}"))
-            shutil.move(str(f), dst)
+            f, title = P.download_url(u, tmp, p_)
             dst.with_suffix(".txt").write_text(str(title or "")[:200], encoding="utf-8")  # ชื่อคลิป = หลักฐานว่าใครอยู่ในคลิป
-            got.append(dst)
+            shutil.move(str(f), dst)
+            return dst
         except Exception as e:
             print(f"โหลดลิงก์ที่ {k} ไม่ได้:", str(e)[:200])
             P.TTS_NOTES.append(f"โหลดลิงก์คลิปที่ {k} ไม่ได้: {str(e)[:120]}")
+            return None
         finally:
+            pct[k - 1] = 100
             shutil.rmtree(tmp, ignore_errors=True)
-    return got
+    ex = ThreadPoolExecutor(3)
+    fs = [ex.submit(one, k, u) for k, u in enumerate(urls, 1)]
+    wait(fs, timeout=FETCH_CAP)
+    late = sum(not f.done() for f in fs)
+    if late:
+        print(f"⏱ โหลดคลิปประกอบเกิน {FETCH_CAP / 60:.0f} นาที — ข้าม {late} คลิป")
+    ex.shutdown(wait=False, cancel_futures=True)
+    return [r for f in fs if f.done() and not f.cancelled() and (r := f.result())]
 
 
 def _frames(videos: list[Path], work: Path) -> list[dict]:
@@ -716,7 +769,10 @@ def auto_urls(lines: list[str], title: str = "", provider: str = "gemini", n_vid
               progress=lambda p, m: None, exclude: set[str] | None = None, retry: bool = False) -> list[str]:
     """ให้ AI คิดคำค้น → ค้น YouTube → เลือกคลิปยาว 1-15 นาที ไม่ซ้ำกัน (ไม่เอา Shorts/ไลฟ์/คลิปยาวเป็นชั่วโมง)
     retry=True: รอบสอง (รอบแรกเจอแต่คลิปติดซับ/โลโก้) → คำค้นใหม่ไม่ซ้ำเดิม + ข้ามลิงก์ที่ลองแล้ว"""
-    script = "\n".join(x[:160] for x in lines if x)[:3500]
+    ls = [x[:160] for x in lines if x]
+    script = "\n".join(ls)[:3500]
+    size = sum(len(x) + 1 for x in ls)
+    part = min(4, -(-size // 3000)) if size > 4500 and not retry else 1  # 📺 บทยาว: ถามทีละช่วง (เดิม AI เห็นแค่ต้นเรื่อง ครึ่งหลังไม่มีคลิปเลย)
     queries: list[str] = []
     exclude = set(exclude or ())
     extra = ""
@@ -725,9 +781,21 @@ def auto_urls(lines: list[str], title: str = "", provider: str = "gemini", n_vid
                  "channel logos. Write DIFFERENT queries (other wording, the local language, 'raw footage', 'original').\n")
     try:
         progress(2, "AI คิดคำค้นหาคลิป" + (" (รอบสอง)" if retry else ""))
-        with P.picture_words():
-            data = P._parse_json(P.ask_ai(provider, QUERY_PROMPT.format(n=4, title=title or "-", script=script, extra=extra)))
-        queries = [str(q).strip()[:100] for q in data.get("queries") or [] if str(q).strip()][:4]
+        for g in range(part):
+            sc_ = script if part == 1 else "\n".join(ls[g * len(ls) // part:(g + 1) * len(ls) // part])[:3500]
+            note = extra if part == 1 else (f"This is part {g + 1} of {part} of the script: name the arc, characters or events of THIS part in the queries, "
+                                            "prefer scene clips and fights without subtitles.\n")
+            try:
+                with P.picture_words(), P.gemini_deadline(30):
+                    data = P._parse_json(P.ask_ai(provider, QUERY_PROMPT.format(n=4 if part == 1 else 2, title=title or "-", script=sc_, extra=note)))
+                queries += [str(q).strip()[:100] for q in data.get("queries") or [] if str(q).strip()][:4 if part == 1 else 2]
+            except Exception as e:
+                if part == 1 or (g == part - 1 and not queries):
+                    raise
+                print("AI คิดคำค้นช่วงหนึ่งไม่ได้:", str(e)[:120])
+        queries = list(dict.fromkeys(queries))
+        if part > 1:
+            n_videos = max(n_videos, len(queries))
         _LAST_Q[:] = queries
     except Exception as e:
         print("AI คิดคำค้นไม่ได้ ใช้ชื่อเรื่องแทน:", str(e)[:200])
@@ -759,89 +827,169 @@ SUBS_PROMPTS = ("a video frame with subtitles or caption text", "a frame with a 
 CLEAN_PROMPTS = ("a cinematic movie frame", "a scene from a film")
 
 
-def _smart_frames(videos: list[Path], work: Path, progress=lambda p, m: None) -> list[dict]:
-    """ทุกคลิป → เฟรมทุก 0.5 วิ (224px) + ความคมชัด/ความสว่าง"""
+LOOK = """These are {n} numbered frames from ONE video (yellow numbers were added by us, ignore them).
+"text": numbers of frames with text ADDED ON TOP of the picture by an editor: subtitles, captions, lyrics, credits, name labels, a title card, an end screen.
+Text that belongs to the scene itself (signs, books, screens, clothes, sound-effect lettering in a cartoon) does NOT count, and white lines, eyes or hair are not text.
+"logo": numbers of frames with a TV or channel logo / watermark in a corner.
+Reply JSON only: {{"text": [1, 2], "logo": []}}"""
+_LOOKED: dict = {}
+
+
+def second_look(v: Path, files: list, t0: float, t1: float) -> tuple[list[tuple[float, bool]], float] | None:
+    """👀 ก่อนทิ้งคลิปทั้งไฟล์เพราะ "มีซับ/โลโก้": ให้ AI ดูภาพจริงอีกรอบ (ตัวตรวจด้วยพิกเซลเข้าใจผิดกับการ์ตูน —
+    เส้นขอบขาวดำ ฉากนิ่ง → เคยทิ้งรีบอร์นตอน 1 ที่ภาพสะอาดทั้งตอน) · ~5-15 วิ เฉพาะคลิปที่กำลังจะโดนทิ้ง
+    → ([(เวลา, มีตัวหนังสือไหม)], สัดส่วนภาพที่มีโลโก้) · AI ใช้ไม่ได้ = None (ทิ้งแบบเดิม)"""
+    key = (str(v), v.stat().st_size if Path(v).exists() else 0)
+    if key in _LOOKED:
+        return _LOOKED[key]
+    use = [(k / FPS_SMART, f) for k, f in enumerate(files) if t0 <= k / FPS_SMART <= t1]
+    n = min(len(use), 48 if t1 - t0 > 150 else 24)
+    if n < 6:
+        return None
+    pick = [use[int((i + 0.5) * len(use) / n)] for i in range(n)]
+    parts, pr, d = _sheets([{"code": str(i + 1), "img": f} for i, (_, f) in enumerate(pick)]), LOOK.format(n=n), None
+    try:
+        with P.gemini_deadline(40):
+            d = P._parse_json(P._ask_gemini(pr, parts, lite_first=True))
+    except Exception as e:
+        print("👀 Gemini ดูซับในคลิปไม่ได้:", str(e)[:120])
+        try:
+            import eyes as EY
+            if EY.ready():
+                d = P._parse_json(EY.ask(pr, parts, timeout=75))
+        except Exception as e2:
+            print("👀 AI ในคอมดูซับในคลิปไม่ได้:", str(e2)[:120])
+    if not isinstance(d, dict) or not isinstance(d.get("text"), list):
+        return None
+
+    def nums(x):
+        out = set()
+        for q in x or []:
+            try:
+                out.add(int(str(q).strip()))
+            except ValueError:
+                pass
+        return out
+    tx, lg = nums(d.get("text")), nums(d.get("logo"))
+    r = [(t, i + 1 in tx) for i, (t, _) in enumerate(pick)], len(lg) / n
+    _LOOKED[key] = r
+    print(f"👀 ดูคลิป {Path(v).name} ซ้ำ {n} ภาพ: มีตัวหนังสือ {len(tx)} · มีโลโก้ {len(lg)}")
+    return r
+
+
+def _frames_of(vi: int, v: Path, work: Path) -> list[dict]:
     from PIL import Image, ImageFilter
-    out = []
-    for vi, v in enumerate(videos):
-        dur = P.probe(v)["duration"]
-        if dur <= 0:
-            continue
-        d = work / f"sf_{vi}"
-        shutil.rmtree(d, ignore_errors=True)
-        d.mkdir(parents=True)
-        progress(100 * vi / max(1, len(videos)), f"ดึงเฟรมคลิป {vi + 1}/{len(videos)} (ทุกครึ่งวินาที)")
-        P.run(["ffmpeg", "-y", "-v", "error", "-i", str(v), "-vf", f"fps={FPS_SMART},scale=320:-2", "-q:v", "6",
-               str(d / "f_%05d.jpg")])
-        t0, t1 = usable_span(dur)
-        files = sorted(d.glob("f_*.jpg"))
-        _SUBC.pop(str(v), None)
-        _ANCH.pop(str(v), None)
-        box, lab = (None, []) if LOOSE[0] else sub_crop(files)
-        _LABEL[str(v)] = [k / FPS_SMART for k in lab]
-        if box:  # ✂️ จากตรงนี้ไปทุกขั้นดูเฉพาะภาพที่ครอปแล้ว = ภาพที่จะขึ้นคลิปจริง
-            _SUBC[str(v)] = box
-            print(f"✂️ คลิป {v.name}: มีซับ/ป้ายฝัง → ครอปออก เหลือ {box[2] * 100:.0f}% ของภาพ")
-            for f in files:
-                try:
-                    with Image.open(f) as im:
-                        w, h = im.size
-                        im.crop((int(w * box[0]), int(h * box[1]), int(w * (box[0] + box[2])), int(h * (box[1] + box[2])))).resize((w, h)).save(f, quality=88)
-                except Exception:
-                    continue
-        mid = [f for k, f in enumerate(files) if t0 <= k / FPS_SMART <= t1]
-        pers, pz = persist_scan(files, [t0 <= k / FPS_SMART <= t1 for k in range(len(files))])
-        if pz == 0.0 and LOOSE[0]:
-            pz = 1.0
-        if pz == 0.0:  # โลโก้ช่องอื่นใหญ่/ลึกเกินซูมตัด → ไม่ใช้คลิปนี้เลย
-            print(f"🧹 คลิป {v.name}: มีโลโก้ช่องอื่นที่ตัดออกไม่ได้ — ข้ามคลิปนี้")
-            _TEXTY[str(v)] = [0.0]
-            continue
-        _LOGO[str(v)] = max(pz, logo_zoom(mid[:: max(1, len(mid) // 30)]))
-        an = corner_logo(mid[:: max(1, len(mid) // 80)])
-        if an:
-            _ANCH[str(v)] = an
-            print(f"🧹 คลิป {v.name}: เจอโลโก้โปร่งแสงมุมจอ → ตัดเหลือ {an[2] * 100:.0f}% ของภาพ")
-        elif _LOGO[str(v)] > 1.0:
-            print(f"🧹 คลิป {v.name}: เจอโลโก้มุมจอ → ซูม {_LOGO[str(v)]:.2f} เท่าตัดออก")
-        texty = _TEXTY[str(v)] = []
-        prev = None
-        for k, f in enumerate(files):
-            t = k / FPS_SMART
-            if t > dur - 0.3:
-                break
+    out: list[dict] = []
+    dur = P.probe(v)["duration"]
+    if dur <= 0:
+        return []
+    d = work / f"sf_{vi}"
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir(parents=True)
+    P.run(["ffmpeg", "-y", "-v", "error", "-i", str(v), "-vf", f"fps={FPS_SMART},scale=320:-2", "-q:v", "6",
+           str(d / "f_%05d.jpg")])
+    t0, t1 = usable_span(dur)
+    clean = False  # AI ยืนยันแล้วว่าไม่มีโลโก้มุมจอ
+    files = sorted(d.glob("f_*.jpg"))
+    _SUBC.pop(str(v), None)
+    _ANCH.pop(str(v), None)
+    box, lab = (None, []) if LOOSE[0] else sub_crop(files)
+    _LABEL[str(v)] = [k / FPS_SMART for k in lab]
+    if box:  # ✂️ จากตรงนี้ไปทุกขั้นดูเฉพาะภาพที่ครอปแล้ว = ภาพที่จะขึ้นคลิปจริง
+        _SUBC[str(v)] = box
+        print(f"✂️ คลิป {v.name}: มีซับ/ป้ายฝัง → ครอปออก เหลือ {box[2] * 100:.0f}% ของภาพ")
+        for f in files:
             try:
                 with Image.open(f) as im:
-                    g = im.convert("L").resize((112, 63))
-                    tx = text_score(im) >= TEXT_T or (k < len(pers) and pers[k] >= PERSIST_T)
-                lo, hi = g.getextrema()
-                ga = np.asarray(g, np.float32)
-                sharp = float(np.asarray(g.filter(ImageFilter.FIND_EDGES), np.float32).var())
+                    w, h = im.size
+                    im.crop((int(w * box[0]), int(h * box[1]), int(w * (box[0] + box[2])), int(h * (box[1] + box[2])))).resize((w, h)).save(f, quality=88)
             except Exception:
                 continue
-            mot = float(np.abs(ga - prev).mean()) if prev is not None else 0.0  # 🏃 ความเคลื่อนไหวจากเฟรมก่อน (ครึ่งวิ)
-            prev = ga
-            if tx:
-                texty.append(t)
-            out.append({"video": v, "vi": vi, "t": t, "img": f, "range": hi - lo, "sharp": sharp,
-                        "texty": tx, "edge": not t0 <= t <= t1, "mot": mot})
-        mine = [x for x in out if x["vi"] == vi]
-        # ช่องว่างสั้นๆ ระหว่างเฟรมที่มีซับ (ตอนซับเปลี่ยนประโยค คะแนนตก) = ยังมีซับอยู่
-        for a, b, c in zip(mine, mine[1:], mine[2:]):
-            if a["texty"] and c["texty"] and not b["texty"]:
-                b["texty"] = True
-                texty.append(b["t"])
-        if not box:
-            _LABEL[str(v)] = sorted(set(_LABEL[str(v)]) | set(texty))
-        body = [x for x in mine if not x["edge"]]
-        if body and sum(x["texty"] for x in body) >= (0.6 if box else 0.35) * len(body) and not LOOSE[0]:
-            # 🧹 ซับฝังเกือบทั้งคลิป (ช่องรวมคลิป/รีโพสต์ใส่ซับ) → ช่วงที่ "ดูเหมือนไม่มีซับ" ก็มักมี แค่ตรวจไม่ติด → ไม่ใช้ทั้งคลิป
-            print(f"🧹 คลิป {v.name}: มีซับฝัง {100 * sum(x['texty'] for x in body) // len(body)}% ของคลิป — ข้ามคลิปนี้")
-            out = [x for x in out if x["vi"] != vi]
-            _TEXTY[str(v)] = [0.0]
-        else:
-            texty.sort()
+    mid = [f for k, f in enumerate(files) if t0 <= k / FPS_SMART <= t1]
+    pers, pz = persist_scan(files, [t0 <= k / FPS_SMART <= t1 for k in range(len(files))])
+    if pz == 0.0 and LOOSE[0]:
+        pz = 1.0
+    seen = None
+    if pz == 0.0:
+        seen = second_look(v, files, t0, t1)
+        if seen and seen[1] <= 0.15:
+            pz = 1.0
+            clean = True
+    if pz == 0.0:  # โลโก้ช่องอื่นใหญ่/ลึกเกินซูมตัด → ไม่ใช้คลิปนี้เลย
+        print(f"🧹 คลิป {v.name}: มีโลโก้ช่องอื่นที่ตัดออกไม่ได้ — ข้ามคลิปนี้")
+        _TEXTY[str(v)] = [0.0]
+        return []
+    _LOGO[str(v)] = 1.0 if clean else max(pz, logo_zoom(mid[:: max(1, len(mid) // 30)]))
+    an = None if clean else corner_logo(mid[:: max(1, len(mid) // 80)])
+    if an:
+        _ANCH[str(v)] = an
+        print(f"🧹 คลิป {v.name}: เจอโลโก้โปร่งแสงมุมจอ → ตัดเหลือ {an[2] * 100:.0f}% ของภาพ")
+    elif _LOGO[str(v)] > 1.0:
+        print(f"🧹 คลิป {v.name}: เจอโลโก้มุมจอ → ซูม {_LOGO[str(v)]:.2f} เท่าตัดออก")
+    texty = _TEXTY[str(v)] = []
+    prev = None
+    for k, f in enumerate(files):
+        t = k / FPS_SMART
+        if t > dur - 0.3:
+            break
+        try:
+            with Image.open(f) as im:
+                g = im.convert("L").resize((112, 63))
+                tx = text_score(im) >= TEXT_T or (k < len(pers) and pers[k] >= PERSIST_T)
+            lo, hi = g.getextrema()
+            ga = np.asarray(g, np.float32)
+            sharp = float(np.asarray(g.filter(ImageFilter.FIND_EDGES), np.float32).var())
+        except Exception:
+            continue
+        mot = float(np.abs(ga - prev).mean()) if prev is not None else 0.0  # 🏃 ความเคลื่อนไหวจากเฟรมก่อน (ครึ่งวิ)
+        prev = ga
+        if tx:
+            texty.append(t)
+        out.append({"video": v, "vi": vi, "t": t, "img": f, "range": hi - lo, "sharp": sharp,
+                    "texty": tx, "edge": not t0 <= t <= t1, "mot": mot})
+    mine = [x for x in out if x["vi"] == vi]
+    # ช่องว่างสั้นๆ ระหว่างเฟรมที่มีซับ (ตอนซับเปลี่ยนประโยค คะแนนตก) = ยังมีซับอยู่
+    for a, b, c in zip(mine, mine[1:], mine[2:]):
+        if a["texty"] and c["texty"] and not b["texty"]:
+            b["texty"] = True
+            texty.append(b["t"])
+    if not box:
+        _LABEL[str(v)] = sorted(set(_LABEL[str(v)]) | set(texty))
+    body = [x for x in mine if not x["edge"]]
+    if body and sum(x["texty"] for x in body) >= (0.6 if box else 0.35) * len(body) and not LOOSE[0]:
+        seen = seen or second_look(v, files, t0, t1)
+        if seen and sum(s for _, s in seen[0]) <= 0.3 * len(seen[0]):  # เข้าใจผิด: ใช้ผลที่ AI ดูแทน (ช่วงเพลงเปิด/เครดิตท้ายยังไม่ใช้)
+            for x in mine:
+                x["texty"] = min(seen[0], key=lambda s: abs(s[0] - x["t"]))[1]
+            texty[:] = [x["t"] for x in mine if x["texty"]]
+            print(f"👀 คลิป {v.name}: ไม่ใช่ซับ (เส้นการ์ตูน/ฉากนิ่ง) → ใช้คลิปนี้ได้")
+    if body and sum(x["texty"] for x in body) >= (0.6 if box else 0.35) * len(body) and not LOOSE[0]:
+        # 🧹 ซับฝังเกือบทั้งคลิป (ช่องรวมคลิป/รีโพสต์ใส่ซับ) → ช่วงที่ "ดูเหมือนไม่มีซับ" ก็มักมี แค่ตรวจไม่ติด → ไม่ใช้ทั้งคลิป
+        print(f"🧹 คลิป {v.name}: มีซับฝัง {100 * sum(x['texty'] for x in body) // len(body)}% ของคลิป — ข้ามคลิปนี้")
+        out = [x for x in out if x["vi"] != vi]
+        _TEXTY[str(v)] = [0.0]
+    else:
+        texty.sort()
     return out
+
+
+def _smart_frames(videos: list[Path], work: Path, progress=lambda p, m: None) -> list[dict]:
+    """ทุกคลิป → เฟรมทุก 0.5 วิ (224px) + ความคมชัด/ความสว่าง · ดูพร้อมกันทีละ 3 คลิป"""
+    from concurrent.futures import ThreadPoolExecutor
+    done = [0]
+
+    def one(a):
+        try:
+            return _frames_of(a[0], a[1], work)
+        except Exception as e:
+            print(f"ดูคลิป {Path(a[1]).name} ไม่ได้:", str(e)[-150:])
+            return []
+        finally:
+            done[0] += 1
+            progress(100 * done[0] / max(1, len(videos)), f"ดูคลิปต้นฉบับ {done[0]}/{len(videos)} (ทุกครึ่งวินาที)")
+    progress(0, f"ดูคลิปต้นฉบับ 0/{len(videos)} (ทุกครึ่งวินาที)")
+    with ThreadPoolExecutor(3) as ex:
+        return [x for r in ex.map(one, list(enumerate(videos))) for x in r]
 
 
 def smart_match(queries: list[str], lens: list[float], videos: list[Path], work: Path,

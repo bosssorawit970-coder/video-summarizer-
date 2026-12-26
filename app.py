@@ -1370,7 +1370,7 @@ def _vis_footage(jid: str, sh: list[dict], vids: list[Path], prog) -> int | None
     body = [x for x in sh if not x.get("head") and (x.get("text") or "").strip()]
     photos = [f for f in AC._pool(own) if not f.name.startswith(("foot_", AC.AUTO))]
     wk = _work(d, "work_foot")
-    sc = FT.scene_pool(vids, wk, 150, lambda p, m: prog(30 + p * 0.3, m)) if vids else []
+    sc = FT.scene_pool(vids, wk, max(150, min(240, round(1.4 * len(body)))), lambda p, m: prog(30 + p * 0.3, m)) if vids else []
     if not sc and len(photos) < 2:
         return None
     lens = [float(x.get("end") or 0) - float(x.get("start") or 0) for x in body]
@@ -1460,7 +1460,14 @@ def _find_missing(jid: str, sh: list[dict], body: list[dict], lens: list[float],
     from concurrent.futures import ThreadPoolExecutor, wait
     d, t0 = job_dir(jid), time.time()
     o = jobs[jid].get("opts") or {}
-    miss = [k for k, x in enumerate(body) if x.get("doubt") and not x.get("pin")]
+    from collections import Counter
+    cnt: Counter = Counter()
+    over = set()
+    for k, x in enumerate(body):  # 🔁 รูปเดิมวนเกิน 3 ครั้ง (รูปน้อยกว่าบท) → นับเป็นช็อตที่ขาดด้วย
+        cnt[x.get("own") or ""] += 1
+        if x.get("own") and cnt[x["own"]] > 3 and not x.get("pin"):
+            over.add(k)
+    miss = [k for k, x in enumerate(body) if (x.get("doubt") or k in over) and not x.get("pin")]
     if len(miss) < 2 or not (o.get("foot_auto") or o.get("foot_urls")):
         return 0
     qs: dict = defaultdict(float)
@@ -2941,13 +2948,17 @@ def do_footage(jid: str, o: dict) -> None:
         save(jid, foot={"status": "working", "progress": round(pct), "message": msg})
     FT.LOOSE[0] = bool(o.get("loose"))  # บอสสั่งเองว่าไม่ซีเรียสโลโก้/ซับ (เฉพาะรอบนี้)
     try:
-        urls = list(o["urls"])
+        urls = FT.expand(list(o["urls"]), float(j.get("output_duration") or 60) / 60)
         if o.get("auto"):  # 🤖 ให้ AI ค้น YouTube เอง
             sh0 = json.loads((d / "shots.json").read_text(encoding="utf-8"))
             urls += FT.auto_urls([x.get("text", "") for x in sh0 if not x.get("head")], j["opts"].get("title") or "",
                                  "gemini", progress=lambda p, m: prog(p * 0.1, m))
             save(jid, foot_found=urls)
+        urls = FT.same_once(urls)
+        print(f"🎬 คลิปต้นฉบับ {len(urls)} ลิงก์")
+        t_f = time.time()
         vids = FT.fetch(urls, d / "footage", lambda p, m: prog(10 + p * 0.2, m))
+        print(f"⏱ 🎬 โหลดคลิปต้นฉบับ {len(vids)}/{len(urls)} คลิป {time.time() - t_f:.0f} วิ")
         if not vids:
             raise RuntimeError("โหลดคลิปจากลิงก์ไม่ได้เลย — ลองลิงก์อื่น หรือดาวน์โหลดแล้วอัปเป็นไฟล์ผ่าน 📎 แทน")
         sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
