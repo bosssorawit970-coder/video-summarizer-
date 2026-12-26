@@ -252,6 +252,44 @@ def by_words(text: str) -> tuple[list[str], int, int]:
     return (WORDS[-k][0], top, top - n[1][0]) if top else ([], 0, 0)
 
 
+def split(lines: list[tuple], total: float, hi: int, min_sec: float) -> list[dict]:
+    """แบ่งช่วงอารมณ์จากคำในบทล้วนๆ (ไม่ต้องมี AI): หาจุดตัดที่ทำให้แต่ละช่วงมีคำไปทางเดียวกันที่สุด · บทไม่มีคำบอกอารมณ์ → []"""
+    n = len(lines)
+    if not n:
+        return []
+    V = [[len(set(re.findall(p, x[2]))) for _, p in WORDS] for x in lines]
+    acc = [[0] * len(WORDS)]
+    for v in V:
+        acc.append([a + b for a, b in zip(acc[-1], v)])
+    T = [0.0] + [float(x[0]) for x in lines[1:]] + [total]
+    head = [len(x) > 3 and bool(x[3]) for x in lines] + [False]
+
+    def val(i: int, j: int) -> tuple[float, int]:
+        c = [b - a for a, b in zip(acc[i], acc[j])]
+        k = max(range(len(c)), key=lambda q: c[q])
+        return c[k] - 0.35 * (sum(c) - c[k]), k
+    best: dict = {(0, 0): (0.0, [])}
+    for m in range(1, hi + 1):
+        for j in range(1, n + 1):
+            for i in range(j):
+                p = best.get((m - 1, i))
+                if p is None or T[j] - T[i] < min_sec and not (i == 0 and j == n):
+                    continue
+                v, k = val(i, j)
+                if p[1] and p[1][-1][1] == k:  # ช่วงติดกันอารมณ์เดียวกัน = ไม่ต้องเปลี่ยนเพลง
+                    continue
+                sc = p[0] + v - (1.2 if i else 0) + (0.4 if i and head[i] else 0)
+                if (m, j) not in best or sc > best[m, j][0]:
+                    best[m, j] = (sc, p[1] + [(i, k)])
+    end = [best[m, n] for m in range(1, hi + 1) if (m, n) in best]
+    if not end or not any(acc[-1]):
+        return []
+    out = []
+    for i, k in max(end, key=lambda x: x[0])[1]:
+        out.append({"a": T[i], "mood": thai_mood("", WORDS[k][0]), "feels": list(WORDS[k][0]), "queries": [f"{WORDS[k][0][0].lower()} cinematic", f"{WORDS[k][0][-1].lower()} background"]})
+    return out
+
+
 def settle(s: dict, text: str) -> dict:
     """AI กับคำในบทเห็นต่างกันชัด (คำชี้ไปทางเดียว ≥3 คำ และไม่ทับกับที่ AI ตอบเลย) → ยึดคำในบท · AI ไม่ตอบอารมณ์ → ใช้คำในบท"""
     fl, n, lead = by_words(text)

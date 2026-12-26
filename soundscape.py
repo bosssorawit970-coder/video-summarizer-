@@ -99,6 +99,10 @@ def sections(lines: list[tuple], total: float, title: str = "", provider: str = 
         except Exception as e:
             print("🎼 AI แบ่งช่วงเพลงไม่ได้ ใช้คำในบทแทน:", str(e)[:120])
             out = []
+    if len(out) < lo:  # AI ไม่ตอบ/แบ่งมาน้อยไป (AI ตัวเล็กในเครื่องชอบตอบช่วงเดียว) → แบ่งจากคำในบท
+        w = ML.split(lines, total, hi, MIN_SEC)
+        if len(w) > len(out) or not out:
+            out = w
     if not out:  # ไม่มี AI: แบ่งตามเวลา ตัดตรงต้นบท/ต้นประโยค อารมณ์จากคำในช่วงนั้น
         marks = [0.0]
         heads = [float(x[0]) for x in lines if len(x) > 3 and x[3]]
