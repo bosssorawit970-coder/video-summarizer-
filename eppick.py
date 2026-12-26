@@ -392,10 +392,10 @@ def songs(fr: list[dict]) -> int:
     return sum(bool(f.get("song")) for f in fr)
 
 
-def pool(vids: dict[int, Path], work: Path, say=lambda p, m: None, cap: float = 240, per: int = 210) -> list[dict]:
+def pool(vids: dict[int, Path], work: Path, say=lambda p, m: None, cap: float = 240, per: int = 210, pre: dict | None = None) -> list[dict]:
     """ตอน → ฉากที่ใช้ได้ (ไม่มืด ไม่เบลอ ไม่มีตัวหนังสือ ไม่ใช่เพลงเปิด/ปิด ไม่ซ้ำกันเอง)"""
     from concurrent.futures import wait
-    t0, done = time.time(), [0]
+    t0 = time.time()
 
     def one(a):
         try:
@@ -403,12 +403,11 @@ def pool(vids: dict[int, Path], work: Path, say=lambda p, m: None, cap: float = 
         except Exception as e:
             print(f"📺 ดูตอน {a[0]} ไม่ได้:", str(e)[:120])
             return []
-        finally:
-            done[0] += 1
-            say(100 * done[0] / len(vids), f"ดูฉากของแต่ละตอน {done[0]}/{len(vids)}")
     ex = ThreadPoolExecutor(4)
-    fs = [ex.submit(one, a) for a in vids.items()]
-    wait(fs, timeout=cap)
+    pre = pre or {}
+    fs = [pre.get(a[0]) or ex.submit(one, a) for a in vids.items()]  # pre = ตอนที่เริ่มดูไปแล้วตั้งแต่ยังโหลดตอนอื่นอยู่
+    while (left := cap - (time.time() - t0)) > 0 and wait(fs, timeout=min(3, left)).not_done:
+        say(100 * sum(f.done() for f in fs) / len(fs), f"ดูฉากของแต่ละตอน {sum(f.done() for f in fs)}/{len(fs)}")
     ex.shutdown(wait=False, cancel_futures=True)
     fr = [f for q in fs if q.done() and not q.cancelled() for f in q.result()]
     ns = songs(fr)
@@ -676,7 +675,7 @@ def _store(folder: Path, keep_gb: float = 8.0) -> None:
         pass
 
 
-def download(want: list[tuple[int, str]], folder: Path, tmp: Path, say=lambda p, m: None, cap: float = 420) -> dict[int, Path]:
+def download(want: list[tuple[int, str]], folder: Path, tmp: Path, say=lambda p, m: None, cap: float = 420, then=lambda n, f: None) -> dict[int, Path]:
     """[(เลขตอน, รหัส YouTube)] เรียงตามความสำคัญ → {เลขตอน: ไฟล์} · โหลดพร้อมกัน 4 · หมดเวลา = เอาเท่าที่ได้"""
     import os
     import shutil
@@ -692,6 +691,7 @@ def download(want: list[tuple[int, str]], folder: Path, tmp: Path, say=lambda p,
         if dst.is_file() and dst.stat().st_size > 1e6:
             os.utime(dst)
             got[n] = dst
+            then(n, dst)
             return
         if stop.is_set():
             return
@@ -703,6 +703,7 @@ def download(want: list[tuple[int, str]], folder: Path, tmp: Path, say=lambda p,
             shutil.move(str(f), dst)
             if not stop.is_set():
                 got[n] = dst
+                then(n, dst)
         except Exception as e:
             print(f"📺 โหลดตอน {n} ไม่ได้:", str(e)[:120])
         finally:
@@ -815,7 +816,18 @@ def run(d: Path, sh: list[dict], urls: list[str], title: str, series: dict | Non
     load = Counter(e for q in pl["eps"] for e in q)
     print("📺 ตอนที่เลือก:", ", ".join(map(str, pick)))
     t = time.time()
-    vids = download([(n, no[n]["id"]) for n in sorted(pick, key=lambda n: -load[n])], store, wk / "dl", lambda p, m: say(8 + p * .22, "📺 " + m), min(400, left() * .4))
+    pre: dict = {}
+    kx = ThreadPoolExecutor(4)
+
+    def look(n: int, f: Path) -> None:  # โหลดเสร็จตอนไหน ดูตอนนั้นเลย ไม่รอให้ครบ
+        def go():
+            try:
+                return _keys(n, f, wk / "keys" / f"e{n:04}")
+            except Exception as e:
+                print(f"📺 ดูตอน {n} ไม่ได้:", str(e)[:120])
+                return []
+        pre[n] = kx.submit(go)
+    vids = download([(n, no[n]["id"]) for n in sorted(pick, key=lambda n: -load[n])], store, wk / "dl", lambda p, m: say(8 + p * .22, "📺 " + m), min(400, left() * .4), look)
     if len(vids) < min(6, len(pick)):
         return None
     solo = [u for u in urls if u not in lists][:4]
@@ -824,14 +836,15 @@ def run(d: Path, sh: list[dict], urls: list[str], title: str, series: dict | Non
             vids[EXTRA + k] = f
     lap("load", t)
     t = time.time()
-    fr = pool(vids, wk / "keys", lambda p, m: say(30 + p * .15, "📺 " + m), min(240, left() * .35))
+    fr = pool(vids, wk / "keys", lambda p, m: say(30 + p * .15, "📺 " + m), min(240, left() * .35), pre=pre)
+    kx.shutdown(wait=False, cancel_futures=True)
     if len(fr) < 1.5 * len(body):
         return None
     fr += _photos(photos)
     lap("look", t)
     t = time.time()
     say(46, f"📺 การ์ดจอดู {len(fr)} ฉาก")
-    I = SM.eye_image([f["img"] for f in fr], lambda p, m: say(46 + p * .12, "📺 " + m))
+    I = SM.eye_image([f["img"] for f in fr], lambda p, m: say(46 + p * .12, "📺 " + m), fast=True)
     X = I[:, :-1] / np.maximum(1e-6, np.linalg.norm(I[:, :-1], axis=1, keepdims=True))
     ev = CC.eye([f["img"] for f in fr], w, wk / "refs") if w else {}
     S = scores(fr, pl["see"], lines, pl["eps"], must, ev, I)

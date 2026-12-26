@@ -214,7 +214,18 @@ def eye_text(texts: list[str]) -> np.ndarray:
 _SEEN: dict = {}  # ภาพที่ดูไปแล้ว (ไฟล์+เวลาแก้ไข) → ไม่ต้องดูซ้ำ ขั้นตรวจภาพจึงแทบไม่กินเวลาเพิ่ม
 
 
-def eye_image(paths: list[Path], progress=lambda p, m: None) -> np.ndarray:
+def _px384(f):
+    """ภาพ → 384×384 แบบเดียวกับตัวเตรียมภาพของ SigLIP2 (ย่อเอง เร็วกว่า ทำพร้อมกันหลายเธรดได้)"""
+    from PIL import Image
+    try:
+        with Image.open(f) as im:
+            a = np.asarray(im.convert("RGB").resize((384, 384), Image.BILINEAR), np.float32)
+    except Exception:
+        a = np.zeros((384, 384, 3), np.float32)
+    return (a / 127.5 - 1).transpose(2, 0, 1)
+
+
+def eye_image(paths: list[Path], progress=lambda p, m: None, fast: bool = False) -> np.ndarray:
     import torch
     from PIL import Image
     got = _eye()
@@ -231,6 +242,21 @@ def eye_image(paths: list[Path], progress=lambda p, m: None) -> np.ndarray:
     keys = [key(p) for p in paths]
     todo = [k for k in dict.fromkeys(keys) if k not in _SEEN]
     B = 16
+    if fast and todo:  # 🚀 หลายพันภาพ (เลือกฉากจากหลายตอน): อ่าน/ย่อภาพล่วงหน้าพร้อมกัน การ์ดจอไม่ต้องรอ
+        from concurrent.futures import ThreadPoolExecutor
+        B, dt = 32, next(m.parameters()).dtype
+        with ThreadPoolExecutor(6) as ex:
+            nxt = None
+            for i in range(0, len(todo), B):
+                cur = nxt or [ex.submit(_px384, k[0]) for k in todo[i:i + B]]
+                nxt = [ex.submit(_px384, k[0]) for k in todo[i + B:i + 2 * B]]
+                px = torch.from_numpy(np.stack([f.result() for f in cur])).to(_dev(), dtype=dt)
+                with torch.no_grad():
+                    e = _norm(_feat(m.get_image_features(pixel_values=px)).float().cpu().numpy())
+                for k, v in zip(todo[i:i + B], e):
+                    _SEEN[k] = v
+                progress(100 * min(len(todo), i + B) / len(todo), f"การ์ดจอดูภาพ {min(len(todo), i + B)}/{len(todo)}")
+        todo = []
     for i in range(0, len(todo), B):
         ims = []
         for k in todo[i:i + B]:
