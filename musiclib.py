@@ -124,9 +124,11 @@ def download(t: dict, dest: Path) -> Path | None:
     tmp = dest / f".mk_{abs(hash(t['url'])) % 10**8}.mp3"
     try:
         with urllib.request.urlopen(urllib.request.Request(t["url"], headers=MF.UA), timeout=40) as r, open(raw, "wb") as f:
-            got = 0
+            got, t0 = 0, time.time()
             while chunk := r.read(1 << 16):
                 got += len(chunk)
+                if time.time() - t0 > 120:
+                    raise RuntimeError("เว็บเพลงส่งช้าเกินไป")
                 if got > 60 * 1024 * 1024:
                     raise RuntimeError("ไฟล์ใหญ่เกิน")
                 f.write(chunk)
@@ -250,7 +252,7 @@ def score(t: dict, s: dict, used: list[str], local: set[str]) -> float:
     n = fname(t)
     if n in used:
         sc -= 2.5 if n in used[-24:] else 1.0
-    return sc + (0.35 if n in local else 0)
+    return sc + (0.6 if n in local else 0)
 
 
 def pick(secs: list[dict], music_dir: Path, cap: float = 60, per: int = 3) -> list[list[Path]]:
@@ -270,7 +272,11 @@ def pick(secs: list[dict], music_dir: Path, cap: float = 60, per: int = 3) -> li
         plan.append([t for v, _, t in r if v > 0.8])
         taken.update(t["title"] for t in plan[-1])
     ex = ThreadPoolExecutor(3)
-    futs = [[ex.submit(download, t, music_dir) for t in p] for p in plan]
+    futs: list[list] = [[] for _ in plan]
+    for k in range(per):  # เพลงที่ตรงสุดของทุกช่วงก่อน แล้วค่อยตัวสำรอง (เน็ตช้าก็ได้ครบทุกช่วง)
+        for i, p in enumerate(plan):
+            if k < len(p):
+                futs[i].append(ex.submit(download, p[k], music_dir))
     first = [f for fs in futs for f in fs]
     if first:
         wait(first, timeout=max(1, cap - (time.time() - t0)))
