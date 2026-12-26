@@ -79,10 +79,10 @@ def sections(lines: list[tuple], total: float, title: str = "", provider: str = 
     lines = [x for x in lines if x[2]]
     if not lines or total < 20:
         return []
-    hi = max(1, min(8, round(total / PER_SEC)))
+    hi = max(1, min(8, round(total / PER_SEC + 0.2)))
     lo = max(1, min(hi, 2 if total < 150 else 3))
     out: list[dict] = []
-    if provider and hi > 1:
+    if provider:  # คลิปสั้นช่วงเดียวก็ให้ AI อ่านทั้งบทก่อนเลือกอารมณ์ (เคยเดาจากคำเดียวได้เพลงอบอุ่นในเรื่องลึกลับ)
         try:
             with P.gemini_deadline(cap):
                 raw = P._ask_gemini(SECTION_PROMPT.format(
