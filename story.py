@@ -721,8 +721,9 @@ def _ask(provider: str, prompt: str, pics: bool = False) -> dict:
 
 
 def _by_local() -> bool:
-    """คำตอบล่าสุดมาจาก AI ในคอม (ไม่ใช่ Gemini/Claude) → คำค้นภาพต้องตรวจซ้ำกับบท (seek.py)"""
-    return P.answered_by() in ("big", "small")
+    """คำตอบล่าสุดมาจาก AI รุ่นเล็กในคอม → คำค้นภาพต้องตรวจซ้ำกับบท (seek.py)
+    (รุ่นใหญ่ในคอมไม่ต้อง: วัดบนคอมบอส คำค้นรอบแรกตรงบทอยู่แล้ว ตรวจซ้ำเสีย 20 วิแล้วคำค้นแย่ลง)"""
+    return P.answered_by() == "small"
 
 
 import threading  # noqa: E402
@@ -1154,7 +1155,7 @@ def verify_images(plan: dict, scene_dir: Path, layout: str, style: str, progress
         tmp = {"narration": s.get("narration", ""), "options": [img]}
         score = _rank_one(tmp, scene_dir, topic)
         if score is None:
-            return changed  # AI ดูภาพไม่ได้ (โควตา/เน็ต) → หยุดตรวจ ใช้ภาพเดิม
+            break  # AI ดูภาพไม่ได้ (โควตา/เน็ต) → หยุดตรวจ ใช้ภาพเดิม (แต่ยังต้องกันภาพซ้ำด้านล่าง)
         s["fit"], s["fit_img"] = score, img
         if score >= FIT_OK and not force:
             continue
@@ -1167,8 +1168,12 @@ def verify_images(plan: dict, scene_dir: Path, layout: str, style: str, progress
         try:  # 2) เขียนคำสั่งวาดใหม่ให้ชัดขึ้น แล้ววาดใหม่
             if plan.get("no_draw"):  # 🌐 โหมดภาพจริงจากเน็ต: ไม่วาด
                 raise RuntimeError("โหมดภาพจริงจากเน็ต — ไม่วาด")
-            fix = P._parse_json(P._ask_gemini(FIX_PROMPT.format(narration=s.get("narration", ""), topic=topic,
-                                                                old=s.get("image", ""))))
+            with P.picture_words():
+                fix = P._parse_json(P._ask_gemini(FIX_PROMPT.format(narration=s.get("narration", ""), topic=topic,
+                                                                    old=s.get("image", ""))))
+            if _by_local() and s.get("image") and s.get("search"):
+                # รุ่นเล็กในคอมเคยเขียนทับคำค้นดีๆ ("นกกีวี" → "ผลกีวี นิวซีแลนด์") → ใช้คำสั่งเดิม แค่วาดใหม่
+                fix = {"image": s["image"], "search": s["search"]}
             if fix.get("image"):
                 s["image"] = str(fix["image"])[:300]
                 if fix.get("search"):

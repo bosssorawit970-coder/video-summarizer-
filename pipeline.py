@@ -116,6 +116,7 @@ def game_fps(info: dict) -> int:
 
 def free_file(f) -> None:
     """ลบไฟล์ชั่วคราว (Windows ยังล็อกอยู่ → ลองซ้ำ ลบไม่ได้ก็ไม่ล้มทั้งงาน)"""
+    import time
     for _ in range(6):
         try:
             Path(f).unlink(missing_ok=True)

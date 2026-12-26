@@ -1,5 +1,5 @@
 """🔎 ตรวจคำค้นภาพกับบท (ธ.ค. 2026)
-คำค้นที่มาจาก AI ในคอม (ตอน Gemini ช้า/ล่ม) หรือคำค้นที่มีพิรุธ (ปีที่บทไม่ได้พูด · ซ้ำกับฉากอื่น · ไม่ใช่อังกฤษ)
+คำค้นที่มาจาก AI รุ่นเล็กในคอม (Gemini ช้า/ล่ม และรุ่นใหญ่ใช้ไม่ได้) หรือคำค้นที่มีพิรุธ (ปีที่บทไม่ได้พูด · ซ้ำกับฉากอื่น · ไม่ใช่อังกฤษ)
 → ให้ AI แปลประโยคไทยก่อน แล้วบอกว่าคนดูควรเห็นอะไร จึงค่อยเขียนคำค้น (แปลก่อน = เข้าใจผิดน้อยกว่ามาก)
 ⏱ Gemini ตอบปกติและไม่มีพิรุธ = 0 วิ · ต้องตรวจ = ราว 10–50 วิ เพดาน 75 วิ (คลิปยาว 150 วิ) · พลาด = ใช้คำค้นเดิม"""
 from __future__ import annotations
@@ -17,7 +17,8 @@ Do this for scene {ids}:
 - "en": the Thai sentence translated to plain English (max 20 words)
 - "see": the ONE concrete thing a viewer should see in this scene (max 8 words). It must be named or clearly meant in that sentence.
   If a Thai word has two meanings (a fruit and a bird, a sibling and a prefix), use the meaning that fits this sentence and this story.
-- "search": 2-4 English words for a photo site, naming that thing. No commas. A real person, place, event, film or product: its exact English name.
+- "search": 2-4 English words that a photo of that thing would be tagged with: visible nouns and looks only ("kiwi bird forest", "sliced kiwi fruit"),
+  never what happened to it (not "kiwi fruit renamed after bird"). No commas. A real person, place, event, film or product: its exact English name.
   Never a name, country or year that the story does not mention. An abstract sentence: something concrete from the story's subject.
 Every scene needs a different search.
 Reply JSON only: {{"scenes": [{{"id": 1, "en": "...", "see": "...", "search": "..."}}]}}"""
