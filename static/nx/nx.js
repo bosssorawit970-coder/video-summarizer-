@@ -39,6 +39,7 @@ const ICO = {
   power: '<path d="M12 3v9M7 6.3a8 8 0 1 0 10 0"/>',
   phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/>',
   bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.8h4"/>',
+  film: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7.5 4.5v15M16.5 4.5v15M3 9.5h4.5M3 14.5h4.5M16.5 9.5H21M16.5 14.5H21"/>',
   wind: '<path d="M3 9h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7a2.5 2.5 0 1 1-2.5 2.5"/>',
   layers: '<path d="M12 3.5l9 4.8-9 4.8-9-4.8zM3 12.5l9 4.8 9-4.8M3 16.5l9 4.5 9-4.5"/>',
   screen: '<rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 16.5v4"/>'};
@@ -520,14 +521,27 @@ async function setPaint() {
   q("#nxUpd").onclick = () => q("#restartBtn").click(); q("#nxPhone") && (q("#nxPhone").onclick = () => q("#phoneBtn").click()); q("#nxPow") && (q("#nxPow").onclick = () => q("#powerBtn").click());
   q("#nxStoreB").onclick = () => { const b = q("#stBox"); q("#nxStore").append(b); b.classList.remove("hidden"); stLoad(); b.scrollIntoView({behavior: "smooth", block: "nearest"}); };
   q("#nxNotify").checked = prefs.notify !== false; q("#nxDepth").checked = prefs.depth !== false; q("#nxBreath").checked = prefs.breath !== false;
-  const [ey, sm, tl] = await Promise.all([api("/api/eyes").catch(() => null), api("/api/smart").catch(() => null), api("/api/aitools").catch(() => null)]);
+  const [ey, sm, tl, tm] = await Promise.all([api("/api/eyes").catch(() => null), api("/api/smart").catch(() => null), api("/api/aitools").catch(() => null), api("/api/tmdb").catch(() => null)]);
   const tN = (tl?.tools || []).filter(t => !t.have).length, tT = !tl ? "" : tl.status === "working" ? `กำลังโหลด ${tl.pct}%` : tN ? `ยังไม่มี ${tN} ตัว แตะเพื่อโหลด` : `พร้อม ${tl.tools.length} ตัว`;
   if (view !== "nxSet") return;
   const ins = ey?.install?.status === "working", eT = !ey ? "เช็กไม่ได้" : ins ? `กำลังโหลด ${ey.install.log || ""}` : ey.ready ? `พร้อม (${ey.model})` : ey.ollama ? "แตะเพื่อติดตั้ง 3–7 GB" : "ต้องเปิด Ollama ก่อน";
-  q("#nxState").innerHTML = row(["ai", "#7a3fd1"], "AI หลัก (Gemini)", cfg?.providers?.gemini ? "พร้อม" : "ยังไม่ใส่คีย์") + row(["eye", "#0b7f8c"], "ตาสำรองในคอม", eT, ey && !ey.ready && !ins && ey.ollama ? "nxEyes" : "") + row(["chip", "#14804a"], "สมองการ์ดจอ", sm?.ready ? "พร้อม" : "ยังไม่พร้อม") + (tl ? row(["addon", "#b85a00"], "ตัวเสริมภาพและเสียง", tT, tN && tl.status !== "working" ? "nxTl_" : "") : "");
+  q("#nxState").innerHTML = row(["ai", "#7a3fd1"], "AI หลัก (Gemini)", cfg?.providers?.gemini ? "พร้อม" : "ยังไม่ใส่คีย์") + row(["eye", "#0b7f8c"], "ตาสำรองในคอม", eT, ey && !ey.ready && !ins && ey.ollama ? "nxEyes" : "") + row(["chip", "#14804a"], "สมองการ์ดจอ", sm?.ready ? "พร้อม" : "ยังไม่พร้อม") + (tl ? row(["addon", "#b85a00"], "ตัวเสริมภาพและเสียง", tT, tN && tl.status !== "working" ? "nxTl_" : "") : "") + (tm ? row(["film", "#c2264b"], "ภาพหนังและซีรีส์", tm.ready ? "พร้อม" : "แตะเพื่อใส่คีย์ฟรี", "nxTm") : "");
+  q("#nxTm") && (q("#nxTm").onclick = () => tmSheet(tm));
   q("#nxTl_") && (q("#nxTl_").onclick = async () => { await jpost("/api/aitools", {}).catch(() => {}); setPaint(); });
   q("#nxEyes") && (q("#nxEyes").onclick = async () => { await jpost("/api/eyes", {action: "install"}).catch(() => {}); setPaint(); });
   if (ins || tl?.status === "working") setTimeout(() => view === "nxSet" && setPaint(), 4000);
+}
+
+function tmSheet(tm) {  // 🎬 คีย์ TMDB: ภาพจากหนัง/ซีรีส์ที่บทพูดถึง
+  const s = sheet(`<h2>ภาพหนังและซีรีส์</h2><div class="nxHint">${tm.ready ? "ใส่คีย์แล้ว บทที่พูดถึงหนังหรือซีรีส์จะได้ภาพจากเรื่องนั้น" : "ใส่คีย์ฟรีจาก TMDB ครั้งเดียว แล้วบทที่พูดถึงหนังหรือซีรีส์จะได้ภาพจากเรื่องนั้น"}</div>
+    ${tm.ready ? "" : `<ol class="nxHint" style="margin:10px 0 4px;padding-left:22px"><li><a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">สมัครที่ TMDB</a> แล้วกดยืนยันในอีเมล</li><li>เปิด <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">หน้าขอคีย์</a> เลือก Developer</li><li>ก๊อป API Key มาวางข้างล่าง</li></ol>`}
+    <label class="nxL" for="nxTmK">${tm.ready ? "เปลี่ยนคีย์" : "คีย์"}</label><input id="nxTmK" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" style="width:100%">
+    <div class="nxHint" id="nxTmM" style="margin:8px 0;min-height:21px" aria-live="polite"></div><button type="button" class="nxMain" id="nxTmS">บันทึก</button>
+    ${tm.ready ? `<button type="button" class="nxLine" style="margin-top:8px" id="nxTmD">ลบคีย์</button>` : ""}<button type="button" class="nxLine" style="margin-top:8px" id="nxTmX">ปิด</button>
+    <div class="nxHint" style="font-size:12px;margin-top:12px">${tm.notice || ""}</div>`);
+  const m = q("#nxTmM", s), send = async key => { m.textContent = "กำลังเช็กคีย์"; q("#nxTmS").disabled = true; try { await jpost("/api/tmdb", {key}); sheetClose(); setPaint(); } catch (e) { m.textContent = e.message; q("#nxTmS").disabled = false; } };
+  q("#nxTmS").onclick = () => { const k = q("#nxTmK").value.trim(); k ? send(k) : m.textContent = "ยังไม่ได้วางคีย์"; };
+  q("#nxTmX").onclick = sheetClose; q("#nxTmD") && (q("#nxTmD").onclick = () => send(""));
 }
 
 // ───────── กำลังทำ ─────────

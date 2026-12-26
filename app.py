@@ -613,7 +613,7 @@ def _analyze_story(jid: str) -> dict:
                          wide=o["render"].get("layout") == "original",
                          progress=lambda m: save(jid, step="images", progress=24, message=_tm(m)))
             if na:
-                plan["series"] = [w["title"] for w in srs["works"]]
+                plan["series"], plan["srefs"] = [w["title"] for w in srs["works"]], srs.get("refs") or []
         except Exception as e:
             print("ใส่ภาพจากอนิเมะไม่ได้ (หาภาพแบบเดิม):", str(e)[-150:])
     ok = ST.draw_images(plan, d / "scenes", o["render"].get("layout", "vertical_crop"), o.get("style", "cinematic"),
@@ -3381,7 +3381,7 @@ def job_report(j: dict) -> str:
     lines += _log_lines(j)
     lines += _env_lines()
     txt = "\n".join(lines)
-    for secret in (os.environ.get("GEMINI_API_KEY"), os.environ.get("ANTHROPIC_API_KEY"), os.environ.get("APP_PIN"), os.environ.get("PHONE_TOPIC"), PHONE_KEY):
+    for secret in (os.environ.get("GEMINI_API_KEY"), os.environ.get("ANTHROPIC_API_KEY"), os.environ.get("TMDB_API_KEY"), os.environ.get("APP_PIN"), os.environ.get("PHONE_TOPIC"), PHONE_KEY):
         if secret and len(secret) > 3:
             txt = txt.replace(secret, "•••")  # กันคีย์/PIN หลุดไปในรายงาน
     return txt
@@ -5940,7 +5940,12 @@ async def photo_scene(req: Request):
         rank = _bool(body.get("rank"), True) and ST.vision_ready()
         names = []
         tx = "\n".join([(j.get("opts") or {}).get("text") or "", *[str(x.get("narration") or "") for x in scenes]])
-        srs = await run_in_threadpool(SR.find, tx) if not (j.get("opts") or {}).get("cartoon") else {}
+        rf_ = (j.get("plan") or {}).get("srefs")
+        try:
+            srs = {} if (j.get("opts") or {}).get("cartoon") else await run_in_threadpool(SR.by_refs, rf_) if rf_ else await run_in_threadpool(SR.find, tx)
+        except Exception as e:
+            print("ดึงข้อมูลเรื่องไม่ได้ (ค้นคลังภาพแบบเดิม):", str(e)[-120:])
+            srs = {}
         if srs and SR.is_main(srs, scenes):  # 🎌 คลิปอนิเมะ → ภาพอื่นของเรื่องนั้น
             sc_ = {**scene, "search": query or scene.get("search") or ""}
             names = await run_in_threadpool(SR.more, sc_, srs, d, lambda _i, n_: ST.next_names(d, i, n_), f"{j['id']}:{i}")
@@ -6729,6 +6734,29 @@ async def paxa_key(req: Request):
     return JSONResponse({"ok": True, "voices": await asyncio.to_thread(P.voice_list)})
 
 
+async def tmdb_key(req: Request):
+    """🎬 ใส่/ลบคีย์ TMDB (ภาพจากหนัง/ซีรีส์) · GET = ใส่แล้วหรือยัง (ไม่ส่งคีย์กลับ)"""
+    if req.method == "GET":
+        return JSONResponse({"ready": bool(SR.tmdb_key()), "notice": SR.TM_NOTICE})
+    key = "".join(str((await req.json()).get("key") or "").split()).strip("\"'")
+    try:
+        keys = json.loads(KEYS_FILE.read_text("utf-8"))
+    except Exception:
+        keys = {}
+    if key:
+        try:
+            await asyncio.to_thread(SR.tmdb_check, key)
+        except Exception as e:
+            why = "คีย์นี้ใช้ไม่ได้ ลองก๊อปใหม่ทั้งบรรทัด" if getattr(e, "code", 0) == 401 else "ต่อ TMDB ไม่ได้ตอนนี้ ลองใหม่อีกครั้ง"
+            return JSONResponse({"error": why}, status_code=400)
+        os.environ["TMDB_API_KEY"] = keys["TMDB_API_KEY"] = key
+    else:
+        os.environ.pop("TMDB_API_KEY", None)
+        keys.pop("TMDB_API_KEY", None)
+    KEYS_FILE.write_text(json.dumps(keys), "utf-8")
+    return JSONResponse({"ok": True, "ready": bool(key)})
+
+
 async def paxa_info(req: Request):
     return JSONResponse({"ready": V.paxa_ready()})
 
@@ -6841,6 +6869,7 @@ app = Starlette(routes=[
     Route("/api/eleven", eleven_key, methods=["POST"]),
     Route("/api/eleven", eleven_info, methods=["GET"]),
     Route("/api/paxa", paxa_key, methods=["POST"]),
+    Route("/api/tmdb", tmdb_key, methods=["GET", "POST"]),
     Route("/api/paxa", paxa_info, methods=["GET"]),
     Route("/api/sfxlib/file", sfxlib_file, methods=["GET"]),
     Route("/api/sound/preview", sound_preview, methods=["GET"]),

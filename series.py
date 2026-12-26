@@ -82,7 +82,7 @@ def _hit(m: dict, q: str, sq_text: str) -> float:
     return best
 
 
-def _search(names: list[str], text: str) -> list[int]:
+def _search(names: list[str], text: str) -> list[str]:
     """ค้นทุกชื่อในคำขอเดียว → เลขเรื่องที่ใช่ (ไม่เกิน 3)"""
     if not names:
         return []
@@ -96,10 +96,10 @@ def _search(names: list[str], text: str) -> list[int]:
         if c:  # ชื่อเหมือนกันหลายรายการ (อนิเมะ/มังงะ/ภาคพิเศษ) → เรื่องที่คนรู้จักที่สุด อนิเมะก่อน
             h, m = max(c, key=lambda x: (round(x[0], 1), x[1].get("type") == "ANIME" and x[1].get("format") in ("TV", "MOVIE", "ONA"), x[1].get("popularity") or 0))
             got.append((h, m))
-    out: list[int] = []
+    out: list[str] = []
     for h, m in sorted(got, key=lambda x: (-x[0], -(x[1].get("popularity") or 0))):
-        if m["id"] not in out:
-            out.append(m["id"])
+        if f'al:{m["id"]}' not in out:
+            out.append(f'al:{m["id"]}')
     return out[:3]
 
 
@@ -111,36 +111,204 @@ Reply JSON only: {{"titles": ["..."]}}
 
 
 def find(text: str, ask=None) -> dict:
-    """→ {"works": [เรื่อง...]} หรือ {} · ask(prompt) = ถาม AI เมื่ออ่านชื่อจากบทตรงๆ ไม่ได้"""
+    """→ {"works": [เรื่อง...], "refs": [...]} หรือ {} · อนิเมะ/มังงะ = AniList · หนัง/ซีรีส์ = TMDB (ต้องใส่คีย์)
+    ask(prompt) = ถาม AI เมื่ออ่านชื่อจากบทตรงๆ ไม่ได้"""
     text = str(text or "")
-    if not KEY.search(text):
+    a, f = bool(KEY.search(text)), bool(FILM.search(text) and tmdb_key())
+    if not (a or f):
         return {}
-    k = hash(text)
-    if k in _memo:
+    k = (hash(text), f)
+    if _memo.get(k) or (k in _memo and not ask):
         return _memo[k]
-    t0, res = time.time(), {}
-    try:
-        ids = _search(_names(text), text)
-        if not ids and ask:
-            try:
-                ts = [str(x).strip()[:60] for x in (ask(AI_Q.format(text=text[:1500])) or {}).get("titles") or [] if str(x).strip()]
-                ids = _search(ts[:3], text + " " + " ".join(ts))
-            except Exception as e:
-                print("🎌 AI บอกชื่อเรื่องไม่ได้:", str(e)[-100:])
-        if ids:
-            q = "query{" + " ".join(f"m{i}:Media(id:{int(x)}){_FULL}" for i, x in enumerate(ids)) + "}"
-            d = _gq(q, {})
-            works = [w for i in range(len(ids)) if d.get(f"m{i}") and len((w := _work(d[f"m{i}"]))["pics"]) + len(w["chars"]) >= 8]
-            res = {"works": works} if works else {}
-            if works:
-                print(f"⏱ 🎌 บทนี้พูดถึง {', '.join(w['title'] for w in works)} ({time.time() - t0:.1f} วิ)")
-    except Exception as e:
-        print("🎌 ค้นข้อมูลอนิเมะไม่ได้ (หาภาพแบบเดิม):", str(e)[-120:])
+    t0, res, bad = time.time(), {}, False
+    for on_, names, look, q in ((a, _names, _search, AI_Q), (f, _film_names, _film_search, AI_FILM)):
+        if not on_ or res:
+            continue
+        try:
+            refs = look(names(text), text)
+            if not refs and ask:
+                try:
+                    ts = [str(x).strip()[:60] for x in (ask(q.format(text=text[:1500])) or {}).get("titles") or [] if str(x).strip()]
+                    refs = look(ts[:3], text + " " + " ".join(ts))
+                except Exception as e:
+                    print("🎌 AI บอกชื่อเรื่องไม่ได้:", str(e)[-100:])
+            res = by_refs(refs)
+        except Exception as e:
+            bad = True
+            print("🎌 ค้นข้อมูลเรื่องไม่ได้ (หาภาพแบบเดิม):", str(e)[-120:])
+    if res:
+        print(f"⏱ 🎌 บทนี้พูดถึง {', '.join(w['title'] for w in res['works'])} ({time.time() - t0:.1f} วิ)")
+    if bad and not res:
         return {}
     if len(_memo) > 30:
         _memo.clear()
     _memo[k] = res
     return res
+
+
+def by_refs(refs: list[str]) -> dict:
+    """["al:1604", "tm:movie:299534"] → ข้อมูลเรื่อง (จำไว้ในเครื่องระหว่างเปิดโปรแกรม)"""
+    refs = [str(r) for r in refs or []][:3]
+    al = [r for r in refs if r.startswith("al:") and r not in _works]
+    if al:
+        d = _gq("query{" + " ".join(f"m{i}:Media(id:{int(r[3:])}){_FULL}" for i, r in enumerate(al)) + "}", {})
+        for i, r in enumerate(al):
+            if d.get(f"m{i}"):
+                _works[r] = _work(d[f"m{i}"])
+    for r in refs:
+        if r.startswith("tm:") and r not in _works:
+            _, kind, n = r.split(":")
+            _works[r] = _film(kind, int(n))
+    ok = [r for r in refs if r in _works and len(_works[r]["pics"]) + len([c for c in _works[r]["chars"] if c["pic"]]) >= 8]
+    return {"works": [_works[r] for r in ok], "refs": ok} if ok else {}
+
+
+_works: dict = {}
+
+
+# ───────── 🎬 หนัง/ซีรีส์ (TMDB) ─────────
+TM = "https://api.themoviedb.org/3"
+TM_IMG = "https://image.tmdb.org/t/p/"
+TM_NOTICE = "This product uses the TMDB API but is not endorsed or certified by TMDB."
+FILM = re.compile(r"(?<!ผิว)หนัง(?!สือ|หน้า|ศีรษะ|กำพร้า|แท้|วัว)|ภาพยนตร์|ซีรี่?[สย]|แอนิเมชั่?น|อนิเมชั่น|การ์ตูน|มาร์เวล|ดิสนีย์|พิกซาร์|คาเมนไรเดอร์|ฮีโร่|เน็ตฟลิกซ์"
+                  r"|\b(?:marvel|dcu?|netflix|disney|pixar|hbo|movie|film|series|kamen rider)\b", re.I)
+
+
+def tmdb_key() -> str:
+    import os
+    return "".join((os.environ.get("TMDB_API_KEY") or "").split())
+
+
+def _tm(path: str, t: float = 10, key: str = "", **q) -> dict:
+    """เรียก TMDB (รับทั้งคีย์ v3 และ Read Access Token) · ข้อความผิดพลาดไม่มีคีย์ติดมา"""
+    import urllib.parse
+    k, h = key or tmdb_key(), {**UA, "Accept": "application/json"}
+    if len(k) > 60:
+        h["Authorization"] = "Bearer " + k
+    else:
+        q["api_key"] = k
+    try:
+        with urllib.request.urlopen(urllib.request.Request(f"{TM}{path}?{urllib.parse.urlencode(q)}", headers=h), timeout=t) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        err = RuntimeError("คีย์ TMDB ไม่ถูกต้อง" if e.code == 401 else f"TMDB ตอบ {e.code}")
+        err.code = e.code
+        raise err from None
+
+
+def tmdb_check(key: str) -> None:
+    """ทดสอบคีย์ (ใช้ไม่ได้ → RuntimeError)"""
+    _tm("/configuration", key=key)
+
+
+def _film_names(text: str) -> list[str]:
+    w = r"(?:หนังเรื่อง|หนัง|ภาพยนตร์เรื่อง|ภาพยนตร์|ซีรีส์เรื่อง|ซีรีส์|ซีรี่ส์|ซีรีย์|แอนิเมชัน|แอนิเมชั่น|การ์ตูนเรื่อง|การ์ตูน)"
+    out = sorted((m.strip(" .,:;-") for m in re.findall(r"[A-Za-z][A-Za-z0-9'’:&!.\- ]{2,60}", text)), key=lambda x: -len(x))[:5]
+    out += re.findall(r"[\"“”'‘’«]([^\"“”'‘’»\n]{3,40})[\"“”'‘’»]", text)[:3]
+    out += re.findall(w + r"\s*([ก-๙]{4,30})", text)[:4]
+    out += re.findall(r"[ก-๙]{5,24}", text.strip().split("\n")[0])[:2]
+    seen, res = set(), []
+    for x in out:
+        k = _sq(x)
+        if len(k) >= 3 and k not in seen and not FILM.fullmatch(x.strip()):
+            seen.add(k)
+            res.append(x.strip()[:60])
+    return res[:9]
+
+
+def _film_hit(titles: list[str], q: str, sqt: str) -> float:
+    best, k = 0.0, _sq(q)
+    for t in titles:
+        s = _sq(t)
+        if len(s) < 3:
+            continue
+        if s == k:
+            best = max(best, 1.0)
+        elif len(s) >= 8 and s in sqt:
+            best = max(best, 0.95)
+        elif len(s) >= 6 and SequenceMatcher(None, s, k).ratio() >= 0.88:
+            best = max(best, 0.9)
+        elif len(k) >= 8 and s.startswith(k):  # "Avengers Endgame" ← "Avengers: Endgame"/ชื่อย่อของเรื่องยาว
+            best = max(best, 0.8)
+    return best
+
+
+def _film_search(names: list[str], text: str) -> list[str]:
+    """→ ["tm:movie:ID", ...] ไม่เกิน 3 · ชื่อหนังมักเป็นคำธรรมดา จึงรับเฉพาะเรื่องที่คนรู้จักพอควร (โหวต ≥ 150)"""
+    names = names[:9]
+    if not names:
+        return []
+    ask_ = [(n, la) for n in names for la in ("en-US", "th-TH")]
+    with ThreadPoolExecutor(6) as ex:
+        rs = list(ex.map(lambda a: _tm("/search/multi", query=a[0], language=a[1], include_adult="false").get("results") or [], ask_))
+    sqt, best = _sq(text), {}
+    for (n, _), r in zip(ask_, rs):
+        c = []
+        for m in r[:8]:
+            if m.get("media_type") not in ("movie", "tv") or (m.get("vote_count") or 0) < 150:
+                continue
+            h = _film_hit([m.get(x) or "" for x in ("title", "name", "original_title", "original_name")], n, sqt)
+            if h:
+                c.append((h, m.get("vote_count") or 0, f"tm:{m['media_type']}:{m['id']}"))
+        if c:
+            b = max(c)
+            best[n] = max(best.get(n, b), b)
+    out = []
+    for h, v, r in sorted(best.values(), reverse=True):
+        if r not in out:
+            out.append(r)
+    return out[:3]
+
+
+def _film(kind: str, n: int) -> dict:
+    """หนัง: โปสเตอร์ + ภาพฉากไม่มีตัวหนังสือ + ภาคอื่นในชุดเดียวกัน · ซีรีส์: เพิ่มภาพจากแต่ละตอน (มีเรื่องย่อไว้จับคู่)
+    ไม่ใช้รูปถ่ายนักแสดง (กฎช่อง: ไม่ดึงภาพบุคคลสาธารณะ) ใช้แค่ภาพจากตัวหนัง"""
+    more = "images,credits" + (",season/1,season/2,season/3" if kind == "tv" else "")
+    d = _tm(f"/{kind}/{n}", language="en-US", append_to_response=more, include_image_language="en,null")
+    title = d.get("title") or d.get("name") or ""
+    th = {}
+    try:
+        th = _tm(f"/{kind}/{n}", language="th-TH")
+    except Exception:
+        pass
+    pics, im = [], d.get("images") or {}
+    late = lambda x: x.get("status") in ("Planned", "In Production", "Post Production", "Rumored") or \
+        (x.get("release_date") or "9999")[:10] > time.strftime("%Y-%m-%d")
+    add = lambda k, t, p, sz: p and pics.append([k, t, f"{TM_IMG}{sz}{p}"])
+    ps = [d.get("poster_path")] + [p.get("file_path") for p in (im.get("posters") or [])[:4]]
+    for p in dict.fromkeys(x for x in ps if x):
+        add("new" if kind == "movie" and late(d) else "cover", title, p, "w780")
+    for b in [b for b in im.get("backdrops") or [] if not b.get("iso_639_1")][:26]:
+        add("ep", "", b.get("file_path"), "w1280")
+    c = d.get("belongs_to_collection") or {}
+    if c.get("id"):
+        try:
+            for x in (_tm(f"/collection/{int(c['id'])}", language="en-US").get("parts") or [])[:8]:
+                if x.get("id") != n:
+                    add("new" if late(x) else "rel", x.get("title") or "", x.get("poster_path"), "w780")
+                    add("ep", x.get("title") or "", x.get("backdrop_path"), "w1280")
+        except Exception:
+            pass
+    for k in (1, 2, 3):
+        for e in ((d.get(f"season/{k}") or {}).get("episodes") or [])[:12]:
+            add("ep", f"{e.get('name') or ''} {e.get('overview') or ''}"[:200], e.get("still_path"), "w780")
+    cr = d.get("credits") or {}
+    chars = []
+    for x in (cr.get("cast") or [])[:20]:
+        ns = [re.sub(r"\(.*?\)", "", a).strip() for a in str(x.get("character") or "").split("/")]
+        ns = [a for a in ns if re.search(r"[A-Za-z]{3}", a) and a.lower() not in ("self", "himself", "herself")]
+        if ns:
+            chars.append({"name": ns[0], "alt": ns[1:4], "pic": ""})
+    names = [t for t in dict.fromkeys([title, d.get("original_title"), d.get("original_name"), th.get("title"), th.get("name")]) if t]
+    names += [h for t in names[:] if len(_sq(h := t.split(":")[0])) >= 6 and h not in names]  # "Avengers: Endgame" → "Avengers"
+    return {"id": n, "title": title, "url": f"https://www.themoviedb.org/{kind}/{n}", "names": names, "pics": pics, "chars": chars, "film": True}
+
+
+AI_FILM = """Which movie or TV series is this Thai script about? Give the official English title(s), most important first, at most 3.
+If it is not about a specific movie/series, return an empty list.
+Reply JSON only: {{"titles": ["..."]}}
+
+{text}"""
 
 
 def _work(m: dict) -> dict:
@@ -181,7 +349,7 @@ def facts(s: dict) -> str:
         return ""
     ln = [f'- "{w["title"]}" characters: ' + ", ".join(c["name"] + (f' ({c["alt"][0]})' if c["alt"] else "") for c in w["chars"][:16])
           for w in s["works"]]
-    return ("VERIFIED FACTS: this script is about the anime/manga below. In \"search\" and \"image\" use ONLY these exact names when a scene "
+    return ("VERIFIED FACTS: this script is about the title(s) below. In \"search\" and \"image\" use ONLY these exact names when a scene "
             "mentions a character; never invent or change a name; leave the name out if unsure.\n" + "\n".join(ln) + "\n")
 
 
@@ -282,7 +450,8 @@ def who(s: dict, w: dict) -> list[int]:
             first = min((m.start() for x in ws if (m := re.search(rf"\b{x}\b", raw))), default=None)
         if first is not None:
             got.append((bool(ws & tw), 0, first, k))
-        elif (hit := [m.start() for x in ws if (m := re.search(rf"\b{x}\b", en))]):
+        elif (hit := [m.start() for x in [*ws, *(re.escape(a.lower()) for a in [c["name"], *c["alt"]] if re.fullmatch(r"[A-Za-z.' -]+ [A-Za-z.' -]+", a))]
+                      if (m := re.search(rf"\b{x}\b", en))]):
             got.append((bool(ws & tw), 1, min(hit), k))
     if any(g[1] == 0 for g in got):  # บทไทยเอ่ยชื่อแล้ว → ไม่ต้องเดาจากคำบรรยายภาพของ AI
         got = [g for g in got if g[1] == 0]
@@ -308,10 +477,14 @@ def _get(url: str, t: float = 12):
 _pics: dict = {}
 
 
+def _cr(w: dict) -> str:
+    return f"ภาพจาก {w['title']} © ผู้สร้าง/ผู้ถือลิขสิทธิ์" + (" (ผ่าน TMDB)" if w.get("film") else "") + f" · {w['url']}"
+
+
 def _put(url: str, w: dict, out: Path) -> bool:
     try:
         _get(url).save(out)
-        out.with_suffix(".credit").write_text(f"ภาพจาก {w['title']} © ผู้สร้าง/ผู้ถือลิขสิทธิ์ · {w['url']}", encoding="utf-8")
+        out.with_suffix(".credit").write_text(_cr(w), encoding="utf-8")
         return True
     except Exception as e:
         print("🎌 โหลดภาพไม่ได้:", str(e)[-80:])
@@ -365,7 +538,8 @@ def fill(scenes: list[dict], series: dict, folder: Path, names, idx: list[int] |
     for i in todo:
         w = works[_which(scenes[i], works, 0)]
         for k in who(scenes[i], w)[:2]:
-            faces[w["chars"][k]["pic"]] = 1
+            if w["chars"][k]["pic"]:
+                faces[w["chars"][k]["pic"]] = 1
     like = _alike(list(faces), [p[2] for w in works for p in w["pics"] if p[0] == "ep" and p[2] in ok], max(2.0, cap * 0.8 - (time.time() - t0)))
     used: set[str] = set(avoid)
     n, last = 0, 0
@@ -377,7 +551,7 @@ def fill(scenes: list[dict], series: dict, folder: Path, names, idx: list[int] |
         last = _which(s, works, last)
         w = works[last]
         t = str(s.get("narration") or s.get("text") or "")
-        cs = [w["chars"][k]["pic"] for k in who(s, w)[:3]]
+        cs = [w["chars"][k]["pic"] for k in who(s, w)[:3] if w["chars"][k]["pic"]]
         nm = [w["chars"][k]["name"].lower() for k in who(s, w)[:3]]
         kind = {}
         for p in w["pics"]:
@@ -388,7 +562,7 @@ def fill(scenes: list[dict], series: dict, folder: Path, names, idx: list[int] |
         sim = {p[2]: max((like[c, p[2]] for c in cs if (c, p[2]) in like), default=None) for p in kind.get("ep", [])}
         if any(v is not None for v in sim.values()):  # ภาพนิ่งจากตอนที่หน้าเหมือนตัวละครที่พูดถึงที่สุด (ตัวไหนก็ได้ในฉาก)
             about = sorted((p for p in kind["ep"] if sim[p[2]] is not None), key=lambda p: -sim[p[2]])[:4]
-        whole = kind.get("cover", []) + (kind.get("banner", []) if wide else [])  # แบนเนอร์ยาวมาก คลิปแนวตั้งเห็นนิดเดียว
+        whole = kind.get("cover", [])[:1 if w.get("film") else None] + (kind.get("banner", []) if wide else [])  # แบนเนอร์ยาวมาก คลิปแนวตั้งเห็นนิดเดียว
         seq = []
         if _NEW.search(t):
             seq += [p[2] for p in kind.get("new", [])]
@@ -397,7 +571,7 @@ def fill(scenes: list[dict], series: dict, folder: Path, names, idx: list[int] |
         seq += cs + ([p[2] for p in rank(whole)] if _WHOLE.search(t) else [])
         if not weak_ok and not mention(s, works):  # บทแค่พูดถึงอนิเมะผ่านๆ → ใส่เฉพาะฉากที่เอ่ยชื่อ ที่เหลือหาภาพแบบเดิม
             continue
-        seq += [p[2] for p in (about if like else rank(about))] + [p[2] for p in rank(kind.get("ep", []) + whole + kind.get("manga", []) + kind.get("new", []))]
+        seq += [p[2] for p in (about if like else rank(about))] + [p[2] for p in rank(kind.get("ep", []) + whole + kind.get("manga", []) + kind.get("new", []) + kind.get("rel", []))]
         seq = list(dict.fromkeys(seq))
         seq = [u for u in seq if u not in used] or seq
         outs, got = list(names(i, 4)), []
@@ -489,12 +663,18 @@ def mention(s: dict, works: list[dict]) -> bool:
     return any(any(len(_sq(n)) >= 4 and _sq(n) in t for n in w["names"]) or who(x, w) for w in works)
 
 
+def _film_mention(s: dict, w: dict) -> bool:
+    """หนังฝรั่ง: บทไทยถอดเสียงชื่อตัวละครได้หลายแบบ → ดูชื่ออังกฤษที่ AI ใส่ในคำค้น (AI ได้รายชื่อจริงไปแล้ว)"""
+    return bool(who({"narration": "", "search": s.get("search")}, w)) or \
+        any(len(_sq(n)) >= 5 and _sq(n) in _sq(s.get("search")) for n in w["names"])
+
+
 def is_main(series: dict, scenes: list[dict]) -> bool:
     """บททั้งเรื่องเกี่ยวกับอนิเมะเรื่องนี้ไหม (แค่พูดถึงผ่านๆ ฉากเดียว = ไม่ใช่)"""
     ws = series.get("works") or []
     if not ws or not scenes:
         return False
-    hit = [mention(s, ws) for s in scenes]
+    hit = [mention(s, ws) or any(w.get("film") and _film_mention(s, w) for w in ws) for s in scenes]
     return sum(hit) >= max(2, 0.25 * len(scenes)) or len(scenes) <= 3 and any(hit)
 
 
@@ -512,11 +692,17 @@ _seen: dict = {}
 
 
 def credit(series: dict) -> str:
-    return "\n".join(f"ภาพจาก {w['title']} © ผู้สร้าง/ผู้ถือลิขสิทธิ์ · {w['url']}" for w in series.get("works") or [])
+    return "\n".join(_cr(w) for w in series.get("works") or [])
+
+
+def _ask_gem(p: str) -> dict:
+    import pipeline as P
+    with P.gemini_deadline(20):
+        return P._parse_json(P._ask_gemini(p, lite_first=True))
 
 
 def of_shots(topic: str, shots: list[dict]) -> dict:
     """คลิปยาว: เรื่องที่บททั้งคลิปพูดถึง (ต้องเป็นเรื่องหลักจริงๆ)"""
     ls = [x for x in shots if not x.get("head") and (x.get("text") or "").strip()]
-    s = find("\n".join([str(topic or "")] + [x["text"] for x in ls]))
+    s = find("\n".join([str(topic or "")] + [x["text"] for x in ls]), _ask_gem)
     return s if is_main(s, ls) else {}
