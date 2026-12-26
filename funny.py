@@ -19,7 +19,7 @@ CAP = 90.0
 CPS = 12.5       # ตัวอักษร (ไม่นับช่องว่าง) ต่อวินาที
 SLOWMO = 0.5     # ความเร็วช่วงย้ำมุก
 DUCK = 0.35      # เสียงจริงใต้คำแซว
-TAGS = re.compile(r"#?\b(?:funny|fails?|meme|memes|prank|pranks|comedy|lol|hilarious|try not to laugh|shitpost)\b|ฮา|ตลก|ขำ|แกล้ง|ปั่น|มีม|พีคมาก", re.I)
+TAGS = re.compile(r"#?\b(?:funny|fails?|meme|memes|prank|pranks|comedy|lol|hilarious|try not to laugh|shitpost)\b|ฮา(?=[\sๆ!#]|$)|ตลก|ขำ|แกล้ง|ปั่นๆ|มีม|พีคมาก|[😂🤣😹]", re.I)
 
 WATCH = """Watch this short clip like a comedy editor. Title: {title}
 Length {dur:.1f} s. Loudest moments (s): {loud}
@@ -148,10 +148,10 @@ def compile_(src: Path, shot: list[float], title: str, cap: float) -> dict:
         seen.add(i)
         u = (b - a) / 6
         pa, pb = a + (p - 1) * u, a + max(p, q) * u
-        pb = min(b - .05, max(pb, pa + 1.2))
+        pb = min(b - .14, max(pb, pa + 1.2))
         pa = max(a, min(pa, pb - 1.2))
         pb = min(pb, pa + 3.5)
-        out.append({"from": round(max(a + .1, pa - 5), 2), "peak": [round(max(a + .1, pa), 2), round(pb, 2)], "to": round(min(b - .05, pb + 3), 2),
+        out.append({"from": round(max(a + .1, pa - 5), 2), "peak": [round(max(a + .1, pa), 2), round(pb, 2)], "to": round(min(b - .14, pb + 3), 2),
                     "before": str(g.get("before") or ""), "hit": str(g.get("hit") or ""), "after": str(g.get("after") or ""), "xy": xy, "score": sc})
     d["gags"] = sorted(out, key=lambda g: g["from"])
     return d
@@ -423,10 +423,8 @@ def clips(gags: list[dict], sl: list[dict], lines: dict) -> list[dict]:
                 out.append({"start": round(m - h, 2), "end": round(m + h, 2), "narration": say[i], "orig_vol": .5, "fun": "replay", "where": g["xy"]})
             else:
                 e = min(g["to"], at + _n(say[i]) / CPS + .5)
-                if s["k"] == "close" and g["to"] - at < min(2.2, _n(say[i]) / CPS):  # ภาพหลังพีคไม่พอ → ปิดบนภาพช่วงปูของมุกเด็ด ไม่ค้างเฟรม
-                    b = max(gags, key=lambda x: x["score"])
-                    b = b if b["to"] - b["from"] > 2.5 else max(gags, key=lambda x: x["to"] - x["from"])
-                    at, e = b["from"], b["to"]
+                if s["k"] == "close" and g["to"] - at < min(2.2, _n(say[i]) / CPS):  # ภาพหลังพีคไม่พอ → เล่นมุกสุดท้ายซ้ำเบาๆ ใต้คำปิด ไม่ค้างเฟรม
+                    at, e = g["from"], g["to"]  # มุกเดียวกับที่คำปิดพูดถึง
                     out.append({"start": round(at, 2), "end": round(e, 2), "narration": say[i], "orig_vol": .2, "fun": "say", "stop": e})
                     continue
                 if e - at < .5:
