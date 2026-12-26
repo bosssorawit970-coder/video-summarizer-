@@ -6798,9 +6798,7 @@ def _keep_awake() -> None:
     awake = False
     while True:
         try:
-            busy = any(j.get("status") in ("queued", "analyzing", "rendering") or
-                       "working" in ((j.get("capcut") or {}).get("status"), (j.get("fb") or {}).get("status"))
-                       for j in list(jobs.values())) or \
+            busy = _busy() or \
                 any(m.get("status") in ("queued", "working") for m in list(motion_jobs.values()))
             if busy != awake:
                 ctypes.windll.kernel32.SetThreadExecutionState(
