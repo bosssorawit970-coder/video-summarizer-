@@ -25,7 +25,8 @@ Score every candidate 0-10 for how well a viewer SEES what that sentence says:
 10 = shows exactly the thing/action in the sentence; 7 = clearly the thing the sentence is about; 5 = same story but not what this sentence says
 (e.g. the ship again while the sentence is about food on a table); 2 = other subject; 0 = unrelated, collage, or full of text.
 If the line names a person or character and the picture shows someone else: at most 2.
-An obviously modern photo for a sentence set in the past: at most 6.
+An obviously modern photo for a sentence set in the past: at most 4.
+Something odd that the sentence does not mention steals the attention (a cat at the table, a posing model, a logo): at most 4.
 {lines}
 Reply JSON only: {{"lines": [{{"id": 1, "scores": {{"12": 7, "13": 3}}}}]}} with every line and every candidate."""
 
@@ -113,7 +114,7 @@ def _photos(want: list[int], rows: dict, wd: Path, cap: float, say) -> dict[int,
                 got += [n for n in ST.photo_first(d, i, wd, 4, query=q) if not ST.is_video(n) and n not in got]
             except Exception as e:
                 print(f"🔁 ช็อต {i + 1} ค้น “{q}” ไม่ได้:", str(e)[-90:])
-            if len(got) >= 2:
+            if len(got) >= 3:
                 break
         done[0] += 1
         say(f"หาภาพนิ่งแทนคลิปที่ซ้ำ/ไม่ตรง {done[0]}/{len(want)}")
@@ -146,7 +147,11 @@ def run(shots: list[dict], own: Path, wd: Path, title: str = "", empties: bool =
     lines = [str(shots[i].get("text") or "") for i in body]
     t = [float(shots[i].get("start") or 0) for i in body]
     img = [str(shots[i].get("own") or "") for i in body]
-    free = lambda k: not shots[body[k]].get("pin") and not shots[body[k]].get("gfx")
+
+    def free(k: int) -> bool:
+        g = shots[body[k]].get("gfx")
+        g = g if isinstance(g, dict) else {}
+        return not shots[body[k]].get("pin") and (not g or (bool(g.get("auto")) and g.get("kind") != "map"))  # กราฟิกอื่นวางทับภาพ → ยังต้องมีภาพที่ตรง
     foot = [k for k in range(len(body)) if img[k].startswith("foot_") and free(k) and pic(own / img[k]).is_file()]
     empty = [k for k in range(len(body)) if empties and not img[k] and not shots[body[k]].get("auto") and not shots[body[k]].get("hold")
              and free(k) and float(shots[body[k]].get("end") or 0) - t[k] >= 1.4]
@@ -219,11 +224,11 @@ def run(shots: list[dict], own: Path, wd: Path, title: str = "", empties: bool =
         byk.setdefault(cand[q][0], []).append(q)
     ks = [k for k in want if byk.get(k)]
     val: dict[int, float] = {}
-    for g in range(0, len(ks), 12):
+    for g in range(0, len(ks), 9):
         if left() < 5:
             break
-        part = ks[g:g + 12]
-        files = [([own / img[k]] if img[k] else []) + [cand[q][1] for q in byk[k][:3]] for k in part]
+        part = ks[g:g + 9]
+        files = [([own / img[k]] if img[k] else []) + [cand[q][1] for q in byk[k][:4]] for k in part]
         r = judge(title, list(zip([lines[k] for k in part], files)), min(40, max(15, left())))
         for k, v in zip(part, r or []):
             if img[k] and v[0] >= 0:
@@ -231,11 +236,11 @@ def run(shots: list[dict], own: Path, wd: Path, title: str = "", empties: bool =
                 v = v[1:]
             elif img[k]:
                 v = v[1:]
-            for q, s in zip(byk[k][:3], v):
+            for q, s in zip(byk[k][:4], v):
                 val[q] = s
     used = list(range(n0))
     for k in sorted(ks):
-        c = [(val[q], cand[q][1]) for q in byk[k][:3] if val.get(q, -1) >= 0 and not near(n0 + q, [u for u in used if u >= n0 or stay[u] != k])]
+        c = [(val[q], cand[q][1]) for q in byk[k][:4] if val.get(q, -1) >= 0 and not near(n0 + q, [u for u in used if u >= n0 or stay[u] != k])]
         f = choose(score[k], k in dup, c, bool(img[k]))
         if f is None:
             if img[k] and score[k] < 4:  # ไม่ตรงและไม่มีตัวแทนที่ดีกว่า → แจ้งบอสในผลตรวจ
