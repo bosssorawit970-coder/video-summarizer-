@@ -799,6 +799,23 @@ def assign(S: np.ndarray, cand: list[list[int]], ai: dict[int, list[int]], fr: l
     return out, doubt
 
 
+def _texty(f: dict, d: float) -> bool:
+    """กลางฉาก/ท้ายฉากมีตัวหนังสือฝังไหม"""
+    from io import BytesIO
+    from PIL import Image
+    for q in (.5, .92):
+        try:
+            b = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{f['t'] + d * q:.2f}", "-i", str(f["video"]), "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", "-f", "image2pipe", "-c:v", "mjpeg", "-"],
+                               capture_output=True, timeout=20).stdout
+            with Image.open(BytesIO(b)) as im:
+                im = im.convert("RGB")
+                if _has_text(im.convert("L")) or _has_text(np.asarray(im).max(2)):
+                    return True
+        except Exception:
+            pass
+    return False
+
+
 def cut(seg: list[tuple[int, float]], fr: list[dict], out: Path, pad: float = 1.0) -> Path:
     """ต่อฉากของประโยคเดียวเป็นคลิปเดียว + ภาพตัวอย่าง · ฉากสุดท้ายเผื่อ pad วิ ไว้ให้รอยต่อ"""
     import footage as FT
@@ -1059,6 +1076,21 @@ def run(d: Path, sh: list[dict], urls: list[str], title: str, series: dict | Non
             break
         seg, doubt = assign(S, cand, ai, fr, lens, X, ban=ban, memo=memo)
     doubt |= set(locals().get("bad") or [])
+    for _ in range(2):  # 🧹 ระหว่างฉากมีเครดิต/ซับโผล่ไหม (ภาพแรกสะอาดแต่กลางฉากมีได้)
+        if left() < 100:
+            break
+        js = [(i, j, a) for i, g in enumerate(seg) for j, a in g if fr[j]["ep"] != PHOTO and "clean" not in fr[j]]
+        with ThreadPoolExecutor(6) as ex:
+            for (i, j, a), dirty in zip(js, ex.map(lambda q: _texty(fr[q[1]], q[2]), js)):
+                fr[j]["clean"] = not dirty
+        dirt = {(i, j) for i, g in enumerate(seg) for j, _ in g if fr[j].get("clean") is False}
+        st["text"] = st.get("text", 0) + len(dirt)
+        if not dirt:
+            break
+        ban |= {(q, j) for _, j in dirt for q in range(len(seg))}
+        old = doubt
+        seg, doubt = assign(S, cand, ai, fr, lens, X, ban=ban, memo=memo)
+        doubt |= old
     lap("check", t)
     t = time.time()
     own = d / "own"
@@ -1099,6 +1131,11 @@ def run(d: Path, sh: list[dict], urls: list[str], title: str, series: dict | Non
             x["own"] = f
             n += 1
         x["doubt"] = i in doubt or not f
+    try:
+        import imgcheck as IC
+        IC.subs_ok(own, [f for f in nms if f.startswith("foot_")])  # ตรวจแล้วว่าสะอาด → ขั้นตรวจภาพไม่ต้องเตือนซ้ำ (เคยเตือนผิด 57 จาก 158 ช็อต)
+    except Exception as e:
+        print("📺 จดผลตรวจซับไม่ได้:", str(e)[:80])
     lap("cut", t)
     use = [j for s in seg for j, _ in s]
     st.update(shots=len(body), matched=n, eps=sorted({fr[j]["ep"] for j in use if fr[j]["ep"] not in (PHOTO,)}), scenes=len(use), distinct=len(set(use)),
