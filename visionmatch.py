@@ -236,7 +236,8 @@ def _blocks(ids: list[int], fn, cap: float) -> list:
         return None
     bl = [ids[i:i + BLOCK] for i in range(0, len(ids), BLOCK)]
     if len(bl) > 1 and len(bl[-1]) < 12:
-        bl[-2] += bl.pop()
+        x = bl.pop()  # ห้ามเขียน bl[-2] += bl.pop() (ไพธอนเขียนทับช่วงแรก)
+        bl[-1] += x
     with ThreadPoolExecutor(3) as ex:
         return list(ex.map(one, bl))
 

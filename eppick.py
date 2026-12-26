@@ -177,20 +177,42 @@ def by_words(lines: list[str], qs: list[str], names: list[list[str]], eps: list[
     return out
 
 
-def _race(pr: str, left: float) -> dict:
-    """ถามรุ่นใหญ่กับรุ่นเล็กพร้อมกัน: รุ่นใหญ่ตอบทันใน ~50 วิ = ใช้ (รู้เนื้อเรื่องดีกว่า) · ไม่ทัน/ล่ม = ใช้รุ่นเล็ก"""
-    from concurrent.futures import wait
-
-    def go(lite: bool, sec: float) -> dict:
-        with P.gemini_deadline(sec):
-            return P._parse_json(P._ask_gemini_core(pr, None, lite_first=lite))
-    ex = ThreadPoolExecutor(2)
-    big, small = ex.submit(go, False, min(left, 50)), ex.submit(go, True, left)
-    ex.shutdown(wait=False)
-    wait([big], timeout=min(left, 52))
-    if big.done() and not big.exception() and (big.result() or {}).get("lines"):
-        return big.result()
-    return small.result(timeout=max(1, left))
+def _gem(pr: str, parts: list | None, cap: float, big: bool = False, each: float = 26) -> dict:
+    """ถาม Gemini แบบไม่รอค้าง: รอบละไม่เกิน each วิ ไม่ตอบ/503 = สลับรุ่นลองใหม่ทันที (ช่วงค่ำรุ่นเดียวค้างทีละ 60 วิ ทั้งที่รุ่นข้างๆ ตอบใน 8 วิ)"""
+    import os
+    import urllib.error
+    t0, k, last = time.time(), 0, ""
+    key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if not key:
+        raise RuntimeError("ไม่มีคีย์ Gemini")
+    body = json.dumps({"contents": [{"role": "user", "parts": [{"text": pr}, *(parts or [])]}],
+                       "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"}}).encode()
+    while (left := cap - (time.time() - t0)) > 6:
+        ms = list(P.gemini_models() or P.GEMINI_FALLBACK)
+        lite, full = [m for m in ms if "lite" in m][:2], [m for m in ms if "lite" not in m][:2]
+        seq = (full[:1] if big else []) + lite + lite + full
+        if not seq:
+            raise RuntimeError("โควตา Gemini วันนี้หมดทุกรุ่น")
+        m = seq[k % len(seq)]
+        k += 1
+        try:
+            with P.gemini_quick(), P.gemini_deadline(min(left, each * (1.6 if m in full else 1))):
+                d = P._gemini_post(m, body, key)
+            text = "".join(p.get("text", "") for p in (((d.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []))
+            out = P._parse_json(text)
+            if isinstance(out, dict):
+                return out
+            last = "ตอบผิดรูปแบบ"
+        except urllib.error.HTTPError as e:
+            last = f"{m} {e.code}"
+            if e.code == 429 and "perday" in str(getattr(e, "_raw", "")).lower().replace("_", ""):
+                P._gemini_spent[m] = P._pt_today()
+            elif e.code in (400, 401, 403):
+                raise RuntimeError(f"Gemini ปฏิเสธ ({e.code})") from None
+            time.sleep(min(3 if e.code != 429 else 8, max(0, left - 6)))
+        except Exception as e:
+            last = str(e)[:80]
+    raise RuntimeError(f"Gemini ไม่ตอบใน {cap:.0f} วิ ({k} ครั้ง · {last})")
 
 
 def _read(d: dict, b: list[int], have: set[int]) -> dict[int, dict]:
@@ -240,15 +262,27 @@ def _mix(got: dict[int, dict], lines: list[str], qs: list[str], names: list[list
     return out
 
 
-def plan(lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict], have: set[int], title: str, cap: float = 110, ask=None) -> dict:
+def plan(lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict], have: set[int], title: str, cap: float = 110, ask=None, memo: Path | None = None) -> dict:
     """→ {"eps": [[เลขตอน]] ต่อประโยค, "see": [คำบรรยายภาพอังกฤษ], "ai": กี่ประโยคที่ AI ตอบ}"""
     ok = [e for e in eps if e["n"] in have]
     room = max(90, min(330, 60000 // max(1, len(ok))))
     ep = "\n".join(f"E{e['n']} | {e['title'][:60]} | {e['syn'][:room]}" for e in ok)
     got: dict[int, dict] = {}
     t0 = time.time()
+    sig = {}
+    try:  # แผนที่ Gemini ตอบไว้รอบก่อน (บทเดิม) → ใช้ต่อ ไม่ถามซ้ำ
+        sig = json.loads(memo.read_text(encoding="utf-8")) if memo and memo.is_file() else {}
+        got.update({i: v for i, t in enumerate(lines) if (v := sig.get(t))})
+    except Exception:
+        sig = {}
+    loc: dict[int, dict] = {}
+    lx = ThreadPoolExecutor(1)
+    lf = lx.submit(_topics_local, lines, title, got, loc, t0 + cap + 25) if not ask and len(got) < len(lines) else None  # 🖥 AI ในคอมทำคู่กันไป เผื่อ Gemini ไม่ตอบ
 
     def one(b):
+        b = [i for i in b if i not in got]
+        if not b:
+            return
         for k in range(2):
             left = cap - (time.time() - t0)
             if left < 15:
@@ -256,7 +290,7 @@ def plan(lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict
             try:
                 ln = "\n".join(f"{'*' if q in b else ' '} L{q + 1}. {lines[q][:200]}" for q in range(max(0, b[0] - 12), min(len(lines), b[-1] + 5)))
                 pr = PLAN.format(title=title, eps=ep, lines=ln)
-                g = _read(ask(pr) if ask else _race(pr, left), b, have)
+                g = _read(ask(pr) if ask else _gem(pr, None, left, big=not k), b, have)
                 got.update(g)
                 if len(g) >= 0.6 * len(b):
                     return
@@ -265,36 +299,52 @@ def plan(lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict
     ids = list(range(len(lines)))
     bl = [ids[i:i + 27] for i in range(0, len(ids), 27)]
     if len(bl) > 1 and len(bl[-1]) < 10:
-        bl[-2] += bl.pop()
+        x = bl.pop()  # ห้ามเขียน bl[-2] += bl.pop() (ไพธอนเขียนทับช่วงแรก)
+        bl[-1] += x
     with ThreadPoolExecutor(3) as ex:
         list(ex.map(one, bl))
-    miss = [i for i in ids if i not in got]
-    if miss and not ask:
-        got.update(_plan_local(miss, lines, by_words(lines, qs, names, ok, title), ok, title, have, max(0, cap + 100 - (time.time() - t0))))
+    if memo and got:
+        try:
+            memo.write_text(json.dumps({**sig, **{lines[i]: v for i, v in got.items()}}, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+    ng = len(got)
+    if lf:
+        if ng < len(lines):
+            from concurrent.futures import wait
+            wait([lf], timeout=max(1, t0 + cap + 30 - time.time()))
+        for i, v in list(loc.items()):
+            got.setdefault(i, v)
+        lx.shutdown(wait=False)
     see = [(got.get(i) or {}).get("see") or qs[i] for i in ids]
-    print(f"⏱ 📺 วางแผนตอน: AI ตอบ {len(got)}/{len(lines)} ประโยค · {time.time() - t0:.0f} วิ")
+    print(f"⏱ 📺 วางแผนตอน: Gemini {ng} + AI ในคอม {len(got) - ng} จาก {len(lines)} ประโยค · {time.time() - t0:.0f} วิ")
     return {"eps": _mix(got, lines, qs, names, ok, title), "see": see, "ai": len(got), "raw": {i + 1: v for i, v in sorted(got.items())}}
 
 
-def _plan_local(miss: list[int], lines: list[str], words: list[list[int]], eps: list[dict], title: str, have: set[int], cap: float) -> dict:
-    """Gemini ไม่ว่าง → AI ในคอม ทีละ 10 ประโยค (ให้ดูชื่อทุกตอน + เรื่องย่อของตอนที่คำตรงกัน)"""
+TOPIC = """Thai video essay about the series "{title}". For every line marked * give:
+"topic": what it is about in English, max 9 words; resolve pronouns from the lines before; name the characters, arc and fight in romaji/English as fans write them.
+"see": the ideal picture from the show, plain English, max 12 words: hair, clothes, age, action, place.
+{lines}
+Reply JSON only: {{"lines": [{{"id": "L1", "topic": "...", "see": "..."}}]}}"""
+
+
+def _topics_local(lines: list[str], title: str, got: dict, out: dict, until: float) -> None:
+    """🖥 AI ในคอม: หัวข้อ + ภาพที่ควรเห็น ทีละ 12 ประโยค (เลขตอนหาจากเรื่องย่อเอง) · หยุดเมื่อ Gemini ตอบครบ"""
     import eyes as EY
-    t0, got = time.time(), {}
-    if cap < 20 or not EY.ready():
-        return got
-    by = {e["n"]: e for e in eps}
-    for a in range(0, len(miss), 10):
-        b, left = miss[a:a + 10], cap - (time.time() - t0)
-        if left < 12:
+    if not EY.ready():
+        return
+    bl = [list(range(a, min(len(lines), a + 12))) for a in range(0, len(lines), 12)]
+    for b in bl[1::2] + bl[::2]:  # สลับช่วง: เวลาไม่พอก็ยังมีคำตอบกระจายทั้งบท
+        if all(i in got for i in b):
+            continue
+        if until - time.time() < 14:
             break
-        near = {n for i in b for q in range(i - 3, i + 4) if 0 <= q < len(words) for n in words[q]}
-        ep = "\n".join(f"E{e['n']} | {e['title'][:44]} | {by[e['n']]['syn'][:230] if e['n'] in near else ''}" for e in eps)
-        ln = "\n".join(f"{'*' if q in b else ' '} L{q + 1}. {lines[q][:180]}" for q in range(max(0, b[0] - 5), min(len(lines), b[-1] + 3)))
+        ln = "\n".join(f"{'*' if q in b else ' '} L{q + 1}. {lines[q][:170]}" for q in range(max(0, b[0] - 3), b[-1] + 1))
         try:
-            got.update(_read(P._parse_json(EY.ask(PLAN.format(title=title, eps=ep, lines=ln), None, timeout=min(left, 70))), b, have))
+            d = P._parse_json(EY.ask(TOPIC.format(title=title, lines=ln), None, timeout=min(60, until - time.time())))
+            out.update(_read(d, b, set()))
         except Exception as e:
-            print("📺 AI ในคอมวางแผนพลาดหนึ่งช่วง:", str(e)[:120])
-    return got
+            print("📺 AI ในคอมอ่านบทพลาดหนึ่งช่วง:", str(e)[:120])
 
 
 def budget(pl: list[list[int]], lens: list[float], n: int) -> list[int]:
@@ -534,8 +584,7 @@ def ai_pick(lines: list[str], see: list[str], cand: list[list[int]], fr: list[di
                 if ask:
                     d = ask(pr, parts)
                 else:
-                    with P.gemini_deadline(min(left, 75)):
-                        d = P._parse_json(P._ask_gemini_core(pr, parts, lite_first=True))
+                    d = _gem(pr, parts, min(left, 95), each=32)
                 g = {}
                 for x in d.get("lines") or []:
                     i = int(x.get("id") or 0) - 1
@@ -821,7 +870,12 @@ def run(d: Path, sh: list[dict], urls: list[str], title: str, series: dict | Non
     nm = CC.named(lines, w, 20) if w else [[] for _ in lines]
     names = [[w["chars"][k]["name"] for k in g] for g in nm]
     must = [q for q, _ in CC.needs(nm)]
-    pl = plan(lines, qs, names, eps, set(no), title, min(110, left() * .15))
+    pl = plan(lines, qs, names, eps, set(no), title, min(110, left() * .15), memo=d / "ep_plan.json")
+    try:
+        import eyes as EY
+        EY.free()  # คืนการ์ดจอให้ขั้นดูฉาก
+    except Exception:
+        pass
     st["ai_plan"] = pl["ai"]
     pick = budget(pl["eps"], lens, max(10, min(MAX_EPS, round(len(body) / 5))))
     lap("plan", t)
