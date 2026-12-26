@@ -717,13 +717,18 @@ def _ask(provider: str, prompt: str) -> dict:
     return P._parse_json(raw)
 
 
+import threading  # noqa: E402
+
+FACTS = threading.local()  # 🎌 ข้อเท็จจริงของเรื่องที่ทำอยู่ (ชื่อตัวละครจริง) ใส่ในคำสั่ง AI
+
+
 def fill_visuals(plan: dict, provider: str, one_by_one: bool = True) -> None:
     """คิดภาพประกอบทุกฉากจากบททั้งเรื่อง (รู้ว่าเรื่องเกี่ยวกับอะไร ตัวละครหน้าตายังไง)
     ฉากที่ได้ไม่ครบ → ถามทีละฉากซ้ำ (งานเล็กลง โมเดลเล็กทำได้แม่นขึ้น)"""
     scenes = plan["scenes"]
     topic = characters = ""
     try:
-        data = _ask(provider, VISUAL_PROMPT.format(n=len(scenes), graphic_rules=_graphic_rules(), mood_rules=MOOD_RULES, badge_rules=_badge_rules(), scenes="\n".join(
+        data = _ask(provider, VISUAL_PROMPT.format(n=len(scenes), graphic_rules=_graphic_rules(), mood_rules=MOOD_RULES, badge_rules=_badge_rules(), scenes=(getattr(FACTS, "t", "") or "") + "\n".join(
             f"Scene {i + 1}: {s['narration']}" for i, s in enumerate(scenes))))
         topic = str(data.get("topic") or "")[:300]
         characters = str(data.get("characters") or "")[:300]
@@ -746,6 +751,7 @@ def fill_visuals(plan: dict, provider: str, one_by_one: bool = True) -> None:
         plan["ai_error"] = P.error_text(e)
     if not topic:
         topic = " ".join(s["narration"] for s in scenes)[:300]
+    topic += "\n" + getattr(FACTS, "t", "") if getattr(FACTS, "t", "") else ""
     for i, s in enumerate(scenes):
         if s["image"] or not one_by_one:
             continue

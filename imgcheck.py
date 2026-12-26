@@ -154,6 +154,8 @@ def check(shots: list[dict], own: Path, *, fetch=None, progress=lambda p, m: Non
             f"ภาพค้าง {span[i]:.0f} วิ" if span[i] > HOLD and c != prev else ""
         if i in doubt and not why:
             why = "Gemini ไม่มั่นใจว่าภาพตรงกับประโยคนี้"
+        if shots[i].get("srs") and why.startswith("ภาพอาจ"):  # 🎌 จับคู่จากชื่อเรื่อง/ตัวละครแล้ว
+            why = ""
         if why and not shots[i].get("pin"):
             flags[i] = why
     swap, changed, items, fetched = {}, [], [], 0

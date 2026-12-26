@@ -505,7 +505,7 @@ def _keep_auto(scenes: list[dict], sc: list[dict], sd: Path, own_dir: Path) -> d
                 continue
             alts = [a for a in (keep(o) for o in (x.get("options") or [])[:5] if o != x["img"]) if a and a != main][:3]
             for i in s.get("_is") or []:
-                out[i] = {"img": main, "alts": alts}
+                out[i] = {"img": main, "alts": alts, **({"srs": 1} if x.get("series") else {})}
         except Exception as e:
             print("เก็บภาพไว้ในคลังไม่ได้:", str(e)[-120:])
     return out
@@ -807,11 +807,33 @@ def _img_hash(f: Path) -> str:
         return f.name
 
 
+def _fill_series(scenes: list[dict], sc: list[dict], sd: Path, topic: str, progress, want: list[int]) -> int:
+    """🎌 คลิปยาวเรื่องอนิเมะ/มังงะ: ภาพของเรื่องนั้นลงช็อตที่ว่าง (เพดาน 40 วิ) · ไม่ใช่คลิปอนิเมะ → 0"""
+    try:
+        import series as SR
+        s = SR.of_shots(topic, sc)
+        if not s:
+            return 0
+        tmp = [{"narration": x.get("text") or "", "search": x.get("search") or ""} for x in sc]
+        n = SR.fill(tmp, s, sd, lambda i, k: ST.next_names(sd, i, k), idx=want, cap=40, progress=lambda m: progress(3, m))
+        for i in want:
+            if tmp[i].get("img"):
+                scenes[i].update(img=tmp[i]["img"], options=tmp[i]["options"], search=tmp[i]["search"], series=tmp[i]["series"], img_locked=True)
+        return n
+    except Exception as e:
+        print("🎌 ใส่ภาพจากอนิเมะไม่ได้:", str(e)[-150:])
+        return 0
+
+
 def _fill_mixed(scenes: list[dict], sc: list[dict], sd: Path, topic: str, progress, no_paint: bool = False) -> dict:
     """🧩 ช็อตที่ยังไม่มีรูป: ฉากเหตุการณ์/คนจริง = ภาพจริงจากเน็ต · ฉากอื่น = AI วาดมุมที่ไม่เพี้ยน → ตรวจว่าตรงบท → แก้ภาพซ้ำ"""
     import re as _re
     want = [i for i, x in enumerate(scenes) if not x.get("img") and (sc[i].get("text") or "").strip()]
     st = {"real": 0, "painted": 0, "redo": 0, "diverse": 0, "want": len(want)}
+    if not want:
+        return st
+    st["series"] = _fill_series(scenes, sc, sd, topic, progress, want)  # 🎌 คลิปอนิเมะ → ภาพของเรื่องนั้นก่อน
+    want = [i for i in want if not scenes[i].get("img")]
     if not want:
         return st
     subj = _main_subject(topic, [x.get("text") or "" for x in sc if not x.get("head")])
@@ -966,6 +988,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         scenes.append(x)
     reuse_auto = any(x.get("_auto") or x.get("_hold") for x in scenes)
     if fill == "photos":  # หาภาพฟรีให้ช็อตที่ยังว่าง (ใช้คำค้นที่ AI แนะนำไว้ในช็อตลิสต์)
+        _fill_series(scenes, sc, sd, topic, progress, [i for i, x in enumerate(scenes) if not x.get("img") and not sc[i].get("head")])
         want = [i for i, x in enumerate(scenes) if not x.get("img") and sc[i].get("search")]
         done = [0]
 

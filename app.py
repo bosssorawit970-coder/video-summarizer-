@@ -78,6 +78,7 @@ import showmatch as SH  # noqa: E402
 import aitools as AT  # noqa: E402
 import upscale as UP  # noqa: E402
 import breath as BR  # noqa: E402
+import series as SR  # noqa: E402
 
 JOBS_DIR = Path(os.environ.get("JOBS_DIR", BASE / "jobs")).resolve()
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
@@ -477,6 +478,7 @@ def analyze_story(jid: str) -> dict:
     finally:  # ปิดโหมด Gemini ไม่รอ + งบเวลา (เธรดนี้อาจไปทำงานอื่นต่อ)
         P._GQ.on = False
         ST.set_budget(None)
+        ST.FACTS.t = ""
 
 
 def _preload_painter(o: dict) -> None:
@@ -545,6 +547,13 @@ def _analyze_story(jid: str) -> dict:
              message="AI กำลังเรียบเรียงบทและแบ่งฉาก" if rewrite else "แบ่งฉากตามบท + คิดภาพประกอบ")
     # ⏱ เพดาน Gemini ขั้นแบ่งฉาก: บทของบอสเอง 60 วิ · ให้ AI เขียนบท 150 วิ · คลิปยาวไม่จำกัด (งานใหญ่จริง) → เลยแล้วใช้ Ollama
     cap = None if o.get("longform") else 150 if (rewrite or source) else 60
+    def _ask_title(p: str) -> dict:
+        with P.gemini_deadline(20):
+            return ST._ask(o["provider"], p)
+    srs = {} if o.get("cartoon") else SR.find(text, None if o["provider"] == "none" else _ask_title)  # 🎌 บทพูดถึงอนิเมะ/มังงะเรื่องไหน (~1 วิ)
+    ST.FACTS.t = SR.facts(srs)
+    if srs:
+        extra = (extra + "\n" + ST.FACTS.t).strip()
     with P.gemini_deadline(cap):
         plan = ST.make_story_plan(text, o["provider"], o["target_seconds"],
                                   "rewrite" if rewrite else "verbatim", graphics=o.get("graphics", True), extra=extra,
@@ -595,9 +604,22 @@ def _analyze_story(jid: str) -> dict:
         nre = ST.fill_with_refs(plan, d / "scenes")
         if nre:
             plan["note"] = ((plan.get("note") or "") + f" · 🔁 ใช้รูปของบอสซ้ำใน {nre} ฉาก (สลับมุมกล้องไม่ให้ดูซ้ำ)").strip(" ·")
+    if not srs and not o.get("cartoon"):
+        srs = SR.find("\n".join(str(x.get("narration") or "") for x in plan["scenes"]))
+    if srs and o.get("image_source", "ai") != "ai":  # 🎌 ภาพของเรื่องนั้นจริงๆ ก่อนคลังภาพฟรี (เคยได้ตุ๊กตาเด็กในคลิปรีบอร์น)
+        try:
+            main_ = SR.is_main(srs, plan["scenes"])
+            na = SR.fill(plan["scenes"], srs, d / "scenes", lambda i, n_: ST.next_names(d / "scenes", i, n_), weak_ok=main_,
+                         progress=lambda m: save(jid, step="images", progress=24, message=_tm(m)))
+            if na:
+                plan["series"] = [w["title"] for w in srs["works"]]
+        except Exception as e:
+            print("ใส่ภาพจากอนิเมะไม่ได้ (หาภาพแบบเดิม):", str(e)[-150:])
     ok = ST.draw_images(plan, d / "scenes", o["render"].get("layout", "vertical_crop"), o.get("style", "cinematic"),
                         lambda pct, msg: save(jid, step="images", progress=25 + pct * 0.65, message=_tm(msg)),
                         source=o.get("image_source", "ai"), quick=bool(o.get("quick")))
+    if plan.get("series"):
+        _fnote(f"🎌 ใช้ภาพจาก {', '.join(plan['series'])} {sum(1 for x in plan['scenes'] if x.get('series'))} ฉาก (ใส่เครดิตในคำอธิบายคลิปให้แล้ว)")
     if nr:
         plan["note"] = ((plan.get("note") or "") + f" · 🎯 ใช้รูปของบอสใน {nr} ฉาก (ฉากที่มี 🎯)").strip(" ·")
         ok = max(ok, 1)
@@ -1751,6 +1773,10 @@ def _prep_images(jid: str, shots: list[dict], total: float, fill: str, fresh: bo
         fd = wd / "find"
         fd.mkdir(parents=True, exist_ok=True)
 
+        srs = SR.of_shots(jobs[jid].get("name") or "", sh)
+        if srs and any(x.get("srs") for x in sh):
+            save(jid, pic_credit=SR.credit(srs))
+
         def fetch(i: int, x: dict) -> str:  # 🌐 หาภาพจริงจากเน็ตใหม่ให้ช็อตนี้ (การ์ดจอคัดเฉพาะที่ตรงพอ)
             import hashlib
             got = ST.photo_first({"narration": x.get("text") or "", "search": x["search"]}, i, fd, 4, query=x["search"])
@@ -1760,7 +1786,7 @@ def _prep_images(jid: str, shots: list[dict], total: float, fill: str, fresh: bo
             nm = f"{AC.AUTO}{hashlib.sha1(f.read_bytes()).hexdigest()[:10]}{f.suffix.lower()}"
             shutil.copy(f, d / "own" / nm)
             return nm
-        res = IC.check(sh, d / "own", fetch=fetch if fill != "reuse" else None, trust=vis, progress=lambda p, m: prog(9 + p * 0.03, "🖼 " + m))
+        res = IC.check(sh, d / "own", fetch=fetch if fill != "reuse" and not srs else None, trust=vis, progress=lambda p, m: prog(9 + p * 0.03, "🖼 " + m))
         _apply_swaps(jid, res.pop("swap"))
         save(jid, imgchk={**res, "status": "done"})
     except Exception as e:  # ตรวจไม่ได้ = ตัดต่อแบบเดิม
@@ -3330,7 +3356,7 @@ def job_report(j: dict) -> str:
     if sc:
         c = lambda k: sum(1 for x in sc if x.get(k))
         lines.append(f"ฉาก: {len(sc)} · วิดีโอจากลิงก์ {c('footage')} · AI วาด {c('ai_painted')} · รูปของบอส {sum(1 for x in sc if x.get('ref_direct') and not x.get('footage'))} "
-                     f"· ภาพถ่ายอัตโนมัติ {c('auto_photo')} · ไม่มีภาพ {sum(1 for x in sc if not x.get('img'))}")
+                     f"· ภาพอนิเมะ {c('series')} · ภาพถ่ายอัตโนมัติ {c('auto_photo')} · ไม่มีภาพ {sum(1 for x in sc if not x.get('img'))}")
     note = (j.get("plan") or {}).get("note") or j.get("warn")
     if note:
         lines.append(f"หมายเหตุ: {str(note)[:600]}")
@@ -3702,6 +3728,7 @@ def _save_auto(jid: str, auto: dict, fresh: bool) -> None:
         if fresh or i in auto:
             x.pop("auto", None)
             x.pop("auto_alts", None)
+            x.pop("srs", None)
             x.pop("hold", None)
     for i, info in auto.items():
         if not 0 <= int(i) < len(sh):
@@ -3710,6 +3737,8 @@ def _save_auto(jid: str, auto: dict, fresh: bool) -> None:
             sh[int(i)]["hold"] = info["hold"]
         elif not sh[int(i)].get("own"):
             sh[int(i)]["auto"], sh[int(i)]["auto_alts"] = info["img"], info.get("alts") or []
+            if info.get("srs"):
+                sh[int(i)]["srs"] = 1
     (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
     used = {n for x in sh for n in [x.get("auto"), x.get("own"), x.get("hold"), *(x.get("auto_alts") or [])] if n}
     for f in (d / "own").glob(AC.AUTO + "*"):
@@ -4728,7 +4757,7 @@ def do_capcut(jid: str) -> None:
 def public(j: dict) -> dict:
     keep = ("id", "name", "url", "detail", "capcut", "fb", "preview_progress", "status", "step", "progress", "message", "duration",
             "plan", "opts", "render_opts", "output_duration", "created", "post", "warn", "covers", "cover_pick", "cover_used",
-            "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver", "music_credit", "vis", "imgchk", "timeline", "qc",
+            "shots", "shots_info", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "foot", "foot_found", "gpack", "gshorts", "source_deleted", "music_ver", "music_credit", "pic_credit", "vis", "imgchk", "timeline", "qc",
             "cut_opts", "overlays", "ovl", "edl", "edl_applied", "edlw", "gfx_auto")
     out = {k: j.get(k) for k in keep}
     out["segments"] = len(j.get("transcript") or [])
@@ -5908,6 +5937,14 @@ async def photo_scene(req: Request):
         if body.get("prompt") and not scene.get("generic"):
             scene["image"] = str(body["prompt"])
         rank = _bool(body.get("rank"), True) and ST.vision_ready()
+        names = []
+        tx = "\n".join([(j.get("opts") or {}).get("text") or "", *[str(x.get("narration") or "") for x in scenes]])
+        srs = await run_in_threadpool(SR.find, tx) if not (j.get("opts") or {}).get("cartoon") else {}
+        if srs and SR.is_main(srs, scenes):  # 🎌 คลิปอนิเมะ → ภาพอื่นของเรื่องนั้น
+            sc_ = {**scene, "search": query or scene.get("search") or ""}
+            names = await run_in_threadpool(SR.more, sc_, srs, d, lambda _i, n_: ST.next_names(d, i, n_), f"{j['id']}:{i}")
+        if names:
+            return JSONResponse({"imgs": names, "weak": False})
         names = await run_in_threadpool(ST.photo_options, scene, i, d, 6 if rank else 4, query)
     except Exception as e:
         return JSONResponse({"error": P.error_text(e)}, status_code=400)

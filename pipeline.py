@@ -988,6 +988,14 @@ def make_post(plan: dict, mode: str, provider: str, note: str = "") -> dict:
         yt["description"] = f"{body or yt['description']}\n\n📖 บทในคลิป\n" + "\n".join(lines) + \
             (f"\n\n{tags}" if body else "")
     credits = plan.get("credits") or []
+    own_ = [c for c in credits if c.startswith("ภาพจาก ")]  # 🎌 ภาพจากอนิเมะ/มังงะ: เจ้าของคือผู้สร้าง ไม่ใช่ภาพสัญญาอนุญาตเสรี
+    if own_:
+        post["caption"] = post["caption"].rstrip() + "\n📷 " + " · ".join(re.sub(r" · https?://\S+", "", c) for c in own_[:3])
+        if post.get("youtube"):
+            yt = post["youtube"]
+            body, _, tags = yt["description"].rpartition("\n\n")
+            yt["description"] = f"{body or yt['description']}\n\n📷 " + "\n".join(own_) + (f"\n\n{tags}" if body else "")
+        credits = [c for c in credits if c not in own_]
     if credits:  # ภาพ Wikimedia Commons ต้องให้เครดิตผู้ถ่าย + สัญญาอนุญาต
         post["caption"] = post["caption"].rstrip() + "\n📷 ภาพบางส่วน: Wikimedia Commons (เครดิตเต็มในคำอธิบาย YouTube)"
         if post.get("youtube"):

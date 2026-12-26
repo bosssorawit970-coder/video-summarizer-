@@ -1,0 +1,470 @@
+"""🎌 คลิปเล่าเรื่องอนิเมะ/มังงะ → ใช้ภาพของเรื่องนั้นจริงๆ (ปก ภาพตัวละคร ภาพจากแต่ละตอน) แทนคลังภาพฟรี
+เคยค้นคำว่า "Reborn" ในคลังภาพฟรีแล้วได้ตุ๊กตาเด็กทารก (reborn doll) มาใส่ในคลิปรีบอร์น
+ข้อมูลจาก AniList (API ทางการ ไม่ต้องมีคีย์ · ค้นชื่อไทยได้ · ฟรีเมื่อรายได้ไม่เกิน 150 ดอลลาร์/เดือน)
+หาไม่เจอ/เน็ตล่ม/เกินเวลา → คืนว่าง โปรแกรมทำแบบเดิม"""
+import io
+import json
+import re
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from difflib import SequenceMatcher
+from pathlib import Path
+
+API = "https://graphql.anilist.co"
+UA = {"User-Agent": "sarupclip/1.0 (personal short-video maker)"}
+CAP = 25.0  # วินาที: ค้นเรื่อง + โหลดภาพ ต่อคลิป
+KEY = re.compile(r"อนิเม|มังงะ|มังฮวา|การ์ตูนญี่ปุ่น|โชเน็น|ไลท์โนเวล|\banime\b|\bmanga\b|\bmanhwa\b", re.I)
+_TONE = re.compile(r"[่้๊๋]")
+_memo: dict = {}
+
+_LIST = """{id type format status popularity siteUrl title{romaji english} synonyms}"""
+_FULL = """{id type format status popularity siteUrl title{romaji english native} synonyms coverImage{extraLarge} bannerImage
+ streamingEpisodes{title thumbnail}
+ characters(perPage:25,sort:[ROLE,FAVOURITES_DESC]){nodes{name{full alternative} image{large}}}
+ relations{edges{relationType node{id type format status popularity isAdult title{romaji english} coverImage{extraLarge} bannerImage}}}}"""
+
+
+def _gq(query: str, var: dict, t: float = 10) -> dict:
+    r = urllib.request.Request(API, json.dumps({"query": query, "variables": var}).encode(),
+                               {**UA, "Content-Type": "application/json", "Accept": "application/json"})
+    with urllib.request.urlopen(r, timeout=t) as f:
+        return json.loads(f.read()).get("data") or {}
+
+
+def _sq(t: str) -> str:
+    """ตัดช่องว่าง/เครื่องหมาย/วรรณยุกต์ ไว้เทียบชื่อ"""
+    return re.sub(r"[^a-z0-9ก-๙]", "", _TONE.sub("", str(t or "").lower()))
+
+
+# ───────── หาว่าบทพูดถึงเรื่องไหน ─────────
+
+def _names(text: str) -> list[str]:
+    """ชื่อเรื่องที่น่าจะอยู่ในบท: คำอังกฤษติดกัน · คำในเครื่องหมายคำพูด · คำไทยติดกับ "อนิเมะ/มังงะ/เรื่อง" """
+    out = sorted((m.strip(" .,:;-") for m in re.findall(r"[A-Za-z][A-Za-z0-9'’:&!.\- ]{2,60}", text)), key=lambda x: -len(x))[:5]
+    out += re.findall(r"[\"“”'‘’«]([^\"“”'‘’»\n]{3,40})[\"“”'‘’»]", text)[:3]
+    w = r"(?:อนิเมะ|อนิเมชั่น|มังงะ|มังฮวา|การ์ตูนญี่ปุ่น)"
+    out += re.findall(w + r"\s*(?:เรื่อง|ของ)?\s*([ก-๙]{4,30})", text)[:4]
+    out += re.findall(r"([ก-๙]{4,30})\s*(?:คือ|เป็น)?\s*" + w, text)[:3]
+    out += re.findall(r"เรื่อง\s*([ก-๙]{4,30})", text)[:2]
+    out += re.findall(r"[ก-๙]{4,24}", text.strip().split("\n")[0])[:3]  # หัวเรื่องบรรทัดแรก
+    seen, res = set(), []
+    for x in out:
+        k = _sq(x)
+        if len(k) >= 4 and k not in seen and not KEY.fullmatch(x.strip()):
+            seen.add(k)
+            res.append(x.strip()[:60])
+    return res[:12]
+
+
+def _titles(m: dict) -> list[str]:
+    t = m.get("title") or {}
+    return [x for x in [t.get("english"), t.get("romaji"), *(m.get("synonyms") or [])] if x]
+
+
+def _hit(m: dict, q: str, sq_text: str) -> float:
+    """เรื่องนี้ใช่ที่บทพูดถึงไหม (0 = ไม่ใช่) — ชื่อเต็มอยู่ในบท หรือคำค้นตรงกับชื่อเกือบทั้งหมด"""
+    best, k = 0.0, _sq(q)
+    for t in _titles(m):
+        s = _sq(t)
+        if len(s) < 4:
+            continue
+        if s in sq_text:
+            best = max(best, 1.0)
+        elif SequenceMatcher(None, s, k).ratio() >= 0.86:
+            best = max(best, 0.95)
+        elif len(k) >= 8 and s.startswith(k):  # "Demon Slayer" ← "Demon Slayer: Kimetsu no Yaiba"
+            best = max(best, 0.85)
+        elif re.search(r"[ก-๙]", t):  # ชื่อไทยยาว บทเรียกสั้น: "ครูพิเศษจอมป่วน รีบอร์น!" ↔ "รีบอร์น"
+            if any(len(_sq(w)) >= 6 and _sq(w) == k for w in t.split()):
+                best = max(best, 0.8)
+    return best
+
+
+def _search(names: list[str], text: str) -> list[int]:
+    """ค้นทุกชื่อในคำขอเดียว → เลขเรื่องที่ใช่ (ไม่เกิน 3)"""
+    if not names:
+        return []
+    names = names[:12]
+    q = "query(" + ",".join(f"$q{i}:String" for i in range(len(names))) + "){" + " ".join(
+        f"r{i}:Page(perPage:5){{media(search:$q{i},isAdult:false,sort:SEARCH_MATCH){_LIST}}}" for i in range(len(names))) + "}"
+    d = _gq(q, {f"q{i}": n for i, n in enumerate(names)})
+    sqt, got = _sq(text), []
+    for i, n in enumerate(names):
+        c = [(h, m) for m in (d.get(f"r{i}") or {}).get("media") or [] if (h := _hit(m, n, sqt)) and (m.get("popularity") or 0) >= 2000]
+        if c:  # ชื่อเหมือนกันหลายรายการ (อนิเมะ/มังงะ/ภาคพิเศษ) → เรื่องที่คนรู้จักที่สุด อนิเมะก่อน
+            h, m = max(c, key=lambda x: (round(x[0], 1), x[1].get("type") == "ANIME" and x[1].get("format") in ("TV", "MOVIE", "ONA"), x[1].get("popularity") or 0))
+            got.append((h, m))
+    out: list[int] = []
+    for h, m in sorted(got, key=lambda x: (-x[0], -(x[1].get("popularity") or 0))):
+        if m["id"] not in out:
+            out.append(m["id"])
+    return out[:3]
+
+
+AI_Q = """Which anime or manga is this Thai script about? Give the official English or romaji title(s), most important first, at most 3.
+If it is not about a specific anime/manga, return an empty list.
+Reply JSON only: {{"titles": ["..."]}}
+
+{text}"""
+
+
+def find(text: str, ask=None) -> dict:
+    """→ {"works": [เรื่อง...]} หรือ {} · ask(prompt) = ถาม AI เมื่ออ่านชื่อจากบทตรงๆ ไม่ได้"""
+    text = str(text or "")
+    if not KEY.search(text):
+        return {}
+    k = hash(text)
+    if k in _memo:
+        return _memo[k]
+    t0, res = time.time(), {}
+    try:
+        ids = _search(_names(text), text)
+        if not ids and ask:
+            try:
+                ts = [str(x).strip()[:60] for x in (ask(AI_Q.format(text=text[:1500])) or {}).get("titles") or [] if str(x).strip()]
+                ids = _search(ts[:3], text + " " + " ".join(ts))
+            except Exception as e:
+                print("🎌 AI บอกชื่อเรื่องไม่ได้:", str(e)[-100:])
+        if ids:
+            q = "query{" + " ".join(f"m{i}:Media(id:{int(x)}){_FULL}" for i, x in enumerate(ids)) + "}"
+            d = _gq(q, {})
+            works = [w for i in range(len(ids)) if d.get(f"m{i}") and len((w := _work(d[f"m{i}"]))["pics"]) + len(w["chars"]) >= 8]
+            res = {"works": works} if works else {}
+            if works:
+                print(f"⏱ 🎌 บทนี้พูดถึง {', '.join(w['title'] for w in works)} ({time.time() - t0:.1f} วิ)")
+    except Exception as e:
+        print("🎌 ค้นข้อมูลอนิเมะไม่ได้ (หาภาพแบบเดิม):", str(e)[-120:])
+        return {}
+    if len(_memo) > 30:
+        _memo.clear()
+    _memo[k] = res
+    return res
+
+
+def _work(m: dict) -> dict:
+    title = (m["title"].get("english") or m["title"].get("romaji") or "").strip()
+    pics = []  # [ชนิด, คำบรรยาย, ลิงก์]
+    cov = lambda x: (x.get("coverImage") or {}).get("extraLarge")
+    kind = lambda x: "new" if x.get("status") == "NOT_YET_RELEASED" else "manga" if x.get("type") == "MANGA" else "cover"
+    if cov(m):
+        pics.append([kind(m), title, cov(m)])
+    if m.get("bannerImage"):
+        pics.append(["banner", title, m["bannerImage"]])
+    first = lambda e: ((e.get("node") or {}).get("status") != "NOT_YET_RELEASED", {"SOURCE": 0, "ADAPTATION": 0, "SEQUEL": 1, "PREQUEL": 1}.get(e.get("relationType"), 2),
+                       -((e.get("node") or {}).get("popularity") or 0))
+    for e in sorted((m.get("relations") or {}).get("edges") or [], key=first):  # โปรเจกต์ใหม่ → มังงะต้นฉบับ → ภาคต่อ/ก่อน → อื่นๆ
+        n = e.get("node") or {}
+        if n.get("isAdult") or e.get("relationType") in ("CHARACTER", "OTHER") and n.get("status") != "NOT_YET_RELEASED":
+            continue
+        t = (n.get("title") or {}).get("english") or (n.get("title") or {}).get("romaji") or title
+        if cov(n) and len(pics) < 14:
+            pics.append([kind(n), t, cov(n)])
+        if n.get("bannerImage") and len(pics) < 14:
+            pics.append(["banner", t, n["bannerImage"]])
+    for e in (m.get("streamingEpisodes") or [])[:60]:
+        if e.get("thumbnail"):
+            pics.append(["ep", re.sub(r"^Episode\s*\d+\s*-\s*", "", str(e.get("title") or ""))[:80], e["thumbnail"]])
+    chars = []
+    for c in (m.get("characters") or {}).get("nodes") or []:
+        im = (c.get("image") or {}).get("large") or ""
+        if im and "default" not in im:
+            nm = c.get("name") or {}
+            chars.append({"name": nm.get("full") or "", "alt": [a for a in nm.get("alternative") or [] if a][:6], "pic": im})
+    return {"id": m["id"], "title": title, "url": m.get("siteUrl") or "", "names": _titles(m)[:12], "pics": pics, "chars": chars}
+
+
+def facts(s: dict) -> str:
+    """ข้อเท็จจริงใส่ในคำสั่ง AI กันแต่งชื่อผิด (เคยเขียน Tsuna เป็น Sanae และผู้แต่งผิดคน)"""
+    if not s.get("works"):
+        return ""
+    ln = [f'- "{w["title"]}" characters: ' + ", ".join(c["name"] + (f' ({c["alt"][0]})' if c["alt"] else "") for c in w["chars"][:16])
+          for w in s["works"]]
+    return ("VERIFIED FACTS: this script is about the anime/manga below. In \"search\" and \"image\" use ONLY these exact names when a scene "
+            "mentions a character; never invent or change a name; leave the name out if unsure.\n" + "\n".join(ln) + "\n")
+
+
+# ───────── ชื่อญี่ปุ่น/ฝรั่ง → หน้าตาคำไทย ─────────
+_ON = {"": "อ", "k": "[กค]", "s": "[ซส]", "sh": "[ชซ]", "t": "[ตท]", "ts": "[ทต]?[ซส]", "ch": "[ชจ]", "n": "[นณ]", "h": "ฮ", "f": "[ฟฮ]",
+       "m": "ม", "y": "[ยญ]", "r": "[รล]", "l": "[ลร]", "w": "ว", "g": "[กง]", "z": "[ซส]", "j": "จ", "d": "[ดต]", "b": "บ", "p": "[พปผ]", "v": "ว"}
+_SYL = re.compile(r"(?:(sh|ch|ts|[kstnhfmyrlwgzjdbpv]?)(y?)(aa|ai|a|ii|i|uu|u|ei|ee|e|ou|oo|oh|o)|(n)(?![aiueoy]))")
+
+
+def _thai_jp(w: str) -> str:
+    """romaji → regex คำไทย ("tsuna" ↔ สึนะ/ซึนะ/ทสึนะ) · อ่านเป็นพยางค์ญี่ปุ่นไม่ได้ → "" """
+    w, i, out = re.sub(r"y$", "i", re.sub(r"([kstpgdbzfrlmn])\1", r"\1", w).replace("tch", "ch")), 0, []
+    while i < len(w):
+        m = _SYL.match(w, i)
+        if not m:
+            return ""
+        i = m.end()
+        if m[4]:
+            out.append("[นงม]")
+            continue
+        c, y, v = _ON[m[1]], m[2], m[3]
+        if y:
+            out.append({"a": f"{c}[ิี]?ยา?ะ?", "u": f"{c}[ิี]?(?:ยว|ยู)", "o": f"(?:เ{c}ียว|{c}[ิี]?โย|โ{c}ย)"}.get(v[0], "") or "$^")
+        elif v == "aa":
+            out.append(f"{c}าอา")
+        elif v == "ai":
+            out.append(f"(?:ไ{c}|{c}ั?าอิ|{c}ัย)")
+        elif v[0] == "a":
+            out.append(f"{c}[าะัํ]")
+        elif v[0] == "i":
+            out.append(f"{c}[ิี]")
+        elif v[0] == "u":
+            out.append(f"{c}[ึืุู]" + ("?" if m[1] in ("s", "ts") and len(w) > 5 else ""))
+        elif v[0] == "e":
+            out.append(f"เ{c}[ะย็]?")
+        else:
+            out.append(f"โ{c}ะ?")
+    if sum(x != "[นงม]" for x in out) < 2:  # พยางค์เดียว (Jin, Pain) ตรงกับคำไทยทั่วไปง่ายเกิน
+        return ""
+    # ชื่อสั้น 2 พยางค์ลงท้าย อิ/อุ: กันไปตรงกลางคำไทย ("มากิ" ใน "มากินข้าว")
+    return "".join(out) + (r"(?![กงดนบม](?:[^ะ-ฺเ-ไ]|$))" if len(out) == 2 and w[-1] in "iu" else "")
+
+
+_CO = [("ph", "f"), ("ck", "k"), ("qu", "k"), (r"c(?!h)", "k"), ("q", "k"), ("x", "ks")]
+
+
+def _thai_west(w: str) -> str:
+    """ชื่อฝรั่ง → พยัญชนะเรียงกัน มีสระคั่นได้ ("reborn" ↔ รีบอร์น) · พยัญชนะน้อยกว่า 4 = เดาพลาดง่าย ไม่ใช้"""
+    if w.startswith("x"):
+        w = "s" + w[1:]
+    for a, b in _CO:
+        w = re.sub(a, b, w)
+    cs = re.findall(r"sh|ch|ts|[kstnhfmyrlwgzjdbpv]", re.sub(r"(.)\1", r"\1", w))
+    if len(cs) < 4:
+        return ""
+    must = [c for i, c in enumerate(cs) if c != "r" or i in (0, len(cs) - 1)]
+    if len(must) < 4 and sum(c in "rl" for c in must) > 1:
+        return ""
+    v = "[ะ-ฺเ-ไ็-์อว]{0,3}"
+    ps = [_ON[c] + ("?" if c == "r" and 0 < i < len(cs) - 1 else "") for i, c in enumerate(cs)]
+    return ps[0] + v.replace("{0", "{1") + v.join(ps[1:])  # พยางค์แรกต้องมีสระจริง (กัน "กลาย" ไปตรงกับ colonnello)
+
+
+def _char_re(c: dict, tw: set = frozenset()) -> list:
+    out = []
+    if c["name"].lower() == "narrator":
+        return out
+    for w in dict.fromkeys(re.findall(r"[a-z]{4,}", " ".join([c["name"], *[a for a in c["alt"] if " " not in a]]).lower())):
+        if w in ("chan", "sama", "kun", "sensei", "senpai"):
+            continue
+        jp = _thai_jp(w)
+        rx = jp or _thai_west(w)
+        if rx:  # ชื่อฝรั่งเดาเสียงไทยได้หลวมกว่า → ต้องเป็นคำที่เว้นวรรคแยกออกมาทั้งคำ
+            out.append(re.compile(rx if jp or w in tw else rf"(?:^|(?<=[\s\"“(])){rx}(?=$|[\s,.!?\"”)])"))
+    return out
+
+
+_COMMON = {"boss", "prince", "princess", "king", "queen", "captain", "master", "elder", "hero", "lord", "black", "white"}
+
+
+def who(s: dict, w: dict) -> list[int]:
+    """ตัวละครที่ฉากนี้พูดถึง (เรียง: ชื่อในบทไทยก่อน แล้วค่อยชื่อในคำค้นของ AI · ตัวที่ชื่อเดียวกับเรื่องไว้ท้าย)"""
+    th = _TONE.sub("", str(s.get("narration") or s.get("text") or ""))
+    en = f" {s.get('search') or ''} {s.get('image') or ''} ".lower()
+    raw = th.lower()
+    tw = {x for t in w["names"] for x in re.findall(r"[a-z]{4,}", t.lower())}
+    got = []
+    for k, c in enumerate(w["chars"]):
+        if "_re" not in c:
+            c["_re"] = _char_re(c, tw)
+        ws = {x for x in re.findall(r"[a-z]{4,}", " ".join([c["name"], *c["alt"]]).lower())} - _COMMON
+        first = min((m.start() for r in c["_re"] if (m := r.search(th))), default=None)
+        if first is None:
+            first = min((m.start() for x in ws if (m := re.search(rf"\b{x}\b", raw))), default=None)
+        if first is not None:
+            got.append((bool(ws & tw), 0, first, k))
+        elif any(re.search(rf"\b{x}\b", en) for x in ws - tw):
+            got.append((False, 1, k, k))
+    return [g[-1] for g in sorted(got)]
+
+
+# ───────── ใส่ภาพลงฉาก ─────────
+
+def _get(url: str, t: float = 12):
+    from PIL import Image
+    if url not in _pics:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=t) as r:
+            im = Image.open(io.BytesIO(r.read()))
+            im.load()
+        if min(im.size) < 200:
+            raise ValueError("ภาพเล็กเกินไป")
+        if len(_pics) > 200:
+            _pics.clear()
+        _pics[url] = im.convert("RGB")
+    return _pics[url]
+
+
+_pics: dict = {}
+
+
+def _put(url: str, w: dict, out: Path) -> bool:
+    try:
+        _get(url).save(out)
+        out.with_suffix(".credit").write_text(f"ภาพจาก {w['title']} © ผู้สร้าง/ผู้ถือลิขสิทธิ์ · {w['url']}", encoding="utf-8")
+        return True
+    except Exception as e:
+        print("🎌 โหลดภาพไม่ได้:", str(e)[-80:])
+        return False
+
+
+_NEW = re.compile(r"โปรเจ|ประกาศ|สร้างใหม่|ภาคใหม่|ภาคต่อ|รีเมก|รีเมค|วันฉาย|เปิดตัว|กลับมา|ซีซั่นใหม่")
+_MANGA = re.compile(r"มังงะ|ต้นฉบับ|ผู้แต่ง|ผู้เขียน|ผู้สร้าง|อาจารย์|เล่มที่|ตีพิมพ์|นิตยสาร")
+_WHOLE = re.compile(r"อนิเมะ|ทั้งหมด|ตอน|ซีซั่น|ภาค|ออกฉาย|สตูดิโอ")
+
+
+def _which(s: dict, works: list[dict], last: int) -> int:
+    """ฉากนี้พูดถึงเรื่องไหน (คลิปรวมหลายเรื่อง): ชื่อเรื่องอยู่ในบท → เรื่องนั้น · ไม่บอก → เรื่องเดิมต่อ"""
+    if len(works) < 2:
+        return 0
+    t = _sq(s.get("narration") or s.get("text") or "")
+    for k, w in enumerate(works):
+        if any(len(_sq(n)) >= 4 and _sq(n) in t for n in w["names"]):
+            return k
+    c = [len(who(s, w)) for w in works]
+    return c.index(max(c)) if max(c) else last
+
+
+def fill(scenes: list[dict], series: dict, folder: Path, names, idx: list[int] | None = None, progress=None, cap: float = CAP,
+         locked: bool = True, weak_ok: bool = True, avoid=()) -> int:
+    """🎌 ใส่ภาพของเรื่องลงฉากที่ยังไม่มีภาพ (ไม่แตะฉากที่มีรูปของบอส/ฟุตเทจแล้ว)
+    ลำดับ: ภาพตัวละครที่พูดถึง → ปกโปรเจกต์ใหม่/มังงะ/อนิเมะตามเนื้อหา → ภาพจากตอนที่การ์ดจอว่าตรงบทสุด · ไม่ใช้ภาพซ้ำถ้ายังมีภาพอื่น
+    names(i, n) → ชื่อไฟล์ว่าง · คืนจำนวนฉากที่ได้ภาพ"""
+    works = series.get("works") or []
+    if not works:
+        return 0
+    t0, folder = time.time(), Path(folder)
+    todo = [i for i in (range(len(scenes)) if idx is None else idx) if not scenes[i].get("img")]
+    if not todo:
+        return 0
+    folder.mkdir(parents=True, exist_ok=True)
+    if progress:
+        progress(f"🎌 หาภาพจากเรื่อง {works[0]['title']}")
+    urls = list(dict.fromkeys(p[2] for w in works for p in w["pics"]))
+    ex = ThreadPoolExecutor(8)
+    jobs = {u: ex.submit(_get, u, 8) for u in urls}
+    for u, j in jobs.items():
+        try:
+            j.result(timeout=max(0.1, cap * 0.6 - (time.time() - t0)))
+        except Exception:
+            pass
+    ex.shutdown(wait=False, cancel_futures=True)
+    ok = [u for u in urls if u in _pics]
+    fit = _fit([scenes[i] for i in todo], ok, folder)
+    used: set[str] = set(avoid)
+    n, last = 0, 0
+    for r, i in enumerate(todo):
+        if time.time() - t0 > cap:
+            print("🎌 หาภาพของเรื่องครบเพดานเวลา — ฉากที่เหลือหาแบบเดิม")
+            break
+        s = scenes[i]
+        last = _which(s, works, last)
+        w = works[last]
+        t = str(s.get("narration") or s.get("text") or "")
+        cs = [w["chars"][k]["pic"] for k in who(s, w)[:3]]
+        nm = [w["chars"][k]["name"].lower() for k in who(s, w)[:3]]
+        kind = {}
+        for p in w["pics"]:
+            if p[2] in ok:
+                kind.setdefault(p[0], []).append(p)
+        rank = lambda ps: sorted(ps, key=lambda p: -fit.get((r, p[2]), 0))
+        about = [p for p in kind.get("ep", []) if any(x in p[1].lower() for a in nm for x in a.split() if len(x) > 3)]
+        whole = kind.get("cover", []) + kind.get("banner", [])
+        seq = []
+        if _NEW.search(t):
+            seq += [p[2] for p in kind.get("new", [])]
+        if _MANGA.search(t):
+            seq += [p[2] for p in kind.get("manga", [])]
+        seq += cs + ([p[2] for p in rank(whole)] if _WHOLE.search(t) else [])
+        if not weak_ok and not mention(s, works):  # บทแค่พูดถึงอนิเมะผ่านๆ → ใส่เฉพาะฉากที่เอ่ยชื่อ ที่เหลือหาภาพแบบเดิม
+            continue
+        seq += [p[2] for p in rank(about)] + [p[2] for p in rank(kind.get("ep", []) + whole + kind.get("manga", []) + kind.get("new", []))]
+        seq = list(dict.fromkeys(seq))
+        seq = [u for u in seq if u not in used] or seq
+        outs, got = list(names(i, 4)), []
+        for u in seq[:7]:
+            if len(got) >= len(outs):
+                break
+            f = Path(outs[len(got)])
+            if _put(u, w, f):
+                if not got:
+                    used.add(u)
+                got.append(f.name)
+        if got:
+            s["img"], s["options"], s["series"] = got[0], got, w["title"]
+            s["_srs"] = seq[:len(outs)]
+            s["checked"] = True  # จับคู่จากชื่อเรื่อง/ตัวละครแล้ว ไม่ต้องเตือนว่า "อาจไม่ตรงบท"
+            if locked:
+                s["img_locked"] = True
+            for k_ in ("need_own", "generic"):
+                s.pop(k_, None)
+            n += 1
+    print(f"⏱ 🎌 ใช้ภาพจากเรื่องจริง {n} ฉาก ใน {time.time() - t0:.1f} วิ (เพดาน {cap:.0f} วิ)")
+    return n
+
+
+def _fit(scenes: list[dict], urls: list[str], folder: Path) -> dict:
+    """การ์ดจอให้คะแนนว่าภาพไหนตรงบทฉากไหน · ไม่มีการ์ดจอ → ไม่มีคะแนน เรียงตามเดิม"""
+    try:
+        import smart as SM
+        if not SM.ready() or not urls:
+            return {}
+        import shutil
+        import tempfile
+        tmp = Path(tempfile.mkdtemp(prefix="series_"))
+        try:
+            fs = []
+            for k, u in enumerate(urls):
+                fs.append(tmp / f"{k:03}.jpg")
+                _pics[u].save(fs[-1], quality=90)
+            S = SM.fit_matrix(scenes, fs)
+            return {} if S is None else {(r, u): float(S[r][k]) for r in range(len(scenes)) for k, u in enumerate(urls)}
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    except Exception as e:
+        print("🎌 การ์ดจอจัดอันดับภาพไม่ได้:", str(e)[-100:])
+        return {}
+
+
+def mention(s: dict, works: list[dict]) -> bool:
+    """ฉากนี้เอ่ยชื่อเรื่องหรือตัวละครไหม (ดูจากบทไทย ไม่เชื่อคำค้นของ AI)"""
+    x = {"narration": s.get("narration") or s.get("text") or ""}
+    t = _sq(x["narration"])
+    return any(any(len(_sq(n)) >= 4 and _sq(n) in t for n in w["names"]) or who(x, w) for w in works)
+
+
+def is_main(series: dict, scenes: list[dict]) -> bool:
+    """บททั้งเรื่องเกี่ยวกับอนิเมะเรื่องนี้ไหม (แค่พูดถึงผ่านๆ ฉากเดียว = ไม่ใช่)"""
+    ws = series.get("works") or []
+    if not ws or not scenes:
+        return False
+    hit = [mention(s, ws) for s in scenes]
+    return sum(hit) >= max(2, 0.25 * len(scenes)) or len(scenes) <= 3 and any(hit)
+
+
+def more(scene: dict, series: dict, folder: Path, names, key: str) -> list[str]:
+    """🔎 ปุ่ม "หาภาพเพิ่ม" ในคลิปอนิเมะ: ภาพอื่นของเรื่องที่ยังไม่เคยเสนอฉากนี้ (กดซ้ำ = ได้ชุดถัดไป)"""
+    s = {k: v for k, v in scene.items() if k in ("narration", "search", "image")}
+    old = _seen.setdefault(key, set())
+    if fill([s], series, folder, names, avoid=old) < 1:
+        return []
+    old.update(s["_srs"])
+    return s["options"]
+
+
+_seen: dict = {}
+
+
+def credit(series: dict) -> str:
+    return "\n".join(f"ภาพจาก {w['title']} © ผู้สร้าง/ผู้ถือลิขสิทธิ์ · {w['url']}" for w in series.get("works") or [])
+
+
+def of_shots(topic: str, shots: list[dict]) -> dict:
+    """คลิปยาว: เรื่องที่บททั้งคลิปพูดถึง (ต้องเป็นเรื่องหลักจริงๆ)"""
+    ls = [x for x in shots if not x.get("head") and (x.get("text") or "").strip()]
+    s = find("\n".join([str(topic or "")] + [x["text"] for x in ls]))
+    return s if is_main(s, ls) else {}

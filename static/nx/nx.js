@@ -728,6 +728,7 @@ function shotsPaint() {
 async function longCopy() {
   const b = q("#nxLCh"); let t = job.opts?.title || "";
   try { const c = await fetch(q("#shDlCh").href).then(r => r.ok ? r.text() : ""); t += "\n\n" + c.trim(); } catch (e) {}
+  if (job.pic_credit) t += "\n\n📷 " + job.pic_credit;
   if (job.music_credit) t += "\n\n" + job.music_credit;
   try { await navigator.clipboard.writeText(t.trim()); b.textContent = "ก๊อปแล้ว"; } catch (e) { b.textContent = "ก๊อปไม่ได้"; } setTimeout(() => b.textContent = "ก๊อปคำอธิบาย", 1800);
 }
