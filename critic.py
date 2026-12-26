@@ -47,7 +47,7 @@ WRITE = """คุณคือเจ้าของช่อง YouTube ไทย
 เขียนบทพากย์ใหม่ทั้งคลิป {n} ท่อน รวมประมาณ {ask} ตัวอักษร ท่อนละ 1-2 ประโยค ไม่เกิน {each} ตัวอักษร (hook กับ close ไม่เกิน 80) เรียงตามนี้
 1. hook: 1 ท่อน ตั้งคำถามหรือภาพที่ชวนอึ้งที่สุด ห้ามขึ้นต้นด้วย "คลิปนี้"
 2. fact: 2-3 ท่อน เฉพาะเรื่องที่น่าทึ่งที่สุดในคลิป ใช้ตัวเลข/ชื่อจริงจากคลิป ห้ามเล่าเรื่องที่คนรู้อยู่แล้ว
-3. answer: 2 ท่อน เป็นหัวใจของคลิป ท่อนแรกบอกว่าเกิดอะไรขึ้นก่อน ท่อนต่อมาบอกว่าจบยังไงและเพราะอะไร ตอบ "{promise}" ให้ชัดว่าเกิดอะไรขึ้น จบยังไง คนฟังต้องได้คำตอบโดยไม่ต้องเดา{gap}
+3. answer: 2 ท่อน เป็นหัวใจของคลิป ท่อนแรกเล่าว่าเกิดอะไรขึ้นก่อน คนในเหตุการณ์จะเห็นหรือเจออะไร ท่อนต่อมาเล่าช่วงพีคว่าจบยังไงและเพราะอะไร ตอบ "{promise}" ให้ชัดว่าเกิดอะไรขึ้น จบยังไง คนฟังต้องได้คำตอบโดยไม่ต้องเดา{gap}
 4. critique: 1-2 ท่อน วิจารณ์ "เนื้อหา" ที่คลิปเล่า อ้างสิ่งที่คลิปพูดจริง ตรงไหนน่าเชื่อ ตรงไหนน่าสงสัย หรือมุมไหนที่คลิปมองข้าม ห้ามบ่นเรื่องคลิปสั้น/ตัดจบ/ไม่เฉลย
 5. opinion: 1-2 ท่อน ความเห็นส่วนตัวของเราต่อ "ตัวเรื่อง" (ไม่ใช่ต่อคนทำคลิป) ขึ้นด้วยคำอย่าง "ส่วนตัวเรามองว่า" "ถ้าเป็นเรา" พร้อมเหตุผล เลือกข้างให้ชัด ไม่กลางๆ
 6. close: 1 ท่อนสั้น ถามคนดูด้วยคำถามเฉพาะของเรื่องนี้ ที่ตอบได้ด้วยประโยคเดียว
@@ -123,6 +123,7 @@ def look(segs: list[dict], title: str, dur: float, provider: str, cap: float = 6
         except Exception as e:
             print("🗣 เปิดวิกิพีเดียไม่ได้:", str(e)[:80])
     d["web"] = web
+    print("🗣 คำตอบที่หามาได้:", str(d.get("answer"))[:600])
     print(f"⏱ 🗣 คลิปสัญญา: {str(d.get('promise'))[:80]} · ต้นฉบับตอบ: {d.get('answered')} · ตัดจบกลางคัน: {d.get('cut_off')} · ยืนยันจาก {len(web)} แหล่ง · {time.time() - t0:.0f} วิ")
     return d
 
@@ -156,12 +157,14 @@ def faults(d: dict, chars: int, answer: bool) -> list[str]:
     if len(b) < 5:
         out.append(f"มีแค่ {len(b)} ท่อน ต้องอย่างน้อย 6")
     tot = sum(_n(x["narration"]) for x in b)
-    if tot < .72 * chars:
+    if tot < .8 * chars:
         out.append(f"บทสั้นไป ได้ {tot} จาก {chars} ตัวอักษร")
     if tot > 1.3 * chars:
         out.append(f"บทยาวไป ได้ {tot} จาก {chars} ตัวอักษร ให้ตัดท่อน " + " ".join(f"{i}({_n(x['narration'])})" for i, x in enumerate(b, 1) if _n(x["narration"]) > chars / len(b)) + " ให้สั้นลง")
     if answer and "answer" not in roles:
         out.append("ไม่มีท่อน answer ที่ตอบคำถาม")
+    elif answer and sum(_n(x["narration"]) for r, x in zip(roles, b) if r == "answer") < .2 * chars:
+        out.append(f"ท่อน answer ตอบห้วนไป ต้องเล่ารวมอย่างน้อย {int(.24 * chars)} ตัวอักษร: เกิดอะไรก่อน แล้วจบยังไง เพราะอะไร")
     if "critique" not in roles:
         out.append("ไม่มีท่อน critique ที่วิจารณ์คลิป")
     if not any(r in ("opinion", "critique") and OPINION.search(x["narration"]) for r, x in zip(roles, b)):
@@ -230,7 +233,7 @@ def improve(plan: dict, segs: list[dict], title: str, dur: float, target: float,
                     facts=" | ".join(map(str, d.get("facts") or [])) + (("\nบทความอ้างอิง: " + d["wiki"]) if d.get("wiki") else "") or "-",
                     doubts=" | ".join(map(str, d.get("doubts") or [])) or "- (หาเองจากคำถอดเสียง)",
                     want=f"ความเห็นที่เจ้าของช่องฝากไว้ ต้องอยู่ในท่อน opinion ตามความหมายเดิม: {want.strip()[:500]}\n" if want.strip() else "",
-                    text=txt, n=n, ask=chars, each=int(chars / n * 1.3), gap=gap)
+                    text=txt, n=n, ask=int(chars * 1.12), each=int(chars / n * 1.5), gap=gap)
         best, bad, fix, miss = None, ["x"] * 99, "", 1e9
         for turn in range(3):
             if left() < 14:

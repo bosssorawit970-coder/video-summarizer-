@@ -468,11 +468,35 @@ def transcribe(wav: Path, model_name: str, duration: float,
         return _transcribe(_load_whisper(model_name, force_cpu=True), wav, duration, progress)
 
 
+def _spoken(model, audio) -> str:
+    """ภาษาที่พูดในคลิป · เดิมบังคับไทยทุกคลิป → คลิปอังกฤษบางคลิปถอดได้แต่คำมั่ว AI เลยเขียนบทจากอะไรก็ไม่รู้
+    ฟัง 3 ช่วง (~1 วิ) · ยังเอนไปทางไทยไว้ก่อน (เสียงบอส/คลิปไทยปนคำอังกฤษ) · ไม่แน่ใจ = ไทยแบบเดิม"""
+    try:
+        import numpy as np
+        n, w = len(audio), 30 * 16000
+        at = [0] if n <= w else sorted({0, max(0, n // 2 - w // 2), max(0, int(n * .8) - w // 2)})
+        tot: dict[str, float] = {}
+        for a in at:
+            x = audio[a:a + w]
+            if float(np.abs(x).mean()) < 1e-4:
+                continue
+            for k, v in model.detect_language(x)[2]:
+                tot[k] = tot.get(k, 0.0) + float(v) / len(at)
+        best = max(tot, key=tot.get)
+        if best != "th" and tot[best] >= 0.5 and tot.get("th", 0) < 0.2:
+            print(f"👂 คลิปพูดภาษา {best} ({tot[best] * 100:.0f}%)")
+            return best
+    except Exception as e:
+        print("👂 เดาภาษาไม่ได้ (ใช้ไทย):", str(e)[:100])
+    return "th"
+
+
 def _transcribe(model, wav: Path, duration: float, progress: Progress) -> list[dict]:
     # ส่งเสียงเป็น array เอง ไม่ให้ faster-whisper ถอดไฟล์ผ่าน PyAV
     # (PyAV รุ่นใหม่ไม่รองรับ metadata_errors จนเกิด error)
-    segments, _ = model.transcribe(load_wav(wav), language="th", vad_filter=True,
-                                   beam_size=5)
+    audio = load_wav(wav)
+    lang = _spoken(model, audio)
+    segments, _ = model.transcribe(audio, language=lang, vad_filter=True, beam_size=5)
     out = []
     for s in segments:
         text = s.text.strip()
