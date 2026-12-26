@@ -605,7 +605,10 @@ def shot_len(video: Path, t: float, most: float = 8.0) -> float:
     if len(a) < 4:
         return 0.0
     d = np.abs(a[1:] - a[:-1]).mean((1, 2, 3))
+    lum = a.mean((1, 2, 3))
     for k in range(1, len(d)):
+        if lum[k] < 14 or lum[k] > 249:  # ค่อยๆ ดับเป็นจอดำ/ขาววาบ = จบฉากก่อนถึงตรงนั้น
+            return max(0.0, (k - 2) / fps)
         near = np.median(d[max(0, k - 5):k + 6])
         if d[k] > 14 and d[k] > 3.2 * near + 4:
             return (k + 1) / fps - .04
@@ -800,15 +803,17 @@ def assign(S: np.ndarray, cand: list[list[int]], ai: dict[int, list[int]], fr: l
 
 
 def _texty(f: dict, d: float) -> bool:
-    """กลางฉาก/ท้ายฉากมีตัวหนังสือฝังไหม"""
+    """กลางฉาก/ท้ายฉากมีตัวหนังสือฝัง หรือกลายเป็นจอดำไหม"""
     from io import BytesIO
     from PIL import Image
-    for q in (.5, .92):
+    for q in (.35, .7, .95):
         try:
             b = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{f['t'] + d * q:.2f}", "-i", str(f["video"]), "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", "-f", "image2pipe", "-c:v", "mjpeg", "-"],
                                capture_output=True, timeout=20).stdout
             with Image.open(BytesIO(b)) as im:
                 im = im.convert("RGB")
+                if not 14 <= float(np.asarray(im.convert("L")).mean()) <= 249:  # จอดำ/ขาวล้วนกลางฉาก
+                    return True
                 if _has_text(im.convert("L")) or _has_text(np.asarray(im).max(2)):
                     return True
         except Exception:
