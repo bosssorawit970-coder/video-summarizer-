@@ -670,7 +670,8 @@ def auto_urls(lines: list[str], title: str = "", provider: str = "gemini", n_vid
                  "channel logos. Write DIFFERENT queries (other wording, the local language, 'raw footage', 'original').\n")
     try:
         progress(2, "AI คิดคำค้นหาคลิป" + (" (รอบสอง)" if retry else ""))
-        data = P._parse_json(P.ask_ai(provider, QUERY_PROMPT.format(n=4, title=title or "-", script=script, extra=extra)))
+        with P.picture_words():
+            data = P._parse_json(P.ask_ai(provider, QUERY_PROMPT.format(n=4, title=title or "-", script=script, extra=extra)))
         queries = [str(q).strip()[:100] for q in data.get("queries") or [] if str(q).strip()][:4]
         _LAST_Q[:] = queries
     except Exception as e:

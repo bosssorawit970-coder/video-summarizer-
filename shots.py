@@ -155,7 +155,8 @@ def suggest(shots: list[dict], provider: str, title: str = "", progress=lambda p
         data = {}
         for t in range(2):  # เคยพลาดชุดแรกชุดเดียว → 35 ช็อตแรกไม่มีคำค้นภาพเลย
             try:
-                data = P._parse_json(P.ask_ai(provider, SUGGEST_PROMPT.format(title=title or "-", shots=lines)))
+                with P.picture_words():
+                    data = P._parse_json(P.ask_ai(provider, SUGGEST_PROMPT.format(title=title or "-", shots=lines)))
                 if data.get("shots"):
                     break
             except Exception as e:

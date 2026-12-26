@@ -740,16 +740,54 @@ def _gpu_busy_painting() -> bool:
         return False
 
 
+@_ctx
+def picture_words():
+    """🔎 งานคิดคำค้น/คำบรรยายภาพ: Gemini ก่อนเสมอ · ช้า/ล่ม → รุ่นใหญ่ในคอม (ตาสำรอง 9B) ก่อน แล้วค่อยรุ่นเล็ก
+    (เดิมตกไปที่รุ่นเล็ก 4B ซึ่งแปลบทไทยผิดบ่อย: กีวี → "แอปเปิล/ตลาดในไทย" ภาพเลยไม่ตรงทั้งคลิป)"""
+    old = getattr(_GQ, "strong", False)
+    _GQ.strong = True
+    try:
+        yield
+    finally:
+        _GQ.strong = old
+
+
+def answered_by() -> str:
+    """ใครตอบคำถามล่าสุดในเธรดนี้: gemini / big (รุ่นใหญ่ในคอม) / small (รุ่นเล็กในคอม) / claude"""
+    return getattr(_GQ, "by", "")
+
+
+def _ask_local(prompt: str, timeout: float) -> str:
+    """AI ในคอม: งานคิดคำค้นภาพ → รุ่นใหญ่ก่อน (ไม่มี/ไม่ทัน/ตอบเพี้ยน → รุ่นเล็กเหมือนเดิม)"""
+    import time as _t
+    t0 = _t.time()
+    if getattr(_GQ, "strong", False):
+        try:
+            import eyes as EY
+            if EY.ready():
+                out = EY.ask(prompt, None, timeout=max(30, min(timeout, 150)))
+                _parse_json(out)
+                _GQ.by = "big"
+                return out
+        except Exception as e:
+            print("👀 รุ่นใหญ่ในคอมคิดคำค้นไม่ได้ → ใช้รุ่นเล็ก:", str(e)[:120])
+        timeout = max(30, timeout - (_t.time() - t0))  # ⏱ สองรุ่นรวมกันไม่เกินเพดานเดิม (+30 วิ)
+    out = _ask_ollama(prompt, timeout=timeout)
+    _GQ.by = "small"
+    return out
+
+
 def _ask_gemini(prompt: str, extra_parts: list | None = None, lite_first: bool = False) -> str:
     """🦙 Gemini + Ollama ช่วยกัน:
     · งานเล็ก (lite_first) ที่เป็นข้อความล้วน → Ollama ในเครื่องก่อน (ประหยัดโควตา Gemini) · ช้า/ตอบเพี้ยน → Gemini
     · งานใหญ่ (เขียนบท) → Gemini ก่อน · Gemini ล่ม/โควตาเต็ม/เน็ตสะดุด → Ollama สำรอง งานไม่พังกลางทาง
     · งานที่ต้องดูภาพ → Gemini เท่านั้น (Ollama รุ่นข้อความดูภาพไม่ได้)"""
     text_only = not extra_parts
-    if text_only and lite_first and not _gpu_busy_painting() and ollama_model():
+    if text_only and lite_first and not getattr(_GQ, "strong", False) and not _gpu_busy_painting() and ollama_model():
         try:
             out = _ask_ollama(prompt, timeout=OLLAMA_SMALL_TIMEOUT)
             _parse_json(out)  # ตอบ JSON เพี้ยน → ไป Gemini
+            _GQ.by = "small"
             return out
         except Exception as e:
             print("🦙 Ollama ตอบงานเล็กไม่ได้ ใช้ Gemini แทน:", str(e)[:120])
@@ -759,12 +797,16 @@ def _ask_gemini(prompt: str, extra_parts: list | None = None, lite_first: bool =
             raise RuntimeError("เกินเพดานเวลาที่ให้ Gemini แล้ว")
         if extra_parts and lite_first and gemini_down():
             raise RuntimeError("Gemini เพิ่งล่ม — ข้ามไปใช้ตัวสำรองในคอม")
-        return _ask_gemini_core(prompt, extra_parts, lite_first)
+        if text_only and getattr(_GQ, "strong", False) and lite_first and gemini_down():
+            raise RuntimeError("Gemini เพิ่งล่ม — ข้ามไปใช้ AI ในคอม")
+        out = _ask_gemini_core(prompt, extra_parts, lite_first)
+        _GQ.by = "gemini"
+        return out
     except Exception as e:
         if text_only and ollama_model():
             print("🦙 Gemini ใช้ไม่ได้ตอนนี้ → ใช้ Ollama ในเครื่องแทน:", str(e)[:150])
             try:
-                return _ask_ollama(prompt, timeout=45 if _quick() else 90 if _time_left() is not None else 600)
+                return _ask_local(prompt, 45 if _quick() else 90 if _time_left() is not None else 600)
             except Exception as e2:
                 print("🦙 Ollama ก็ใช้ไม่ได้:", str(e2)[:120])
         raise
@@ -934,10 +976,11 @@ def _gemini_post(model: str, body: bytes, key: str) -> dict:
 def ask_ai(provider: str, prompt: str) -> str:
     """ส่งคำสั่งให้ AI ที่เลือก: claude / gemini / ollama"""
     if provider == "claude":
+        _GQ.by = "claude"
         return _ask_claude(prompt)
     if provider == "gemini":
         return _ask_gemini(prompt)
-    return _ask_ollama(prompt)
+    return _ask_local(prompt, 900)
 
 
 POST_TAGS = {

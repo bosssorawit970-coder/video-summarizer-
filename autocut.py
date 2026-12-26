@@ -788,7 +788,7 @@ def _main_subject(topic: str, lines: list[str]) -> dict:
         return _SUBJECT[topic]
     out = {"subject": "", "photo": ""}
     try:
-        with P.gemini_deadline(30):
+        with P.picture_words(), P.gemini_deadline(30):
             d = P._parse_json(P._ask_gemini(SUBJECT_PROMPT.format(topic=topic, lines="\n".join(lines[:40])[:3000]),
                                             lite_first=True))
         out = {"subject": str(d.get("subject") or "")[:200], "photo": str(d.get("photo") or "")[:60]}
@@ -843,9 +843,10 @@ def _fill_mixed(scenes: list[dict], sc: list[dict], sd: Path, topic: str, progre
         grp = want[g:g + 30]
         items = "\n".join(f'{k + 1}. {sc[i]["text"][:200]} | hint: {sc[i].get("search", "")[:80]}' for k, i in enumerate(grp))
         try:
-            data = P._parse_json(P._ask_gemini(MIX_PROMPT.format(topic=topic, items=items,
-                                                                 subject=subj["subject"] or "(work it out from the topic)"),
-                                               lite_first=True))
+            with P.picture_words(), P.gemini_deadline(40):
+                data = P._parse_json(P._ask_gemini(MIX_PROMPT.format(topic=topic, items=items,
+                                                                     subject=subj["subject"] or "(work it out from the topic)"),
+                                                   lite_first=True))
             for it in data.get("shots") or []:
                 k = int(it.get("id", 0)) - 1
                 if 0 <= k < len(grp):

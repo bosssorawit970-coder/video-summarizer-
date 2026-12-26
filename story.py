@@ -712,9 +712,17 @@ def _long_scenes(chs: list[dict], provider: str, title: str, summary: str, chapt
     return plan
 
 
-def _ask(provider: str, prompt: str) -> dict:
+def _ask(provider: str, prompt: str, pics: bool = False) -> dict:
+    if pics:  # 🔎 งานคิดภาพ: Gemini ล่ม → รุ่นใหญ่ในคอมแทนรุ่นเล็ก
+        with P.picture_words():
+            return P._parse_json(P.ask_ai(provider, prompt))
     raw = P.ask_ai(provider, prompt)
     return P._parse_json(raw)
+
+
+def _by_local() -> bool:
+    """คำตอบล่าสุดมาจาก AI ในคอม (ไม่ใช่ Gemini/Claude) → คำค้นภาพต้องตรวจซ้ำกับบท (seek.py)"""
+    return P.answered_by() in ("big", "small")
 
 
 import threading  # noqa: E402
@@ -729,7 +737,8 @@ def fill_visuals(plan: dict, provider: str, one_by_one: bool = True) -> None:
     topic = characters = ""
     try:
         data = _ask(provider, VISUAL_PROMPT.format(n=len(scenes), graphic_rules=_graphic_rules(), mood_rules=MOOD_RULES, badge_rules=_badge_rules(), scenes=(getattr(FACTS, "t", "") or "") + "\n".join(
-            f"Scene {i + 1}: {s['narration']}" for i, s in enumerate(scenes))))
+            f"Scene {i + 1}: {s['narration']}" for i, s in enumerate(scenes))), pics=True)
+        loc = _by_local()
         topic = str(data.get("topic") or "")[:300]
         characters = str(data.get("characters") or "")[:300]
         got = [v for v in data.get("scenes", []) if isinstance(v, dict)]
@@ -738,6 +747,8 @@ def fill_visuals(plan: dict, provider: str, one_by_one: bool = True) -> None:
                 s["headline"] = P.clean_text(str(v.get("headline", "")))[:40]
                 s["image"] = str(v.get("image", "")).strip()[:400]
                 s["search"] = str(v.get("search", "")).strip()[:60]
+                if loc:
+                    s["_loc"] = 1
                 s["graphic"] = G.clean(v.get("graphic"), s["narration"])
                 s["mood"] = str(v.get("mood") or "")
                 s.update(_badges(v, s["narration"]))
@@ -759,7 +770,9 @@ def fill_visuals(plan: dict, provider: str, one_by_one: bool = True) -> None:
             v = _ask(provider, SCENE_PROMPT.format(
                 topic=topic, narr=s["narration"],
                 prev=scenes[i - 1]["narration"] if i else "(start of video)",
-                next=scenes[i + 1]["narration"] if i + 1 < len(scenes) else "(end of video)"))
+                next=scenes[i + 1]["narration"] if i + 1 < len(scenes) else "(end of video)"), pics=True)
+            if _by_local():
+                s["_loc"] = 1
             s["image"] = str(v.get("image", "")).strip()[:400]
             s["search"] = s["search"] or str(v.get("search", "")).strip()[:60]
             s["headline"] = s["headline"] or P.clean_text(str(v.get("headline", "")))[:40]
@@ -824,6 +837,7 @@ def _rewrite_once(text: str, provider: str, target: float, extra: str = "") -> d
         prompt = STORY_PROMPT.format(target=int(target), n=n, text=text, graphic_rules=_graphic_rules(), mood_rules=MOOD_RULES, badge_rules=_badge_rules(),
                                      extra=extra, budget=budget, per_scene=max(40, min(110, budget // n)))
         raw = P.ask_ai(provider, prompt)
+        loc = _by_local()
         data = P._parse_json(raw)
         scenes = []
         for s in data.get("scenes", []):
@@ -833,7 +847,7 @@ def _rewrite_once(text: str, provider: str, target: float, extra: str = "") -> d
                                "image": str(s.get("image", "")).strip()[:300] or GENERIC_IMAGES[0], "img": "",
                                "search": str(s.get("search", "")).strip()[:60],
                                "graphic": G.clean(s.get("graphic"), narr), "mood": str(s.get("mood") or ""),
-                               **_badges(s)})
+                               **({"_loc": 1} if loc else {}), **_badges(s)})
         if scenes:
             cut = fit_length(scenes, budget)
             plan = {"title": str(data.get("title", "")), "summary": str(data.get("summary", "")), "scenes": scenes}
@@ -1895,7 +1909,8 @@ def diversify_images(plan: dict, scene_dir: Path, progress=None, max_scenes: int
     queries: dict[int, list[str]] = {}
     try:
         items = "\n".join(f'{k + 1}. {scenes[k].get("narration", "")[:220]}' for k in dup)
-        data = P._parse_json(P._ask_gemini(ALT_QUERY_PROMPT.format(topic=topic, items=items), lite_first=True))
+        with P.picture_words(), P.gemini_deadline(25):
+            data = P._parse_json(P._ask_gemini(ALT_QUERY_PROMPT.format(topic=topic, items=items), lite_first=True))
         for it in data.get("scenes") or []:
             k = int(it.get("id", 0)) - 1
             qs = [str(q).strip()[:60] for q in it.get("queries") or [] if str(q).strip()]

@@ -559,6 +559,12 @@ def _analyze_story(jid: str) -> dict:
         plan = ST.make_story_plan(text, o["provider"], o["target_seconds"],
                                   "rewrite" if rewrite else "verbatim", graphics=o.get("graphics", True), extra=extra,
                                   strict=bool(source), longform=bool(o.get("longform")))
+    if o["provider"] != "none":
+        try:  # 🔎 คำค้นจาก AI ในคอม (Gemini ช้า/ล่ม) หรือมีพิรุธ → ตรวจกับบทก่อนหาภาพ (ปกติ 0 วิ · เพดาน 75 วิ)
+            import seek as SK
+            SK.fix(plan, ST.FACTS.t or "", lambda m: save(jid, step="plan", progress=18, message=m), provider=o["provider"])
+        except Exception as e:
+            print("🔎 ตรวจคำค้นภาพไม่ได้:", str(e)[-150:])
     if source:
         plan["source"] = {k: source[k] for k in ("site", "url", "title")}
     if o.get("editorial"):  # 📰 สารคดีนิตยสาร: ทุกฉากใช้ภาพจริง (Wikimedia Commons ก่อน) ไม่ให้ AI วาดหน้าคนจริง
