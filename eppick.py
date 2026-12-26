@@ -193,11 +193,14 @@ def _arcs_text(arcs: list[dict]) -> str:
 
 def arcs_of(eps: list[dict], title: str, memo: Path, cap: float = 60) -> list[dict]:
     """เรื่องนี้แบ่งเป็นภาคอะไร ตอนไหนถึงไหน (ถามครั้งเดียวต่อเรื่อง จำไว้ใช้กับคลิปต่อไป) · ไม่ได้ = []"""
-    try:
-        if memo.is_file():
-            return json.loads(memo.read_text(encoding="utf-8"))
-    except Exception:
-        pass
+    old: list[dict] = []
+    for f in (memo, memo.with_suffix(".local.json")):  # ของ Gemini ใช้เลย · ของ AI ในคอม = เก็บไว้สำรอง ลองถาม Gemini ใหม่
+        try:
+            old = old or json.loads(f.read_text(encoding="utf-8")) if f.is_file() else old
+            if old and f is memo:
+                return old
+        except Exception:
+            pass
     top, t0 = eps[-1]["n"], time.time()
 
     def ok(d: dict) -> list[dict]:
@@ -215,7 +218,7 @@ def arcs_of(eps: list[dict], title: str, memo: Path, cap: float = 60) -> list[di
     def local() -> dict:
         import eyes as EY
         return P._parse_json(EY.ask(text(max(0, min(110, 26000 // len(eps) - 60))), None, timeout=cap + 30)) if EY.ready() else {}
-    fs = [ex.submit(lambda: _gem(text(max(60, min(200, 40000 // len(eps)))), None, cap)), ex.submit(local)]
+    fs = [ex.submit(lambda: _gem(text(max(60, min(200, 40000 // len(eps)))), None, cap)), ex.submit((lambda: {"arcs": old}) if old else local)]
     ex.shutdown(wait=False)
     for f, by in zip(fs, ("Gemini", "AI ในคอม")):  # Gemini ก่อน · ล่ม = ใช้ของ AI ในคอมที่ถามคู่กันไว้
         try:
@@ -226,14 +229,17 @@ def arcs_of(eps: list[dict], title: str, memo: Path, cap: float = 60) -> list[di
             print(f"⏱ 📺 แบ่งภาคได้ {len(got)} ภาค ({by}) {time.time() - t0:.0f} วิ: " + " · ".join(f"{a['name'][:28]} {a['from']}-{a['to']}" for a in got))
             try:
                 memo.parent.mkdir(parents=True, exist_ok=True)
-                memo.write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
+                (memo if by == "Gemini" else memo.with_suffix(".local.json")).write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
             except OSError:
                 pass
             break
     return got
 
 
-def _gem(pr: str, parts: list | None, cap: float, big: bool = False, each: float = 26) -> dict:
+_SLOW: dict[str, float] = {}
+
+
+def _gem(pr: str, parts: list | None, cap: float, each: float = 26) -> dict:
     """ถาม Gemini แบบไม่รอค้าง: รอบละไม่เกิน each วิ ไม่ตอบ/503 = สลับรุ่นลองใหม่ทันที (ช่วงค่ำรุ่นเดียวค้างทีละ 60 วิ ทั้งที่รุ่นข้างๆ ตอบใน 8 วิ)"""
     import os
     import urllib.error
@@ -245,14 +251,13 @@ def _gem(pr: str, parts: list | None, cap: float, big: bool = False, each: float
                        "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"}}).encode()
     while (left := cap - (time.time() - t0)) > 6:
         ms = list(P.gemini_models() or P.GEMINI_FALLBACK)
-        lite, full = [m for m in ms if "lite" in m][:2], [m for m in ms if "lite" not in m][:2]
-        seq = (full[:1] if big else []) + lite + lite + full
-        if not seq:
+        ms = [m for m in ms if "lite" in m][:3] + [m for m in ms if "lite" not in m][:1]
+        if not ms:
             raise RuntimeError("โควตา Gemini วันนี้หมดทุกรุ่น")
-        m = seq[k % len(seq)]
+        m = min(ms, key=lambda x: (time.time() - _SLOW.get(x, 0) < 90, _SLOW.get(x, 0), ms.index(x)))  # รุ่นที่เพิ่งค้าง/503 ไว้ทีหลัง
         k += 1
         try:
-            with P.gemini_quick(), P.gemini_deadline(min(left, each * (1.6 if m in full else 1))):
+            with P.gemini_quick(), P.gemini_deadline(min(left, each)):
                 d = P._gemini_post(m, body, key)
             text = "".join(p.get("text", "") for p in (((d.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []))
             out = P._parse_json(text)
@@ -261,6 +266,7 @@ def _gem(pr: str, parts: list | None, cap: float, big: bool = False, each: float
             last = "ตอบผิดรูปแบบ"
         except urllib.error.HTTPError as e:
             last = f"{m} {e.code}"
+            _SLOW[m] = time.time()
             if e.code == 429 and "perday" in str(getattr(e, "_raw", "")).lower().replace("_", ""):
                 P._gemini_spent[m] = P._pt_today()
             elif e.code in (400, 401, 403):
@@ -268,6 +274,7 @@ def _gem(pr: str, parts: list | None, cap: float, big: bool = False, each: float
             time.sleep(min(3 if e.code != 429 else 8, max(0, left - 6)))
         except Exception as e:
             last = str(e)[:80]
+            _SLOW[m] = time.time()
     raise RuntimeError(f"Gemini ไม่ตอบใน {cap:.0f} วิ ({k} ครั้ง · {last})")
 
 
@@ -319,7 +326,7 @@ def _mix(got: dict[int, dict], lines: list[str], qs: list[str], names: list[list
         inn = (lambda e: a["from"] <= e <= a["to"]) if a else (lambda e: True)
         for r, e in enumerate(g.get("eps") or []):
             sc[e] += (1.0, .8, .65)[r] * (.55 if rare[i] and not rare[i] & text[e] else 1) * (1 if inn(e) else .45)
-        b = sorted(((v, e) for v, e in zip(B[i], no) if inn(e)), reverse=True)[:3]
+        b = sorted(((v * (1 if inn(e) else .6), e) for v, e in zip(B[i], no)), reverse=True)[:3]
         for r, (v, e) in enumerate(b):
             if v > max(1.5, .45 * b[0][0]):
                 sc[e] += (.75, .55, .4)[r]
@@ -339,14 +346,14 @@ def _mix(got: dict[int, dict], lines: list[str], qs: list[str], names: list[list
 def plan(lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict], have: set[int], title: str, cap: float = 110, ask=None, memo: Path | None = None, arcs: list[dict] | None = None) -> dict:
     """→ {"eps": [[เลขตอน]] ต่อประโยค, "see": [คำบรรยายภาพอังกฤษ], "ai": กี่ประโยคที่ AI ตอบ}"""
     ok, arcs = [e for e in eps if e["n"] in have], arcs or []
-    room = max(90, min(330, 60000 // max(1, len(ok))))
+    room = max(80, min(240, 36000 // max(1, len(ok))))
     ep = "\n".join(f"E{e['n']} | {e['title'][:60]} | {e['syn'][:room]}" for e in ok)
     got: dict[int, dict] = {}
     t0 = time.time()
     sig = {}
     try:  # แผนที่ Gemini ตอบไว้รอบก่อน (บทเดิม) → ใช้ต่อ ไม่ถามซ้ำ
         sig = json.loads(memo.read_text(encoding="utf-8")) if memo and memo.is_file() else {}
-        got.update({i: v for i, t in enumerate(lines) if (v := sig.get(t))})
+        got.update({i: v for i, t in enumerate(lines) if (v := sig.get(t)) and "arc" in v})
     except Exception:
         sig = {}
     loc: dict[int, dict] = {}
@@ -364,7 +371,7 @@ def plan(lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict
             try:
                 ln = "\n".join(f"{'*' if q in b else ' '} L{q + 1}. {lines[q][:200]}" for q in range(max(0, b[0] - 12), min(len(lines), b[-1] + 5)))
                 pr = PLAN.format(title=title, eps=ep, lines=ln, arcs=_arcs_text(arcs))
-                g = _read(ask(pr) if ask else _gem(pr, None, left, big=not k), b, have)
+                g = _read(ask(pr) if ask else _gem(pr, None, left), b, have)
                 got.update(g)
                 if len(g) >= 0.6 * len(b):
                     return
@@ -410,17 +417,25 @@ def _topics_local(lines: list[str], title: str, got: dict, out: dict, until: flo
     if not EY.ready():
         return
     bl = [list(range(a, min(len(lines), a + 12))) for a in range(0, len(lines), 12)]
-    for b in bl[1::2] + bl[::2]:  # สลับช่วง: เวลาไม่พอก็ยังมีคำตอบกระจายทั้งบท
+    todo = bl[1::2] + bl[::2]  # สลับช่วง: เวลาไม่พอก็ยังมีคำตอบกระจายทั้งบท
+    while todo:
+        b = todo.pop(0)
         if all(i in got for i in b):
             continue
-        if until - time.time() < 14:
+        if until - time.time() < 12:
             break
         ln = "\n".join(f"{'*' if q in b else ' '} L{q + 1}. {lines[q][:170]}" for q in range(max(0, b[0] - 3), b[-1] + 1))
         try:
             d = P._parse_json(EY.ask(TOPIC.format(title=title, lines=ln, arcs=_arcs_text(arcs)), None, timeout=min(60, until - time.time())))
-            out.update(_read(d, b, set()))
+            g = _read(d, b, set())
         except Exception as e:
             print("📺 AI ในคอมอ่านบทพลาดหนึ่งช่วง:", str(e)[:120])
+            continue
+        if len(g) < len(b) and len(b) > 4:  # ตอบไม่ครบ = มักข้ามไปหนึ่งประโยคแล้วเลขเลื่อนทั้งชุด (ซันซัสไปอยู่ประโยคก่อนหน้า) → ถามใหม่ทีละครึ่ง
+            h = len(b) // 2
+            todo[:0] = [b[:h], b[h:]]
+            continue
+        out.update(g)
 
 
 def budget(pl: list[list[int]], lens: list[float], n: int) -> list[int]:
@@ -955,7 +970,7 @@ def run(d: Path, sh: list[dict], urls: list[str], title: str, series: dict | Non
     names = [[w["chars"][k]["name"] for k in g] for g in nm]
     must = [q for q, _ in CC.needs(nm)]
     wid = (series or {}).get("works", [{}])[0]
-    arcs = arcs_of(eps, wid.get("title") or title, store / f"arcs_{'tm' if wid.get('film') else 'al'}_{wid.get('id')}.json", 60)
+    arcs = arcs_of(eps, wid.get("title") or title, store / f"arcs_{'tm' if wid.get('film') else 'al'}_{wid.get('id')}.json", 45)
     pl = plan(lines, qs, names, eps, set(no), title, min(110, left() * .15), memo=d / "ep_plan.json", arcs=arcs)
     try:
         import eyes as EY
