@@ -4,7 +4,7 @@
 2. refs(): ภาพหน้าตัวละครทางการ → ภาพอ้างอิงให้ AI เทียบหน้า แทนการเดา
 3. gate(): ด่านสุดท้ายก่อนตัดต่อ — ประโยคที่เอ่ยชื่อใคร ภาพต้องมีคนนั้น · ผิด = สลับเป็นภาพที่มีคนนั้น → ภาพทางการของตัวละคร
 ไม่แตะ: ช็อตที่ปักหมุด · ช็อตกราฟิก · ประโยคที่ไม่ได้เอ่ยชื่อ
-⏱ ราว 20–60 วิ เพดาน 100 วิ ครั้งเดียวต่องาน · AI ใช้ไม่ได้ = ใช้ของเดิม"""
+⏱ ราว 30–90 วิ เพดาน 150 วิ ครั้งเดียวต่องาน · AI ใช้ไม่ได้ = ใช้ของเดิม"""
 from __future__ import annotations
 
 import hashlib
@@ -31,15 +31,25 @@ Copy "word" exactly as written in the line. Names only: no titles, organisations
 Also "looks": for every character named in the lines, how he or she looks in the TV anime for most of the story: age group first (baby, small child, teenager, adult), hair, clothes, props; max 14 words, only if you really know.
 Reply JSON only: {{"names": [{{"word": "...", "id": 3}}], "looks": {{"3": "..."}}}}"""
 
-WHO = """You check the pictures of a finished video about "{title}". Every tile has a yellow code.
-R tiles are official portraits, they are proof of who is who. A portrait may show a character older or younger than in most of the show; both count:
+WHO = """You check the pictures of a finished video about "{title}".
+The first sheets hold R tiles: official pictures of each character (two pictures side by side when available), they are proof of who is who:
 {refs}
-For every T tile compare face, eyes, hair style AND hair colour, age, scars and clothes with the R portraits (the art style can differ, the design does not).
-"who": ids of characters that are clearly recognisable and large enough for a viewer to notice, most prominent first.
-"else": true when a prominent character is nobody from the R portraits.
+The other sheets hold T tiles (code in the yellow label, top left of each tile): pictures from the video.
+Work tile by tile, never mix up the codes. For every T tile:
+"see": what is really in THIS tile: hair colour and style, age, clothes, hat, weapon, scars (max 12 words);
+"who": ids of the characters whose hair, eyes, scars, clothes and props in "see" match an R tile, most prominent first; large enough for a viewer to notice.
+Dark-haired men are easily confused: check scars on the face, feathers, guns, hair length, uniform before naming one. Not sure = leave the id out.
 "group": true when more than 4 characters share the picture about equally.
-Two characters with the same hair colour are still different people. Not sure = leave the id out. Do not report R tiles.
-Reply JSON only: {{"tiles": {{"T1": {{"who": ["A3"], "else": false, "group": false}}}}}}"""
+Do not report R tiles.
+Reply JSON only: {{"tiles": {{"T1": {{"see": "...", "who": ["A3"], "group": false}}}}}}"""
+
+PAIR = """Identity check for a video about "{title}". Every tile has a yellow code and TWO halves:
+LEFT = official picture(s) of one character, RIGHT = a picture from the video.
+{names}
+For every code: "right" = who or what is in the right half (hair, scars, clothes, hat, weapon, age; max 12 words);
+"same" = true only when the character of the LEFT half is clearly visible in the RIGHT half. Different hair colour, missing scars or another outfit AND another face = false.
+The same character as a child or an adult counts. A tiny figure in the background does not count.
+Reply JSON only: {{"tiles": {{"Q1": {{"right": "...", "same": false}}}}}}"""
 
 
 def _pic(f: Path) -> Path:
@@ -124,22 +134,55 @@ def named(lines: list[str], w: dict, cap: float = 25, ask=None) -> list[list[int
     return out
 
 
-def refs(w: dict, ks: list[int], folder: Path, n0: int = 0, cap: float = 15) -> list[dict]:
-    """ภาพหน้าทางการของตัวละครที่บทเอ่ยถึง → [{code, img, k}]"""
+def _face2(c: dict):
+    """ภาพตัวละครจาก Kitsu (ภาพจากอนิเมะจริง ชัดกว่าภาพวาดมังงะ) · ไม่เจอชื่อเดียวกันเป๊ะ = None"""
+    import json
+    import urllib.parse
+    import urllib.request
     import series as SR
+    if "_pic2" not in c:
+        c["_pic2"] = ""
+        q = urllib.parse.urlencode({"filter[name]": c["name"], "page[limit]": 5})
+        with urllib.request.urlopen(urllib.request.Request("https://kitsu.io/api/edge/characters?" + q, headers={**SR.UA, "Accept": "application/vnd.api+json"}), timeout=8) as r:
+            for x in json.loads(r.read()).get("data") or []:
+                a = x.get("attributes") or {}
+                if _key(a.get("canonicalName") or "") == _key(c["name"]) and (a.get("image") or {}).get("original"):
+                    c["_pic2"] = a["image"]["original"]
+                    break
+    return SR._get(c["_pic2"], 8) if c["_pic2"] else None
+
+
+def refs(w: dict, ks: list[int], folder: Path, n0: int = 0) -> list[dict]:
+    """ภาพทางการของตัวละครที่บทเอ่ยถึง → [{code, img (สองภาพข้างกัน ไว้เทียบหน้า), one (ภาพเดี่ยว ไว้ขึ้นคลิป), k}]"""
+    import series as SR
+    from PIL import Image
     folder.mkdir(parents=True, exist_ok=True)
 
     def one(k):
-        try:
-            f = folder / f"ref_{k}.jpg"
-            if not f.is_file():
-                SR._get(w["chars"][k]["pic"], 8).save(f, quality=90)
-            return {"k": k, "img": f}
-        except Exception:
+        c, ims = w["chars"][k], []
+        for get in (lambda: _face2(c), lambda: SR._get(c["pic"], 8)):
+            try:
+                im = get()
+                if im is not None:
+                    ims.append(im)
+            except Exception:
+                pass
+        if not ims:
             return None
-    ks = [k for k in ks if w["chars"][k].get("pic")][:16]
+        f, g = folder / f"ref_{k}.jpg", [folder / f"face_{k}_{q}.jpg" for q in range(len(ims))]
+        for im, q in zip(ims, g):
+            im.save(q, quality=92)
+        h = 400
+        ims = [im.resize((max(1, round(im.width * h / im.height)), h)) for im in ims]
+        sh = Image.new("RGB", (sum(im.width for im in ims) + 6 * (len(ims) - 1), h), "white")
+        x = 0
+        for im in ims:
+            sh.paste(im, (x, 0))
+            x += im.width + 6
+        sh.save(f, quality=90)
+        return {"k": k, "img": f, "one": g}
     with ThreadPoolExecutor(6) as ex:
-        got = [x for x in ex.map(one, ks) if x]
+        got = [x for x in ex.map(one, [k for k in ks if w["chars"][k].get("pic")][:16]) if x]
     return [{**x, "code": f"R{n0 + i + 1}"} for i, x in enumerate(got)]
 
 
@@ -173,17 +216,17 @@ def merge(cast: dict, who: dict, texts: list[str], w: dict, folder: Path, n0: in
 
 
 def identify(files: list[Path], w: dict, rf: list[dict], cap: float = 60, ask=None) -> dict[str, dict]:
-    """ภาพในคลิป → {ชื่อไฟล์: {"who": [เลขตัวละคร], "else", "group"}} เทียบกับภาพทางการ"""
+    """ภาพในคลิป → {ชื่อไฟล์: {"who": [เลขตัวละคร], "group"}} เทียบกับภาพทางการ"""
     import footage as FT
     ask = ask or _ask
     rl = "\n".join(f"{x['code']} = A{x['k']} {w['chars'][x['k']]['name']}" + (f" (in the show: {w['chars'][x['k']]['look']})" if w["chars"][x["k"]].get("look") else "") for x in rf)
     rt = [{"code": x["code"], "img": x["img"]} for x in rf]
-    bl = [files[i:i + 24] for i in range(0, len(files), 24)]
+    bl = [files[i:i + 18] for i in range(0, len(files), 18)]
 
     def one(b):
         try:
             tiles = [{"code": f"T{i + 1}", "img": _pic(f)} for i, f in enumerate(b)]
-            d = ask(WHO.format(title=w["title"], refs=rl), FT._sheets(rt + tiles, 3, 480), cap).get("tiles") or {}
+            d = ask(WHO.format(title=w["title"], refs=rl), FT._sheets(rt, 3, 480) + FT._sheets(tiles, 3, 480), cap).get("tiles") or {}
         except Exception as e:
             print("🎭 ดูหน้าตัวละครไม่ได้หนึ่งชุด:", str(e)[:100])
             return {}
@@ -194,11 +237,51 @@ def identify(files: list[Path], w: dict, rf: list[dict], cap: float = 60, ask=No
                 continue
             ids = [int(q[1:]) for q in (str(x).strip().upper() for x in v.get("who") or []) if re.fullmatch(r"A\d+", q)]
             got[b[int(m[1]) - 1].name] = {"who": [k for k in dict.fromkeys(ids) if any(x["k"] == k for x in rf)],
-                                          "else": v.get("else") is True, "group": v.get("group") is True}
+                                          "group": v.get("group") is True}
         return got
     out: dict = {}
-    with ThreadPoolExecutor(3) as ex:
+    with ThreadPoolExecutor(4) as ex:
         for g in ex.map(one, bl):
+            out.update(g)
+    return out
+
+
+def pairs(todo: list[tuple[int, Path]], w: dict, rf: list[dict], wd: Path, cap: float = 40, ask=None) -> dict[tuple[int, str], bool]:
+    """🔍 เทียบทีละคู่ภาพใหญ่: ภาพทางการ | ภาพในคลิป → คนเดียวกันไหม (อ่านรหัสสลับกันยากกว่าดูทีเดียวหลายสิบภาพ)"""
+    import footage as FT
+    from PIL import Image
+    wd.mkdir(parents=True, exist_ok=True)
+    ask, face, out = ask or _ask, {x["k"]: x["img"] for x in rf}, {}
+    todo = [q for q in dict.fromkeys(todo) if q[0] in face]
+
+    def one(b):
+        tiles, nm = [], []
+        for i, (k, f) in enumerate(b):
+            try:
+                with Image.open(face[k]) as a, Image.open(_pic(f)) as c:
+                    a, c = a.convert("RGB"), c.convert("RGB")
+                    im = Image.new("RGB", (960, 540), (40, 40, 40))
+                    for h, x0, bw in ((a, 5, 380), (c, 400, 555)):
+                        z = min(bw / h.width, 485 / h.height)
+                        h = h.resize((max(1, round(h.width * z)), max(1, round(h.height * z))))
+                        im.paste(h, (x0 + (bw - h.width) // 2, 48 + (485 - h.height) // 2))
+                    g = wd / f"q_{k}_{f.stem}.jpg"
+                    im.save(g, quality=88)
+            except Exception:
+                continue
+            tiles.append({"code": f"Q{len(tiles) + 1}", "img": g, "key": (k, f.name)})
+            nm.append(f"Q{len(tiles)}: LEFT = {w['chars'][k]['name']}" + (f" ({w['chars'][k]['look']})" if w["chars"][k].get("look") else ""))
+        if not tiles:
+            return {}
+        try:
+            d = ask(PAIR.format(title=w["title"], names="\n".join(nm)), FT._sheets(tiles, 2, 768), cap).get("tiles") or {}
+        except Exception as e:
+            print("🎭 เทียบคู่ภาพไม่ได้หนึ่งชุด:", str(e)[:100])
+            return {}
+        d = {str(c).strip().upper(): v for c, v in d.items() if isinstance(v, dict)}
+        return {t["key"]: d[t["code"]].get("same") is True for t in tiles if t["code"] in d}
+    with ThreadPoolExecutor(4) as ex:
+        for g in ex.map(one, [todo[i:i + 6] for i in range(0, len(todo), 6)]):
             out.update(g)
     return out
 
@@ -216,7 +299,7 @@ def needs(nm: list[list[int]]) -> list[tuple[list[int], list[int]]]:
     return out
 
 
-def gate(shots: list[dict], own: Path, wd: Path, series: dict | None, say=lambda m: None, cap: float = 100, ask=None, alias=None) -> dict:
+def gate(shots: list[dict], own: Path, wd: Path, series: dict | None, say=lambda m: None, cap: float = 150, ask=None, alias=None) -> dict:
     """แก้ shots ในตัว · คืน {"named","wrong","fixed","left","sec"}"""
     import series as SR
     t0, st = time.time(), {"named": 0, "wrong": 0, "fixed": 0, "left": 0, "sec": 0}
@@ -232,62 +315,105 @@ def gate(shots: list[dict], own: Path, wd: Path, series: dict | None, say=lambda
     st["named"] = sum(map(bool, nm))
     ks = [k for k, _ in Counter(k for q in nm for k in q).most_common()]
     rf = refs(w, ks, wd / "refs")
-    have = {x["k"]: x["img"] for x in rf}
+    have = {x["k"]: x["one"] for x in rf}
     if not rf:
         return st
     todo = [i for i, q in enumerate(nm) if q and not body[i].get("pin") and not (isinstance(body[i].get("gfx"), dict) and body[i]["gfx"].get("kind") and not body[i]["gfx"].get("auto"))]
     pool = sorted({f for f in own.iterdir() if f.suffix.lower() in (*VID, ".jpg", ".jpeg", ".png", ".webp") and _pic(f).is_file()
                    and not (f.suffix.lower() == ".png" and any(f.with_suffix(v).is_file() for v in VID))
                    and (not f.name.startswith("auto_") or f.name in cur)}, key=lambda f: (f.name not in cur, f.name))[:168]
-    seen = identify(pool, w, rf, max(30, cap - 30), ask)
+    seen = identify(pool, w, rf, max(30, cap * 0.4), ask)
     if len(seen) < 0.4 * len(pool):
         print("🎭 ดูหน้าตัวละครได้ไม่ครบ — ใช้ภาพเดิม")
         st["sec"] = round(time.time() - t0)
         return st
+    img = {f.name: f for f in pool}
+    left = lambda: cap - (time.time() - t0)
+    sure: dict[tuple[int, str], bool] = {}
+
+    def has(k: int, n: str) -> bool:
+        """คนนี้อยู่ในภาพนี้ไหม: ผลเทียบทีละคู่ชนะผลที่ดูรวม"""
+        if (k, n) in sure:
+            return sure[k, n]
+        return k in (seen.get(n) or {}).get("who", [])
 
     def ok(n: str, i: int) -> bool:
-        v = seen.get(n)
-        if v is None:
-            return bool(n)  # ไม่ได้คำตอบ = ไม่ตัดสิน
-        if v["group"]:
+        if not n:
+            return False
+        if n in face:
+            return face[n] in nd[i][0] + nd[i][1]
+        if n not in seen and not any((k, n) in sure for k in nd[i][0]):
+            return True  # ไม่ได้คำตอบ = ไม่ตัดสิน
+        if (seen.get(n) or {}).get("group") and not any(sure.get((k, n)) for k in nd[i][0]):
             return len(nm[i]) >= 3
-        need, also = nd[i]
-        return bool(set(v["who"]) & set(need + also))
-    bad = [i for i in todo if not ok(cur[i], i) and float(body[i].get("end") or 0) - t[i] >= 1.0]
-    st["wrong"] = len(bad)
+        return any(has(k, n) for k in nd[i][0] + nd[i][1])
+    dur = [float(x.get("end") or 0) - float(x.get("start") or 0) for x in body]
+    todo = [i for i in todo if dur[i] >= 1.0]
+    face: dict[str, int] = {}
+    old = list(cur)
     use = Counter(cur)
-    for i in bad:
-        hit, x = "", body[i]
+
+    def options(k: int, i: int) -> list[str]:
         near = {cur[q] for q in range(len(body)) if q != i and abs(t[q] - t[i]) < FAR}
-        for k in nd[i][0]:
-            c = [n for n, v in seen.items() if k in v["who"] and not v["group"] and n not in near and use[n] < 3]
-            c.sort(key=lambda n: (use[n], seen[n]["who"][0] != k, len(seen[n]["who"]), seen[n]["else"], not n.startswith("foot_"), n))
-            if c and (use[c[0]] < 2 or k not in have):
-                hit = c[0]
-            elif k in have:  # ภาพทางการของตัวละคร
-                f = have[k]
-                nm_ = f"auto_{hashlib.sha1(f.read_bytes()).hexdigest()[:10]}.jpg"
-                if nm_ not in near and use[nm_] < 3:
-                    shutil.copy(f, own / nm_)
-                    (own / nm_).with_suffix(".credit").write_text(SR._cr(w), encoding="utf-8")
-                    hit = nm_
-                elif c:
+        c = [n for n, v in seen.items() if has(k, n) and (not v["group"] or sure.get((k, n))) and n not in near and use[n] < 3]
+        return sorted(c, key=lambda n: (not sure.get((k, n)), use[n], v0(n) != k, len(seen[n]["who"]), not n.startswith("foot_"), n))
+
+    def v0(n: str) -> int:
+        return (seen[n]["who"] or [-1])[0]
+    main = {k for k, n in Counter(k for q in nm for k in set(q)).most_common(2) if n >= 5}
+    for turn in range(3):  # เทียบทีละคู่ → สลับ → เทียบภาพที่สลับมาใหม่อีกรอบ
+        ask_ = []
+        for i in todo:
+            for k in nd[i][0]:
+                if k in main and len(nd[i][0]) == 1 and turn == 0 and ok(cur[i], i):
+                    continue  # ตัวเอกที่ดูรวมแล้วตรง ไม่ต้องเทียบซ้ำ
+                ask_ += [(k, img[n]) for n in [cur[i], *(options(k, i)[:3] if not ok(cur[i], i) or k not in main else [])] if n in img and (k, n) not in sure]
+        if turn < 2:  # 🖼 ตัวประกอบที่ยังไม่มีภาพ → ลองรูปของบอสที่ดูรวมแล้วไม่ชัดว่าเป็นใคร
+            for k in dict.fromkeys(k for i in todo if not ok(cur[i], i) for k in nd[i][0] if k not in main and not options(k, i)):
+                ask_ += [(k, f) for n, f in img.items() if not n.startswith(("foot_", "auto_")) and (k, n) not in sure and not (seen.get(n) or {}).get("group")
+                         and not set((seen.get(n) or {}).get("who", [])) & main and not any(v and q[1] == n for q, v in sure.items())][:12]
+        ask_ = sorted(dict.fromkeys(ask_), key=lambda q: q[0] in main)[:60 if not turn else 36]  # ตัวประกอบก่อน (ผิดคนแล้วเห็นชัด)
+        if ask_ and left() > 12:
+            sure.update(pairs(ask_, w, rf, wd / "pair", min(40, left()), ask))
+        bad = [i for i in todo if not ok(cur[i], i)]
+        if not turn:
+            st["wrong"] = len(bad)
+        if not bad and not ask_:
+            break
+        for i in bad:
+            hit = ""
+            for k in nd[i][0]:
+                c = options(k, i)
+                c = [n for n in c if sure.get((k, n))] or (c if turn < 2 and k in main else [])
+                if c:
                     hit = c[0]
+                elif k in have:  # ภาพทางการของตัวละคร
+                    for f in have[k]:
+                        a = f"auto_{hashlib.sha1(f.read_bytes()).hexdigest()[:10]}.jpg"
+                        if use[a] < 3 and not any(cur[q] == a and abs(t[q] - t[i]) < FAR for q in range(len(body)) if q != i):
+                            if not (own / a).is_file():
+                                shutil.copy(f, own / a)
+                                (own / a).with_suffix(".credit").write_text(SR._cr(w), encoding="utf-8")
+                            face[a] = k
+                            hit = a
+                            break
+                if hit:
+                    break
             if hit:
-                break
-        if not hit:
+                use[cur[i]] -= 1
+                use[hit] += 1
+                cur[i] = hit
+    for i in todo:
+        x = body[i]
+        if cur[i] != old[i]:
+            for key in ("own", "auto", "hold", "auto_alts", "srs"):
+                x.pop(key, None)
+            x["auto" if cur[i].startswith("auto_") else "own"], x["doubt"] = cur[i], False
+            st["fixed"] += 1
+            print(f"🎭 ช็อต {i + 1} พูดถึง {', '.join(w['chars'][k]['name'] for k in nd[i][0])}: {old[i] or '-'} → {cur[i]}")
+        elif not ok(cur[i], i):
             x["doubt"] = True
             st["left"] += 1
-            continue
-        old = cur[i]
-        for key in ("own", "auto", "hold", "auto_alts", "srs"):
-            x.pop(key, None)
-        x["auto" if hit.startswith("auto_") else "own"], x["doubt"] = hit, False
-        use[old] -= 1
-        use[hit] += 1
-        cur[i] = hit
-        st["fixed"] += 1
-        print(f"🎭 ช็อต {i + 1} พูดถึง {', '.join(w['chars'][k]['name'] for k in nd[i][0])}: {old or '-'} → {hit}")
     st["sec"] = round(time.time() - t0)
-    print(f"⏱ 🎭 ประโยคที่เอ่ยชื่อ {st['named']} · ภาพผิดคน {len(bad)} · แก้ {st['fixed']} · ไม่มีภาพ {st['left']} · {st['sec']} วิ")
+    print(f"⏱ 🎭 ประโยคที่เอ่ยชื่อ {st['named']} · ภาพผิดคน {st['wrong']} · เปลี่ยน {st['fixed']} · ไม่มีภาพ {st['left']} · เทียบคู่ {len(sure)} · {st['sec']} วิ")
     return st
