@@ -268,16 +268,15 @@ def split(lines: list[tuple], total: float, hi: int, min_sec: float) -> list[dic
         c = [b - a for a, b in zip(acc[i], acc[j])]
         k = max(range(len(c)), key=lambda q: c[q])
         return c[k] - 0.35 * (sum(c) - c[k]), k
+    most = max(120.0, 2 * total / hi)  # เพลงเดียวไม่ลากยาวเกินไป (คลิป 20 นาทีเคยได้เพลงท้ายยาว 16 นาที)
     best: dict = {(0, 0): (0.0, [])}
     for m in range(1, hi + 1):
         for j in range(1, n + 1):
             for i in range(j):
                 p = best.get((m - 1, i))
-                if p is None or T[j] - T[i] < min_sec and not (i == 0 and j == n):
+                if p is None or T[j] - T[i] > most or T[j] - T[i] < min_sec and not (i == 0 and j == n):
                     continue
                 v, k = val(i, j)
-                if p[1] and p[1][-1][1] == k:  # ช่วงติดกันอารมณ์เดียวกัน = ไม่ต้องเปลี่ยนเพลง
-                    continue
                 sc = p[0] + v - (1.2 if i else 0) + (0.4 if i and head[i] else 0)
                 if (m, j) not in best or sc > best[m, j][0]:
                     best[m, j] = (sc, p[1] + [(i, k)])

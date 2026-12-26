@@ -19,7 +19,7 @@ import pipeline as P
 
 XF = 2.0          # เพลงซ้อนกันตอนเปลี่ยนช่วง (วิ)
 MIN_SEC = 25.0    # ช่วงเพลงสั้นสุด
-PER_SEC = 45.0    # เปลี่ยนเพลงเฉลี่ยทุกกี่วิ (ไม่เกิน 8 ช่วง · AI เปลี่ยนเฉพาะจุดที่อารมณ์บทเปลี่ยนจริง)
+PER_SEC = 45.0    # เปลี่ยนเพลงเฉลี่ยทุกกี่วิ (ไม่เกิน 8 ช่วง คลิปเกิน 8 นาทีไม่เกิน 14 · AI เปลี่ยนเฉพาะจุดที่อารมณ์บทเปลี่ยนจริง)
 AMB_VOL = 0.5     # เสียงฉาก (ไฟล์ปรับไว้ -20 LUFS → ~-26 = เบากว่าพากย์ -14 ราว 12 dB)
 SND_PRE = "ฉาก "  # ชื่อไฟล์เสียงฉากที่โปรแกรมโหลดมา (jobs/_assets/scene_sfx แยกจากคลังเสียงของบอส)
 
@@ -79,7 +79,7 @@ def sections(lines: list[tuple], total: float, title: str = "", provider: str = 
     lines = [x for x in lines if x[2]]
     if not lines or total < 20:
         return []
-    hi = max(1, min(8, round(total / PER_SEC + 0.2)))
+    hi = max(1, min(8 if total < 480 else 14, round(total / PER_SEC + 0.2)))
     lo = max(1, min(hi, 2 if total < 150 else 3))
     out: list[dict] = []
     if provider:  # คลิปสั้นช่วงเดียวก็ให้ AI อ่านทั้งบทก่อนเลือกอารมณ์ (เคยเดาจากคำเดียวได้เพลงอบอุ่นในเรื่องลึกลับ)
@@ -121,7 +121,7 @@ def sections(lines: list[tuple], total: float, title: str = "", provider: str = 
     out.sort(key=lambda s: s["a"])
     keep: list[dict] = []
     for s in out:  # ช่วงสั้นเกิน → รวมกับช่วงก่อน · อารมณ์เดิมติดกัน → ช่วงเดียว
-        if keep and (s["a"] - keep[-1]["a"] < MIN_SEC or s["queries"] == keep[-1]["queries"]):
+        if keep and (s["a"] - keep[-1]["a"] < MIN_SEC or s["queries"] == keep[-1]["queries"] and s["a"] - keep[-1]["a"] < 120):
             continue
         keep.append(s)
     while len(keep) > 1 and total - keep[-1]["a"] < MIN_SEC:
