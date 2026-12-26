@@ -383,8 +383,9 @@ def fill(scenes: list[dict], series: dict, folder: Path, names, idx: list[int] |
                 kind.setdefault(p[0], []).append(p)
         rank = lambda ps: sorted(ps, key=lambda p: -fit.get((r, p[2]), 0))
         about = [p for p in kind.get("ep", []) if any(x in p[1].lower() for a in nm for x in a.split() if len(x) > 3)]
-        if cs and any((cs[0], p[2]) in like for p in kind.get("ep", [])):  # ภาพนิ่งจากตอนที่หน้าเหมือนตัวละครนี้ที่สุด
-            about = sorted(kind["ep"], key=lambda p: -like.get((cs[0], p[2]), 0))[:4]
+        sim = {p[2]: max((like[c, p[2]] for c in cs if (c, p[2]) in like), default=None) for p in kind.get("ep", [])}
+        if any(v is not None for v in sim.values()):  # ภาพนิ่งจากตอนที่หน้าเหมือนตัวละครที่พูดถึงที่สุด (ตัวไหนก็ได้ในฉาก)
+            about = sorted((p for p in kind["ep"] if sim[p[2]] is not None), key=lambda p: -sim[p[2]])[:4]
         whole = kind.get("cover", []) + (kind.get("banner", []) if wide else [])  # แบนเนอร์ยาวมาก คลิปแนวตั้งเห็นนิดเดียว
         seq = []
         if _NEW.search(t):
