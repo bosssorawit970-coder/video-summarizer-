@@ -1177,7 +1177,8 @@ def verify_images(plan: dict, scene_dir: Path, layout: str, style: str, progress
             if fix.get("image"):
                 s["image"] = str(fix["image"])[:300]
                 if fix.get("search"):
-                    s["search"] = str(fix["search"])[:60]
+                    import seek as SK
+                    s["search"] = SK.tidy(str(fix["search"]).split(",")[0], f'{topic} {s.get("narration", "")}') or s.get("search", "")
                 out = next_names(scene_dir, i, 1)[0]
                 if imagegen.gemini_image(s["image"], out, tall=layout != "original"):
                     cands.insert(1, out.name)
