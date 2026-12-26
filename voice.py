@@ -860,6 +860,10 @@ def set_pron_mine(d: dict) -> None:
                             ensure_ascii=False, indent=0), encoding="utf-8")
 
 
+# 📣 ชื่อช่อง: บอสเลือกให้อ่าน "เวท วอท" (เดิม "เวทว็อท" ติดกัน ฟังเป็นคำเดียว) · บอสตั้งคำอ่านเองในหน้าคำอ่าน = ใช้ของบอส
+CHANNEL = (re.compile(r"(?<![A-Za-z])wait[\s,!.\-]*what(?![A-Za-z'’])(?!\s+(?:if|is|are|the|a|do|does|did)\b)", re.I), "เวท วอท")
+
+
 def calm(text: str) -> str:
     """🎙 ไม่ให้เสียงพากย์โอเวอร์: ! / ?! / ลากเสียง (ว้าววว มากกก) / ... ทำให้ TTS ตะโกนหรือลากยาว → ตัดออก (ซับยังเหมือนเดิม)"""
     t = re.sub(r"[!！]+\s*\?|\?\s*[!！]+", "?", text or "")
@@ -896,6 +900,8 @@ def speakable(text: str, known: dict | None = None, legacy: bool = False) -> str
     known = known if known is not None else {**PRON_BUILTIN, **_pron_load()}
     mine = pron_mine()
     text = text or ""
+    if not legacy and not any(CHANNEL[0].search(k) for k in mine):
+        text = CHANNEL[0].sub("\ue0ff", text)
     # ชื่ออังกฤษหลายคำ (Ben White, Manchester United) → คำอ่านไทยติดกัน (เสียง AI/Paxa หยุดตรงช่องว่างกลางชื่อ)
     for _ in range(0 if legacy else 2):  # รอบสอง: ชื่อ 3 คำขึ้นไป
         text = re.sub(r"(?<![A-Za-z])([A-Z][a-z]+)[ \t]+(?=[A-Z][a-z])", r"\1" + NAMEJ, text)
@@ -929,6 +935,7 @@ def speakable(text: str, known: dict | None = None, legacy: bool = False) -> str
         if k not in mine and k in out:
             out = out.replace(k, PAD + th[k] + PAD)
     out = _WORD.sub(rep, out)
+    out = out.replace("\ue0ff", PAD + CHANNEL[1] + PAD)
     for n, v in enumerate(keep):
         out = out.replace(chr(0xE000 + n), v)
     out = out.replace(PAD, " ") if legacy else _unpad(out)  # legacy = แบบเดิม (คีย์แคชเสียงเก่า ไม่พากย์ซ้ำเปลืองเครดิต)
