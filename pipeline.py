@@ -3054,7 +3054,7 @@ def concat_copy(clips: list[Path], out: Path, workdir: Path) -> bool:
         return False
 
 
-def concat(clips: list[Path], out: Path, workdir: Path, fps: int = 30) -> None:
+def concat(clips: list[Path], out: Path, workdir: Path, fps: int = 30, loud: bool = True) -> None:
     """ต่อคลิปแล้วเข้ารหัสใหม่ทั้งไฟล์เป็นมาตรฐานเดียว
     ใช้ concat filter (ไม่ใช่ concat demuxer) — ไฟล์ที่ timebase ต่างกัน (เช่น ภาพปก + เนื้อคลิป)
     ต่อด้วย demuxer แล้วภาพจะสั้นกว่าเสียง/ค้าง · และให้ไฟล์มาตรฐานที่มือถือทุกรุ่นเล่นได้"""
@@ -3074,7 +3074,8 @@ def concat(clips: list[Path], out: Path, workdir: Path, fps: int = 30) -> None:
         joins += f"[v{k}][a{k}]"
     # ความดังมาตรฐาน TikTok/Reels (~-14 LUFS) — เดิมเบาไป ต้องเร่งเสียงมือถือ
     parts.append(f"{joins}concat=n={len(clips)}:v=1:a=1[v][a0]")
-    parts.append("[a0]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100[a]")
+    # loud=False: แทร็กมีแต่เอฟเฟกต์ (คลิปยาวยังไม่รวมเสียงพากย์) → ห้ามเร่ง ไม่งั้นเอฟเฟกต์เบาๆ ดังขึ้น ~20 dB
+    parts.append("[a0]" + ("loudnorm=I=-14:TP=-1.5:LRA=11," if loud else "") + "aresample=44100[a]")
     script = workdir / "concat_filter.txt"
     script.write_text(";\n".join(parts), encoding="utf-8")
     base = ["ffmpeg", "-y", "-hide_banner", *inputs, *filter_script_args(script.resolve()),

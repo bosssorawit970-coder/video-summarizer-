@@ -4,12 +4,13 @@
 2. refs(): ภาพหน้าตัวละครทางการ → ภาพอ้างอิงให้ AI เทียบหน้า แทนการเดา
 3. gate(): ด่านสุดท้ายก่อนตัดต่อ — ประโยคที่เอ่ยชื่อใคร ภาพต้องมีคนนั้น · ผิด = สลับเป็นภาพที่มีคนนั้น → ภาพทางการของตัวละคร
 ไม่แตะ: ช็อตที่ปักหมุด · ช็อตกราฟิก · ประโยคที่ไม่ได้เอ่ยชื่อ
-⏱ ราว 30–90 วิ เพดาน 150 วิ ครั้งเดียวต่องาน · AI ใช้ไม่ได้ = ใช้ของเดิม"""
+⏱ ราว 30–90 วิ เพดาน 3 นาที ครั้งเดียวต่องาน · AI ใช้ไม่ได้ = ใช้ของเดิม"""
 from __future__ import annotations
 
 import hashlib
 import re
 import shutil
+import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -52,6 +53,9 @@ The same character as a child or an adult counts. A tiny figure in the backgroun
 Reply JSON only: {{"tiles": {{"Q1": {{"right": "...", "same": false}}}}}}"""
 
 
+_LOC = threading.Lock()
+
+
 def _pic(f: Path) -> Path:
     return f.with_suffix(".png") if f.suffix.lower() in VID else f
 
@@ -60,14 +64,18 @@ def _ask(pr: str, parts: list, cap: float) -> dict:
     """Gemini → AI รุ่นใหญ่ในคอม"""
     t0 = time.time()
     try:
-        with P.gemini_deadline(cap * 0.6 if parts else cap):
-            d = P._parse_json(P._ask_gemini_core(pr, parts))
+        import contextlib
+        with contextlib.nullcontext() if parts else P.picture_words(), P.gemini_deadline(cap * 0.6 if parts else cap):
+            d = P._parse_json(P._ask_gemini(pr, parts, lite_first=True))  # รุ่นเล็กว่างกว่า (รุ่นใหญ่ติด 503 แล้วกินเวลาจนหมด)
     except Exception as e:
         print("🎭 Gemini ไม่ว่าง:", str(e)[:100])
         import eyes as EY
         if not EY.ready() or len(parts) > 12:
             raise
-        d = P._parse_json(EY.ask(pr, parts, timeout=max(20, cap - (time.time() - t0))))
+        with _LOC:  # การ์ดจอทำทีละงาน
+            if time.time() - t0 > 2 * cap:
+                raise RuntimeError("รอคิว AI ในคอมนานเกิน")
+            d = P._parse_json(EY.ask(pr, parts, timeout=max(45, cap)))
     if not isinstance(d, dict):
         raise RuntimeError("AI ตอบผิดรูปแบบ")
     return d
@@ -299,7 +307,7 @@ def needs(nm: list[list[int]]) -> list[tuple[list[int], list[int]]]:
     return out
 
 
-def gate(shots: list[dict], own: Path, wd: Path, series: dict | None, say=lambda m: None, cap: float = 150, ask=None, alias=None) -> dict:
+def gate(shots: list[dict], own: Path, wd: Path, series: dict | None, say=lambda m: None, cap: float = 180, ask=None, alias=None) -> dict:
     """แก้ shots ในตัว · คืน {"named","wrong","fixed","left","sec"}"""
     import series as SR
     t0, st = time.time(), {"named": 0, "wrong": 0, "fixed": 0, "left": 0, "sec": 0}

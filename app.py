@@ -1826,7 +1826,7 @@ def _prep_images(jid: str, shots: list[dict], total: float, fill: str, fresh: bo
             shutil.rmtree(_work(d, "work_vary"), ignore_errors=True)
     import castcheck as CC
     if float(jobs[jid].get("created") or 0) > CC.SINCE and (fresh0 or not jobs[jid].get("castchk")):
-        try:  # 🎭 ประโยคที่เอ่ยชื่อใคร ภาพต้องเป็นคนนั้น (อนิเมะ/มังงะ · เพดาน 150 วิ · ครั้งแรกของงาน)
+        try:  # 🎭 ประโยคที่เอ่ยชื่อใคร ภาพต้องเป็นคนนั้น (อนิเมะ/มังงะ · เพดาน 3 นาที · ครั้งแรกของงาน)
             st = CC.gate(shots, d / "own", _work(d, "work_cast"), SR.of_shots(jobs[jid].get("name") or "", shots) or None, say=lambda m: prog(4, "🎭 " + m))
             if st["fixed"] or st["left"]:
                 (d / "shots.json").write_text(json.dumps(shots, ensure_ascii=False), encoding="utf-8")

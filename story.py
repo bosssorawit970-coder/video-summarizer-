@@ -2948,7 +2948,7 @@ def _tr_parts(t) -> tuple[str, float, float]:
 
 
 def join_xfade(files: list[Path], durs: list[float], out: Path, workdir: Path,
-               trans: list | None = None, keys: list[str] | None = None, gcache: Path | None = None) -> None:
+               trans: list | None = None, keys: list[str] | None = None, gcache: Path | None = None, loud: bool = True) -> None:
     """ต่อฉากด้วยทรานซิชัน (ถ้าไม่ได้ ใช้ต่อธรรมดา) — คลิปยาวหลายสิบฉาก: ต่อทีละชุด 20 ฉาก แล้วต่อชุดเข้าด้วยกัน
     (เปิดทุกฉากพร้อมกันใน ffmpeg ตัวเดียว หน่วยความจำไม่พอ)
     trans[k] = ทรานซิชันเข้าฉาก k: ชื่อ หรือ (ชื่อ, ความยาว, ช่วงซ้อน) — ฉาก k-1 ต้องยาวเกินช่องไว้เท่าช่วงซ้อน
@@ -2983,7 +2983,7 @@ def join_xfade(files: list[Path], durs: list[float], out: Path, workdir: Path,
                     f.unlink(missing_ok=True)
         print(f"⏱ ⚡ ต่อฉากเป็น {len(groups)} ชุด · ใช้ชุดเดิมที่ไม่ได้แก้ {reuse} ชุด")
         # ต่อชุดฉากแบบแปลงใหม่ทั้งไฟล์ (เดิมต่อตรงๆ ไม่แปลง → CapCut มือถือค้างตรงรอยต่อทุก 20 ฉาก) · ช้าขึ้น ~1 นาทีต่อคลิป 15 นาที
-        P.concat(groups, out, workdir)
+        P.concat(groups, out, workdir, loud=loud)
         return
     _join_xfade(files, durs, out, workdir, trans)
 

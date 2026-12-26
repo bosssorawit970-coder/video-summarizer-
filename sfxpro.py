@@ -10,7 +10,7 @@ SINCE = 1798269600   # งานที่สร้างก่อนหน้า
 GAP = 14.0           # เสียงเปลี่ยนฉากห่างกันอย่างน้อยกี่วินาที
 KIND = {"whoosh": "whoosh", "hit": "boom", "boom": "boom", "riser": "riser", "rise": "riser", "chapter": "chapter",
         "pop": "tick", "ding": "tick", "beep": "tick", "tick": "tick", "shutter": "tick"}
-VOL = {"whoosh": 0.55, "boom": 0.6, "riser": 0.45, "chapter": 0.8, "tick": 0.5}  # ไฟล์ปรับไว้ราว -20 LUFS (พากย์ -14)
+VOL = {"whoosh": 0.75, "boom": 0.8, "riser": 0.6, "chapter": 0.8, "tick": 0.6}  # ไฟล์ปรับไว้ราว -20 LUFS (พากย์ -14)
 RANK = {"boom": 0, "hit": 0, "whoosh": 1, "ding": 2}  # ฉากเดียวมีหลายเสียง → เก็บเสียงสำคัญสุดเสียงเดียว
 
 

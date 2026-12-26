@@ -1167,7 +1167,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     ST.join_xfade([f for f in files if f], durs, joined, workdir,
                   [t for f, t in zip(files, trans) if f],  # คลิปยาว: Dissolve (ค่าเดิม) หรือแบบที่บอสเลือกในหน้าตัดต่อ
                   keys=[kk for f, kk in zip(files, skeys) if f] if cache_dir else None,
-                  gcache=cache_dir.parent / (cache_dir.name + "_groups") if cache_dir else None)
+                  gcache=cache_dir.parent / (cache_dir.name + "_groups") if cache_dir else None, loud=False)
     print(f"⏱ 🎞 ต่อฉาก {time.time() - t_j:.1f} วิ")
 
     try:  # 🔊 เก็บเสียงเอฟเฟกต์แยกไว้ (หน้าตัดต่อ: ปรับ/ปิดเสียงพากย์บางช่วงโดยไม่กระทบเสียงเอฟเฟกต์)
