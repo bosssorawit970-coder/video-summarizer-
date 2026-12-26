@@ -223,7 +223,7 @@ def _read(d: dict, b: list[int], have: set[int]) -> dict[int, dict]:
         i = num(x.get("id")) - 1
         if i in b:
             e = [n for q in x.get("eps") or [] if (n := num(q)) in have]
-            g[i] = {"eps": list(dict.fromkeys(e))[:3], "see": str(x.get("see") or "").strip()[:160], "topic": str(x.get("topic") or "").strip()[:120]}
+            g[i] = {"eps": list(dict.fromkeys(e))[:3], "see": str(x.get("see") or "").strip()[:160], "topic": str(x.get("topic") or x.get("t") or "").strip()[:120]}
     same = sum(bool(v["eps"]) and abs(v["eps"][0] - i - 1) <= 1 for i, v in g.items())
     if len(g) >= 6 and same > .3 * len(g):
         print(f"📺 AI สับสนเลขประโยคกับเลขตอน {same}/{len(g)} — ใช้หัวข้อเทียบเรื่องย่อแทน")
@@ -316,20 +316,19 @@ def plan(lines: list[str], qs: list[str], names: list[list[str]], eps: list[dict
         for i, v in list(loc.items()):
             got.setdefault(i, v)
         lx.shutdown(wait=False)
-    see = [(got.get(i) or {}).get("see") or qs[i] for i in ids]
+    see = [(g := got.get(i) or {}).get("see") or " ".join(x for x in (g.get("topic"), qs[i]) if x)[:200] for i in ids]
     print(f"⏱ 📺 วางแผนตอน: Gemini {ng} + AI ในคอม {len(got) - ng} จาก {len(lines)} ประโยค · {time.time() - t0:.0f} วิ")
     return {"eps": _mix(got, lines, qs, names, ok, title), "see": see, "ai": len(got), "raw": {i + 1: v for i, v in sorted(got.items())}}
 
 
-TOPIC = """Thai video essay about the series "{title}". For every line marked * give:
-"topic": what it is about in English, max 9 words; resolve pronouns from the lines before; name the characters, arc and fight in romaji/English as fans write them.
-"see": the ideal picture from the show, plain English, max 12 words: hair, clothes, age, action, place.
+TOPIC = """Thai video essay about the series "{title}". For every line marked * write "t": what it is about in English, max 8 words;
+resolve pronouns from the lines before; name the characters, arc and fight in romaji/English as fans write them.
 {lines}
-Reply JSON only: {{"lines": [{{"id": "L1", "topic": "...", "see": "..."}}]}}"""
+Reply JSON only: {{"lines": [{{"id": "L1", "t": "..."}}]}}"""
 
 
 def _topics_local(lines: list[str], title: str, got: dict, out: dict, until: float) -> None:
-    """🖥 AI ในคอม: หัวข้อ + ภาพที่ควรเห็น ทีละ 12 ประโยค (เลขตอนหาจากเรื่องย่อเอง) · หยุดเมื่อ Gemini ตอบครบ"""
+    """🖥 AI ในคอม: หัวข้อของแต่ละประโยค ทีละ 12 ประโยค (เลขตอนหาจากเรื่องย่อเอง) · หยุดเมื่อ Gemini ตอบครบ"""
     import eyes as EY
     if not EY.ready():
         return
