@@ -19,7 +19,7 @@ import pipeline as P
 
 XF = 2.0          # เพลงซ้อนกันตอนเปลี่ยนช่วง (วิ)
 MIN_SEC = 25.0    # ช่วงเพลงสั้นสุด
-PER_SEC = 55.0    # เปลี่ยนเพลงเฉลี่ยทุกกี่วิ (ไม่เกิน 6 ช่วง)
+PER_SEC = 45.0    # เปลี่ยนเพลงเฉลี่ยทุกกี่วิ (ไม่เกิน 8 ช่วง · AI เปลี่ยนเฉพาะจุดที่อารมณ์บทเปลี่ยนจริง)
 AMB_VOL = 0.5     # เสียงฉาก (ไฟล์ปรับไว้ -20 LUFS → ~-26 = เบากว่าพากย์ -14 ราว 12 dB)
 SND_PRE = "ฉาก "  # ชื่อไฟล์เสียงฉากที่โปรแกรมโหลดมา (jobs/_assets/scene_sfx แยกจากคลังเสียงของบอส)
 
@@ -79,8 +79,8 @@ def sections(lines: list[tuple], total: float, title: str = "", provider: str = 
     lines = [x for x in lines if x[2]]
     if not lines or total < 20:
         return []
-    hi = max(1, min(6, round(total / PER_SEC)))
-    lo = max(1, min(hi, 3))
+    hi = max(1, min(8, round(total / PER_SEC)))
+    lo = max(1, min(hi, 2 if total < 150 else 3))
     out: list[dict] = []
     if provider and hi > 1:
         try:
