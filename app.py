@@ -3035,14 +3035,26 @@ def _foot_slots(sh: list[dict], body: list[int]) -> list[int]:
 
 def _ep_footage(jid: str, urls: list[str], prog) -> bool:
     """📺 เพลย์ลิสต์ของซีรีส์/อนิเมะ → เลือกตอนตามเนื้อหา + ฉากไม่ซ้ำ (eppick) · False = ไม่เข้าเงื่อนไข ใช้วิธีเดิม"""
-    if not any(re.search(r"[?&]list=", str(u)) for u in urls):
-        return False
     import autocut as AC
     import eppick as EP
     d, wk = job_dir(jid), _work(job_dir(jid), "work_ep")
     try:
         sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
         title = str((jobs[jid].get("opts") or {}).get("title") or jobs[jid].get("name") or "")
+        if not any(re.search(r"[?&]list=", str(u)) for u in urls):  # 📺 บอสไม่ได้แปะเพลย์ลิสต์ → อนิเมะ/ซีรีส์: หาจากช่องทางการให้เอง
+            if sum(bool((x.get("text") or "").strip()) and not x.get("head") for x in sh) < 20:
+                return False
+            import anyfoot as AF
+            s_ = SR.of_shots(jobs[jid].get("name") or "", sh) or None
+            eps_ = EP.episodes(s_) if s_ else []
+            if not eps_:
+                return False
+            prog(1, "📺 หาเพลย์ลิสต์ตอนเต็มจากช่องทางการ")
+            u_ = AF.find_list(s_, title, eps_)
+            if not u_:
+                return False
+            urls = [*urls, u_]
+            save(jid, ep_list=u_)
         (d / "own").mkdir(exist_ok=True)
         photos = [f for f in AC._pool(d / "own") if not f.name.startswith(("foot_", AC.AUTO))]
         st = EP.run(d, sh, [str(u) for u in urls], title, SR.of_shots(jobs[jid].get("name") or "", sh) or None, photos, JOBS_DIR / "_eps", wk, prog)
@@ -3059,6 +3071,35 @@ def _ep_footage(jid: str, urls: list[str], prog) -> bool:
     except Exception as e:
         traceback.print_exc()
         print("📺 เลือกฉากตามตอนไม่สำเร็จ ใช้วิธีเดิม:", str(e)[-200:])
+        return False
+    finally:
+        shutil.rmtree(wk, ignore_errors=True)
+
+
+def _any_footage(jid: str, urls: list[str], prog) -> bool:
+    """🌍 คลิปยาวทุกแนว: หาฟุตเทจจริงตามช่วงของบท (anyfoot) · ช็อตที่มีรูป/คลิปของบอสไม่แตะ · False = ใช้วิธีเดิม"""
+    import anyfoot as AF
+    d, wk = job_dir(jid), _work(job_dir(jid), "work_any")
+    try:
+        sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+        body = [k for k, x in enumerate(sh) if not x.get("head") and (x.get("text") or "").strip()]
+        if len(body) < 20:
+            return False
+        for k in body:
+            if str(sh[k].get("own") or "").startswith("foot_"):
+                sh[k]["own"] = ""
+        title = str((jobs[jid].get("opts") or {}).get("title") or jobs[jid].get("name") or "")
+        st = AF.run(d, sh, _foot_slots(sh, body), urls, title, SR.of_shots(jobs[jid].get("name") or "", sh) or None, JOBS_DIR / "_eps", wk, prog)
+        if not st:
+            return False
+        (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
+        save(jid, shots=_shots_public(sh), vis=True, imgchk=None, anyfoot=st,
+             foot={"status": "done", "progress": 100, "matched": st["matched"], "total": st["shots"], "how": "any",
+                   "message": f"ฟุตเทจจริง {st['matched']} ช็อต จาก {st['videos']} คลิป" + (f" · อีก {st['empty']} ช็อตใช้ภาพนิ่ง/กราฟิก" if st["empty"] else "")})
+        return True
+    except Exception as e:
+        traceback.print_exc()
+        print("🌍 หาฟุตเทจทุกแนวไม่สำเร็จ ใช้วิธีเดิม:", str(e)[-200:])
         return False
     finally:
         shutil.rmtree(wk, ignore_errors=True)
@@ -3085,6 +3126,9 @@ def do_footage(jid: str, o: dict) -> None:
                 _match_photos(sh1, b1, p1, prog, j["opts"].get("title") or "", how1)
                 (d / "shots.json").write_text(json.dumps(sh1, ensure_ascii=False), encoding="utf-8")
                 save(jid, vis=how1.get("how") == "gemini", shots=_shots_public(sh1))
+        web = o.get("auto") or ((j["opts"].get("auto_cut") or {}).get("fill") in ("web", "mixed"))  # ส่งลิงก์มาเอง + ให้หาภาพจากเน็ต → ใช้ลิงก์บอสก่อน ที่ขาดค้นเพิ่ม
+        if web and not o.get("only") and not o.get("replace") and _any_footage(jid, list(o["urls"]), prog):
+            return
         sh_ = json.loads((d / "shots.json").read_text(encoding="utf-8"))
         urls = FT.expand(list(o["urls"]), float(j.get("output_duration") or 60) / 60, j["opts"].get("title") or "",
                          [str(x.get("chapter") if x.get("head") else x.get("text") or "") for x in sh_])

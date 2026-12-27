@@ -663,7 +663,7 @@ def shortlist(S: np.ndarray, fr: list[dict], k: int = TOPK) -> list[list[int]]:
 
 
 def ai_pick(lines: list[str], see: list[str], cand: list[list[int]], fr: list[dict], title: str, refs: list[dict], names: list[list[str]], cap: float = 240,
-            say=lambda p, m: None, ask=None, block: int = 13, extra: float = 200) -> dict[int, list[int]]:
+            say=lambda p, m: None, ask=None, block: int = 13, extra: float = 200, tpl: str = "") -> dict[int, list[int]]:
     """AI ดูภาพผู้เข้ารอบของทุกประโยค → {ประโยค: [ฉากที่ตรง เรียงดีสุดก่อน]} · ประโยคที่ไม่มีในคำตอบ = AI ไม่ได้ดู"""
     import footage as FT
     t0, out, done = time.time(), {}, [0]
@@ -678,7 +678,7 @@ def ai_pick(lines: list[str], see: list[str], cand: list[list[int]], fr: list[di
         rf = [x for x in refs if x["name"] in use][:9]
         parts = FT._sheets([{"code": f"R{n + 1}", "img": x["img"]} for n, x in enumerate(rf)]) + FT._sheets([{"code": code[j], "img": fr[j]["img"]} for j in fs])
         ln = "\n".join(f"{i + 1}. \"{lines[i][:200]}\" — wanted: {see[i][:140]} — candidates: {', '.join(code[j] for j in cand[i])}" for i in b)
-        pr = PICK.format(title=title, refs=", ".join(f"R{n + 1} = {x['name']}" for n, x in enumerate(rf)) or "(none)", lines=ln)
+        pr = (tpl or PICK).format(title=title, refs=", ".join(f"R{n + 1} = {x['name']}" for n, x in enumerate(rf)) or "(none)", lines=ln)
         for k in range(2):
             left = cap - (time.time() - t0)
             if left < 12:
@@ -720,7 +720,7 @@ def ai_pick(lines: list[str], see: list[str], cand: list[list[int]], fr: list[di
             ln = "\n".join(f"{i + 1}. \"{lines[i][:200]}\" — wanted: {see[i][:140]} — candidates: {', '.join(code[j] for j in cand[i][:6] if j in code)}" for i in b)
             try:
                 parts = (FT._sheets([{"code": f"R{n + 1}", "img": x["img"]} for n, x in enumerate(rf)]) if rf else []) + FT._sheets([{"code": code[j], "img": fr[j]["img"]} for j in fs])
-                d = P._parse_json(EY.ask(PICK.format(title=title, refs=", ".join(f"R{n + 1} = {x['name']}" for n, x in enumerate(rf)) or "(none)", lines=ln), parts, timeout=min(45, left)))
+                d = P._parse_json(EY.ask((tpl or PICK).format(title=title, refs=", ".join(f"R{n + 1} = {x['name']}" for n, x in enumerate(rf)) or "(none)", lines=ln), parts, timeout=min(45, left)))
                 for x in d.get("lines") or []:
                     i = int(x.get("id") or 0) - 1
                     if i in b:
