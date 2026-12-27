@@ -3029,7 +3029,7 @@ def add_music_clips(video: Path, clips: list[dict], out: Path, under: bool = Fal
     if flat:
         fc += f"{''.join(flat)}amix=inputs={len(flat)}:duration=longest:dropout_transition=0:normalize=0[fb];"
         mix.append("[fb]")
-    fc += f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[a]"
+    fc += f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit={'0.84:level=disabled' if under else '0.95'}[a]"
     run(["ffmpeg", "-y", "-hide_banner", *inp, "-filter_complex", fc, "-map", "0:v", "-map", "[a]", "-c:v", "copy",
          "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-t", f"{dur:.3f}", str(out)], timeout=MUSIC_CAP)
 
