@@ -2060,6 +2060,8 @@ def _motions(jid: str, o: dict) -> str:
             if x.get("head"):
                 head = str(x.get("chapter") or x.get("text") or "")
                 continue
+            if x.get("live"):  # 🔊 ช่วงเสียงจริง: ไม่ให้กราฟิกบัง
+                busy.append((float(x["start"]) - .3, float(x["end"])))
             if not (x.get("text") or "").strip():
                 continue
             a, b = float(x.get("start") or 0), float(x.get("end") or 0)
@@ -2092,7 +2094,7 @@ def _live_ok(jid: str, o: dict) -> bool:
     if o.get("_editor") or j.get("live") or not o.get("live") or not (j.get("foot") or {}).get("matched"):
         return False
     e = _edl_clean(j.get("edl"))
-    mine = e["cuts"] or e["vol"] or e["rep"] or any(not x.get("auto") for x in e["music"] or []) or any(not x.get("auto") for x in j.get("overlays") or [])
+    mine = e["cuts"] or e["vol"] or e["rep"] or any(not x.get("auto") for x in e["music"] or []) or any(not x.get("auto") and not x.get("mg") for x in j.get("overlays") or [])
     return not mine and float(j.get("created") or 0) > (0 if o["live"] == "force" else LV.SINCE)
 
 
@@ -2116,7 +2118,7 @@ def _live_put(jid: str, shots: list[dict], total: float, say) -> tuple[list[dict
             return shots, total
         SH.write_outputs(new, tot, d, title)
         save(jid, shots=_shots_public(new), source=src.name, output_duration=round(tot, 3), live={"n": n, "sec": round(tot - total, 1), "src0": j["source"]},
-             edl=None, overlays=[], amb_seen=None)
+             edl=None, overlays=[], amb_seen=None, mg_done=False)
         return new, tot
     except Exception as e:
         traceback.print_exc()
