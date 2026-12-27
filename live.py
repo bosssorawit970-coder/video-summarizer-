@@ -51,6 +51,8 @@ Fewer is better than weak ones. "from"/"to" are seconds inside the clip; start b
 "th": if the speech is not Thai, a short natural Thai subtitle of exactly what is said in that window (keep names as in the narration); if it is Thai or there is no speech: "".
 Reply JSON only: {{"pick": [{{"code": "C3", "from": 0.4, "to": 5.2, "th": "", "why": "max 8 words"}}]}}"""
 
+TAGS_AT = {t[0]: k for k, t in enumerate(TAGS)}
+
 
 def _pcm(f: Path, s: float, d: float, sr: int = 16000, ch: int = 1) -> np.ndarray:
     r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0, s):.3f}", "-t", f"{d:.3f}", "-i", str(f), "-vn", "-ac", str(ch), "-ar", str(sr), "-f", "s16le", "-"], capture_output=True, timeout=60).stdout
@@ -220,6 +222,15 @@ def choose(shots: list[dict], own: Path, total: float, title: str, wd: Path, mod
     _hear(cs, wd, model)
     if len(cs) < 2:
         return []
+    for c in cs:  # บทพูดที่มีดนตรีคลอ การ์ดจอชอบบอกว่าเป็นเพลงร้อง → มีคำพูดหลายท่อน = บทพูด
+        k = [TAGS[q][0] for q in c["tag"]]
+        if "song" in k and sum(b - a for a, b, _ in c["say"]) > 2.5 and not sport:
+            c["tag"] = [3 if v == "song" else TAGS_AT[v] for v in k]
+            c["tv"] = float(TAGS[c["tag"][0]][3] * .7 + TAGS[c["tag"][1]][3] * .3)
+        q = [x for x in c["say"] if x[1] >= c["room"] - .08 and x[1] - x[0] > .5]  # ประโยคสุดท้ายโดนตัดกลางคัน → จบก่อนประโยคนั้น
+        if q and q[0][0] >= LO + .3:
+            c["room"], c["say"] = max(LO, q[0][0] - .05), [x for x in c["say"] if x is not q[0]]
+            c["db"] = c["db"][:int(c["room"] / .05)]
     if sport:  # กองเชียร์ร้องเพลงเชียร์ = บรรยากาศสนาม ไม่ใช่เพลงมีลิขสิทธิ์
         for c in cs:
             c["tv"] = max(c["tv"], .12)
