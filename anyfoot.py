@@ -49,7 +49,7 @@ Below is part {k} of {n} of the narration.
 Reply JSON only:
 {{"topic": "what this part shows, English, max 12 words, with names",
 "queries": ["3 different YouTube searches that would find videos SHOWING what this part talks about: real footage, official highlights, archive film, documentary b-roll, official scenes/trailer. Name the exact people, event, place and year. Make the three really different: 1) the exact event of this part, 2) the person, thing or place this part is about (same season/era), 3) atmosphere of the place or a wider event. Mostly English; one in {lang} when that is not English. Never 'reaction', 'explained', 'review'."],
-"lines": [{{"id": <line number>, "see": "the ideal picture for that line, plain English, max 16 words: who (clothes, team kit, hair), doing what, where. Something a camera can see. For an abstract line: a fitting real moment of the same story."}}]}}
+"lines": [{{"id": <line number>, "see": "the ideal picture for that line, plain English, max 16 words: who (clothes, team kit, hair), doing what, where. Something a camera can really film: never a chart, table, scoreboard, split screen, logo or text. For numbers, opinions and facts: the real moment of the same story that would run behind the words."}}]}}
 Every line number must appear once in "lines"."""
 
 RANK = """Choose source videos for a Thai YouTube video. Video: {about}
@@ -78,7 +78,9 @@ Reply JSON only: {{{{"lines": [{{{{"id": 1, "pick": ["S12", "S7"]}}}}]}}}}"""
 EVENTS = """Watch this video. It is a source of footage for: {about}
 List what is VISIBLE, in time order, as the moments an editor would cut out: goals, shots, saves, fouls, cards, celebrations, reactions of named people, arrivals, explosions, animals doing something, places, objects, archive scenes...
 Name people, teams, places when you can tell (commentary, captions, shirt numbers). Skip adverts, title cards, and people talking to the camera.
-At most 60 moments, each 2-15 seconds. Reply JSON only: {{"clean": true if the picture has no burned-in subtitles or huge text, "events": [["m:ss", "m:ss", "what is seen, English, max 14 words"]]}}"""
+At most 60 moments, each 2-15 seconds. "same": "no" if this video is about a DIFFERENT match, date, season, person, version or event than the one described above (look at the score, kits, names, date), "part" if it only shows the same people or place at another time, otherwise "yes".
+"talk": true if it is mostly people talking to a camera, an interview or a press conference.
+Reply JSON only: {{"same": "yes|part|no", "talk": false, "events": [["m:ss", "m:ss", "what is seen, English, max 14 words"]]}}"""
 
 LINK = """Video: {about}
 Numbered narration lines (in story order):
@@ -90,7 +92,6 @@ Moments available in the source videos (code | what is seen):
 For every line give the 1-3 moments that show exactly what the line tells (the same goal, the same person, the same step of the story), best first. A line about feelings, facts or opinions: a moment of the same subject in a fitting mood. Nothing fits, or the line needs a table, chart or number on screen: [].
 Do not give the same moment to more than 2 lines. Reply JSON only: {{"lines": [{{"id": <line number>, "m": ["M4"]}}]}}"""
 
-DATA = re.compile(r"\b(graphic|chart|table|standings|statistics|stats|split[- ]screen|infographic|text on screen|percentage|bar graph|scoreboard showing)\b", re.I)
 
 TALK = ["a person talking to the camera in a studio", "a news anchor at a desk", "a youtuber with a microphone in a room", "a podcast interview with microphones", "a face cam reaction video"]
 REAL = ["people doing something outdoors", "a football match on the pitch", "a scene from a film", "archive footage of an event", "a landscape or a building", "an animal in nature", "an object close-up", "a crowd in a stadium"]
@@ -331,7 +332,8 @@ def events(b: dict, num: dict[int, dict], cap: float = 75) -> dict[int, list[tup
         if cap - (time.time() - t0) < 12:
             return n, []
         try:
-            d = EP._gem(EVENTS.format(about=b["about"]), [{"file_data": {"file_uri": f"https://www.youtube.com/watch?v={num[n]['id']}"}}], min(60, cap - (time.time() - t0)), 45, gen={"mediaResolution": "MEDIA_RESOLUTION_LOW"})
+            d = EP._gem(EVENTS.format(about=b["about"] + (f" When: {b['when']}." if b["when"] != "-" else "") + (f" Not to be confused with: {b['beware']}." if b["beware"] != "-" else "")), [{"file_data": {"file_uri": f"https://www.youtube.com/watch?v={num[n]['id']}"}}], min(60, cap - (time.time() - t0)), 45, gen={"mediaResolution": "MEDIA_RESOLUTION_LOW"})
+            num[n]["same"], num[n]["talk"] = str(d.get("same") or "").lower(), d.get("talk") is True
             ev = []
             for e in d.get("events") or []:
                 a, z = _sec(e[0]), _sec(e[1])
@@ -386,6 +388,32 @@ def link(b: dict, ev: dict[int, list], num: dict[int, dict], pl: list[dict], lin
     return out
 
 
+def exact(at: dict[int, list], vids: dict[int, Path], out: Path, cap: float = 40) -> list[dict]:
+    """จังหวะที่สารบัญชี้ → ฉากของจังหวะนั้นตรงๆ (ลูกประตู = ช่วงสำคัญสุด แต่ตัวแบ่งฉากมักตัดทิ้งเพราะสั้น/มีกราฟิกมุมจอ) · ต่อเนื่องข้ามมุมกล้องได้"""
+    import subprocess
+    from PIL import Image
+    out.mkdir(parents=True, exist_ok=True)
+    t0, want = time.time(), sorted({(n, a, z) for g in at.values() for n, a, z in g if n in vids})
+
+    def one(x):
+        n, a, z = x
+        f = out / f"x{n:03}_{int(a * 10):06}.jpg"
+        if time.time() - t0 > cap:
+            return None
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{a + min(1.5, (z - a) * .4):.2f}", "-i", str(vids[n]), "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", str(f)], capture_output=True, timeout=20)
+        if not f.is_file():
+            return None
+        with Image.open(f) as im:
+            g = im.convert("L")
+            x_ = np.asarray(g.resize((96, 54)), np.float32)
+            h = EP._dhash(np.asarray(g.resize((17, 16)), np.float32))
+        if x_.mean() < 18 or np.percentile(x_, 97) - np.percentile(x_, 3) < 40:
+            return None
+        return {"ep": n, "video": vids[n], "t": a, "nx": z, "img": f, "h": h, "mean": float(x_.mean()), "range": 99.0, "sharp": 99.0, "text": False, "flat": 0.0, "box": None, "sure": True, "len": max(2.5, z - a)}
+    with ThreadPoolExecutor(4) as ex:
+        return [f for f in ex.map(one, want) if f]
+
+
 # ───────── ทั้งกระบวนการ ─────────
 
 def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, series: dict | None, store: Path, wk: Path,
@@ -433,9 +461,25 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     if len(vids) < 2:
         kx.shutdown(wait=False, cancel_futures=True)
         return None
+    at, ev_ = {}, {}
+    try:
+        got_ = evf.result(timeout=max(5, min(45, left() * .15)))
+        off = {n for n in vids if not num[n].get("mine") and (num[n].get("same") == "no" or num[n].get("talk"))}
+        for n in off:
+            print(f"🌍 ไม่ใช้คลิป {n}: {'คนละเหตุการณ์' if num[n].get('same') == 'no' else 'คนพูด/สัมภาษณ์'} | {num[n]['title'][:60]}")
+        if len(vids) - len(off) >= 2:
+            vids = {n: f for n, f in vids.items() if n not in off}
+        ev_ = {n: e for n, e in got_.items() if n in vids}
+        at = link(b, ev_, num, pl, {i: sh[i]["text"] for q in pl for i in q["ids"]})
+    except Exception as e:
+        print("🌍 ไม่มีสารบัญเหตุการณ์ ใช้ภาพอย่างเดียว:", str(e)[:80] or type(e).__name__)
     t = time.time()
     fr = EP.pool(vids, wk / "keys", lambda p, m: say(34 + p * .12, "🌍 " + m.replace("ตอน", "คลิป")), min(200, left() * .35), per=260, pre=pre, clips=True)
     kx.shutdown(wait=False, cancel_futures=True)
+    fr = [f for f in fr if f["ep"] in vids]
+    if at:
+        box_ = {f["ep"]: f["box"] for f in fr}
+        fr += [{**f, "box": box_.get(f["ep"]), **({"clean": True} if b["genre"] == "sports" else {})} for f in exact(at, vids, wk / "keys" / "exact")]  # กีฬา: ป้ายสกอร์/ชื่อคนยิงของการถ่ายทอด = ปกติ
     lap("look", t)
     if len(fr) < 20:
         return None
@@ -467,20 +511,14 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     w = CC.work_of(series) if series else None
     nm = CC.named(lines, w, 20) if w else [[] for _ in lines]
     names = [[w["chars"][k]["name"] for k in g] for g in nm]
-    at = {}
-    try:
-        ev_ = {n: e for n, e in evf.result(timeout=max(5, min(60, left() * .2))).items() if n in vids}
-        at = link(b, ev_, num, pl, {i: sh[i]["text"] for i in ids})
-    except Exception as e:
-        print("🌍 ไม่มีสารบัญเหตุการณ์ ใช้ภาพอย่างเดียว:", str(e)[:80] or type(e).__name__)
     must = [q for q, _ in CC.needs(nm)] if w else [[] for _ in lines]
     ev = CC.eye([f["img"] for f in fr], w, wk / "refs") if w else {}
     S = EP.scores(fr, see, lines, vp, must, ev, I) - np.clip(bad, 0, .1)[None, :]
     for r_, i in enumerate(ids):  # ⏱ จังหวะที่รู้แน่จากสารบัญ → นำหน้าภาพที่แค่คล้าย
         for q, (n, a_, z_) in enumerate(at.get(i) or []):
             for j, f in enumerate(fr):
-                if f["ep"] == n and a_ - 1.5 <= f["t"] <= max(z_, a_ + 3):
-                    S[r_, j] += (.10, .07, .05)[q]
+                if f["ep"] == n and (f["t"] == a_ if f.get("sure") else a_ - 1.5 <= f["t"] <= max(z_, a_ + 3)):
+                    S[r_, j] += (.10, .07, .05)[q] + (.05 if f.get("sure") else 0)
     cand = EP.shortlist(S, fr, 9)
     lap("gpu", t)
     t = time.time()
@@ -491,10 +529,14 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     ai = EP.ai_pick(lines, [s + (" (the exact moment is among the candidates)" if at.get(i) else "") for s, i in zip(see, ids)], cand, fr, title, refs, names, min(200, left() * .45), lambda p, m: say(58 + p * .17, "🌍 " + m), extra=min(120, max(0, left() * .2)), tpl=tpl)
     lap("pick", t)
     t, ban, memo = time.time(), set(), {}
-    for i, k in enumerate(ids):  # AI ดูภาพแล้วไม่ฟันธง แต่สารบัญบอกจังหวะไว้ → เชื่อสารบัญ
-        if at.get(k) and i in ai and len(ai[i]) < 2:
-            ai[i] = list(dict.fromkeys(ai[i] + [j for j in cand[i] if any(fr[j]["ep"] == n and a_ - 1.5 <= fr[j]["t"] <= max(z_, a_ + 3) for n, a_, z_ in at[k])]))[:4]
-    none = {i for i in range(len(ids)) if i in ai and not ai[i] or DATA.search(see[i]) and not at.get(ids[i])}  # AI ดูแล้วไม่มีฉากไหนตรง → เว้นให้ภาพนิ่ง/กราฟิก
+    for i, k in enumerate(ids):  # สารบัญเห็นทั้งคลิป (รู้ว่าลูกไหนประตูที่เท่าไร) · ภาพนิ่งบอกไม่ได้ → จังหวะที่ชี้ตรงนำหน้า
+        if at.get(k):
+            pos = {(n, a_): q for q, (n, a_, _) in enumerate(at[k])}
+            x_ = sorted((j for j in cand[i] if fr[j].get("sure") and (fr[j]["ep"], fr[j]["t"]) in pos), key=lambda j: pos[(fr[j]["ep"], fr[j]["t"])])
+            yes = ai.get(i) or []
+            ai[i] = list(dict.fromkeys([j for j in x_ if j in yes] + x_[:1] + yes + x_))[:5]
+    memo.update({j: f["len"] for j, f in enumerate(fr) if f.get("sure")})
+    none = {i for i in range(len(ids)) if i in ai and not ai[i]}  # AI ดูแล้วไม่มีฉากไหนตรง → เว้นให้ภาพนิ่ง/กราฟิก
     live = [i for i in range(len(ids)) if i not in none]
     if len(live) < 5:
         return None
@@ -523,6 +565,28 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
             break
         seg[i] = []
     doubt = {i for i in doubt if seg[i]}
+    gap = [i for i in range(len(ids)) if i in none or not seg[live.index(i)]]  # ประโยคตัวเลข/ความเห็น: ฉากจริงของเรื่องเดียวกันที่ยังไม่ใช้ ดีกว่าค้างภาพเดิม
+    if gap and sc:
+        lim = float(np.median(list(sc.values()))) - (.12 if b["genre"] == "sports" else .05)
+        took = {j for g in seg for j, _ in g} | {j for _, j in ban}
+        busy_ = [(fr[j]["ep"], fr[j]["t"], fr[j]["t"] + a_) for g in seg for j, a_ in g]
+        ok_ = [j for j in range(len(fr)) if j not in took and not any(e == fr[j]["ep"] and x_ - 2 < fr[j]["t"] < z_ + 1 for e, x_, z_ in busy_) and num[fr[j]["ep"]].get("same", "yes") != "no"]
+        lv = {k: i for k, i in enumerate(gap)}
+        s2, _ = EP.assign(S[np.ix_(gap, ok_)], [[int(q) for q in np.argsort(-S[i][ok_])[:9]] for i in gap], {}, [fr[j] for j in ok_], [lens[i] for i in gap], None, wide=b["genre"] in ("sports", "game")) if len(ok_) > 3 else ([[] for _ in gap], set())
+        add = 0
+        for k, g in enumerate(s2):
+            if g and float(S[lv[k], ok_[g[0][0]]]) >= lim and left() > 60:
+                g = [(ok_[j], a_) for j, a_ in g]
+                if any(EP._texty(fr[j], a_) for j, a_ in g):
+                    continue
+                if lv[k] in none:
+                    none.discard(lv[k])
+                    live.append(lv[k])
+                    seg.append(g)
+                else:
+                    seg[live.index(lv[k])] = g
+                add += 1
+        print(f"🌍 เติมประโยคที่ว่างด้วยฉากจริงของเรื่องเดียวกัน {add}/{len(gap)}")
     lap("check", t)
     t, own, done = time.time(), d / "own", [0]
     own.mkdir(exist_ok=True)
