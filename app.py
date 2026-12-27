@@ -4657,6 +4657,13 @@ async def pics_api(req: Request):
         nm = ""
         if body.get("f"):
             nm = PK.take(d, sh, i, Path(str(body["f"])).name)
+        elif body.get("v"):  # 🎬 ฉาก ณ วินาทีที่กำหนดจากคลิปต้นทางที่โหลดไว้
+            v = JOBS_DIR / "_eps" / f"{body['v']}.mp4"
+            if not re.fullmatch(r"[\w-]{11}", str(body["v"])) or not v.is_file():
+                raise ValueError("ไม่พบคลิปต้นทางนี้แล้ว")
+            b = body.get("box")
+            b = [max(0.0, min(1.0, float(q))) for q in b] if isinstance(b, list) and len(b) == 3 and float(b[2]) >= .3 else None
+            nm = PK.take_at(d, sh, i, v, max(0.0, float(body.get("t") or 0)), b, max(0.0, float(body.get("sl") or 0)))
         elif body.get("n"):
             nm = Path(str(body["n"])).name
             if not (d / "own" / nm).is_file():
