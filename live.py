@@ -383,5 +383,20 @@ def insert(shots: list[dict], voice: Path, items: list[dict], own: Path, wd: Pat
     return new, out, total
 
 
+def strip(shots: list[dict]) -> list[dict]:
+    """เอาช่วงเสียงจริงออก เวลาทุกประโยคกลับไปเท่าเดิม (ใช้คู่กับไฟล์พากย์เดิม)"""
+    out, d = [], 0.0
+    for x in shots:
+        if x.get("live"):
+            d += float(x["end"]) - float(x["start"])
+            continue
+        y = dict(x)
+        for k in ("start", "end", "_said"):
+            if isinstance(y.get(k), (int, float)):
+                y[k] = round(float(y[k]) - d, 3)
+        out.append(y)
+    return out
+
+
 def windows(shots: list[dict]) -> list[tuple[float, float]]:
     return [(float(x["start"]), float(x["end"])) for x in shots if x.get("live")]
