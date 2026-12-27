@@ -307,6 +307,18 @@ def _box(fs: list, logo: bool = True) -> tuple[float, float, float] | None:
     return out
 
 
+def upright(fs: list) -> bool:
+    """คลิปมือถือแนวตั้งวางกลางจอ ข้างๆ เป็นภาพเบลอ/ดำ"""
+    from PIL import Image
+    v = []
+    for f in fs:
+        with Image.open(f) as im:
+            g = np.asarray(im.convert("L").resize((240, 136)), np.float32)
+        e = np.abs(np.diff(g, axis=0)).mean(0)
+        v.append((max(float(e[:70].mean()), float(e[170:].mean())) + .15) / (float(e[90:150].mean()) + .4))
+    return float(np.median(v)) < .33
+
+
 def scenes(ep: int, v: Path, out: Path, logo: bool = True) -> list[dict]:
     """คลิปทั่วไป → ฉาก: ตัดตรงรอยต่อจริง ฉากยาวแบ่งท่อนละ ~5 วิ ภาพตัวแทนไม่ใช่ช่วงภาพซ้อน (eppick ดูแค่คีย์เฟรม → ไฮไลต์บอล 10 นาทีได้ไม่ถึง 60 ฉาก)"""
     import subprocess
@@ -317,6 +329,9 @@ def scenes(ep: int, v: Path, out: Path, logo: bool = True) -> list[dict]:
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(v), "-an", "-vf", f"fps={fps},scale=480:-2", "-q:v", "4", str(out / f"e{ep:04}_%05d.jpg")], capture_output=True, timeout=150)
     fs = sorted(out.glob("e*.jpg"))
     if len(fs) < 12:
+        return []
+    if upright(fs[:: max(1, len(fs) // 40)]):
+        print(f"🌍 คลิป {ep} เป็นแนวตั้งขอบเบลอ ไม่ใช้")
         return []
     H, sm = [], []
     for f in fs:
@@ -372,7 +387,8 @@ def events(b: dict, num: dict[int, dict], cap: float = 95) -> dict[int, list[tup
             return n, []
         try:
             d = EP._gem(EVENTS.format(about=b["about"] + (f" When: {b['when']}." if b["when"] != "-" else "") + (f" Not to be confused with: {b['beware']}." if b["beware"] != "-" else "")), [{"file_data": {"file_uri": f"https://www.youtube.com/watch?v={num[n]['id']}"}}], min(60, cap - (time.time() - t0)), 45, gen={"mediaResolution": "MEDIA_RESOLUTION_LOW"})
-            num[n]["same"], num[n]["talk"], num[n]["ads"] = str(d.get("same") or "").lower(), d.get("talk") is True, any(d.get(q) is True for q in ("ads", "vertical", "subs"))
+            num[n]["same"], num[n]["talk"] = str(d.get("same") or "").lower(), d.get("talk") is True
+            num[n]["ads"] = 2 if d.get("ads") is True or d.get("vertical") is True else 1 if d.get("subs") is True else 0
             ev = []
             for e in d.get("events") or []:
                 a, z = _sec(e[0]), _sec(e[1])
@@ -511,11 +527,13 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
             print(f"🌍 ไม่ใช้คลิป {n}: {'คนละเหตุการณ์' if num[n].get('same') == 'no' else 'คนพูด/สัมภาษณ์'} | {num[n]['title'][:60]}")
         if len(vids) - len(off) >= 2:
             vids = {n: f for n, f in vids.items() if n not in off}
-        ads = {n for n in vids if num[n].get("ads") and not num[n].get("mine")}  # แถบโฆษณา/ซับทับภาพ แนวตั้งขอบเบลอ → ทิ้งเมื่อคลิปอื่นพอใช้
-        rest = sum(num[n]["dur"] for n in vids if n not in ads)
-        if ads and len(vids) - len(ads) >= 2 and rest >= 2.2 * (float(sh[-1].get("end") or 0) or 600):
-            print(f"🌍 ไม่ใช้คลิปที่มีโฆษณา/ซับทับ หรือเป็นแนวตั้ง {sorted(ads)}")
-            vids = {n: f for n, f in vids.items() if n not in ads}
+        need, out_ = 1.6 * (float(sh[-1].get("end") or 0) or 600), []
+        for n in sorted((n for n in vids if num[n].get("ads") and not num[n].get("mine")), key=lambda n: -num[n]["ads"]):  # โฆษณาทับ/แนวตั้งขอบเบลอก่อน แล้วค่อยซับฝัง → ทิ้งเท่าที่คลิปอื่นยังพอใช้
+            if len(vids) > 2 and sum(num[q]["dur"] for q in vids if q != n) >= need * (1.6 if num[n]["ads"] == 1 else 1):
+                vids = {q: f for q, f in vids.items() if q != n}
+                out_.append(n)
+        if out_:
+            print(f"🌍 ไม่ใช้คลิปที่มีโฆษณา/ซับทับ หรือเป็นแนวตั้ง {out_}")
         ev_ = {n: e for n, e in got_.items() if n in vids}
         at = link(b, ev_, num, pl, {i: sh[i]["text"] for q in pl for i in q["ids"]})
     except Exception as e:
@@ -526,6 +544,8 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     fr = [f for f in fr if f["ep"] in vids]
     if at:
         box_ = {f["ep"]: f["box"] for f in fr}
+        have = {f["ep"] for f in fr}
+        at = {i: [x for x in g if x[0] in have] for i, g in at.items()}
         fr += [{**f, "box": box_.get(f["ep"]), **({"clean": True} if b["genre"] == "sports" else {})} for f in exact(at, vids, wk / "keys" / "exact")]  # กีฬา: ป้ายสกอร์/ชื่อคนยิงของการถ่ายทอด = ปกติ
     lap("look", t)
     if len(fr) < 20:
@@ -591,7 +611,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         return None
 
     def go():
-        sg, db = EP.assign(S[live], [cand[i] for i in live], {k: ai[i] for k, i in enumerate(live) if i in ai}, fr, [lens[i] for i in live], None, ban=ban, memo=memo, wide=b["genre"] in ("sports", "game"))
+        sg, db = EP.assign(S[live], [cand[i] for i in live], {k: ai[i] for k, i in enumerate(live) if i in ai}, fr, [lens[i] for i in live], None if b["genre"] in ("sports", "game") else I, ban=ban, memo=memo, wide=b["genre"] in ("sports", "game"))
         return sg, db
     seg, doubt = go()
     for _ in range(2):
@@ -621,7 +641,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         busy_ = [(fr[j]["ep"], fr[j]["t"], fr[j]["t"] + a_) for g in seg for j, a_ in g]
         ok_ = [j for j in range(len(fr)) if j not in took and not any(e == fr[j]["ep"] and x_ - 2 < fr[j]["t"] < z_ + 1 for e, x_, z_ in busy_) and num[fr[j]["ep"]].get("same", "yes") != "no"]
         lv = {k: i for k, i in enumerate(gap)}
-        s2, _ = EP.assign(S[np.ix_(gap, ok_)], [[int(q) for q in np.argsort(-S[i][ok_])[:9]] for i in gap], {}, [fr[j] for j in ok_], [lens[i] for i in gap], None, wide=b["genre"] in ("sports", "game")) if len(ok_) > 3 else ([[] for _ in gap], set())
+        s2, _ = EP.assign(S[np.ix_(gap, ok_)], [[int(q) for q in np.argsort(-S[i][ok_])[:9]] for i in gap], {}, [fr[j] for j in ok_], [lens[i] for i in gap], None if b["genre"] in ("sports", "game") else I[ok_], wide=b["genre"] in ("sports", "game")) if len(ok_) > 3 else ([[] for _ in gap], set())
         add = 0
         for k, g in enumerate(s2):
             if g and float(S[lv[k], ok_[g[0][0]]]) >= lim and left() > 60:
