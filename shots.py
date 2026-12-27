@@ -54,7 +54,7 @@ def split_script(text: str, lo: int = 40, hi: int = 95) -> list[dict]:
 # ───────────────────────── 2) หาเวลาของแต่ละช็อตจากเสียงจริง ─────────────────────────
 def align(shots: list[dict], audio: Path, workdir: Path, progress=lambda p, m: None, hq: bool = False) -> float:
     """ใส่ start/end ให้ทุกช็อต: ถอดเสียงระดับคำ → เทียบตัวอักษรกับบท · ช่วงที่เทียบไม่ได้ → เฉลี่ยตามจำนวนตัวอักษร"""
-    body = [s for s in shots if not s.get("head")]
+    body = [s for s in shots if not s.get("head") and not s.get("live")]
     w16 = workdir / "align16k.wav"
     P.extract_audio(audio, w16)
     total = float(P.probe(w16)["duration"])
@@ -216,7 +216,7 @@ def write_outputs(shots: list[dict], total: float, out_dir: Path, title: str = "
                         s["text"], TYPE.get(s.get("type", ""), ""), s.get("show", ""), s.get("search", ""),
                         s.get("onscreen", "")])
     with open(out_dir / "subtitles.srt", "w", encoding="utf-8") as f:
-        for n, s in enumerate(body, 1):
+        for n, s in enumerate([dict(s, text=s["text"] or s.get("cap") or "") for s in body if s["text"] or s.get("cap")], 1):
             f.write(f"{n}\n{_ts(s['start'], True)} --> {_ts(max(s['start'] + 0.5, s['end'] - 0.05), True)}\n"
                     f"{_wrap2(s['text'])}\n\n")
     chap = [s for s in shots if s.get("head")]

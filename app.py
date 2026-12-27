@@ -1360,7 +1360,7 @@ def _save_own(part: Path, folder: Path, stem: str) -> Path | None:
 def _shots_public(sh: list[dict]) -> list[dict]:
     return [{k: x.get(k, "") for k in ("start", "end", "text", "chapter", "head", "type", "show", "search", "onscreen", "own",
                                        "auto", "auto_alts", "focus", "cam", "tr", "trd", "a_off", "split", "hold", "gfx", "pin")}
-            for x in sh]
+            | ({"live": x["live"], "cap": x.get("cap") or ""} if x.get("live") else {}) for x in sh]
 
 
 def _match_own(sh: list[dict], ref_dir: Path, d: Path, prog, title: str = "", out: dict | None = None, later: bool = False) -> int:
@@ -2014,7 +2014,7 @@ def _soundscape(jid: str, o: dict, tl: dict, mu) -> str:
                 vid = Path(nm).suffix.lower() in VID_EXT and not (sh[i0].get("gfx") or {}).get("kind") if isinstance(sh[i0].get("gfx") or {}, dict) else False
                 now |= {key[i] for i in s["is"] if i in key}
                 a, b = _cut_map(cuts, s["a"]), _cut_map(cuts, s["b"])
-                if vid and key[i0] not in seen and b - a > 0.8:
+                if vid and key[i0] not in seen and b - a > 0.8 and not sh[i0].get("live"):
                     todo.append({"a": a, "b": b, "si": list(s["is"]), "frame": (d / "own" / nm).with_suffix(".png"),
                                  "text": " ".join(f"{sh[i].get('text') or ''} {sh[i].get('show') or ''}" for i in s["is"])})
             newer = float(j.get("created") or 0) > SP.SINCE
@@ -2085,6 +2085,45 @@ def _motions(jid: str, o: dict) -> str:
         return "ใส่กราฟิกโมชั่นไม่ได้: " + str(e)[-80:]
 
 
+def _live_ok(jid: str, o: dict) -> bool:
+    """🔊 แทรกเสียงจริงไหม: คลิปยาวที่มีฟุตเทจ ครั้งแรกที่ตัด (o.live = สั่งเอง) · แทรกแล้วไม่ทำซ้ำ · คลิปที่บอสแก้ในหน้าตัดต่อแล้วไม่แตะ"""
+    import live as LV
+    j = jobs[jid]
+    if o.get("_editor") or j.get("live") or not o.get("live") or not (j.get("foot") or {}).get("matched"):
+        return False
+    e = _edl_clean(j.get("edl"))
+    mine = e["cuts"] or e["vol"] or e["rep"] or any(not x.get("auto") for x in e["music"] or []) or any(not x.get("auto") for x in j.get("overlays") or [])
+    return not mine and float(j.get("created") or 0) > (0 if o["live"] == "force" else LV.SINCE)
+
+
+def _live_put(jid: str, shots: list[dict], total: float, say) -> tuple[list[dict], float]:
+    """🔊 เลือก + แทรกเสียงจริงลงเสียงพากย์ (เวลาทุกช็อตหลังจากนั้นเลื่อนตาม) · พลาด = คลิปแบบเดิม"""
+    import live as LV
+    import shots as SH
+    d, j = job_dir(jid), jobs[jid]
+    try:
+        title = str((j.get("opts") or {}).get("title") or j.get("name") or "")
+        wd = _work(d, "work_live")
+        its = LV.choose(shots, d / "own", total, title, wd, "large-v3-turbo" if P.has_gpu() else "small", say, sport=(j.get("anyfoot") or {}).get("genre") == "sports", voice=d / j["source"])
+        shutil.rmtree(wd, ignore_errors=True)
+        if not its:
+            save(jid, live={"n": 0})
+            return shots, total
+        say(f"🔊 แทรกเสียงจริง {len(its)} จุด")
+        new, src, tot = LV.insert(shots, d / j["source"], its, d / "own", wd)
+        n = sum(bool(x.get("live")) for x in new)
+        if not n:
+            return shots, total
+        SH.write_outputs(new, tot, d, title)
+        save(jid, shots=_shots_public(new), source=src.name, output_duration=round(tot, 3), live={"n": n, "sec": round(tot - total, 1), "src0": j["source"]},
+             edl=None, overlays=[], amb_seen=None)
+        return new, tot
+    except Exception as e:
+        traceback.print_exc()
+        print("🔊 แทรกเสียงจริงไม่ได้ (คลิปแบบเดิม):", str(e)[-150:])
+        return shots, total
+
+
 def do_autocut(jid: str, o: dict) -> None:
     """🎬 ตัดต่อคลิปยาวให้เสร็จทั้งคลิป จากช็อตลิสต์ + เสียงพากย์ + รูปของบอส → final.mp4"""
     import autocut as AC
@@ -2137,6 +2176,9 @@ def do_autocut(jid: str, o: dict) -> None:
             if o.get("check_only"):
                 save(jid, cut={**(j.get("cut_was") or {"status": "", "progress": 0}), "message": ""})
                 return
+        if _live_ok(jid, o):
+            prog(5, "🔊 เลือกฉากสำคัญที่ควรมีเสียงจริง")
+            shots, total = _live_put(jid, shots, total, lambda m: prog(6, m))
         mu = _music_start(jid, shots, total, o)
         UP.prepare(d / "own", [x.get(k_) or "" for x in shots for k_ in ("own", "hold", "auto")], 1920, 1080, progress=lambda m: prog(1, m))  # 🔎 รูปเล็ก → คมขึ้น
         tmp = d / "final.part.mp4"
@@ -2225,7 +2267,8 @@ def do_retime(jid: str) -> None:
     try:
         sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
         before = AC.time_lines(sh, d / j["source"])[2]
-        SH.align(sh, d / j["source"], d, prog, hq=True)
+        import live as LV
+        SH.align(sh, LV.gap_file(d / j["source"]), d, prog, hq=True)
         prog(92, "ตรวจเวลาแต่ละประโยคกับจังหวะพูด")
         after = AC.time_lines(sh, d / j["source"])[2]
         (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
@@ -3943,7 +3986,7 @@ async def autocut_export(req: Request):
     o = {"fill": body.get("fill") if body.get("fill") in ("photos", "mixed", "web") else "reuse",
          "subtitles": _bool(body.get("subtitles"), True), "sfx": _bool(body.get("sfx"), True),
          "music": str(body.get("music") or ""), "music_volume": max(0.0, min(1.0, _num(body.get("music_volume"), 0.2))),
-         "motion": _bool(body.get("motion"), True), "endscreen": _bool(body.get("endscreen"), False), "fresh": _bool(body.get("fresh"), False),
+         "motion": _bool(body.get("motion"), True), "endscreen": _bool(body.get("endscreen"), False), "fresh": _bool(body.get("fresh"), False), "live": "force" if body.get("live") == "force" else _bool(body.get("live"), False),
          "gfx_style": str(body.get("gfx_style") or "neon") if str(body.get("gfx_style") or "neon") in G2.STYLES else "neon"}
     if body.get("from_editor"):
         o["_editor"] = True
@@ -4215,7 +4258,8 @@ def _finish_final(jid: str, fresh: bool = False) -> None:
     cut = j.get("cut") or {}
     if e["music"] is not None:
         clips = [dict(m, path=asset_path("music", m["name"])) for m in e["music"]]
-        P.add_music_clips(ed, clips, tmp, under=j["opts"].get("mode") == "shots" and float(j.get("created") or 0) > 1798329600)  # 🎼 คลิปยาวที่ทำหลังอัปเดตนี้: เพลงได้ยินชัดใต้เสียงพากย์ (งานเก่าดังเท่าเดิม)
+        P.add_music_clips(ed, clips, tmp, under=j["opts"].get("mode") == "shots" and float(j.get("created") or 0) > 1798329600,
+                          dips=[(_cut_map(e["cuts"], float(x.get("start") or 0)), _cut_map(e["cuts"], float(x.get("end") or 0))) for x in j.get("shots") or [] if x.get("live")])  # 🎼 คลิปยาวที่ทำหลังอัปเดตนี้: เพลงได้ยินชัดใต้เสียงพากย์ (งานเก่าดังเท่าเดิม)
     elif cut.get("music") and asset_path("music", cut["music"]):
         P.add_music(ed, asset_path("music", cut["music"]), float(cut.get("music_volume") or 0.2), tmp)
     else:
@@ -5334,7 +5378,7 @@ async def create_job(req: Request):
             fl = str(form.get("cut_fill") or "")
             opts["auto_cut"] = {"fill": fl if fl in ("photos", "mixed", "web") else "reuse", "subtitles": True, "sfx": _bool(form.get("cut_sfx"), True),
                                 "music": str(form.get("cut_music") or "__auto__")[:120] if form.get("cut_music") != "off" else "", "music_volume": 0.2,
-                                "motion": True, "endscreen": False, "fresh": False, "gfx_style": "neon"}
+                                "motion": True, "endscreen": False, "fresh": False, "gfx_style": "neon", "live": _bool(form.get("cut_live"), True)}
         rids = [u for u in str(form.get("ref_ids") or "").split(",") if u][:80]
         if rids:  # 🖼 รูป/คลิปประกอบของบอส → AI จับคู่กับประโยค (ไม่ตัดคลิป ใช้ทั้งไฟล์)
             ref_dir = UPLOADS / f"refs_{uuid.uuid4().hex}"

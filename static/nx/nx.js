@@ -318,9 +318,9 @@ function filesPaint() {
 }
 
 // ── ค่าที่ใช้ครั้งก่อน (จำไว้ที่คอม) ──
-const KEEP = {v: ["voice0", "rate0", "sfx0", "music0", "mvol0", "mascot0", "mascotPos0", "channel0", "logo0", "gstyle0", "whisper", "shVoice", "nxCutMusic", "nxCutFill", "nxCutSfx", "nxLay"],
+const KEEP = {v: ["voice0", "rate0", "sfx0", "music0", "mvol0", "mascot0", "mascotPos0", "channel0", "logo0", "gstyle0", "whisper", "shVoice", "nxCutMusic", "nxCutFill", "nxCutSfx", "nxCutLive", "nxLay"],
   c: ["cover0", "end0", "graphics", "videos", "verify", "refOnly"], r: ["image_source", "clip_style", "style"]};
-const extra = {nxCutMusic: "__auto__", nxCutFill: "web", nxCutSfx: "1", nxLay: ""};
+const extra = {nxCutMusic: "__auto__", nxCutFill: "web", nxCutSfx: "1", nxCutLive: "1", nxLay: ""};
 const val = id => id in extra ? extra[id] : q("#" + id)?.value;
 function setRadio(n, v) { const e = q(`:is(#s-upload,#modeSeg) input[name="${n}"][value="${v}"]`); if (e && !e.checked) { e.checked = true; e.dispatchEvent(new Event("change", {bubbles: true})); } }
 function useMode(k) {
@@ -422,6 +422,7 @@ function openSettings() {
     ex("เพลง", "nxCutMusic", [["__auto__", "ตามช่วงเรื่อง"], ["", "ไม่ใส่เพลง"], [null, musOpts(extra.nxCutMusic)]]);
     rows.push(musBtns("", !!extra.nxCutMusic && extra.nxCutMusic !== "__auto__"));
     ex("เสียงเอฟเฟกต์", "nxCutSfx", [["1", "ใส่เบาๆ"], ["0", "ไม่มีเอฟเฟกต์"]]);
+    ex("เสียงจริงจากคลิป", "nxCutLive", [["1", "แทรกในฉากสำคัญ"], ["0", "ไม่แทรก"]]);
   } else {
     sel("เสียงพากย์", "voice0", copySel("voice0")); sel("ความเร็วพูด", "rate0", copySel("rate0"));
     if (k === "story") { rad("ภาพประกอบ", "image_source"); rad("แบบคลิป", "clip_style"); }

@@ -3356,7 +3356,7 @@ $("#shGo").onclick = async () => {
     fd.append("mode", "shots"); fd.append("text", $("#shText").value.trim()); fd.append("title", $("#shTitle").value.trim());
     if (f) { fd.append("upload_id", uid); fd.append("filename", f.name || "voice.mp3"); } else fd.append("voice", $("#shVoice").value);
     fd.append("provider", $("#shAI").value);
-    if (window.NX?.autoCut) { const a = NX.autoCut; fd.append("auto_cut", "1"); fd.append("cut_fill", a.nxCutFill); fd.append("cut_music", a.nxCutMusic || "off"); fd.append("cut_sfx", a.nxCutSfx); }
+    if (window.NX?.autoCut) { const a = NX.autoCut; fd.append("auto_cut", "1"); fd.append("cut_fill", a.nxCutFill); fd.append("cut_music", a.nxCutMusic || "off"); fd.append("cut_sfx", a.nxCutSfx); fd.append("cut_live", a.nxCutLive ?? "1"); }
     const refs = [...$("#shRefs").files].slice(0, 80), rids = [], rnames = [];
     for (let k = 0; k < refs.length; k++) {
       rids.push(await uploadFile(refs[k], pct => { $("#msg").textContent = `อัปโหลดรูป/คลิปประกอบ ${k + 1}/${refs.length} — ${pct.toFixed(0)}%`; }));

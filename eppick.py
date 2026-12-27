@@ -853,6 +853,14 @@ def cut(seg: list[tuple[int, float]], fr: list[dict], out: Path, pad: float = 1.
     P.run(["ffmpeg", "-y", "-v", "error", *ins, "-filter_complex", fc, "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", str(out)], timeout=120)
     P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{min(1.0, seg[0][1] / 2):.2f}", "-i", str(out), "-frames:v", "1", "-vf", "scale=640:-2", str(out.with_suffix(".png"))])
     FT._note(out, fr[seg[0][0]]["video"], fr[seg[0][0]]["t"], sum(d for _, d in seg))
+    try:  # 🔊 ฉากสุดท้ายของช็อต + กรอบภาพ → live.py เล่นคลิปต่อจากตรงนี้พร้อมเสียงจริงได้
+        q, (j, d) = out.with_suffix(".src.json"), seg[-1]
+        m = json.loads(q.read_text(encoding="utf-8"))
+        m["last"] = {"v": str(Path(fr[j]["video"]).resolve()), "s": round(float(fr[j]["t"]), 2), "len": round(d, 2)}
+        m["box"] = [round(float(v), 4) for v in fr[j]["box"]] if fr[j].get("box") else None
+        q.write_text(json.dumps(m), encoding="utf-8")
+    except (OSError, ValueError):
+        pass
     return out
 
 

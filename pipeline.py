@@ -2981,7 +2981,7 @@ def edit_cut(base: Path, cuts: list, vol: list, out: Path, voice: Path | None = 
     run(cmd + _final_video_args(False) + tail, timeout=EDIT_CAP)
 
 
-def add_music_clips(video: Path, clips: list[dict], out: Path, under: bool = False) -> None:
+def add_music_clips(video: Path, clips: list[dict], out: Path, under: bool = False, dips: list | None = None) -> None:
     """🎵 เพลงหลายช่วง (หน้าตัดต่อ): แต่ละเพลงมี at/dur (วินาทีบนคลิป) off (เริ่มที่วินาทีไหนของเพลง)
     vol (เท่าแบบเดียวกับเพลงทั้งคลิป) fin/fout (เฟดเข้า/ออก) duck (เบาลงตอนพูด) · path = ไฟล์เพลง
     เพลงสั้นกว่าช่วง → วนเพลง · ภาพไม่ต้องแปลงใหม่
@@ -3020,8 +3020,10 @@ def add_music_clips(video: Path, clips: list[dict], out: Path, under: bool = Fal
         return
     fc += f"[0:a]{norm},asplit=2[g][key];"
     mix = ["[g]"]
+    # 🔊 ช่วงที่ปล่อยเสียงจริงจากคลิป: เพลงถอยเหลือ ~20% ให้เสียงในคลิปเด่น
+    dip = "".join(f",volume='1-0.8*clip(min((t-{a - .45:.2f})/0.45,({b + .5:.2f}-t)/0.5),0,1)':eval=frame" for a, b in dips or [])
     if duck:
-        fc += (f"{''.join(duck)}amix=inputs={len(duck)}:duration=longest:dropout_transition=0:normalize=0[db];"
+        fc += (f"{''.join(duck)}amix=inputs={len(duck)}:duration=longest:dropout_transition=0:normalize=0{dip}[db];"
                f"[db][key]sidechaincompress={squash}:makeup=1[dd];")
         mix.append("[dd]")
     else:

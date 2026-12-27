@@ -26,6 +26,8 @@ def _silences(voice: Path) -> list[tuple[float, float]]:
     """ช่วงเงียบในเสียงพากย์ (ระดับเงียบเทียบกับความดังเฉลี่ยของเสียงบอสเอง)"""
     import re
     import subprocess
+    import live as LV
+    voice = LV.gap_file(voice)  # 🔊 มีเสียงจริงแทรก → จับจังหวะจากพากย์ล้วน ไม่งั้นนับเสียงในคลิปเป็นคำพูด
     r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(voice), "-af", "volumedetect", "-f", "null", "-"],
                        capture_output=True, text=True, timeout=600)
     m = re.search(r"mean_volume: (-?[\d.]+) dB", r.stderr)
@@ -229,10 +231,10 @@ def snap_to_voice(shots: list[dict], voice: Path) -> int:
 
 def _scenes(shots: list[dict], total: float) -> list[dict]:
     """ช็อตลิสต์ → ฉาก (start = เริ่มพูด · a/b = ช่วงเวลาของฉากบนไทม์ไลน์ ไม่มีช่องว่าง)"""
-    body = [dict(s, _is=[i]) for i, s in enumerate(shots) if not s.get("head") and (s.get("text") or "").strip()]
+    body = [dict(s, _is=[i]) for i, s in enumerate(shots) if not s.get("head") and ((s.get("text") or "").strip() or s.get("live"))]
     out: list[dict] = []
     for s in body:
-        if out and (float(s["end"]) - float(s["start"]) < MIN_SHOT
+        if out and not s.get("live") and not out[-1].get("live") and (float(s["end"]) - float(s["start"]) < MIN_SHOT
                     or float(out[-1]["end"]) - float(out[-1]["start"]) < MIN_SHOT) and not (s.get("own") and out[-1].get("own")):
             prev = out[-1]  # รวมเข้าฉากก่อนหน้า
             prev["text"] = (prev["text"] + " " + s["text"]).strip()
@@ -951,7 +953,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     scenes, mine, found = [], 0, 0
     own_copy: dict[str, Path] = {}
     for i, s in enumerate(sc):
-        x = {"narration": s["text"], "search": s.get("search") or ""}  # search = คำบรรยายอังกฤษ (การ์ดจอเลือกเสียงเอฟเฟกต์)
+        x = {"narration": s["text"] or s.get("cap") or "", "search": s.get("search") or ""}  # search = คำบรรยายอังกฤษ (การ์ดจอเลือกเสียงเอฟเฟกต์)
         src = own_dir / s["own"] if s.get("own") else None
         if src and src.exists():
             # รูปเดียวกัน = ไฟล์เดียวกันในฉาก (ช็อตติดกันที่ใช้รูปเดิมจะรวมเป็นฉากต่อเนื่อง ไม่มีทรานซิชันซ้อนตัวเอง)
@@ -1051,6 +1053,8 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         x["_novoice"] = True
         x["_open"] = "plain"  # คลิปยาว: ไม่แฟลชขาวกลางคลิป
         x["_gfx_sep"] = bool(keep_dir)  # 🎨 กราฟิกแยกไฟล์โปร่งใส (ใส่กลับในคลิปตอนรวม + แทร็กบนสุดใน CapCut)
+        if s.get("live"):
+            x["_live"] = True  # 🔊 เสียงจริง: ไม่ใส่เสียงเอฟเฟกต์ทับ
         x["_nosecond"] = True  # ไม่ซูมเข้า 1.35 เท่าครึ่งหลังฉาก (ภาพแตก/เหลือแค่ส่วนเดียวของภาพ) — ฉากยาวใช้ตัดฉับเปลี่ยนมุมแทน
         x["_subdur"] = max(0.3, min(float(s.get("_said") or s["end"]), s["b"]) - max(float(s["start"]), s["a"]))  # ซับยาวเท่าที่พูดจริง (ไม่รวมช่วงเงียบท้ายประโยค)
         if layout == "original":
@@ -1073,6 +1077,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     if sfx and (brand or {}).get("sfx_pro"):  # 🔊 เสียงเปลี่ยนฉากน้อยจุด ห่างกันพอ ไม่ชนเสียงเปิดบท
         import sfxpro as SP
         want = [2 if x.get("mood") == "shock" or (x.get("graphic") or {}).get("type") else 1 if ST.scene_style(x, k).get("sfx") else 0 for k, x in enumerate(scenes)]
+        want = [0 if x.get("_live") or (k and scenes[k - 1].get("_live")) else w for k, (x, w) in enumerate(zip(scenes, want))]
         at = [float(s["a"]) for s in sc]
         on = SP.plan(at, want, [float(t) for t in (brand or {}).get("sfx_heads") or []])
         for k in on:
