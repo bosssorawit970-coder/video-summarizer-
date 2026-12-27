@@ -286,6 +286,8 @@ def choose(shots: list[dict], own: Path, total: float, title: str, wd: Path, mod
         if not sport and EP._texty(f, g["b"] - g["a"]):  # จอดำ/ตัวหนังสือเต็มจอ/ซับฝัง
             continue
         foreign = any(not re.search(r"[ก-๙]", t_) for a_, b_, t_ in g["say"] if b_ > g["a"] + .3 and a_ < g["b"] - .3)
+        if foreign and sum(max(0.0, min(b_, g["b"]) - max(a_, g["a"])) for a_, b_, _ in g["say"]) < .3 * (g["b"] - g["a"]):
+            foreign = False  # มีคำพูดหลุดมานิดเดียวในเสียงบรรยากาศ → ไม่ต้องขึ้นซับ
         if foreign and not re.search(r"[ก-๙]", g["th"]) and not sport and g["tag"] and TAGS[g["tag"][0]][0] == "talk":  # พูดภาษาอื่นล้วนๆ แต่ไม่มีคำแปล → คนดูไม่เข้าใจ
             continue
         (spare if full else out).append({"id": f"L{g['i']}", "i": g["i"], "v": g["v"], "s": round(g["s"] + g["a"], 2), "len": round(g["b"] - g["a"], 2), "box": g["box"], "why": g["why"],
