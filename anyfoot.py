@@ -388,6 +388,40 @@ def _box(fs: list, logo: bool = True) -> tuple[float, float, float] | None:
     return out
 
 
+def bars(img, box) -> tuple[float, float, float] | None:
+    """ฉากเก่า 4:3 / ภาพเล็กกลางจอ ที่ปนอยู่ในคลิปจอกว้าง → กรอบที่ตัดขอบดำออก (ตรวจทีละฉาก) · ไม่มีขอบ = กรอบเดิม"""
+    from PIL import Image
+    with Image.open(img) as im:
+        g = im.convert("L")
+        if box:
+            g = g.crop((int(g.width * box[0]), int(g.height * box[1]), int(g.width * (box[0] + box[2])), int(g.height * (box[1] + box[2]))))
+        a = np.asarray(g.resize((128, 72)), np.float32)
+    col, row = np.percentile(a, 94, axis=0), np.percentile(a, 94, axis=1)
+
+    def edge(v: np.ndarray, most: int) -> int:
+        n = len(v)
+        l = next((k for k in range(most + 1) if v[k] > 24), most + 1)
+        r = next((k for k in range(most + 1) if v[n - 1 - k] > 24), most + 1)
+        c = min(l, r)
+        if c > most or c < 3 or abs(l - r) > 4:  # มืดทั้งแถบใหญ่ = ฉากกลางคืน/อวกาศ ไม่ใช่ขอบ
+            return 0
+        return max(l, r) if min(v[l], v[l + 1]) > 30 and min(v[n - 1 - r], v[n - 2 - r]) > 30 else 0
+    p = max((edge(col, 42) + .8) / 128 if edge(col, 42) else 0, (edge(row, 16) + .8) / 72 if edge(row, 16) else 0)
+    if p < .03:
+        return box
+    b = box or (0.0, 0.0, 1.0)
+    return (b[0] + b[2] * p, b[1] + b[2] * p * .8, b[2] * (1 - 2 * p))
+
+
+FACE = re.compile(r"interview|talking head|to camera|historian|expert|anchor|reporter|presenter|commentator|\bhost\b|narrator", re.I)
+
+
+def alone(see: str, seen: str) -> list[str]:
+    """ชื่อเฉพาะในภาพที่อยากได้ แต่ไม่มีคลิปไหนพูดถึงเลย (คลิปที่ได้ไม่มีคน/สิ่งนี้แน่)"""
+    w = re.findall(r"[A-Za-zÀ-ÿ][\w'’-]+", see)
+    return [q for q in w[1:] if q[0].isupper() and len(q) >= 4 and q.lower().rstrip("s") not in seen]
+
+
 def upright(fs: list) -> bool:
     """คลิปมือถือแนวตั้งวางกลางจอ ข้างๆ เป็นภาพเบลอ/ดำ"""
     from PIL import Image
@@ -652,6 +686,25 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     print(f"🌍 ตัดคนพูดหน้ากล้อง/การ์ดตัวหนังสือ {len(fr) - len(keep)}/{len(fr)} ฉาก")
     if len(keep) >= max(20, .25 * len(fr)):
         fr, I, bad = [fr[i] for i in keep], I[keep], bad[keep]
+    if b["genre"] not in WORLD:
+        talk = [(n, x_ - 1, y_ + 1) for n, e in ev_.items() for x_, y_, s_ in e if FACE.search(s_)]  # สารบัญบอกว่าช่วงนี้คนนั่งให้สัมภาษณ์
+        keep = [i for i, f in enumerate(fr) if not any(n == f["ep"] and x_ <= f["t"] <= y_ for n, x_, y_ in talk)]
+        if len(fr) > len(keep) >= max(20, .3 * len(fr)):
+            print(f"🌍 ตัดช่วงคนให้สัมภาษณ์ {len(fr) - len(keep)} ฉาก")
+            fr, I, bad = [fr[i] for i in keep], I[keep], bad[keep]
+        nb = 0
+        for f in fr:
+            try:
+                q = bars(f["img"], f.get("box"))
+            except Exception:
+                continue
+            if q != f.get("box"):
+                f["box"], nb, f["thin"] = q, nb + 1, q[2] < .6  # ภาพแคบกลางจอ (แนวตั้ง) = ขยายแล้วแตก ไม่ใช้
+        keep = [i for i, f in enumerate(fr) if not f.get("thin")]
+        if len(fr) > len(keep) >= max(20, .3 * len(fr)):
+            fr, I, bad = [fr[i] for i in keep], I[keep], bad[keep]
+        if nb:
+            print(f"🌍 ฉากเก่ามีขอบดำ: ตัดขอบ {sum(1 for f in fr if f.get('box'))} · แคบเกินไม่ใช้ {nb - sum(1 for f in fr if 'thin' in f)}")
     ids = [i for q in pl for i in q["ids"]]
     of = {i: k for k, q in enumerate(pl) for i in q["ids"]}
     lines = [sh[i]["text"] for i in ids]
@@ -745,6 +798,14 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
                     seg[live.index(lv[k])] = g
                 add += 1
         print(f"🌍 เติมประโยคที่ว่างด้วยฉากจริงของเรื่องเดียวกัน {add}/{len(gap)}")
+    if b["genre"] not in WORLD and ev_:  # คลิปที่ได้ไม่มีคน/สิ่งที่ประโยคพูดถึง → ใช้รูปจริงของสิ่งนั้น ดีกว่าภาพอื่นที่ไม่เกี่ยว
+        seen = " ".join([b["about"] if len(b.get("entities") or []) < 3 else "", *(num[n]["title"] for n in vids), *(s_ for e in ev_.values() for *_, s_ in e)]).lower()
+        odd = sorted((i for i in range(len(ids)) if i in live and seg[live.index(i)] and not at.get(ids[i]) and pl[of[ids[i]]]["see"].get(ids[i]) and alone(see[i], seen)), key=lambda i: float(S[i, seg[live.index(i)][0][0]]))[:max(2, len(ids) // 7)]
+        for i in odd:
+            seg[live.index(i)] = []
+        doubt = {i for i in doubt if seg[i]}
+        if odd:
+            print(f"🌍 ใช้รูปจริงแทน {len(odd)} ประโยค: " + ", ".join(alone(see[i], seen)[0] for i in odd))
     lap("check", t)
     t, own, done = time.time(), d / "own", [0]
     own.mkdir(exist_ok=True)

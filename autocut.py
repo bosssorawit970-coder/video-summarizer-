@@ -542,6 +542,7 @@ def _cache_key(x: dict, k: int, s: dict, sd: Path, voice: Path, *opts, rel: bool
     return hashlib.sha1(raw.encode()).hexdigest()[:20]
 
 
+_NAMED_NO = re.compile(r"(อะพอลโล|อพอลโล|เจมินี|รุ่น|เวอร์ชั่?น|ภาค|ซีซั่?น|เฟส|หมายเลข|เบอร์|ห้อง|ช่อง|[A-Za-z]{3,})\s?\d{1,2}(?!\d)|\d{1,2} (ระหว่าง|ใน|จาก|ก็|ถูก|ได้|เป็น|คือ|กับ|และ|ลงจอด)")
 MAX_HOLD = 6.0  # ภาพเดียวกันต่อเนื่องเป็นฉากเดียวได้ยาวสุดเท่านี้ (วิ) แล้วตัดเปลี่ยนมุม (ไม่ใช้ทรานซิชัน)
 
 
@@ -1059,6 +1060,10 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     if not any(x.get("img") for x in scenes):
         raise RuntimeError("ยังไม่มีภาพเลย — ใส่รูป/คลิปของบอสในช็อตอย่างน้อย 1 รูป (กด 📎) หรือติ๊ก \"หาภาพฟรีให้ช็อตที่ว่าง\"")
     ST.finish_graphics(scenes)  # อารมณ์ฉาก (กล้อง/ทรานซิชัน) + เสียงประกอบ + กราฟิกตัวเลข
+    for x, s in zip(scenes, sc):  # การ์ดตัวเลขที่ไม่ได้บอกอะไร: ซับของเสียงจริง · เลขที่เป็นชื่อ (อะพอลโล 1, เฟส 2)
+        g = x.get("graphic") or {}
+        if s.get("live") or (g.get("type") == "stat" and _NAMED_NO.search(re.sub(r"\s+", " ", x.get("narration") or "")) and len(str(g.get("value") or "")) < 3):
+            x["graphic"] = None
 
     # ความยาวฉาก: ช่วงเวลาบนไทม์ไลน์เสียง + เผื่อทรานซิชันที่ซ้อนกับฉากถัดไป (ยกเว้นฉากสุดท้ายของแต่ละชุด 20 ฉาก)
     grouped = n > 24
