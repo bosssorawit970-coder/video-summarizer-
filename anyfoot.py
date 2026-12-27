@@ -577,6 +577,14 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     try:
         got_ = evf.result(timeout=max(5, min(45, left() * .15)))
         off = {n for n in vids if not num[n].get("mine") and (num[n].get("same") == "no" or num[n].get("talk"))}
+        m_ = re.search(r"\b(\d{1,2})\s*[-–]\s*(\d{1,2})\b(?!\s*[-–]\s*\d)", b["about"]) if b["genre"] == "sports" else None
+        if m_:  # Gemini ไม่ได้เปิดดูให้ (โควตาหมด) → เอาเฉพาะคลิปที่ชื่อบอกสกอร์เดียวกัน กันแมตช์อื่นของสองทีมนี้
+            ok_ = {n for n in vids if any({x, y} == {m_[1], m_[2]} for x, y in re.findall(r"\b(\d{1,2})\s*[-–]\s*(\d{1,2})\b", num[n]["title"]))}
+            blind = {n for n in vids if n not in ok_ and "same" not in num[n] and not num[n].get("mine")}
+            if len(ok_ - off) >= 2:
+                for n in blind:
+                    num[n]["same"] = "no"
+                off |= blind
         for n in off:
             print(f"🌍 ไม่ใช้คลิป {n}: {'คนละเหตุการณ์' if num[n].get('same') == 'no' else 'คนพูด/สัมภาษณ์'} | {num[n]['title'][:60]}")
         if len(vids) - len(off) >= 2:
