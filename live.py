@@ -160,9 +160,13 @@ def window(c: dict, a: float, b: float) -> tuple[float, float]:
         if s < a < e:
             a = s if b - s <= HI else a
     b = min(b, a + HI, c["room"])
-    if b - a < LO:
-        b = min(c["room"], a + LO)
-        a = max(0.0, b - LO)
+    if b - a < 3.6:  # สั้นไปฟังไม่ทันรู้เรื่อง → ยืดท้ายให้ราว 4 วิ (ไม่ตัดกลางประโยคถัดไป)
+        w = min(c["room"], a + 4.2)
+        for s, e, _ in c["say"]:
+            if s < w < e and s >= b - .1:
+                w = e if e - a <= HI and e <= c["room"] else max(b, s - .05)
+        b = max(b, w)
+        a = max(0.0, min(a, b - LO))
 
     def quiet(t: float, lo: float, hi: float) -> float:
         k0, k1 = int(max(0, lo) / .05), int(min(c["room"], hi) / .05)
@@ -216,12 +220,15 @@ def choose(shots: list[dict], own: Path, total: float, title: str, wd: Path, mod
     _hear(cs, wd, model)
     if len(cs) < 2:
         return []
+    if sport:  # กองเชียร์ร้องเพลงเชียร์ = บรรยากาศสนาม ไม่ใช่เพลงมีลิขสิทธิ์
+        for c in cs:
+            c["tv"] = max(c["tv"], .12)
     ld = np.array([c["loud"] for c in cs])
     lv = np.clip((ld - np.percentile(ld, 10)) / max(6.0, np.percentile(ld, 90) - np.percentile(ld, 10)), 0, 1)
     for c, v in zip(cs, lv):
         c["lv"] = float(v)
         c["base"] = .35 * float(v) + c["tv"] + (.12 if c["say"] else 0) + (.25 * (1 - rank[c["i"]] / 26) if c["i"] in rank else -.1)
-    cs = [c for c in cs if ld.max() - c["loud"] < 24 and not (c["tag"] and TAGS[c["tag"][0]][0] in ("song", "quiet") and not c["say"])]
+    cs = [c for c in cs if ld.max() - c["loud"] < 24 and (sport or not (c["tag"] and TAGS[c["tag"][0]][0] in ("song", "quiet") and not c["say"]))]
     cs.sort(key=lambda c: c["i"])
     txt = "\n".join(f"C{q + 1} | said: \"{shots[c['i']]['text'][:110]}\" | next: \"{(shots[nx[c['i']]]['text'] if c['i'] in nx else '')[:60]}\" | sounds like: {', '.join(TAGS[k][2].split(',')[0] for k in c['tag']) or '?'} | loud {c['lv'] * 10:.0f}"
                     f" | clip {c['room']:.1f}s | heard: " + (" ".join(f"[{a:.1f}-{b:.1f}] {t}" for a, b, t in c["say"])[:260] or "no speech") for q, c in enumerate(cs))
