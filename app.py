@@ -3088,6 +3088,7 @@ def _any_footage(jid: str, urls: list[str], prog) -> bool:
         for k in body:
             if str(sh[k].get("own") or "").startswith("foot_"):
                 sh[k]["own"] = ""
+        save(jid, anyfoot=None)
         title = str((jobs[jid].get("opts") or {}).get("title") or jobs[jid].get("name") or "")
         st = AF.run(d, sh, _foot_slots(sh, body), urls, title, SR.of_shots(jobs[jid].get("name") or "", sh) or None, JOBS_DIR / "_eps", wk, prog)
         if not st:
