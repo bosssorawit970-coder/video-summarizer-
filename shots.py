@@ -156,8 +156,13 @@ def suggest(shots: list[dict], provider: str, title: str = "", progress=lambda p
         data = {}
         for t in range(2):  # เคยพลาดชุดแรกชุดเดียว → 35 ช็อตแรกไม่มีคำค้นภาพเลย
             try:
-                with P.picture_words():
-                    data = P._parse_json(P.ask_ai(provider, SUGGEST_PROMPT.format(title=title or "-", shots=lines)))
+                pr = SUGGEST_PROMPT.format(title=title or "-", shots=lines)
+                if t and provider == "gemini":  # ⏱ Gemini ยุ่ง/ช้าเกิน 80 วิ (เคยรอ 6 นาทียังไม่จบ) → รุ่นเล็กที่ตอบไว → AI ในคอม
+                    import anyfoot as AF
+                    data = AF._ai(pr, 60)
+                else:
+                    with P.picture_words(), P.gemini_deadline(80):
+                        data = P._parse_json(P.ask_ai(provider, pr))
                 if data.get("shots"):
                     break
             except Exception as e:
