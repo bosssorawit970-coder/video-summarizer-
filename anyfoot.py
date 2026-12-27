@@ -434,7 +434,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         kx.shutdown(wait=False, cancel_futures=True)
         return None
     t = time.time()
-    fr = EP.pool(vids, wk / "keys", lambda p, m: say(34 + p * .12, "🌍 " + m.replace("ตอน", "คลิป")), min(200, left() * .35), per=260, pre=pre)
+    fr = EP.pool(vids, wk / "keys", lambda p, m: say(34 + p * .12, "🌍 " + m.replace("ตอน", "คลิป")), min(200, left() * .35), per=260, pre=pre, clips=True)
     kx.shutdown(wait=False, cancel_futures=True)
     lap("look", t)
     if len(fr) < 20:
@@ -500,7 +500,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         return None
 
     def go():
-        sg, db = EP.assign(S[live], [cand[i] for i in live], {k: ai[i] for k, i in enumerate(live) if i in ai}, fr, [lens[i] for i in live], None, ban=ban, memo=memo)
+        sg, db = EP.assign(S[live], [cand[i] for i in live], {k: ai[i] for k, i in enumerate(live) if i in ai}, fr, [lens[i] for i in live], None, ban=ban, memo=memo, wide=b["genre"] in ("sports", "game"))
         return sg, db
     seg, doubt = go()
     for _ in range(2):

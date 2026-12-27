@@ -554,7 +554,7 @@ def songs(fr: list[dict]) -> int:
     return sum(bool(f.get("song")) for f in fr)
 
 
-def pool(vids: dict[int, Path], work: Path, say=lambda p, m: None, cap: float = 240, per: int = 210, pre: dict | None = None) -> list[dict]:
+def pool(vids: dict[int, Path], work: Path, say=lambda p, m: None, cap: float = 240, per: int = 210, pre: dict | None = None, clips: bool = False) -> list[dict]:
     """ตอน → ฉากที่ใช้ได้ (ไม่มืด ไม่เบลอ ไม่มีตัวหนังสือ ไม่ใช่เพลงเปิด/ปิด ไม่ซ้ำกันเอง)"""
     from concurrent.futures import wait
     t0 = time.time()
@@ -572,7 +572,7 @@ def pool(vids: dict[int, Path], work: Path, say=lambda p, m: None, cap: float = 
         say(100 * sum(f.done() for f in fs) / len(fs), f"ดูฉากของแต่ละตอน {sum(f.done() for f in fs)}/{len(fs)}")
     ex.shutdown(wait=False, cancel_futures=True)
     fr = [f for q in fs if q.done() and not q.cancelled() for f in q.result()]
-    ns = songs(fr)
+    ns = 0 if clips else songs(fr)  # คลิปทั่วไป: สองช่องลงไฮไลต์ลูกเดียวกัน ≠ เพลงเปิด (เดิมทิ้งลูกประตูทั้งคู่)
     out = []
     for ep in vids:
         g = [f for f in fr if f["ep"] == ep]
@@ -586,7 +586,7 @@ def pool(vids: dict[int, Path], work: Path, say=lambda p, m: None, cap: float = 
                 continue
             if f.get("song") or f["text"] or f["mean"] < 22 or f["mean"] > 246 or f["range"] < 45 or f["sharp"] < lo or f["flat"] > .8:
                 continue
-            if any(_far(f["h"], q["h"]) <= 14 for q in keep[-12:]):  # ภาพเดิมกลับมา (ตัดสลับสองคนคุยกัน)
+            if any(_far(f["h"], q["h"]) <= (6 if clips else 14) for q in keep[-12:]):  # ภาพเดิมกลับมา (ตัดสลับสองคนคุยกัน)
                 continue
             keep.append(f)
         if len(keep) > per:
@@ -733,7 +733,7 @@ def ai_pick(lines: list[str], see: list[str], cand: list[list[int]], fr: list[di
     return out
 
 
-def assign(S: np.ndarray, cand: list[list[int]], ai: dict[int, list[int]], fr: list[dict], lens: list[float], E: np.ndarray | None = None, slen=None, ban: set = frozenset(), memo: dict | None = None) -> tuple[list[list[tuple[int, float]]], set[int]]:
+def assign(S: np.ndarray, cand: list[list[int]], ai: dict[int, list[int]], fr: list[dict], lens: list[float], E: np.ndarray | None = None, slen=None, ban: set = frozenset(), memo: dict | None = None, wide: bool = False) -> tuple[list[list[tuple[int, float]]], set[int]]:
     """→ ([[(ฉาก, กี่วิ)] ต่อประโยค], {ประโยคที่ไม่มั่นใจ}) · ฉากหนึ่งใช้ครั้งเดียวทั้งคลิป และไม่เอาภาพที่หน้าตาเหมือนกันมาก"""
     n = len(cand)
     memo = {} if memo is None else memo
@@ -760,7 +760,8 @@ def assign(S: np.ndarray, cand: list[list[int]], ai: dict[int, list[int]], fr: l
                 return False
             if fr[q]["ep"] == fr[j]["ep"] and 0 < fr[q]["t"] - fr[j]["t"] < min(2.0, L(j)):
                 return False
-            if E is not None and float(E[q] @ E[j]) > .955 or _far(fr[q]["h"], fr[j]["h"]) <= 20:
+            here = wide and fr[q]["ep"] == fr[j]["ep"]  # มุมกว้างสนามเดียวกันคนละจังหวะ หน้าตาคล้ายกันแต่ไม่ใช่ภาพซ้ำ
+            if E is not None and float(E[q] @ E[j]) > (.985 if here else .955) or _far(fr[q]["h"], fr[j]["h"]) <= (6 if here else 20):
                 return False
         return True
     out: list[list[tuple[int, float]]] = [[] for _ in range(n)]
