@@ -23,6 +23,7 @@ SR = 44100
 LO, HI, SPAN = 2.6, 6.4, 10.0      # สั้นสุด/ยาวสุดของช่วงที่แทรก · ฟังต่อจากฉากเดิมไปกี่วิ
 CONT = re.compile(r"(?:ที่|และ|ว่า|คือ|ของ|ให้|เพราะ|แต่|หรือ|กับ|ส่วน|เพื่อ|โดย|ใน|จาก|เป็น|ชื่อ|อย่าง)\s*$")   # ประโยคยังไม่จบ
 CONT2 = re.compile(r"^\s*(?:ที่|และ|หรือ|ของ|เพื่อ|ซึ่ง|จน|โดย|ในการ|ด้วย|กับ|รวมถึง|ก่อนที่|ก่อนจะ|ว่า|ให้|จะ|ได้)")
+STAT = re.compile(r"\d|เปอร์เซ็นต์|เอ็กซ์จี|อันดับ|สถิติ|ตัวเลข|คะแนน|รายงานว่า|พ\.ศ\.|เริ่มออกอากาศ|ตีพิมพ์|คำถาม|กดติดตาม|คอมเมนต์")   # ข้อมูล/ความเห็น ไม่ใช่เหตุการณ์
 APART = 32.0                       # สองจุดห่างกันอย่างน้อย (วิ)
 LEAD, TAIL = .12, .28              # เว้นหายใจก่อน/หลัง
 
@@ -238,7 +239,7 @@ def choose(shots: list[dict], own: Path, total: float, title: str, wd: Path, mod
     lv = np.clip((ld - np.percentile(ld, 10)) / max(6.0, np.percentile(ld, 90) - np.percentile(ld, 10)), 0, 1)
     for c, v in zip(cs, lv):
         c["lv"] = float(v)
-        c["base"] = .35 * float(v) + c["tv"] + (.12 if c["say"] else 0) + (.25 * (1 - rank[c["i"]] / 26) if c["i"] in rank else -.1)
+        c["base"] = .35 * float(v) + c["tv"] + (.12 if c["say"] else 0) + (.25 * (1 - rank[c["i"]] / 26) if c["i"] in rank else -.1) - (.3 if STAT.search(re.sub(r"[๐-๙0-9]+\s*-\s*[๐-๙0-9]+", "", shots[c["i"]]["text"])) else 0)
     cs = [c for c in cs if ld.max() - c["loud"] < 24 and (sport or not (c["tag"] and TAGS[c["tag"][0]][0] in ("song", "quiet") and not c["say"]))]
     cs.sort(key=lambda c: c["i"])
     txt = "\n".join(f"C{q + 1} | said: \"{shots[c['i']]['text'][:110]}\" | next: \"{(shots[nx[c['i']]]['text'] if c['i'] in nx else '')[:60]}\" | sounds like: {', '.join(TAGS[k][2].split(',')[0] for k in c['tag']) or '?'} | loud {c['lv'] * 10:.0f}"
@@ -264,8 +265,11 @@ def choose(shots: list[dict], own: Path, total: float, title: str, wd: Path, mod
     # คะแนนรวม: AI เลือก + เสียงจริงน่าฟังแค่ไหน (AI ตัวเล็กเคยเลือกจุดที่มีแต่เพลงร้อง/เสียงเบา)
     for q, g in enumerate(got):
         g["pt"] = g["base"] + .4 - .05 * q
+    lone = len(got) >= 2  # AI เลือกมาให้แล้ว → จุดที่มีแต่คะแนนเสียงต้องเด่นจริง และไม่ใช่เสียงหัวเราะ (เคยได้ฉากตลกกลางช่วงซีเรียส)
     for c in cs:
         if not any(g["i"] == c["i"] for g in got):
+            if lone and (not c["tag"] or TAGS[c["tag"][0]][0] not in ("crowd", "shout", "fight") or c["base"] < .5):
+                continue
             a, b = auto(c)
             got.append({**c, "a": a, "b": b, "th": "", "why": "คะแนนเสียง", "pt": c["base"]})
     top = max((g["pt"] for g in got), default=0)
