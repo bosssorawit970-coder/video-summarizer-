@@ -64,7 +64,11 @@ def tag_from_top(top: str) -> str:
 def _tokens(text: str) -> list[str]:
     try:
         from pythainlp.tokenize import word_tokenize
-        return [t for t in word_tokenize(text, keep_whitespace=True) if t]
+        try:  # ชื่อเฉพาะที่พจนานุกรมไม่รู้จัก ("ก็อตซิลล่า") ต้องไม่ถูกผ่ากลางคำ
+            trie, known = P._sub_dict()
+            return [t for t in P._join_broken(word_tokenize(text, engine="newmm", keep_whitespace=True, custom_dict=trie), known) if t]
+        except Exception:
+            return [t for t in word_tokenize(text, keep_whitespace=True) if t]
     except Exception:  # ไม่มีตัวตัดคำ: แยกทีละพยางค์คร่าวๆ โดยไม่ผ่ากลางสระ/วรรณยุกต์ · คำอังกฤษ/ตัวเลขไม่ผ่ากลาง
         if re.search(r"[A-Za-z0-9]", text):
             parts = re.findall(r"[A-Za-z0-9][A-Za-z0-9.,:!?'’\-]*|\s+|[^A-Za-z0-9\s]+", text)
@@ -98,8 +102,15 @@ def _tokens_th(text: str) -> list[str]:
         return merged
 
 
-def _lines(text: str, per_line: int, accent: str = "") -> list[str]:
+def _lines(text: str, per_line: int, accent: str = "", space: bool = True) -> list[str]:
     """ตัดบรรทัดตามคำ ไม่ตัดกลางคำเด่น · บรรทัดยาวพอๆ กัน"""
+    part = text.split()
+    if space and 2 <= len(part) <= 3 and max(map(_vis_len, part)) <= per_line * 1.9 and (" " not in accent.strip()):  # มีเว้นวรรคอยู่แล้ว → ขึ้นบรรทัดตรงวรรค ไม่ผ่ากลางชื่อ
+        k = next((q for q, x in enumerate(part) if accent and x.find(accent) > 0), -1)
+        if len(part) == 2 and k >= 0:  # คำเด่นขึ้นบรรทัดของตัวเอง
+            a = part[k].index(accent)
+            part[k:k + 1] = [part[k][:a], part[k][a:]]
+        return part
     if accent and accent in text:
         a = text.index(accent)
         toks = _tokens(text[:a]) + [accent] + _tokens(text[a + len(accent):])
@@ -248,10 +259,13 @@ def _hook_events(text: str, accent: str, W: int, H: int, style: str, cx: int, cy
     per = 8 if vertical else 9
     lines = _lines(text, per, accent)
     longest = max(_vis_len(x) for x in lines) or 1
+    was = max(_vis_len(x) for x in _lines(text, per, accent, False)) or 1
+    longest = max(min(longest, was), longest / 1.4)  # ขึ้นบรรทัดตรงวรรค ตัวหนังสือไม่เล็กลงกว่าเดิม (ยังไม่ล้นขอบ)
     size = int(min(H * (0.11 if vertical else 0.21), max_w / (longest * 0.58)))
     size = max(int(H * 0.04), size)
     step = size * 1.12
     y0 = cy - step * (len(lines) - 1) / 2
+    y0 = max(size * .7, min(y0, H * .97 - size * .6 - step * (len(lines) - 1)))  # สามบรรทัดบนปกแนวนอนเคยล้นขอบล่าง
     ev = []
     acc = P._ass_color(accent_color)
     for k, ln in enumerate(lines):

@@ -257,7 +257,7 @@ def _segment(o: dict, raw: Path, src: Path, cut: float, W: int, H: int, ref: flo
     return vi, au, n
 
 
-def insert(raw: Path, starts: list[float], items: list[dict], folder: Path, out: Path, wd: Path, say=lambda m: None, t0: float = 0.0) -> list[tuple[int, float, float]]:
+def insert(raw: Path, starts: list[float], items: list[dict], folder: Path, out: Path, wd: Path, say=lambda m: None, t0: float = 0.0, cover: Path | None = None) -> list[tuple[int, float, float]]:
     """แทรกทุกจุดลงคลิป raw → out · starts = เวลาเริ่มของแต่ละฉากใน raw · t0 = ภาพปกต้นคลิปยาวกี่วิ → [(at, จุดตัดใน raw, ยาวกี่วิ)]"""
     wd.mkdir(parents=True, exist_ok=True)
     i = P.probe(raw)
@@ -272,10 +272,20 @@ def insert(raw: Path, starts: list[float], items: list[dict], folder: Path, out:
         segs.append((t, vi, au, n, lead))
         got.append((o["at"], t, n))
     inp, fc, seq = ["-i", str(raw)], "", ""
+    pic = bool(cover and Path(cover).is_file() and t0 > .1)   # ปกที่เลือกอยู่ตอนนี้ → ภาพปกต้นคลิป (เปลี่ยนปกทีหลังได้)
+    if pic:
+        inp += ["-i", str(cover)]
     af = f"aresample={SR},aformat=sample_fmts=fltp:channel_layouts=stereo"
     cut = [0.0]
     m = 0
     vf = "fps=30,format=yuv420p,setsar=1,settb=1/30"
+
+    def first(b: float, name: str) -> str:
+        """ช่วงแรกของคลิปเดิม 0..b (+ ปก)"""
+        if not pic:
+            return f"[0:v]trim=0:{b:.3f},setpts=PTS-STARTPTS,{vf}[{name}];"
+        return (f"[0:v]trim=0:{b:.3f},setpts=PTS-STARTPTS,{vf}[{name}q];[1:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,format=yuv420p[{name}c];"
+                f"[{name}q][{name}c]overlay=enable='lt(n,{round(t0 * 30)})',{vf}[{name}];")
 
     def part(a: float, b: float) -> None:
         nonlocal fc, seq, m
@@ -283,7 +293,7 @@ def insert(raw: Path, starts: list[float], items: list[dict], folder: Path, out:
             return
         f1 = f",afade=t=in:st=0:d=0.03" if a > 0 else ""
         f2 = f",afade=t=out:st={b - a - .04:.3f}:d=0.04" if b < dur - .05 else ""
-        fc += f"[0:v]trim={a:.3f}:{b:.3f},setpts=PTS-STARTPTS,{vf}[v{m}];[0:a]{af},atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS{f1}{f2}[a{m}];"
+        fc += (first(b, f"v{m}") if a == 0 else f"[0:v]trim={a:.3f}:{b:.3f},setpts=PTS-STARTPTS,{vf}[v{m}];") + f"[0:a]{af},atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS{f1}{f2}[a{m}];"
         seq += f"[v{m}][a{m}]"
         m += 1
     for t, vi, au, n, lead in segs:
@@ -293,7 +303,7 @@ def insert(raw: Path, starts: list[float], items: list[dict], folder: Path, out:
         q = inp.count("-i")
         inp += ["-i", str(vi), "-i", str(au)]
         if lead:
-            fc += f"[0:v]trim=0:{lead:.3f},setpts=PTS-STARTPTS,{vf}[p{m}];[{q}:v]setpts=PTS-STARTPTS,{vf}[r{m}];[p{m}][r{m}]concat=n=2:v=1:a=0[v{m}];"
+            fc += first(lead, f"p{m}") + f"[{q}:v]setpts=PTS-STARTPTS,{vf}[r{m}];[p{m}][r{m}]concat=n=2:v=1:a=0[v{m}];"
         else:
             fc += f"[{q}:v]setpts=PTS-STARTPTS,{vf}[v{m}];"
         fc += f"[{q + 1}:a]{af},asetpts=PTS-STARTPTS[a{m}];"

@@ -4746,7 +4746,7 @@ def _real_insert(jid: str, plan: dict, out: Path, say=lambda m: None) -> None:
                 o["src"] = _real_get(d, o["url"], say)
         tmp, wd = out.with_name(out.stem + "_real.mp4"), _work(d, "work_real")
         try:
-            got = RS.insert(d / "noreal.mp4", [t0 + float(s.get("t_raw", s.get("t") or 0)) for s in sc], items, d / "footage", tmp, wd, say, t0)
+            got = RS.insert(d / "noreal.mp4", [t0 + float(s.get("t_raw", s.get("t") or 0)) for s in sc], items, d / "footage", tmp, wd, say, t0, d / "thumb.jpg")
             tmp.replace(out)
         finally:
             shutil.rmtree(wd, ignore_errors=True)
