@@ -148,7 +148,7 @@ def take(d: Path, shots: list[dict], i: int, f: str) -> str:
 def take_at(d: Path, shots: list[dict], i: int, v: Path, t: float, box=None, sl: float = 0) -> str:
     """ตัดฉากจากคลิปต้นทางที่โหลดไว้ ณ วินาที t มาเป็นภาพของช็อต i (Claude เลือกฉากเองจากคลิปทั้งเรื่อง) · sl = ฉากยาวกี่วิ (หมดแล้วค้างเฟรมสุดท้าย)"""
     import eppick as EP
-    nm = f"foot_{i:03}_{hashlib.sha1(f'{v.name}|{t:.2f}|{box}|{sl}'.encode()).hexdigest()[:6]}.mp4"
+    nm = f"foot_{i:03}_{hashlib.sha1(f'{v.name}|{t:.2f}|{box}|{sl}h'.encode()).hexdigest()[:6]}.mp4"
     if not (d / "own" / nm).is_file():
-        EP.cut([(0, span(shots, i))], [{"video": v, "t": t, "box": box, "sl": sl or 99}], d / "own" / nm)
+        EP.cut([(0, span(shots, i))], [{"video": v, "t": t, "box": box, "sl": sl or 99, "hold": sl}], d / "own" / nm)
     return nm

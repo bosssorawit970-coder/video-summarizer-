@@ -861,10 +861,12 @@ def cut(seg: list[tuple[int, float]], fr: list[dict], out: Path, pad: float = 1.
         f = fr[j]
         run = d + (pad if q == len(seg) - 1 else 0)
         d, run = (max(d, min(run, f.get("sl", 99) - .08)), run)  # ส่วนเผื่อรอยต่อ: ไม่ให้เลยไปฉากถัดไปของตอน (เคยเห็นภาพที่ใช้ไปแล้วแวบมา) → ค้างเฟรมสุดท้ายแทน
+        if f.get("hold") and f["hold"] < d:  # ฉากสั้นกว่าประโยค → ค้างเฟรมสุดท้าย ไม่ล้ำไปฉากอื่น
+            d = max(.3, f["hold"])
         ins += ["-ss", f"{f['t'] + .04:.2f}", "-t", f"{d:.3f}", "-i", str(f["video"])]
         b = f.get("box")
         crop = f"crop=iw*{b[2]:.4f}:ih*{b[2]:.4f}:iw*{b[0]:.4f}:ih*{b[1]:.4f}," if b else ""
-        fc += f"[{q}:v]{crop}scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,fps=30,setsar=1,format=yuv420p,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1.6,trim=duration={run:.3f}[v{q}];"
+        fc += f"[{q}:v]{crop}scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,fps=30,setsar=1,format=yuv420p,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration={max(1.6, run - d + .2):.2f},trim=duration={run:.3f}[v{q}];"
     fc += "".join(f"[v{q}]" for q in range(len(seg))) + f"concat=n={len(seg)}:v=1:a=0[v]"
     P.run(["ffmpeg", "-y", "-v", "error", *ins, "-filter_complex", fc, "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", str(out)], timeout=120)
     P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{min(1.0, seg[0][1] / 2):.2f}", "-i", str(out), "-frames:v", "1", "-vf", "scale=640:-2", str(out.with_suffix(".png"))])
