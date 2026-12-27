@@ -232,20 +232,45 @@ def find_list(series: dict | None, title: str, eps: list[dict], cap: float = 60)
     if not ws or len(eps) < EP.MIN_LIST:
         return ""
     t0, w = time.time(), ws[0]
-    names = list(dict.fromkeys(str(x) for x in [w.get("title"), *(w.get("titles") or w.get("names") or [])] if x))[:4]
     key = lambda s: re.sub(r"[^a-z0-9ก-๙\u3040-\u30ff\u4e00-\u9fff]", "", str(s).lower())
-    qs = [f"{names[0]} {x}" for x in ("full episodes", "ตอนเต็ม ซับไทย", "official playlist")] + [f"{n} ep 1" for n in names[1:3]]
-    ex = ThreadPoolExecutor(5)
-    fs = [ex.submit(_yt, q, 12, True) for q in qs]
-    wait(fs, timeout=cap * .4)
-    ex.shutdown(wait=False, cancel_futures=True)
+    d = {}
+    try:  # ชื่อสั้นๆ อย่าง "REBORN!" ค้นแล้วได้ละครสั้นเรื่องอื่นหมด → ต้องใช้ชื่อเต็มและชื่อไทยทางการ
+        d = EP._gem(f"The series: {w.get('title')} (other names: {', '.join(map(str, (w.get('names') or [])[:8]))}). Topic of the video about it: {title[:120]}\n"
+                    'Reply JSON only: {"full": "full official romanized/English title", "native": "title in its original language", "thai": "official Thai title used by Thai licensors, empty if none"}', None, 14)
+    except Exception:
+        pass
+    full, th, nat = (str(d.get(k) or "").strip()[:80] for k in ("full", "thai", "native"))
+    names = [n for n in dict.fromkeys([th, full, nat, *sorted((str(x) for x in [w.get("title"), *(w.get("names") or [])] if x), key=lambda x: -len(key(x)))]) if len(key(n)) >= 5][:8]
+    if not names:
+        return ""
+    keys = [k for n in names if len(k := key(n)) >= 9] or [key(names[0])]
+    main = full or names[0]
+    hit = lambda t: max((len(k) for k in keys if k[:22] in key(t)), default=0)
+    qs = [f"{main} full episodes", f"{main} official", *([f"{th} พากย์ไทย", f"{th} ซับไทย ตอนเต็ม"] if th else [f"{main} ซับไทย ตอนเต็ม"]), *([nat] if nat else [])]
+    ex = ThreadPoolExecutor(6)
+    fs = [ex.submit(_yt, q, 15, True) for q in qs]
+    fv = [ex.submit(_yt, q, 15) for q in ([f"{th} ตอน 1", f"{th} พากย์ไทย ตอน"] if th else [f"{main} ep 1 eng sub"])]
+    wait(fs + fv, timeout=cap * .35)
     cs: dict[str, dict] = {}
+    done = lambda f: f.done() and not f.cancelled() and not f.exception()
     for f in fs:
-        if f.done() and not f.cancelled() and not f.exception():
-            for e in f.result():
-                if str(e.get("id")).startswith("PL") and any(key(n)[:14] and key(n)[:14] in key(e.get("title")) for n in names):
-                    cs.setdefault(e["id"], e)
-    print(f"📺 ค้นเพลย์ลิสต์ของ {names[0]}: เจอชื่อตรง {len(cs)} รายการ")
+        for e in f.result() if done(f) else []:
+            if str(e.get("id")).startswith("PL") and hit(e.get("title")):
+                cs.setdefault(e["id"], e)
+    ch = Counter((e.get("channel_id"), str(e.get("channel") or "")) for f in fv if done(f) for e in f.result() if hit(e.get("title")) and e.get("channel_id") and OFFICIAL.search(str(e.get("channel") or "")))
+
+    def lists(c):  # ช่องทางการที่ลงตอนเต็มไว้ → ดูเพลย์ลิสต์ในช่องนั้นโดยตรง
+        import yt_dlp
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "extract_flat": True, "skip_download": True, "socket_timeout": 12, "playlistend": 400}) as y:
+            return [e for e in (y.extract_info(f"https://www.youtube.com/channel/{c}/playlists", download=False) or {}).get("entries") or [] if e and hit(e.get("title"))]
+    fl = [ex.submit(lists, c) for (c, _), _ in ch.most_common(3)]
+    wait(fl, timeout=cap * .3)
+    for f in fl:
+        for e in f.result() if done(f) else []:
+            cs[e["id"]] = {**e, "own": True}
+    ex.shutdown(wait=False, cancel_futures=True)
+    cs = dict(sorted(cs.items(), key=lambda x: (not x[1].get("own"), -hit(x[1].get("title")))))
+    print(f"📺 ค้นเพลย์ลิสต์ของ {' / '.join(names[:3])}: เจอชื่อตรง {len(cs)} รายการ · ช่องทางการที่มีตอนเต็ม {', '.join(n for (_, n), _ in ch.most_common(3)) or '-'}")
 
     def look(e):
         import yt_dlp
