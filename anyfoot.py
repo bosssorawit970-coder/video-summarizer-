@@ -437,7 +437,7 @@ def stamped(fs: list) -> bool:
         p[p.mean(1) > .3, :] = False  # เส้นตรงยาว = ขอบแถบดำ
         p[:, p.mean(0) > .3] = False
         h, w = p.shape
-        p[: int(h * .2), : int(w * .28)] = p[: int(h * .2), int(w * .72):] = p[int(h * .8):, : int(w * .28)] = p[int(h * .8):, int(w * .72):] = False
+        p[: int(h * .26), : int(w * .28)] = p[: int(h * .26), int(w * .72):] = p[int(h * .78):, : int(w * .28)] = p[int(h * .78):, int(w * .72):] = False
         return int(p.sum())
     if float(np.median(s)) < 6 and count((s > 28).mean(0) > .4) > 70:  # หนังขาวดำ แต่มีสีอยู่ที่เดิมตลอด = ลายน้ำแน่
         return True
