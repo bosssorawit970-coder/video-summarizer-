@@ -205,7 +205,7 @@ def _frame(src: Path, s: float, n: float, wd: Path, r: float, cx: float | None) 
 
 def _after_cut(src: Path, s: float) -> float:
     """ภาพเปลี่ยนฉากภายใน 0.5 วิแรก → เริ่มภาพหลังรอยตัด (ไม่ให้เห็นฉากก่อนแวบเดียว) · เสียงไม่เลื่อน"""
-    r = P.subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{s:.3f}", "-t", ".6", "-i", str(src), "-an", "-vf", "fps=30,scale=48:27,format=gray", "-f", "rawvideo", "-"],
+    r = P.subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{s:.3f}", "-t", "0.6", "-i", str(src), "-an", "-vf", "fps=30,scale=48:27,format=gray", "-f", "rawvideo", "-"],
                          capture_output=True, timeout=30).stdout
     a = np.frombuffer(r, np.uint8).astype(np.float32)
     a = a[:len(a) // 1296 * 1296].reshape(-1, 1296)
