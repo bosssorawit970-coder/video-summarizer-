@@ -75,6 +75,23 @@ For each line list the candidate codes that honestly show what the line talks ab
 - no candidate fits = [].
 Reply JSON only: {{{{"lines": [{{{{"id": 1, "pick": ["S12", "S7"]}}}}]}}}}"""
 
+EVENTS = """Watch this video. It is a source of footage for: {about}
+List what is VISIBLE, in time order, as the moments an editor would cut out: goals, shots, saves, fouls, cards, celebrations, reactions of named people, arrivals, explosions, animals doing something, places, objects, archive scenes...
+Name people, teams, places when you can tell (commentary, captions, shirt numbers). Skip adverts, title cards, and people talking to the camera.
+At most 60 moments, each 2-15 seconds. Reply JSON only: {{"clean": true if the picture has no burned-in subtitles or huge text, "events": [["m:ss", "m:ss", "what is seen, English, max 14 words"]]}}"""
+
+LINK = """Video: {about}
+Numbered narration lines (in story order):
+{lines}
+
+Moments available in the source videos (code | what is seen):
+{events}
+
+For every line give the 1-3 moments that show exactly what the line tells (the same goal, the same person, the same step of the story), best first. A line about feelings, facts or opinions: a moment of the same subject in a fitting mood. Nothing fits, or the line needs a table, chart or number on screen: [].
+Do not give the same moment to more than 2 lines. Reply JSON only: {{"lines": [{{"id": <line number>, "m": ["M4"]}}]}}"""
+
+DATA = re.compile(r"\b(graphic|chart|table|standings|statistics|stats|split[- ]screen|infographic|text on screen|percentage|bar graph|scoreboard showing)\b", re.I)
+
 TALK = ["a person talking to the camera in a studio", "a news anchor at a desk", "a youtuber with a microphone in a room", "a podcast interview with microphones", "a face cam reaction video"]
 REAL = ["people doing something outdoors", "a football match on the pitch", "a scene from a film", "archive footage of an event", "a landscape or a building", "an animal in nature", "an object close-up", "a crowd in a stadium"]
 GAMEY = ["a screenshot of a video game", "a channel intro with a big logo", "a slide with large text", "a chart or a table of statistics"]
@@ -247,6 +264,125 @@ def find_list(series: dict | None, title: str, eps: list[dict], cap: float = 60)
     return f"https://www.youtube.com/playlist?list={max(good)[2]}" if good else ""
 
 
+def scenes(ep: int, v: Path, out: Path) -> list[dict]:
+    """คลิปทั่วไป → ฉาก: ตัดตรงรอยต่อจริง ฉากยาวแบ่งท่อนละ ~5 วิ ภาพตัวแทนไม่ใช่ช่วงภาพซ้อน (eppick ดูแค่คีย์เฟรม → ไฮไลต์บอล 10 นาทีได้ไม่ถึง 60 ฉาก)"""
+    import subprocess
+    from PIL import Image, ImageFilter
+    import footage as FT
+    out.mkdir(parents=True, exist_ok=True)
+    dur, fps = float(P.probe(v)["duration"] or 0), 3
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(v), "-an", "-vf", f"fps={fps},scale=480:-2", "-q:v", "4", str(out / f"e{ep:04}_%05d.jpg")], capture_output=True, timeout=150)
+    fs = sorted(out.glob("e*.jpg"))
+    if len(fs) < 12:
+        return []
+    H, sm = [], []
+    for f in fs:
+        with Image.open(f) as im:
+            a = np.asarray(im.convert("RGB").resize((32, 18)), np.float32)
+        sm.append(a)
+        H.append(np.concatenate([np.histogram(a[..., c], 16, (0, 256))[0] for c in range(3)]) / 576)
+    H, sm = np.stack(H).astype(np.float32), np.stack(sm)
+    s = np.abs(H[1:] - H[:-1]).sum(1) / 3 + np.abs(sm[1:] - sm[:-1]).mean((1, 2, 3)) / 127.5
+    cut_ = [0] + [k + 1 for k in range(len(s)) if s[k] > max(.55, 3.2 * float(np.median(s[max(0, k - 9):k + 10]))) and s[k] == s[max(0, k - 1):k + 2].max()] + [len(fs)]
+    t0, t1 = FT.usable_span(dur)
+    try:
+        box, _ = (None, []) if FT.LOOSE[0] else FT.sub_crop(fs[:: max(1, len(fs) // 60)])
+    except Exception:
+        box = None
+    res = []
+    for a, b in zip(cut_, cut_[1:]):
+        L = (b - a) / fps
+        if L < 1.6:
+            continue
+        m = max(1, round(L / 5.5))
+        for q in range(m):
+            t = a / fps + L * q / m + (.25 if not q else 0)
+            nx = a / fps + L * (q + 1) / m
+            k = min(b - 1, int(round((t + min(.9, (nx - t) * .4)) * fps)))
+            if not t0 <= t <= t1:
+                continue
+            with Image.open(fs[k]) as im:
+                im = im.convert("RGB")
+                g = im.convert("L")
+                x = np.asarray(g.resize((96, 54)), np.float32)
+                tx = EP._has_text(g) or EP._has_text(np.asarray(im).max(2))
+                sharp = float(np.asarray(g.resize((192, 108)).filter(ImageFilter.FIND_EDGES), np.float32).var())
+                h = EP._dhash(np.asarray(g.resize((17, 16)), np.float32))
+            lo, hi = np.percentile(x, (3, 97))
+            res.append({"ep": ep, "video": v, "t": t, "nx": nx, "img": fs[k], "h": h, "mean": float(x.mean()), "range": float(hi - lo), "sharp": sharp, "text": tx,
+                        "flat": float((np.abs(x - np.median(x)) < 6).mean()), "box": box})
+    return res
+
+
+def _sec(v) -> float:
+    m = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", str(v))]
+    return m[-1] + 60 * (m[-2] if len(m) > 1 else 0) + 3600 * (m[-3] if len(m) > 2 else 0) if m else -1.0
+
+
+def events(b: dict, num: dict[int, dict], cap: float = 75) -> dict[int, list[tuple[float, float, str]]]:
+    """Gemini เปิดดูคลิปจากลิงก์ YouTube โดยตรง (ไม่ต้องอัปโหลด) → สารบัญว่านาทีไหนเกิดอะไร · รู้ว่าลูกไหนประตูที่เท่าไร ซึ่งดูภาพนิ่งอย่างเดียวไม่รู้"""
+    t0 = time.time()
+    use = [n for n, v in num.items() if 40 <= v["dur"] <= 1500][:12]
+
+    def one(n: int):
+        if cap - (time.time() - t0) < 12:
+            return n, []
+        try:
+            d = EP._gem(EVENTS.format(about=b["about"]), [{"file_data": {"file_uri": f"https://www.youtube.com/watch?v={num[n]['id']}"}}], min(60, cap - (time.time() - t0)), 45)
+            ev = []
+            for e in d.get("events") or []:
+                a, z = _sec(e[0]), _sec(e[1])
+                if 0 <= a < num[n]["dur"] + 5 and str(e[2]).strip():
+                    ev.append((a, max(z, a + 2), str(e[2])[:110]))
+            return n, ev
+        except Exception as e:
+            print(f"🌍 ดูสารบัญคลิป {n} ไม่ได้:", str(e)[:90])
+            return n, []
+    ex = ThreadPoolExecutor(3)
+    fs = [ex.submit(one, n) for n in use]
+    wait(fs, timeout=cap)
+    ex.shutdown(wait=False, cancel_futures=True)
+    out = {}
+    for f in fs:
+        if f.done() and not f.cancelled() and not f.exception():
+            n, ev = f.result()
+            if ev:
+                out[n] = ev
+    print(f"⏱ 🌍 สารบัญเหตุการณ์ {len(out)}/{len(use)} คลิป รวม {sum(map(len, out.values()))} จังหวะ · {time.time() - t0:.0f} วิ")
+    return out
+
+
+def link(b: dict, ev: dict[int, list], num: dict[int, dict], pl: list[dict], lines: dict[int, str], cap: float = 60) -> dict[int, list[tuple[int, float, float]]]:
+    """ประโยค → [(คลิป, เริ่ม, จบ)] จังหวะที่ตรงกับเรื่อง"""
+    t0, out = time.time(), {}
+    if not ev:
+        return out
+
+    def one(k: int) -> None:
+        ms = [(n, *e) for n in ev for e in ev[n] if k in num[n]["parts"] or num[n].get("mine")]
+        if not ms:
+            return
+        pr = LINK.format(about=b["about"], lines="\n".join(f"{i}. {lines[i][:200]}" for i in pl[k]["ids"]),
+                         events="\n".join(f"M{q + 1} | {'clip ' + str(m[0])} {int(m[1] // 60)}:{int(m[1] % 60):02} | {m[3]}" for q, m in enumerate(ms[:240])))
+        try:
+            d = EP._gem(pr, None, max(10, cap - (time.time() - t0)))
+        except Exception as e:
+            print("🌍 จับคู่เหตุการณ์พลาด:", str(e)[:90])
+            return
+        for x in d.get("lines") or []:
+            try:
+                i = int(x["id"])
+                q = [int(re.sub(r"\D", "", str(m))) - 1 for m in x.get("m") or []]
+            except (KeyError, TypeError, ValueError):
+                continue
+            if i in lines:
+                out[i] = [ms[z][:3] for z in q if 0 <= z < len(ms)][:3]
+    with ThreadPoolExecutor(4) as ex:
+        list(ex.map(one, range(len(pl))))
+    print(f"⏱ 🌍 ประโยคที่รู้จังหวะแน่ {sum(bool(v) for v in out.values())}/{len(lines)} · {time.time() - t0:.0f} วิ")
+    return out
+
+
 # ───────── ทั้งกระบวนการ ─────────
 
 def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, series: dict | None, store: Path, wk: Path,
@@ -281,18 +417,21 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     def look(n: int, f: Path) -> None:
         def go():
             try:
-                return EP._keys(n, f, wk / "keys" / f"e{n:04}")
+                return scenes(n, f, wk / "keys" / f"e{n:04}")
             except Exception as e:
                 print(f"🌍 ดูคลิป {n} ไม่ได้:", str(e)[:100])
                 return []
         pre[n] = kx.submit(go)
+    evx = ThreadPoolExecutor(1)  # ดูสารบัญเหตุการณ์คู่ไปกับการโหลด
+    evf = evx.submit(events, b, num)
+    evx.shutdown(wait=False)
     vids = EP.download([(n, v["id"]) for n, v in num.items()], store, wk / "dl", lambda p, m: say(14 + p * .2, "🌍 " + m.replace("ตอน", "คลิป")), min(260, left() * .4), look)
     lap("load", t)
     if len(vids) < 2:
         kx.shutdown(wait=False, cancel_futures=True)
         return None
     t = time.time()
-    fr = EP.pool(vids, wk / "keys", lambda p, m: say(34 + p * .12, "🌍 " + m.replace("ตอน", "คลิป")), min(200, left() * .35), per=160, pre=pre)
+    fr = EP.pool(vids, wk / "keys", lambda p, m: say(34 + p * .12, "🌍 " + m.replace("ตอน", "คลิป")), min(200, left() * .35), per=260, pre=pre)
     kx.shutdown(wait=False, cancel_futures=True)
     lap("look", t)
     if len(fr) < 20:
@@ -325,20 +464,34 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     w = CC.work_of(series) if series else None
     nm = CC.named(lines, w, 20) if w else [[] for _ in lines]
     names = [[w["chars"][k]["name"] for k in g] for g in nm]
+    at = {}
+    try:
+        ev_ = {n: e for n, e in evf.result(timeout=max(5, min(60, left() * .2))).items() if n in vids}
+        at = link(b, ev_, num, pl, {i: sh[i]["text"] for i in ids})
+    except Exception as e:
+        print("🌍 ไม่มีสารบัญเหตุการณ์ ใช้ภาพอย่างเดียว:", str(e)[:80] or type(e).__name__)
     must = [q for q, _ in CC.needs(nm)] if w else [[] for _ in lines]
     ev = CC.eye([f["img"] for f in fr], w, wk / "refs") if w else {}
     S = EP.scores(fr, see, lines, vp, must, ev, I) - np.clip(bad, 0, .1)[None, :]
-    cand = EP.shortlist(S, fr, 8)
+    for r_, i in enumerate(ids):  # ⏱ จังหวะที่รู้แน่จากสารบัญ → นำหน้าภาพที่แค่คล้าย
+        for q, (n, a_, z_) in enumerate(at.get(i) or []):
+            for j, f in enumerate(fr):
+                if f["ep"] == n and a_ - 1.5 <= f["t"] <= max(z_, a_ + 3):
+                    S[r_, j] += (.10, .07, .05)[q]
+    cand = EP.shortlist(S, fr, 9)
     lap("gpu", t)
     t = time.time()
     rf = CC.refs(w, [k for k, _ in Counter(k for q in nm for k in q).most_common()], wk / "refs") if w and any(nm) else []
     refs = [{"name": w["chars"][x["k"]]["name"], "img": x["img"]} for x in rf]
     tpl = CHOOSE.format(title=(b["about"] + (f" When: {b['when']}." if b["when"] != "-" else "") + (f" Do not confuse with: {b['beware']}." if b["beware"] != "-" else "")).replace("{", "(").replace("}", ")"),
                         refs="The first sheets hold R tiles: official portraits, proof of who is who: {refs}" if refs else "")
-    ai = EP.ai_pick(lines, see, cand, fr, title, refs, names, min(200, left() * .45), lambda p, m: say(58 + p * .17, "🌍 " + m), extra=min(120, max(0, left() * .2)), tpl=tpl)
+    ai = EP.ai_pick(lines, [s + (" (the exact moment is among the candidates)" if at.get(i) else "") for s, i in zip(see, ids)], cand, fr, title, refs, names, min(200, left() * .45), lambda p, m: say(58 + p * .17, "🌍 " + m), extra=min(120, max(0, left() * .2)), tpl=tpl)
     lap("pick", t)
     t, ban, memo = time.time(), set(), {}
-    none = {i for i in range(len(ids)) if i in ai and not ai[i]}  # AI ดูแล้วไม่มีฉากไหนตรง → เว้นให้ภาพนิ่ง/กราฟิก
+    for i, k in enumerate(ids):  # AI ดูภาพแล้วไม่ฟันธง แต่สารบัญบอกจังหวะไว้ → เชื่อสารบัญ
+        if at.get(k) and i in ai and len(ai[i]) < 2:
+            ai[i] = list(dict.fromkeys(ai[i] + [j for j in cand[i] if any(fr[j]["ep"] == n and a_ - 1.5 <= fr[j]["t"] <= max(z_, a_ + 3) for n, a_, z_ in at[k])]))[:4]
+    none = {i for i in range(len(ids)) if i in ai and not ai[i] or DATA.search(see[i]) and not at.get(ids[i])}  # AI ดูแล้วไม่มีฉากไหนตรง → เว้นให้ภาพนิ่ง/กราฟิก
     live = [i for i in range(len(ids)) if i not in none]
     if len(live) < 5:
         return None
@@ -359,11 +512,14 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
             break
         ban |= {(q, j) for j in dirt for q in range(len(live))}
         seg, doubt = go()
-    drop = {i for i in doubt if live[i] in ai}  # AI เลือกได้ แต่ฉากพวกนั้นถูกใช้/มีตัวหนังสือไปแล้ว ที่เหลือไม่ตรง → เว้นไว้
-    if len(live) - len(drop) >= .35 * len(ids):
-        for i in drop:
-            seg[i] = []
-        doubt -= drop
+    sc = {i: float(S[live[i], seg[i][0][0]]) for i in range(len(live)) if seg[i]}
+    sure_ = sorted(sc[i] for i in sc if i not in doubt)
+    lim = sure_[len(sure_) // 4] if len(sure_) > 7 else 0.0
+    for i in sorted((i for i in doubt if i in sc), key=lambda i: sc[i]):  # ฉากที่ AI เลือกถูกใช้ไปแล้ว ตัวสำรองคะแนนต่ำ → เว้นให้ภาพนิ่ง (แต่คงฟุตเทจไว้อย่างน้อย 60%)
+        if sc[i] >= lim or sum(bool(g) for g in seg) <= .6 * len(ids):
+            break
+        seg[i] = []
+    doubt = {i for i in doubt if seg[i]}
     lap("check", t)
     t, own, done = time.time(), d / "own", [0]
     own.mkdir(exist_ok=True)
@@ -402,13 +558,13 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         pass
     lap("cut", t)
     use = [j for g in seg for j, _ in g]
-    st = {"genre": b.get("genre"), "about": b["about"], "shots": len(ids), "matched": n, "videos": len({fr[j]["ep"] for j in use}), "distinct": len(set(use)), "empty": len(ids) - n,
+    st = {"genre": b.get("genre"), "about": b["about"], "shots": len(ids), "matched": n, "videos": len({fr[j]["ep"] for j in use}), "distinct": len(set(use)), "empty": len(ids) - n, "exact": sum(bool(at.get(i)) for i in ids),
           "doubt": len(doubt), "sec": sec, "total": round(time.time() - t0)}
     try:
         EP.sheet(seg, fr, doubt, d / "any_sheet.jpg")
         (d / "any_report.json").write_text(json.dumps({**st, "brief": b, "videos_": [{"n": k, **{q: v[q] for q in ("id", "title", "ch", "parts") if q in v}} for k, v in num.items()],
                                                        "blocks": [{"topic": q["topic"], "queries": q["queries"], "ids": q["ids"]} for q in pl],
-                                                       "lines": [{"id": ids[i], "text": lines[i], "see": see[i], "ai": ai.get(i) is not None, "none": i in none,
+                                                       "lines": [{"id": ids[i], "text": lines[i], "see": see[i], "ai": ai.get(i) is not None, "none": i in none, "at": [[n_, round(x_), round(y_)] for n_, x_, y_ in at.get(ids[i]) or []],
                                                                   "seg": [[fr[j]["ep"], round(fr[j]["t"], 1), round(a_, 1)] for j, a_ in (seg[live.index(i)] if i in live else [])]} for i in range(len(ids))]}, ensure_ascii=False, indent=1), encoding="utf-8")
     except Exception as e:
         print("🌍 เขียนรายงานไม่ได้:", str(e)[:100])
