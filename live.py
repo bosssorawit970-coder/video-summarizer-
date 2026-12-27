@@ -20,7 +20,9 @@ import pipeline as P
 SINCE = 1798341000
 CAP = 150.0
 SR = 44100
-LO, HI, SPAN = 2.6, 7.0, 10.0      # สั้นสุด/ยาวสุดของช่วงที่แทรก · ฟังต่อจากฉากเดิมไปกี่วิ
+LO, HI, SPAN = 2.6, 6.4, 10.0      # สั้นสุด/ยาวสุดของช่วงที่แทรก · ฟังต่อจากฉากเดิมไปกี่วิ
+CONT = re.compile(r"(?:ที่|และ|ว่า|คือ|ของ|ให้|เพราะ|แต่|หรือ|กับ|ส่วน|เพื่อ|โดย|ใน|จาก|เป็น|ชื่อ|อย่าง)\s*$")   # ประโยคยังไม่จบ
+CONT2 = re.compile(r"^\s*(?:ที่|และ|หรือ|ของ|เพื่อ|ซึ่ง|จน|โดย|ในการ|ด้วย|กับ|รวมถึง|ก่อนที่|ก่อนจะ|ว่า|ให้|จะ|ได้)")
 APART = 32.0                       # สองจุดห่างกันอย่างน้อย (วิ)
 LEAD, TAIL = .12, .28              # เว้นหายใจก่อน/หลัง
 
@@ -28,7 +30,7 @@ TAGS = [("crowd", "เสียงเชียร์", "a big crowd cheering and
         ("fight", "ต่อสู้", "fighting sounds, hits, swords clashing, explosions", .30), ("talk", "บทพูด", "a person talking, dialogue", .12),
         ("laugh", "หัวเราะ", "people laughing", .2), ("cry", "ร้องไห้", "a person crying", .22), ("engine", "เครื่องยนต์", "an engine, vehicle, aircraft or machine", .22),
         ("nature", "ธรรมชาติ", "wind, sea waves, rain, thunder or animals", .2), ("music", "ดนตรี", "instrumental background music only", -.05),
-        ("song", "เพลงมีคนร้อง", "a song with singing vocals", -.6), ("quiet", "เงียบ", "silence, faint background noise", -.4)]
+        ("song", "เพลงมีคนร้อง", "a song with singing vocals", -.45), ("quiet", "เงียบ", "silence, faint background noise", -.4)]
 
 WHERE = """You are the sound designer of a Thai documentary video: {title}
 Below is the narration, one numbered line at a time. At 3-6 key moments the narrator will stop for a few seconds and the REAL footage plays with its own sound.
@@ -195,7 +197,7 @@ def choose(shots: list[dict], own: Path, total: float, title: str, wd: Path, mod
         need = .3 if sum(ps.get(c["i"], 0) >= .3 for c in cs) >= 6 else .18
         cs = [c for c in cs if ps.get(c["i"], 0) >= need]
     n = max(2, min(6, round(total / 115)))
-    if len(cs) < 3:
+    if len(cs) < 2:
         print(f"🔊 ไม่มีฟุตเทจให้เอาเสียงจริง ({len(cs)} จุด)")
         return []
     say("🔊 เลือกฉากสำคัญที่ควรมีเสียงจริง")
@@ -206,6 +208,8 @@ def choose(shots: list[dict], own: Path, total: float, title: str, wd: Path, mod
         rank = {int(v): k for k, v in enumerate(d.get("lines") or []) if str(v).isdigit()}
     except Exception as e:
         print("🔊 AI เลือกประโยคไม่ได้ (ฟังเสียงอย่างเดียว):", str(e)[:100])
+    nx = dict(zip(body, body[1:]))
+    cs = [c for c in cs if not CONT.search(shots[c["i"]]["text"]) and not (c["i"] in nx and CONT2.search(shots[nx[c["i"]]]["text"]))] or cs
     cs.sort(key=lambda c: (rank.get(c["i"], 99), c["i"] % 3))
     cs = cs[:max(26, min(30, len(rank)))]
     say(f"🔊 ฟังเสียงจริงของ {len(cs)} ฉาก")
@@ -219,9 +223,14 @@ def choose(shots: list[dict], own: Path, total: float, title: str, wd: Path, mod
         c["base"] = .35 * float(v) + c["tv"] + (.12 if c["say"] else 0) + (.25 * (1 - rank[c["i"]] / 26) if c["i"] in rank else -.1)
     cs = [c for c in cs if ld.max() - c["loud"] < 24 and not (c["tag"] and TAGS[c["tag"][0]][0] in ("song", "quiet") and not c["say"])]
     cs.sort(key=lambda c: c["i"])
-    nx = {i: k for i, k in zip(body, body[1:])}
     txt = "\n".join(f"C{q + 1} | said: \"{shots[c['i']]['text'][:110]}\" | next: \"{(shots[nx[c['i']]]['text'] if c['i'] in nx else '')[:60]}\" | sounds like: {', '.join(TAGS[k][2].split(',')[0] for k in c['tag']) or '?'} | loud {c['lv'] * 10:.0f}"
                     f" | clip {c['room']:.1f}s | heard: " + (" ".join(f"[{a:.1f}-{b:.1f}] {t}" for a, b, t in c["say"])[:260] or "no speech") for q, c in enumerate(cs))
+    def auto(c: dict) -> tuple[float, float]:
+        """ช่วงที่ดีสุดเมื่อ AI ไม่ได้ระบุ: บทพูดเต็มประโยค ไม่งั้นช่วงที่ดังสุด"""
+        s = [x for x in c["say"] if 1.2 <= x[1] - x[0] <= HI]
+        k = int(np.argmax(np.convolve(c["db"], np.ones(80) / 80, "valid"))) * .05 if len(c["db"]) > 80 else 0.0
+        a, b = (s[0][0] - .15, max(s[0][1] + .3, s[0][0] + 3)) if s else (k, k + 4)
+        return window(c, a, max(b, a + LO))
     got: list[dict] = []
     say("🔊 AI เลือกจังหวะที่ฟังแล้วได้อารมณ์")
     try:
@@ -234,12 +243,15 @@ def choose(shots: list[dict], own: Path, total: float, title: str, wd: Path, mod
                 got.append({**cs[k], "a": a, "b": b, "th": re.sub(r"\s+", " ", str(p.get("th") or "")).strip()[:110], "why": str(p.get("why") or "")[:60]})
     except Exception as e:
         print("🔊 AI เลือกจังหวะไม่ได้ ใช้คะแนนเสียง:", str(e)[:100])
-        for c in sorted(cs, key=lambda c: -c["base"])[:n + 2]:
-            s = [x for x in c["say"] if x[1] - x[0] >= 1.2]
-            k = int(np.argmax(np.convolve(c["db"], np.ones(80) / 80, "valid"))) * .05 if len(c["db"]) > 80 else 0.0
-            a, b = (s[0][0] - .1, s[0][1] + .2) if s else (k, k + 4)
-            a, b = window(c, a, max(b, a + LO))
-            got.append({**c, "a": a, "b": b, "th": "", "why": "คะแนนเสียง"})
+    # คะแนนรวม: AI เลือก + เสียงจริงน่าฟังแค่ไหน (AI ตัวเล็กเคยเลือกจุดที่มีแต่เพลงร้อง/เสียงเบา)
+    for q, g in enumerate(got):
+        g["pt"] = g["base"] + .4 - .05 * q
+    for c in cs:
+        if not any(g["i"] == c["i"] for g in got):
+            a, b = auto(c)
+            got.append({**c, "a": a, "b": b, "th": "", "why": "คะแนนเสียง", "pt": c["base"]})
+    top = max((g["pt"] for g in got), default=0)
+    got = sorted((g for g in got if g["pt"] >= max(.3, top - .55)), key=lambda g: -g["pt"])
     out: list[dict] = []
     for g in got:
         t = float(shots[g["i"]]["end"])
@@ -249,9 +261,17 @@ def choose(shots: list[dict], own: Path, total: float, title: str, wd: Path, mod
         if not sport and EP._texty(f, g["b"] - g["a"]):  # จอดำ/ตัวหนังสือเต็มจอ/ซับฝัง
             continue
         foreign = any(not re.search(r"[ก-๙]", t_) for a_, b_, t_ in g["say"] if b_ > g["a"] + .3 and a_ < g["b"] - .3)
+        if foreign and not re.search(r"[ก-๙]", g["th"]) and not sport and g["tag"] and TAGS[g["tag"][0]][0] == "talk":  # พูดภาษาอื่นล้วนๆ แต่ไม่มีคำแปล → คนดูไม่เข้าใจ
+            continue
         out.append({"i": g["i"], "v": g["v"], "s": round(g["s"] + g["a"], 2), "len": round(g["b"] - g["a"], 2), "box": g["box"], "why": g["why"],
                     "tag": TAGS[g["tag"][0]][1] if g["tag"] else "", "th": g["th"] if foreign and re.search(r"[ก-๙]", g["th"]) else ""})
     out.sort(key=lambda o: o["i"])
+    try:  # ไว้ตรวจว่าทำไมเลือก/ไม่เลือก
+        (own.parent / "live.json").write_text(json.dumps([{"line": shots[c["i"]]["text"][:80], "v": Path(c["v"]).stem, "s": round(c["s"], 1), "room": round(c["room"], 1), "tags": [TAGS[k][0] for k in c["tag"]], "loud": round(c["loud"], 1),
+                                                          "base": round(c["base"], 2), "say": c["say"], "pt": next((round(g["pt"], 2) for g in got if g["i"] == c["i"]), None), "win": next(([round(g["a"], 2), round(g["b"], 2), g["th"], g["why"]] for g in got if g["i"] == c["i"]), None),
+                                                          "use": any(o["i"] == c["i"] for o in out)} for c in cs], ensure_ascii=False, indent=1), encoding="utf-8")
+    except (OSError, TypeError):
+        pass
     print(f"⏱ 🔊 เสียงจริงในฉากสำคัญ: เลือก {len(out)}/{len(cs)} จุด · {time.time() - t0:.0f} วิ")
     for o in out:
         print(f"   🔊 หลัง “{shots[o['i']]['text'][:46]}” · {o['len']:.1f} วิ · {o['tag']} · {o['why']}" + (f" · ซับ: {o['th'][:50]}" if o["th"] else ""))
