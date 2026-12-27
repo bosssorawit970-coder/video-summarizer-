@@ -80,7 +80,8 @@ List what is VISIBLE, in time order, as the moments an editor would cut out: goa
 Name people, teams, places when you can tell (commentary, captions, shirt numbers). Skip adverts, title cards, and people talking to the camera.
 At most 60 moments, each 2-15 seconds. "same": "no" if this video is about a DIFFERENT match, date, season, person, version or event than the one described above (look at the score, kits, names, date), "part" if it only shows the same people or place at another time, otherwise "yes".
 "talk": true if it is mostly people talking to a camera, an interview or a press conference.
-Reply JSON only: {{"same": "yes|part|no", "talk": false, "events": [["m:ss", "m:ss", "what is seen, English, max 14 words"]]}}"""
+"ads": true if sponsor boxes, price banners or adverts sit on top of the picture during the footage (a small score bug or one small corner logo is fine).
+Reply JSON only: {{"same": "yes|part|no", "talk": false, "ads": false, "events": [["m:ss", "m:ss", "what is seen, English, max 14 words"]]}}"""
 
 LINK = """Video: {about}
 Numbered narration lines (in story order):
@@ -333,7 +334,7 @@ def events(b: dict, num: dict[int, dict], cap: float = 75) -> dict[int, list[tup
             return n, []
         try:
             d = EP._gem(EVENTS.format(about=b["about"] + (f" When: {b['when']}." if b["when"] != "-" else "") + (f" Not to be confused with: {b['beware']}." if b["beware"] != "-" else "")), [{"file_data": {"file_uri": f"https://www.youtube.com/watch?v={num[n]['id']}"}}], min(60, cap - (time.time() - t0)), 45, gen={"mediaResolution": "MEDIA_RESOLUTION_LOW"})
-            num[n]["same"], num[n]["talk"] = str(d.get("same") or "").lower(), d.get("talk") is True
+            num[n]["same"], num[n]["talk"], num[n]["ads"] = str(d.get("same") or "").lower(), d.get("talk") is True, d.get("ads") is True
             ev = []
             for e in d.get("events") or []:
                 a, z = _sec(e[0]), _sec(e[1])
@@ -469,6 +470,11 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
             print(f"🌍 ไม่ใช้คลิป {n}: {'คนละเหตุการณ์' if num[n].get('same') == 'no' else 'คนพูด/สัมภาษณ์'} | {num[n]['title'][:60]}")
         if len(vids) - len(off) >= 2:
             vids = {n: f for n, f in vids.items() if n not in off}
+        ads = {n for n in vids if num[n].get("ads") and not num[n].get("mine")}  # แถบโฆษณาทับภาพ → ทิ้งเมื่อคลิปอื่นพอใช้
+        rest = sum(num[n]["dur"] for n in vids if n not in ads)
+        if ads and len(vids) - len(ads) >= 2 and rest >= 2.2 * (float(sh[-1].get("end") or 0) or 600):
+            print(f"🌍 ไม่ใช้คลิปที่มีโฆษณาทับ {sorted(ads)}")
+            vids = {n: f for n, f in vids.items() if n not in ads}
         ev_ = {n: e for n, e in got_.items() if n in vids}
         at = link(b, ev_, num, pl, {i: sh[i]["text"] for q in pl for i in q["ids"]})
     except Exception as e:
