@@ -2106,9 +2106,10 @@ def _live_put(jid: str, shots: list[dict], total: float, say) -> tuple[list[dict
     try:
         title = str((j.get("opts") or {}).get("title") or j.get("name") or "")
         if (j.get("live") or {}).get("src0"):  # สั่งเลือกใหม่ → เริ่มจากพากย์เดิม
-            shots = LV.strip(shots)
+            was, shots = shots, LV.strip(shots)
             total = float(P.probe(d / j["live"]["src0"])["duration"])
-            save(jid, source=j["live"]["src0"], live=None)
+            SH.write_outputs(shots, total, d, title)  # รอบนี้อาจไม่เจอจุดที่ดีเลย → รายการช็อตต้องกลับเป็นแบบไม่มีเสียงจริงด้วย
+            save(jid, source=j["live"]["src0"], live=None, shots=_shots_public(shots), output_duration=round(total, 3), imgchk=_chk_shift(j.get("imgchk"), was, shots), edl=None, overlays=[], mg_done=False)
         wd = _work(d, "work_live")
         its = LV.choose(shots, d / "own", total, title, wd, "large-v3-turbo" if P.has_gpu() else "small", say, sport=(j.get("anyfoot") or {}).get("genre") == "sports", voice=d / j["source"],
                         real=(j.get("anyfoot") or {}).get("genre", "anime") not in ("anime", "film_series", "sports", "game", "music"))
