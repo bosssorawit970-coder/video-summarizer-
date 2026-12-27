@@ -513,7 +513,7 @@ def _keep_auto(scenes: list[dict], sc: list[dict], sd: Path, own_dir: Path) -> d
     return out
 
 
-def _cache_key(x: dict, k: int, s: dict, sd: Path, voice: Path, *opts) -> str:
+def _cache_key(x: dict, k: int, s: dict, sd: Path, voice: Path, *opts, rel: bool = False) -> str:
     """กุญแจแคชฉาก: เนื้อหาฉาก + ไฟล์ภาพ + ช่วงเสียง (ไม่ใช้ไฟล์เสียงชั่วคราวที่ตัดใหม่ทุกครั้ง)"""
     import hashlib
     keep = {kk: v for kk, v in x.items() if kk not in ("options", "fit", "_gfx_file", "opt_match", "_auto", "checked", "unsure", "why", "fit10")}
@@ -529,6 +529,14 @@ def _cache_key(x: dict, k: int, s: dict, sd: Path, voice: Path, *opts) -> str:
         vs = [voice.stat().st_size, int(voice.stat().st_mtime)]
     except Exception:
         vs = []
+    if rel:  # 🔊 มีเสียงจริงแทรก: ลบ/เปลี่ยนจุดหนึ่ง → ฉากอื่นเลื่อนเวลา/ลำดับแต่ภาพเหมือนเดิม → ใช้ของเดิมได้
+        def rd(v):
+            return round(v + 1e-6, 2) if isinstance(v, float) else [rd(q) for q in v] if isinstance(v, (list, tuple)) else {a: rd(b) for a, b in v.items()} if isinstance(v, dict) else v
+        keep = {a: rd(b) for a, b in keep.items() if a not in ("_ref_ls", "start", "end", "t", "_t0", "pin", "doubt")}
+        op = [str({a: b for a, b in o.items() if a != "sfx_heads"}) if isinstance(o, dict) else str(o) for o in opts]
+        raw = json.dumps([keep, sig, round(float(s["start"]) - float(s["a"]) + 1e-6, 2), round(float(s["b"]) - float(s["a"]), 2), op, ST.RENDER_VERSION, "ac2"], ensure_ascii=False, sort_keys=True, default=str)
+        raw = re.sub(r"own_\d{3}\.", "own.", raw)  # ชื่อไฟล์ชั่วคราวเลื่อนตามลำดับ (ขนาดไฟล์อยู่ในกุญแจแล้ว)
+        return hashlib.sha1(raw.encode()).hexdigest()[:20]
     raw = json.dumps([keep, k, sig, vs, round(float(s["start"]), 3), round(float(s["a"]), 3), round(float(s["b"]), 3),
                       [str(o) for o in opts], ST.RENDER_VERSION, "ac1"], ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha1(raw.encode()).hexdigest()[:20]
@@ -934,7 +942,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
           fill: str = "reuse", subtitles: bool = True, sfx: bool = True, brand: dict | None = None,
           music: Path | None = None, music_volume: float = 0.2, progress=lambda p, m: None,
           layout: str = "original", endscreen: bool = False, keep_dir: Path | None = None, topic: str = "",
-          cache_dir: Path | None = None, fresh: bool = False, prep_only: bool = False, keep_holds: bool = False) -> dict:
+          cache_dir: Path | None = None, fresh: bool = False, prep_only: bool = False, keep_holds: bool = False, rel: bool = False) -> dict:
     """cache_dir = แคชฉากที่ตัดแล้ว (ตัดใหม่หลังแก้บางช็อต → ทำใหม่เฉพาะฉากที่เปลี่ยน)
     fresh = ไม่ใช้ภาพที่โปรแกรมหาให้รอบก่อน (หา/วาดใหม่ทั้งหมด) · prep_only = หาภาพให้ครบแล้วหยุด (ไว้ตรวจภาพก่อนตัด)"""
     import imagegen as IG
@@ -1034,6 +1042,15 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         return {"auto": auto_map}
     scenes, sc = _merge(scenes, sc)
     n = len(scenes)
+    if rel:  # 🔊 จุดเปลี่ยนฉากลงช่อง 0.1 วิ (เสียงจริงที่แทรกก็ยาวเป็นช่องละ 0.1) → แก้จุดเดียว ฉากอื่นยาวเท่าเดิมเป๊ะ ใช้ของเดิมได้
+        import zlib
+        for k, (x, s) in enumerate(zip(scenes, sc)):
+            if k:
+                s["a"] = round(round(float(s["a"]) * 10 + 1e-3) / 10, 1)
+            if k < n - 1:
+                s["b"] = round(round(float(s["b"]) * 10 + 1e-3) / 10, 1)
+            if 0 < k < n - 1 and not x.get("mood"):  # อารมณ์ฉากเดาจากบท ไม่ขึ้นกับลำดับฉาก
+                x["mood"] = ST.guess_mood(x.get("narration") or "", 2 + (zlib.crc32(str(x.get("narration") or "").encode()) & 1), 99)
     for k in range(1, n):  # ภาพเดียวกันต่อจากฉากก่อน → มุมกล้องต่างกัน (ตัดฉับ)
         x = scenes[k]
         if x.get("_cutin") and not x.get("cam"):
@@ -1111,7 +1128,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
             local.wd.mkdir(exist_ok=True)
         x = scenes[k]
         f = local.wd / f"scene_{k:03}.mp4"  # render_scene เขียนไฟล์ในโฟลเดอร์ทำงานของมัน
-        key = _cache_key(x, k, sc[k], sd, voice, layout, subtitles, sfx, brand) if cache_dir else ""
+        key = _cache_key(x, k, sc[k], sd, voice, layout, subtitles, sfx, brand, rel=rel) if cache_dir else ""
         skeys[k] = key
         if key and (cache_dir / f"{key}.mp4").is_file() and (cache_dir / f"{key}.json").is_file():
             try:  # ⚡ ฉากนี้ไม่ได้แก้ → ใช้ของเดิม

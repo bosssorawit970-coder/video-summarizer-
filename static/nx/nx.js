@@ -737,15 +737,73 @@ function onLong() {
     longT = setTimeout(async () => { const id = job?.id; if (!id || view !== "s-progress") return; const j = await api(`/api/jobs/${id}`).catch(() => null); if (j && job?.id === id && view === "s-progress") { job = j; j.status === "done" ? enterShots() : openJob(id); } else if (job?.id === id) onLong(); }, 2500);
     return true;
   }
-  const done = c.status === "done", n = (job.imgchk?.items || []).length;
+  const done = c.status === "done";
   q("#shDoneTitle").textContent = noTail(job.opts?.title || "คลิปยาว"); q("#nxLongT").textContent = job.output_duration ? `${mm(job.output_duration)} นาที` : "";
-  q("#nxLongW").innerHTML = c.status === "error" ? `<div class="nxNote">ตัดต่อไม่สำเร็จ: ${h(c.message)}</div>` : done && n ? `<div class="nxNote">มี ${n} ช็อตที่ไม่แน่ใจว่าภาพตรงกับประโยค<button type="button" id="nxLFix">เลือกภาพให้ช็อตพวกนี้</button></div>` : done ? `<div class="nxGood">ภาพผ่านการตรวจทุกช็อต</div>` : "";
-  q("#nxLFix") && (q("#nxLFix").onclick = () => { sheet(`<h2>ภาพที่ควรดู</h2><div id="nxCk"></div><button type="button" class="nxMain" id="nxCkGo" style="margin-top:12px">เสร็จแล้ว ตัดต่อใหม่เฉพาะที่แก้</button><button type="button" class="nxLine" id="nxCkX" style="margin-top:8px">ปิด</button>`);
-    const box = q("#ckBox"), home = box.parentElement, mark = document.createComment("ck"); home.insertBefore(mark, box); q("#nxCk").append(box); box.classList.remove("hidden"); ckView();
-    const put = () => { mark.replaceWith(box); sheetClose(); }; q("#nxCkX").onclick = put; NX.shut = put; q("#nxCkGo").onclick = () => { put(); q("#cutBtn").click(); setTimeout(() => openJob(job.id), 900); }; });
+  q("#nxLongW").innerHTML = c.status === "error" ? `<div class="nxNote">ตัดต่อไม่สำเร็จ: ${h(c.message)}</div>` : "";
+  pkCount(done || !c.status);
   q("#nxLDl").hidden = !done; q("#nxLDl").href = `/api/jobs/${job.id}/files/final.mp4?download=1`; q("#nxLEd").disabled = !done; q("#nxLCh").disabled = !done;
   shotsPaint();
   q("#nxLDl").style.display = done ? "" : "none"; q("#nxLCut").style.display = done ? "none" : ""; q("#nxLMsg").textContent = done ? "" : "แบ่งช็อตและจับคู่ภาพเสร็จแล้ว ดูภาพทุกช็อตด้านล่างก่อนได้ หรือกดตัดต่อเลย";
+}
+// ───────── ตรวจภาพแบบแตะ: ทีละช็อต แตะภาพที่ตรง = เปลี่ยนเลยแล้วไปช็อตถัดไป ─────────
+let pk = null;
+async function pkCount(show) {
+  const id = job.id, W = q("#nxLongW"); if (!show) return;
+  let r; try { r = await api(`/api/jobs/${id}/pics`); } catch (e) { return; }
+  if (job?.id !== id || !r.total) return;
+  W.querySelector(".pkIn")?.remove();
+  const n = r.items.length, made = pkMade(id);
+  W.append(el(`<div class="pkIn">${n ? `<div class="nxNote">มี ${n} ช็อตที่โปรแกรมไม่มั่นใจว่าภาพตรง จาก ${r.total} ช็อต<button type="button" id="nxLFix">แตะเลือกภาพทีละช็อต</button></div>` : job.cut?.status === "done" ? `<div class="nxGood">ไม่มีช็อตที่ต้องตรวจแล้ว</div>` : ""}${made ? `<button type="button" class="nxAlt" id="nxPkGo" style="margin:0 0 12px">ทำคลิปใหม่ ${made} ช็อตที่เปลี่ยน</button>` : ""}</div>`));
+  q("#nxLFix") && (q("#nxLFix").onclick = () => pkOpen(r.items)); q("#nxPkGo") && (q("#nxPkGo").onclick = pkCut);
+}
+const pkKey = id => "pk_" + id;
+const pkMade = (id, v) => { try { if (v != null) v ? localStorage.setItem(pkKey(id), v) : localStorage.removeItem(pkKey(id)); return +localStorage.getItem(pkKey(id)) || 0; } catch (e) { return 0; } };
+const ownU = n => `/api/jobs/${job.id}/own/${encodeURIComponent(n)}`, stillU = n => ownU(n.replace(/\.(mp4|mov|m4v|webm|mkv)$/i, ".png"));
+function pkOpen(items) {
+  pk = {id: job.id, items, at: 0, page: 0, log: [], left: 0, bad: [], n0: items.length};
+  if (!q("#nxPk")) B.append(el(`<div id="nxPk" role="dialog" aria-label="ตรวจภาพ"></div>`));
+  q("#nxPk").classList.add("on"); B.style.overflow = "hidden"; q("#nxPk").onclick = pkTap; history.pushState({pk: 1}, ""); pkPaint();
+}
+function pkClose(pop) { if (!pk) return; pk = null; q("#nxPk").classList.remove("on"); q("#nxPk").innerHTML = ""; B.style.overflow = ""; if (!pop && history.state?.pk) history.back(); if (view === "s-shots") onLong(); }
+addEventListener("popstate", () => pk && pkClose(true));
+function pkPaint() {
+  const P = q("#nxPk"), n = pk.items.length, x = pk.items[pk.at], ch = pk.log.filter(l => l.pick).length;
+  const top = t => `<div class="pkTop"><button type="button" data-k="x">ปิด</button><b>${t}</b><button type="button" data-k="un"${pk.log.length ? "" : " disabled"}>ย้อน</button></div>`;
+  if (!x) { const m = pkMade(pk.id);
+    P.innerHTML = `${top("ครบแล้ว")}<div class="pkEnd"><h2>${ch ? `เปลี่ยนภาพ ${ch} ช็อต` : "ไม่ได้เปลี่ยนภาพ"}</h2><p>${pk.left ? `กำลังตัดฉากที่เลือก เหลือ ${pk.left}` : m ? "กดปุ่มนี้เพื่อใส่ภาพใหม่ลงคลิป ทำใหม่เฉพาะช็อตที่เปลี่ยน" : ""}</p>${pk.bad.length ? `<p class="er">ตัดไม่ได้ ${pk.bad.length} ช็อต <button type="button" data-k="re">เลือกใหม่</button></p>` : ""}${m || pk.left ? `<button type="button" class="nxMain" data-k="go"${pk.left ? " disabled" : ""}>ทำคลิปใหม่</button>` : ""}<button type="button" class="nxLine" data-k="x">${m ? "ไว้ทีหลัง" : "ปิด"}</button></div>`; return; }
+  const A = x.alts.slice(pk.page * 6, pk.page * 6 + 6), more = x.alts.length > 6;
+  P.innerHTML = `${top(`${pk.at + 1} / ${n}`)}<i class="pkBar"><u style="width:${pk.at / n * 100}%"></u></i><div class="pkMid">
+    <div class="pkNow">${!x.cur ? "<span>ยังไม่มีภาพ</span>" : isV(x.cur) ? `<video src="${ownU(x.cur)}" poster="${stillU(x.cur)}" muted loop autoplay playsinline></video>` : `<img src="${ownU(x.cur)}" alt="ภาพที่ใช้อยู่">`}<em>ภาพตอนนี้</em></div>
+    <p class="pkTx"><small>${mm(x.a)} · ${h(x.why)}</small>${h(x.text)}</p>
+    ${A.length ? `<div class="pkHd"><b>แตะภาพที่ตรงกว่า</b>${more ? `<button type="button" data-k="mo">ดูชุดอื่น</button>` : ""}</div><div class="pkG">${A.map((a, j) => `<button type="button" data-a="${pk.page * 6 + j}" aria-label="ใช้ภาพที่ ${j + 1}"><img src="${a.f ? `/api/jobs/${job.id}/alts/${a.f}` : stillU(a.n)}" alt="">${a.u ? "<em>ใช้ที่อื่นแล้ว</em>" : ""}</button>`).join("")}</div>` : `<p class="nxHint">ไม่มีฉากสำรองของช็อตนี้ อัปรูปเองหรือใช้ภาพเดิมได้</p>`}</div>
+    <div class="pkBot"><button type="button" class="nxLine" data-k="up">อัปรูปเอง</button><button type="button" class="nxAlt" data-k="keep"${x.cur ? "" : " disabled"}>ภาพเดิมใช้ได้</button></div>`;
+  P.scrollTop = 0; const nx = pk.items[pk.at + 1]; nx?.alts.slice(0, 6).forEach(a => a.f && (new Image().src = `/api/jobs/${job.id}/alts/${a.f}`));
+}
+function pkSend(x, body, pick) {
+  const id = pk.id, me = pk, s = job.shots[x.i] || {}, was = {own: s.own, auto: s.auto, hold: s.hold}, l = {x, was, pick}; me.log.push(l); me.left++;
+  if (pick) pkMade(id, pkMade(id) + 1);
+  l.p = jpost(`/api/jobs/${id}/pics`, {i: x.i, ...body}).then(r => { if (job?.id === id) job.shots = r.shots; }).catch(e => { l.pick = false; if (pick) pkMade(id, Math.max(0, pkMade(id) - 1)); if (!me.bad.includes(x)) me.bad.push(x); })
+    .finally(() => { me.left--; if (pk === me && me.at >= me.items.length) pkPaint(); });
+  pk.at++; pk.page = 0; pkPaint();
+}
+async function pkTap(e) {
+  const a = e.target.closest("[data-a]"), k = e.target.closest("[data-k]")?.dataset.k; if (!pk) return; const x = pk.items[pk.at];
+  if (a) { const c = x.alts[+a.dataset.a]; return pkSend(x, c.f ? {f: c.f} : {n: c.n}, true); }
+  if (k === "x") pkClose(); else if (k === "keep") pkSend(x, {keep: true}, false);
+  else if (k === "mo") { pk.page = (pk.page + 1) * 6 < x.alts.length ? pk.page + 1 : 0; const y = q(".pkMid").scrollTop; pkPaint(); q(".pkMid").scrollTop = y; }
+  else if (k === "re") { pk.items = pk.bad; pk.bad = []; pk.at = 0; pk.page = 0; pkPaint(); }
+  else if (k === "un") { const l = pk.log.pop(); if (!l) return; pk.at = Math.max(0, pk.items.indexOf(l.x)); pk.page = 0; pk.bad = pk.bad.filter(b => b !== l.x); const id = pk.id; pkPaint(); await l.p;
+    if (l.pick) pkMade(id, Math.max(0, pkMade(id) - 1)); try { const r = await jpost(`/api/jobs/${id}/pics`, {i: l.x.i, back: l.was}); if (job?.id === id) job.shots = r.shots; } catch (er) {} }
+  else if (k === "up") { const f = el(`<input type="file" accept="image/*,video/*">`); f.onchange = async () => { if (!f.files[0] || !pk) return; const fd = new FormData(), id = pk.id; fd.append("file", f.files[0]); const b = q('[data-k="up"]'); b.textContent = "กำลังส่ง"; b.disabled = true;
+      try { const r = await api(`/api/jobs/${id}/shots/${x.i}/own`, {method: "POST", body: fd}); const was = job.shots[x.i]; pk.log.push({x, was: {own: was.own, auto: was.auto, hold: was.hold}, pick: true, p: null}); job.shots = r.shots; pkMade(id, pkMade(id) + 1); pk.at++; pk.page = 0; } catch (er) { alert(er.message); } pk && pkPaint(); }; f.click(); }
+  else if (k === "go") { pkClose(); pkCut(); }
+}
+async function pkCut() {  // ตัดใหม่เฉพาะช็อตที่เปลี่ยน (ไม่หา/ตรวจภาพใหม่)
+  const o = job.cut_opts || {}, id = job.id;
+  if (job.cut?.status !== "done") { q("#cutBtn").click(); pkMade(id, 0); setTimeout(() => openJob(id), 900); return; }
+  try { await jpost(`/api/jobs/${id}/autocut`, {fill: "reuse", subtitles: o.subtitles ?? true, sfx: o.sfx ?? true, endscreen: !!o.endscreen, gfx_style: o.gfx_style || "neon", music: job.cut?.music ?? o.music ?? "", music_volume: job.cut?.music_volume ?? o.music_volume ?? 0.2, fresh: false, from_editor: true}); pkMade(id, 0); }
+  catch (e) { return alert(e.message); }
+  setTimeout(() => openJob(id), 500);
 }
 function shotsPaint() {
   const S = job.shots || [], b = S.map((x, i) => i).filter(i => !S[i].head && (S[i].text || "").trim()), bad = new Set((job.imgchk?.items || []).map(x => x.i)); let last = "";

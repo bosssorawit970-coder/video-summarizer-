@@ -275,9 +275,12 @@ def choose(shots: list[dict], own: Path, total: float, title: str, wd: Path, mod
     top = max((g["pt"] for g in got), default=0)
     got = sorted((g for g in got if g["pt"] >= max(.3, top - .55)), key=lambda g: -g["pt"])
     out: list[dict] = []
-    for g in got:
+    spare: list[dict] = []  # ฉากสำรองให้บอสเปลี่ยนเองในหน้าตัดต่อ
+    t1 = time.time()
+    for g in [*got, *({**c, "a": w[0], "b": w[1], "th": "", "why": ""} for c in sorted(cs, key=lambda c: -c["base"]) if not any(x["i"] == c["i"] for x in got) for w in [auto(c)])]:
         t = float(shots[g["i"]]["end"])
-        if len(out) >= n or any(abs(t - float(shots[o["i"]]["end"])) < APART for o in out):
+        full = "pt" not in g or len(out) >= n or any(abs(t - float(shots[o["i"]]["end"])) < APART for o in out)
+        if full and (len(spare) >= 10 or time.time() - t1 > 25):
             continue
         f = {"video": Path(g["v"]), "t": g["s"] + g["a"], "box": g["box"]}
         if not sport and EP._texty(f, g["b"] - g["a"]):  # จอดำ/ตัวหนังสือเต็มจอ/ซับฝัง
@@ -285,9 +288,13 @@ def choose(shots: list[dict], own: Path, total: float, title: str, wd: Path, mod
         foreign = any(not re.search(r"[ก-๙]", t_) for a_, b_, t_ in g["say"] if b_ > g["a"] + .3 and a_ < g["b"] - .3)
         if foreign and not re.search(r"[ก-๙]", g["th"]) and not sport and g["tag"] and TAGS[g["tag"][0]][0] == "talk":  # พูดภาษาอื่นล้วนๆ แต่ไม่มีคำแปล → คนดูไม่เข้าใจ
             continue
-        out.append({"i": g["i"], "v": g["v"], "s": round(g["s"] + g["a"], 2), "len": round(g["b"] - g["a"], 2), "box": g["box"], "why": g["why"],
+        (spare if full else out).append({"id": f"L{g['i']}", "i": g["i"], "v": g["v"], "s": round(g["s"] + g["a"], 2), "len": round(g["b"] - g["a"], 2), "box": g["box"], "why": g["why"],
                     "tag": TAGS[g["tag"][0]][1] if g["tag"] else "", "th": g["th"] if foreign and re.search(r"[ก-๙]", g["th"]) else ""})
     out.sort(key=lambda o: o["i"])
+    try:
+        (own.parent / "live_pool.json").write_text(json.dumps({o["id"]: {**o, "line": shots[o["i"]]["text"][:90]} for o in out + spare}, ensure_ascii=False), encoding="utf-8")
+    except (OSError, TypeError) as e:
+        print("🔊 เก็บฉากสำรองไม่ได้:", str(e)[:80])
     try:  # ไว้ตรวจว่าทำไมเลือก/ไม่เลือก
         (own.parent / "live.json").write_text(json.dumps([{"line": shots[c["i"]]["text"][:80], "v": Path(c["v"]).stem, "s": round(c["s"], 1), "room": round(c["room"], 1), "tags": [TAGS[k][0] for k in c["tag"]], "loud": round(c["loud"], 1),
                                                           "base": round(c["base"], 2), "say": c["say"], "pt": next((round(g["pt"], 2) for g in got if g["i"] == c["i"]), None), "win": next(([round(g["a"], 2), round(g["b"], 2), g["th"], g["why"]] for g in got if g["i"] == c["i"]), None),
@@ -342,7 +349,7 @@ def insert(shots: list[dict], voice: Path, items: list[dict], own: Path, wd: Pat
             continue
         if len(snd) < SR:
             continue
-        x = snd.astype(np.float32) * 10 ** (float(np.clip(ref - _level(snd) - .5, -20, 16)) / 20)
+        x = snd.astype(np.float32) * 10 ** ((float(np.clip(ref - _level(snd) - .5, -20, 16)) + float(o.get("gain") or 0)) / 20)
         pk = float(np.abs(x).max())
         if pk > 30000:  # ไม่ให้แตก: กดเฉพาะยอด
             x = np.tanh(x / 30000 * 1.0) * 30000 if pk < 60000 else np.tanh(x / 30000) * 30000
@@ -363,6 +370,8 @@ def insert(shots: list[dict], voice: Path, items: list[dict], own: Path, wd: Pat
         if e:
             a[-e:] = (a[-e:] * np.linspace(1, 0, e)[:, None]).astype(np.int16)
         L = np.concatenate([z(LEAD), np.clip(x, -32000, 32000).astype(np.int16), z(TAIL)])
+        g = SR // 10  # ยาวเป็นช่องละ 0.1 วิ → ลบ/เปลี่ยนจุดนี้ทีหลัง ฉากอื่นใช้ของเดิมได้
+        L = np.concatenate([L, np.zeros(((-len(L)) % g, 2), np.int16)])
         mix += [a, L]
         dry += [a, np.zeros_like(L)]
         pos += len(a)
@@ -388,6 +397,7 @@ def insert(shots: list[dict], voice: Path, items: list[dict], own: Path, wd: Pat
             new.append(pend[1])
             pend = None
         y = dict(x)
+        y["_t0"] = [y.get("start"), y.get("end"), y.get("_said")]
         for key in ("start", "end", "_said"):
             if isinstance(y.get(key), (int, float)):
                 y[key] = mv(float(y[key]))
@@ -397,7 +407,7 @@ def insert(shots: list[dict], voice: Path, items: list[dict], own: Path, wd: Pat
             t, a, d = at[after[i]]
             o, nm = todo[after[i]][1], todo[after[i]][2]
             y["end"] = round(min(float(y["end"]), a), 3) if float(y["end"]) > a else y["end"]
-            pend = (i + 1, {"text": "", "cap": o["th"], "live": round(d, 2), "start": round(a, 3), "end": round(a + d, 3), "chapter": x.get("chapter") or "", "type": "clip",
+            pend = (i + 1, {"text": "", "cap": o["th"], "live": round(d, 2), "start": round(a, 3), "end": round(a + d, 3), "chapter": x.get("chapter") or "", "type": "clip", "lid": o.get("id") or "", "gain": float(o.get("gain") or 0),
                             "show": "🔊 เสียงจริงจากคลิป" + (f" ({o['tag']})" if o["tag"] else ""), "search": "", "onscreen": "", "own": nm, "pin": True, "tr": "cut", "doubt": False})
         new.append(y)
     if pend is not None:
@@ -413,11 +423,54 @@ def strip(shots: list[dict]) -> list[dict]:
             d += float(x["end"]) - float(x["start"])
             continue
         y = dict(x)
-        for k in ("start", "end", "_said"):
+        t0 = y.pop("_t0", None)
+        for q, k in enumerate(("start", "end", "_said")):
             if isinstance(y.get(k), (int, float)):
-                y[k] = round(float(y[k]) - d, 3)
+                y[k] = t0[q] if t0 and isinstance(t0[q], (int, float)) else round(float(y[k]) - d, 3)
         out.append(y)
     return out
+
+
+def marks(shots: list[dict]) -> list[tuple[float, float]]:
+    """จุดที่แทรกเสียงจริง → [(เวลาบนพากย์เดิม, ยาวกี่วิ)]"""
+    out, d = [], 0.0
+    for x in shots:
+        if x.get("live"):
+            n = float(x["end"]) - float(x["start"])
+            out.append((float(x["start"]) - d, n))
+            d += n
+    return out
+
+
+def shift(old: list[tuple[float, float]], new: list[tuple[float, float]], t: float) -> float:
+    """เวลาบนคลิปชุดเดิม → เวลาบนคลิปหลังแก้จุดเสียงจริง (อยู่กลางช่วงที่ลบ = ต้นช่วงนั้น)"""
+    o, d = t, 0.0
+    for c, n in old:
+        if t >= c + d + n - .02:
+            d += n
+        elif t > c + d:  # อยู่กลางเสียงจริงช่วงนี้
+            keep = [m for a, m in new if abs(a - c) < .3]
+            return shift([], new, c - .01) + min(t - c - d, keep[0] if keep else 0.0)
+        else:
+            break
+    o = t - d
+    return o + sum(n for c, n in new if o >= c - .005)
+
+
+def edit(items: list[dict], chg: dict[str, dict], pool: dict[str, dict]) -> list[dict]:
+    """chg = {id: {del} | {gain} | {to: id ของฉากสำรอง}} → รายการใหม่"""
+    out = []
+    for o in items:
+        c = chg.get(o["id"]) or {}
+        if c.get("del"):
+            continue
+        if c.get("to") in pool and not any(x["id"] == c["to"] for x in items):
+            o = {**pool[c["to"]], "gain": o.get("gain") or 0}
+        if "gain" in c:
+            o = {**o, "gain": max(-12.0, min(8.0, float(c["gain"])))}
+        out.append(o)
+    seen: set[int] = set()
+    return [o for o in sorted(out, key=lambda o: o["i"]) if not (o["i"] in seen or seen.add(o["i"]))]
 
 
 def windows(shots: list[dict]) -> list[tuple[float, float]]:

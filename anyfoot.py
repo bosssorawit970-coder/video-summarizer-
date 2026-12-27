@@ -759,6 +759,11 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     st = {"genre": b.get("genre"), "about": b["about"], "shots": len(ids), "matched": n, "videos": len({fr[j]["ep"] for j in use}), "distinct": len(set(use)), "empty": len(ids) - n, "exact": sum(bool(at.get(i)) for i in ids),
           "doubt": len(doubt), "sec": sec, "total": round(time.time() - t0)}
     try:
+        import picks as PK
+        PK.save_alts(d, [sh[i] for i in ids], S, ai, fr, [seg[live.index(i)] if i in live else [] for i in range(len(ids))])  # 🖼 ฉากสำรองให้บอสแตะเลือก
+    except Exception as e:
+        print("🖼 เก็บฉากสำรองไม่ได้:", str(e)[:100])
+    try:
         EP.sheet(seg, fr, doubt, d / "any_sheet.jpg")
         (d / "any_report.json").write_text(json.dumps({**st, "brief": b, "videos_": [{"n": k, **{q: v[q] for q in ("id", "title", "ch", "parts") if q in v}} for k, v in num.items()],
                                                        "blocks": [{"topic": q["topic"], "queries": q["queries"], "ids": q["ids"]} for q in pl],

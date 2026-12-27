@@ -1360,7 +1360,7 @@ def _save_own(part: Path, folder: Path, stem: str) -> Path | None:
 def _shots_public(sh: list[dict]) -> list[dict]:
     return [{k: x.get(k, "") for k in ("start", "end", "text", "chapter", "head", "type", "show", "search", "onscreen", "own",
                                        "auto", "auto_alts", "focus", "cam", "tr", "trd", "a_off", "split", "hold", "gfx", "pin")}
-            | ({"live": x["live"], "cap": x.get("cap") or ""} if x.get("live") else {}) for x in sh]
+            | ({"live": x["live"], "cap": x.get("cap") or "", "lid": x.get("lid") or "", "gain": x.get("gain") or 0, "show": x.get("show") or ""} if x.get("live") else {}) for x in sh]
 
 
 def _match_own(sh: list[dict], ref_dir: Path, d: Path, prog, title: str = "", out: dict | None = None, later: bool = False) -> int:
@@ -2121,13 +2121,75 @@ def _live_put(jid: str, shots: list[dict], total: float, say) -> tuple[list[dict
         if not n:
             return shots, total
         SH.write_outputs(new, tot, d, title)
-        save(jid, shots=_shots_public(new), source=src.name, output_duration=round(tot, 3), live={"n": n, "sec": round(tot - total, 1), "src0": j["source"]},
+        done = {x["lid"] for x in new if x.get("live")}
+        save(jid, imgchk=_chk_shift(j.get("imgchk"), shots, new))
+        save(jid, shots=_shots_public(new), source=src.name, output_duration=round(tot, 3), live={"n": n, "sec": round(tot - total, 1), "src0": j["source"], "items": [o for o in its if o["id"] in done]},
              edl=None, overlays=[], amb_seen=None, mg_done=False)
         return new, tot
     except Exception as e:
         traceback.print_exc()
         print("🔊 แทรกเสียงจริงไม่ได้ (คลิปแบบเดิม):", str(e)[-150:])
         return shots, total
+
+
+def _chk_shift(ck: dict | None, old: list[dict], new: list[dict]) -> dict | None:
+    """ผลตรวจภาพอ้างลำดับช็อต → แทรก/ลบช่วงเสียงจริงแล้วเลื่อนลำดับตาม"""
+    if not ck or not ck.get("items"):
+        return ck
+    a, b = [i for i, x in enumerate(old) if not x.get("live")], [i for i, x in enumerate(new) if not x.get("live")]
+    m = dict(zip(a, b))
+    return {**ck, "items": [{**x, "i": m[x["i"]]} for x in ck["items"] if x["i"] in m]}
+
+
+def _live_edit(jid: str, chg: dict) -> tuple[list[dict], float]:
+    """🔊 ลบ/เปลี่ยนฉาก/ปรับดัง-เบา เสียงจริงทีละจุด → ทำเสียงใหม่จากพากย์เดิม แล้วเลื่อนเพลง ตัวหนังสือ ช่วงที่ลบ ตามเวลาที่เปลี่ยน"""
+    import live as LV
+    import overlays as OV
+    import shots as SH
+    d, j = job_dir(jid), jobs[jid]
+    sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
+    lv = j["live"]
+    src0 = d / lv["src0"]
+    base, old = LV.strip(sh), LV.marks(sh)
+    its = LV.edit(lv["items"], chg, _live_pool(d))
+    if its:
+        new, src, tot = LV.insert(base, src0, its, d / "own", _work(d, "work_live"))
+        shutil.rmtree(d / "work_live", ignore_errors=True)
+    else:
+        new, src, tot = base, src0, float(P.probe(src0)["duration"])
+    now = LV.marks(new)
+    f = lambda t: LV.shift(old, now, float(t))
+    e, ap = _edl_clean(j.get("edl")), _edl_clean(j.get("edl_applied"))
+    c0 = e["cuts"]
+    c1 = [[round(f(a), 3), round(f(b), 3)] for a, b in c0]
+    c1 = [c for c in c1 if c[1] - c[0] > .05]
+
+    def g(t, was):  # เวลาบนคลิปหลังลบช่วง
+        return round(max(0.0, _cut_map(c1, f(_cut_unmap(was, float(t))))), 3)
+    e["vol"] = [[g(a, ap["cuts"]), g(b, ap["cuts"]), v] for a, b, v in e["vol"]]
+    e["rep"] = [{**r, "a": round(f(r["a"]), 3), "b": round(f(r["b"]), 3)} for r in e["rep"]]
+    if e["music"]:
+        for m in e["music"]:
+            a = g(m["at"], ap["cuts"])
+            m["dur"] = round(max(.5, g(float(m["at"]) + float(m["dur"]), ap["cuts"]) - a), 3)
+            m["at"] = a
+    e["cuts"] = c1
+    ov = []
+    for x in j.get("overlays") or []:
+        ov.append({**x, "t": g(x["t"], ap["cuts"])})
+    done = {x["lid"] for x in new if x.get("live")}
+    SH.write_outputs(new, tot, d, str((j.get("opts") or {}).get("title") or j.get("name") or ""))
+    save(jid, shots=_shots_public(new), source=src.name, output_duration=round(tot, 3), imgchk=_chk_shift(j.get("imgchk"), sh, new),
+         live={**lv, "n": len(done), "items": [o for o in its if o["id"] in done], "sec": round(sum(n for _, n in now), 1)}, edl=e, edl_applied={**ap, "cuts": c1}, overlays=OV.clean(ov))
+    print(f"🔊 แก้เสียงจริง: {len(old)} → {len(now)} จุด")
+    return new, tot
+
+
+def _live_pool(d: Path) -> dict:
+    try:
+        return json.loads((d / "live_pool.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
 
 
 def do_autocut(jid: str, o: dict) -> None:
@@ -2145,6 +2207,9 @@ def do_autocut(jid: str, o: dict) -> None:
         except Exception as e:
             print("หาคลิปจาก YouTube ก่อนตัดต่อไม่ได้:", str(e)[-200:])
     try:
+        if o.get("live_edit"):
+            prog(1, "🔊 แก้เสียงจริงตามที่เลือก")
+            _live_edit(jid, o["live_edit"])
         shots = json.loads((d / "shots.json").read_text(encoding="utf-8"))
         import gfx3d as _GXa
         if _GXa.AUTO and not o.get("_editor") and not j.get("gfx_auto") and float(j.get("created") or 0) > 1797765182 \
@@ -2201,7 +2266,7 @@ def do_autocut(jid: str, o: dict) -> None:
                      music=asset_path("music", o.get("music") or ""),
                      music_volume=o.get("music_volume", 0.2), progress=prog, endscreen=bool(o.get("endscreen")),
                      keep_dir=d / "cut_cc", topic=str(j.get("name") or ""),
-                     cache_dir=d / "cut_cache", fresh=fresh, keep_holds=bool(j.get("vis")))
+                     cache_dir=d / "cut_cache", fresh=fresh, keep_holds=bool(j.get("vis")), rel=bool((jobs[jid].get("live") or {}).get("src0")))
         _save_auto(jid, r.pop("auto", None) or {}, fresh)
         try:  # ✂️ หน้าตัดต่อเทียบกับตอนนี้ → รู้ว่าช็อตไหนแก้หลังตัดครั้งล่าสุด
             r["sig"] = [[x.get(k) or "" for k in ("own", "auto", "focus", "cam", "tr", "trd", "a_off", "split", "hold", "gfx")]
@@ -3135,7 +3200,7 @@ def _any_footage(jid: str, urls: list[str], prog) -> bool:
         if len(body) < 20:
             return False
         for k in body:
-            if str(sh[k].get("own") or "").startswith("foot_"):
+            if not sh[k].get("pin") and str(sh[k].get("own") or "").startswith("foot_"):
                 sh[k]["own"] = ""
         save(jid, anyfoot=None)
         title = str((jobs[jid].get("opts") or {}).get("title") or jobs[jid].get("name") or "")
@@ -3203,7 +3268,7 @@ def do_footage(jid: str, o: dict) -> None:
         sh = json.loads((d / "shots.json").read_text(encoding="utf-8"))
         body = [k for k, x in enumerate(sh) if not x.get("head") and (x.get("text") or "").strip()]
         for k in body:  # ฟุตเทจที่หามาเองรอบก่อน (ไม่ใช่ของบอส) → ล้างก่อนหาใหม่ (รอบก่อนอาจติดซับ/โลโก้)
-            if str(sh[k].get("own") or "").startswith("foot_"):
+            if not sh[k].get("pin") and str(sh[k].get("own") or "").startswith("foot_"):
                 sh[k]["own"] = ""
         want = body if o.get("replace") else _foot_slots(sh, body)
         if not want:
@@ -3996,6 +4061,8 @@ async def autocut_export(req: Request):
          "gfx_style": str(body.get("gfx_style") or "neon") if str(body.get("gfx_style") or "neon") in G2.STYLES else "neon"}
     if body.get("from_editor"):
         o["_editor"] = True
+        if isinstance(body.get("live_edit"), dict) and (j.get("live") or {}).get("items"):
+            o["live_edit"] = {str(k): v for k, v in body["live_edit"].items() if isinstance(v, dict)}
     if body.get("from_editor"):  # ✂️ หน้าตัดต่อ: ใช้ภาพเดิม (ไม่หาใหม่) แต่ไม่เปลี่ยนค่าตั้งตัดต่อที่บอสเลือกไว้
         save(jid, cut={"status": "working", "progress": 0, "message": "รอคิว"})
     else:
@@ -4531,6 +4598,110 @@ async def imgchk_api(req: Request):
     ck["items"] = [x for x in items if x["i"] not in done]
     save(jid, imgchk=ck, shots=_shots_public(sh))
     return JSONResponse({"shots": jobs[jid]["shots"], "imgchk": ck})
+
+
+async def pics_api(req: Request):
+    """🖼 ตรวจภาพแบบแตะ: GET = ช็อตที่ไม่มั่นใจ + ฉากสำรอง · POST {i, f|n} = ใช้ภาพนี้ · {i, keep} = ใช้ภาพเดิม · {i, back} = ย้อน"""
+    import picks as PK
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    d = job_dir(jid)
+    f = d / "shots.json"
+    if not f.is_file():
+        return JSONResponse({"items": []})
+
+    def read() -> list[dict]:
+        return json.loads(f.read_text(encoding="utf-8"))
+    if req.method == "GET":
+        sh = await asyncio.to_thread(read)
+        cuts = _edl_clean(j.get("edl_applied"))["cuts"]
+        its = await asyncio.to_thread(PK.unsure, d, sh, j.get("imgchk"))
+        for x in its:
+            x["a"], x["b"] = round(_cut_map(cuts, x["a"]), 2), round(_cut_map(cuts, x["b"]), 2)
+        return JSONResponse({"items": its, "total": sum(1 for x in sh if (x.get("text") or "").strip() and not x.get("head"))})
+    if (j.get("cut") or {}).get("status") == "working":
+        return JSONResponse({"error": "กำลังทำวิดีโออยู่ รอสักครู่"}, status_code=409)
+    body = await req.json()
+
+    def work() -> list[dict]:
+        i = int(body.get("i", -1))
+        sh = read()
+        if not 0 <= i < len(sh) or sh[i].get("head") or sh[i].get("live"):
+            raise ValueError("ไม่พบช็อตนี้")
+        nm = ""
+        if body.get("f"):
+            nm = PK.take(d, sh, i, Path(str(body["f"])).name)
+        elif body.get("n"):
+            nm = Path(str(body["n"])).name
+            if not (d / "own" / nm).is_file():
+                raise ValueError("ไม่พบภาพนี้แล้ว")
+        with _PICK:  # แตะเร็วๆ หลายช็อตติดกัน → เขียนทีละรายการ
+            if nm:
+                _set_own(jid, i, nm)
+            sh = read()
+            if body.get("back"):
+                for k in ("own", "auto", "hold", "pin"):
+                    sh[i].pop(k, None)
+                was = body["back"] if isinstance(body["back"], dict) else {}
+                for k in ("own", "auto", "hold"):
+                    v = str(was.get(k) or "")
+                    if v and Path(v).name == v and (d / "own" / v).is_file():
+                        sh[i][k] = v
+                sh[i]["doubt"] = True
+            else:
+                sh[i]["pin"], sh[i]["doubt"] = True, False
+            f.write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
+            ck = dict(j.get("imgchk") or {})
+            if ck.get("items") and not body.get("back"):
+                ck["items"] = [x for x in ck["items"] if x["i"] != i]
+            save(jid, shots=_shots_public(sh), imgchk=ck or None)
+        return jobs[jid]["shots"]
+    try:
+        return JSONResponse({"shots": await asyncio.to_thread(work)})
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=404)
+    except Exception as e:
+        return JSONResponse({"error": "ตัดฉากนี้ไม่ได้ ลองภาพอื่น (" + str(e)[-60:] + ")"}, status_code=500)
+
+
+_PICK = threading.Lock()
+
+
+async def alt_file(req: Request):
+    f = job_dir(req.path_params["jid"]) / "alts" / Path(req.path_params["name"]).name
+    return FileResponse(f, headers={"Cache-Control": "max-age=86400"}) if f.is_file() else JSONResponse({"error": "ไม่พบ"}, status_code=404)
+
+
+async def live_api(req: Request):
+    """🔊 ฉากสำรองของเสียงจริง (หน้าตัดต่อ → เปลี่ยนฉาก)"""
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    lv, pool = j.get("live") or {}, _live_pool(job_dir(jid))
+    now = {o["id"] for o in lv.get("items") or []}
+    rows = [{"id": k, "line": o.get("line") or "", "tag": o.get("tag") or "", "len": o["len"], "th": o.get("th") or ""} for k, o in sorted(pool.items(), key=lambda q: q[1]["i"]) if k not in now and Path(o["v"]).is_file()]
+    return JSONResponse({"ok": bool(lv.get("items")), "pool": rows})
+
+
+async def live_prev(req: Request):
+    """▶ ตัวอย่างฉาก+เสียงจริง (ย่อเล็ก ดูจากมือถือได้เร็ว)"""
+    d, lid = job_dir(req.path_params["jid"]), re.sub(r"[^A-Za-z0-9]", "", req.path_params["lid"])
+    o = _live_pool(d).get(lid)
+    if not o or not Path(o["v"]).is_file():
+        return JSONResponse({"error": "ไม่พบฉากนี้"}, status_code=404)
+    out = d / "live_prev" / f"{lid}_{int(o['s'] * 10)}.mp4"
+    if not out.is_file():
+        out.parent.mkdir(exist_ok=True)
+        tmp = out.with_suffix(f".{uuid.uuid4().hex[:6]}.mp4")
+        b = o.get("box")
+        vf = (f"crop=iw*{b[2]}:ih*{b[2]}:iw*{b[0]}:ih*{b[1]}," if b else "") + "scale=640:360:force_original_aspect_ratio=increase,crop=640:360"
+        await asyncio.to_thread(P.run, ["ffmpeg", "-y", "-v", "error", "-ss", f"{o['s']:.2f}", "-t", f"{o['len']:.2f}", "-i", o["v"], "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "27",
+                                        "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart", str(tmp)])
+        tmp.replace(out)
+    return FileResponse(out, media_type="video/mp4")
 
 
 async def scene_sound_api(req: Request):
@@ -7238,6 +7409,10 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/overlays", overlays_api, methods=["GET", "POST"]),
     Route("/api/jobs/{jid}/shotsback", shots_back_api, methods=["POST"]),
     Route("/api/jobs/{jid}/imgchk", imgchk_api, methods=["POST"]),
+    Route("/api/jobs/{jid}/pics", pics_api, methods=["GET", "POST"]),
+    Route("/api/jobs/{jid}/alts/{name}", alt_file),
+    Route("/api/jobs/{jid}/live", live_api),
+    Route("/api/jobs/{jid}/live/{lid}.mp4", live_prev),
     Route("/api/scenesound/{code}", scene_sound_api, methods=["POST"]),
     Route("/api/jobs/{jid}/edl", edl_api, methods=["GET", "POST"]),
     Route("/api/gfx3d/preview", gfx_preview_api, methods=["POST"]),

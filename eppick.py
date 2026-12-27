@@ -1171,6 +1171,11 @@ def run(d: Path, sh: list[dict], urls: list[str], title: str, series: dict | Non
     st.update(shots=len(body), matched=n, eps=sorted({fr[j]["ep"] for j in use if fr[j]["ep"] not in (PHOTO,)}), scenes=len(use), distinct=len(set(use)),
               photos=sum(fr[j]["ep"] == PHOTO for j in use), ai_pick=len(ai), doubt=sorted(i + 1 for i in doubt), total=round(time.time() - t0))
     try:
+        import picks as PK
+        PK.save_alts(d, body, S, ai, fr, seg)  # 🖼 ฉากสำรองให้บอสแตะเลือก
+    except Exception as e:
+        print("🖼 เก็บฉากสำรองไม่ได้:", str(e)[:100])
+    try:
         sheet(seg, fr, doubt, d / "ep_sheet.jpg")
         (d / "ep_report.json").write_text(json.dumps({**st, "raw": pl["raw"], "arcs": pl["arcs"], "lines": [{"id": i + 1, "text": lines[i], "len": round(lens[i], 1), "plan": pl["eps"][i], "see": pl["see"][i], "need": [w["chars"][k]["name"] for k in must[i]] if w else [],
                                           "ai": i in ai, "seg": [[fr[j]["ep"], round(fr[j]["t"], 1), round(a, 1)] for j, a in seg[i]], "doubt": i in doubt} for i in range(len(body))]}, ensure_ascii=False, indent=1), encoding="utf-8")
