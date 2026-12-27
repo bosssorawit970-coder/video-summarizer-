@@ -47,7 +47,9 @@ For every part give:
 - "queries": 2 short English searches (2-3 words) for instrumental music
 Judge the part as a whole, not single words: a sad word inside an exciting part is still exciting; a comedy series told seriously is not funny music.
 Use Humorous or Bouncy only when the narrator is really joking in most of that part. Opening = hooks the viewer, never sleepy. Ending = warm or hopeful unless the story ends badly.
-Reply JSON only: {{"parts": [{{"part": 1, "tone": "...", "mood": "Thai mood, max 12 chars", "feels": ["Mysterious"], "energy": 3, "queries": ["...", "..."]}}]}}"""
+The whole video must feel like ONE film: use at most 4-5 different feelings overall, give neighbouring parts with the same purpose exactly the same "feels", and change only where the story really turns.
+"style": the single sound world of the whole video in 2-5 English words (e.g. "epic orchestral strings", "traditional Chinese strings and flute", "modern sport electronic drums"). Every query must stay in that world.
+Reply JSON only: {{"style": "...", "parts": [{{"part": 1, "tone": "...", "mood": "Thai mood, max 12 chars", "feels": ["Mysterious"], "energy": 3, "queries": ["...", "..."]}}]}}"""
 
 # เสียงฉาก: (รหัส, ป้ายไทย, คำบรรยายภาพให้การ์ดจอเทียบ, คำค้นเสียง CC0, เสียงในโปรแกรมที่ใช้แทนได้, คำไทยในบท)
 SOUNDS = [
@@ -103,7 +105,7 @@ def _blocks(lines: list[tuple], total: float) -> list[tuple[float, float]]:
     """ช่วงเพลงตามหัวข้อบทที่บอสแบ่งไว้ · หัวข้อยาวเกิน 110 วิ → แบ่งครึ่งตรงต้นประโยค · สั้นเกิน → รวมกับช่วงก่อน"""
     m = [0.0] + [float(x[0]) for x in lines if len(x) > 3 and x[3] and float(x[0]) > 5]
     if len(m) < 3:  # ไม่ได้แบ่งหัวข้อ → ช่วงละราว 70 วิ
-        n = max(1, round(total / 70))
+        n = max(1, round(total / 95))
         m = [0.0] + [min((float(x[0]) for x in lines), key=lambda v: abs(v - total * k / n)) for k in range(1, n)]
     m, out = sorted(set(m)), []
     for a in m:
@@ -152,8 +154,9 @@ def by_blocks(lines: list[tuple], total: float, title: str, cap: float) -> list[
             w, n, lead = ML.by_words(t)
             fl = list(w) if n >= 4 and lead >= 2 and "Humorous" not in w else ["Mysterious", "Driving"] if not k else ["Uplifting", "Relaxed"] if k == len(bl) - 1 else ["Grooving", "Relaxed"]
         x = {"a": a, "b": b, "mood": ML.thai_mood(str(s.get("mood") or ""), fl), "feels": fl, "queries": qs or [f"{fl[0].lower()} cinematic", f"{fl[-1].lower()} background"],
+             "style": re.sub(r"[^A-Za-z0-9 \-]", " ", str(d.get("style") or "")).strip()[:50],
              "energy": int(s["energy"]) if str(s.get("energy")) in ("1", "2", "3", "4", "5") else 0, "tone": str(s.get("tone") or "")[:60]}
-        if out and set(out[-1]["feels"]) == set(fl) and b - out[-1]["a"] <= 125:  # อารมณ์เดียวกันติดกัน = เพลงเดียวต่อเนื่อง
+        if out and (set(out[-1]["feels"]) == set(fl) or out[-1]["feels"][0] == fl[0] and abs(out[-1]["energy"] - x["energy"]) <= 1) and b - out[-1]["a"] <= 150:  # อารมณ์เดียวกันติดกัน = เพลงเดียวต่อเนื่อง
             out[-1]["b"] = b
             continue
         out.append(x)
@@ -307,7 +310,8 @@ def choose_music(secs: list[dict], cands: list[list[Path]], music_dir: Path) -> 
     free, used, out = _free_local(music_dir), set(), []
     for s, c in zip(secs, cands):
         local = ML.local_best(s, free)
-        c = _rank([x for x in c if x not in used], s["queries"][0]) or _rank([x for x in local if x not in used], s["queries"][0])
+        want = f"{s.get('style') or ''} {s['queries'][0]}".strip()  # แนวเสียงเดียวกันทั้งคลิป
+        c = _rank([x for x in c if x not in used], want) or _rank([x for x in local if x not in used], want)
         pick = c[0] if c else None
         if pick:
             used.add(pick)
