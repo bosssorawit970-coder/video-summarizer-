@@ -40,7 +40,7 @@ def save_alts(d: Path, items: list[dict], S: np.ndarray, first: dict[int, list[i
             f = fr[j]
             nm = hashlib.sha1(f"{f['video']}|{f['t']:.2f}".encode()).hexdigest()[:14] + ".jpg"
             need[nm] = f
-            data[str(i)].append({"f": nm, "v": str(Path(f["video"]).resolve()), "t": round(float(f["t"]), 2), "box": [round(float(v), 4) for v in f["box"]] if f.get("box") else None, "sl": round(float(f.get("sl", 99)), 2), "u": j in used})
+            data[str(i)].append({"f": nm, "s": round(float(S[i, j]), 3), "v": str(Path(f["video"]).resolve()), "t": round(float(f["t"]), 2), "box": [round(float(v), 4) for v in f["box"]] if f.get("box") else None, "sl": round(float(f.get("sl", 99)), 2), "u": j in used})
 
     def thumb(q) -> None:
         nm, f = q
@@ -66,6 +66,27 @@ def save_alts(d: Path, items: list[dict], S: np.ndarray, first: dict[int, list[i
         list(ex.map(thumb, need.items()))
     (d / "alts.json").write_text(json.dumps(data), encoding="utf-8")
     return len(need)
+
+
+def fill(d: Path, shots: list[dict]) -> int:
+    """ช็อตที่หาทั้งคลิปและรูปไม่ได้ (เดิมภาพก่อนหน้าค้างต่อ = เห็นภาพเดิมซ้ำ) → ฉากสำรองที่ใกล้เคียงสุด ให้บอสตรวจในหน้าเลือกภาพ"""
+    A, n, took = _alts(d), 0, set()
+    pq = sorted(float(x["pq"]) for x in shots if x.get("own") and float(x.get("pq") or -1) > 0)
+    if not A or len(pq) < 8:
+        return 0
+    lim = pq[len(pq) // 4]
+    for i, x in enumerate(shots):
+        if x.get("head") or x.get("live") or x.get("pin") or not (x.get("text") or "").strip() or any(x.get(k) for k in ("own", "auto", "hold")) or (x.get("gfx") or {}).get("kind") or float(x["end"]) - float(x["start"]) < 1.2:
+            continue
+        a = next((a for a in A.get(str(x.get("ak")), []) if not a["u"] and a["f"] not in took and float(a.get("s") or 0) >= lim and (d / "alts" / a["f"]).is_file()), None)
+        if a:
+            try:
+                x["own"], x["doubt"] = take(d, shots, i, a["f"]), True
+                took.add(a["f"])
+                n += 1
+            except Exception as e:
+                print("🖼 เติมฉากสำรองไม่ได้:", str(e)[:80])
+    return n
 
 
 def _alts(d: Path) -> dict:

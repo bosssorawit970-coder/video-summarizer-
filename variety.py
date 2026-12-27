@@ -38,6 +38,37 @@ def pic(f: Path) -> Path:
     return f.with_suffix(".png") if f.suffix.lower() in VID else f
 
 
+def trim(f: Path) -> bool:
+    """🖼 รูปเก่าที่มีขอบสีเรียบ (น้ำเงิน/ดำ/ขาว/เทา) ติดมา → ตัดขอบออก · พื้นหลังเรียบในภาพจริงไม่โดน (ต้องตัดคมเป็นแนวเกือบทั้งด้าน)"""
+    import numpy as np
+    from PIL import Image
+    try:
+        with Image.open(f) as im:
+            im = im.convert("RGB")
+            w, h = im.size
+            a = np.asarray(im.resize((240, 240)), np.float32)
+
+        def side(m) -> int:  # m = (ลึกจากขอบ, ตามแนวขอบ, สี)
+            c = np.median(m[:2].reshape(-1, 3), axis=0)
+            flat = (np.abs(m - c).max(2) < 16).mean(1)
+            k = next((k for k in range(96) if flat[k] < .93), 96)
+            if not 4 <= k < 96:
+                return 0
+            return k + 1 if float((np.abs(m[min(k + 2, 239)] - c).max(1) > 26).mean()) > .7 else 0
+        T = a.transpose(1, 0, 2)
+        l, r, t, b = side(T), side(T[::-1]), side(a), side(a[::-1])
+        if not (l or r or t or b):
+            return False
+        box = (int(w * l / 240) + (2 if l else 0), int(h * t / 240) + (2 if t else 0), w - int(w * r / 240) - (2 if r else 0), h - int(h * b / 240) - (2 if b else 0))
+        if box[2] - box[0] < max(320, .35 * w) or box[3] - box[1] < max(240, .35 * h):
+            return False
+        im.crop(box).save(f, **({"quality": 94} if f.suffix.lower() in (".jpg", ".jpeg") else {}))
+        return True
+    except Exception as e:
+        print("🖼 ตัดขอบรูปไม่ได้:", str(e)[:80])
+        return False
+
+
 def looks(files: list[Path]):
     """ความเหมือนกันของภาพทุกคู่ (-1..1) · การ์ดจอไม่พร้อม = None"""
     import smart as SM
@@ -121,6 +152,8 @@ def _photos(want: list[int], rows: dict, wd: Path, cap: float, say) -> dict[int,
                 break
         done[0] += 1
         say(f"หาภาพนิ่งแทนคลิปที่ซ้ำ/ไม่ตรง {done[0]}/{len(want)}")
+        for n in got[:4]:
+            trim(wd / n)
         return [wd / n for n in got[:4]]
     ex = ThreadPoolExecutor(3)
     fs = {i: ex.submit(one, i) for i in want}
@@ -180,6 +213,8 @@ def run(shots: list[dict], own: Path, wd: Path, title: str = "", empties: bool =
         M = {a: {b: S[pos[a]][pos[b]] for b in foot} for a in foot}
         dup = repeats(M, foot, t, score, .97 if real else LIKE)  # ฟุตเทจทุกแนวเลือกฉากไม่ซ้ำมาแล้ว (มุมกว้างสนามบอลหน้าตาคล้ายกันหมด ≠ ซ้ำ)
     weak = {k for k in foot if score[k] < 5.5} - dup
+    if real:  # 🌍 ฉากผ่านการดูภาพ+เลือกโดย AI มาแล้ว · ตัวให้คะแนนรอบนี้แกว่ง (ฟิล์มเก่าเคยโดน 37/41 ช็อต ทั้งที่ตรง = หารูปเพิ่ม 3 นาที) → เอาเฉพาะที่แย่จริง
+        weak = set(sorted((k for k in weak if score[k] <= 3), key=lambda k: score[k])[:max(3, len(foot) // 8)])
     kept: dict[str, list[int]] = {}
     again: set[int] = set()
     for k in sorted(busy, key=lambda k: (-score[k], k)):
@@ -190,7 +225,7 @@ def run(shots: list[dict], own: Path, wd: Path, title: str = "", empties: bool =
             again.add(k)
     dup |= again
     st.update(dup=len(dup) - len(again), weak=len(weak), reuse=len(again))
-    want = sorted(dup | weak | set(empty), key=lambda k: (k not in dup, score[k]))[:max(12, int(cap / (2.5 if series else 5)))]
+    want = sorted(dup | weak | set(empty), key=lambda k: (k not in empty if real else False, k not in dup, score[k]))[:max(12, int(cap / (2.5 if series else 5)))]
     print(f"🔁 คลิปที่หามา {len(foot)} ช็อต · ซ้ำ {st['dup']} · ไม่ตรงประโยค {len(weak)} · ไม่มีภาพ {len(empty)} · รูปบอสวนซ้ำ {len(again)}")
     if not want or left() < 40:
         st["sec"] = round(time.time() - t0)

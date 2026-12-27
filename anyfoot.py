@@ -408,6 +408,15 @@ def bars(img, box) -> tuple[float, float, float] | None:
         if c > most or c < 3 or abs(l - r) > 4:  # มืดทั้งแถบใหญ่ = ฉากกลางคืน/อวกาศ ไม่ใช่ขอบ
             return 0
         return max(l, r) if min(v[l], v[l + 1]) > 30 and min(v[n - 1 - r], v[n - 2 - r]) > 30 else 0
+    if not edge(col, 42) and not edge(row, 16):  # ขอบดำข้างเดียว (ฟิล์มเก่าสแกนเยื้อง) · ต้องตัดคมเกือบทั้งแนว
+        def one(m: np.ndarray) -> int:
+            k = next((k for k in range(17) if np.percentile(m[:, k], 94) > 24), 17)
+            return k if 3 <= k <= 16 and float((m[:, k + 1] > 34).mean()) > .6 else 0
+        l, r = one(a), one(a[:, ::-1])
+        if l or r:
+            x0, w = (l + .8) / 128 if l else 0.0, 1 - ((l + .8) if l else 0) / 128 - ((r + .8) if r else 0) / 128
+            b = box or (0.0, 0.0, 1.0)
+            return (b[0] + b[2] * x0, b[1] + b[2] * (1 - w) * .4, b[2] * w)
     p = max((edge(col, 42) + .8) / 128 if edge(col, 42) else 0, (edge(row, 16) + .8) / 72 if edge(row, 16) else 0)
     if p < .03:
         return box
@@ -755,7 +764,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         return None
 
     def go():
-        sg, db = EP.assign(S[live], [cand[i] for i in live], {k: ai[i] for k, i in enumerate(live) if i in ai}, fr, [lens[i] for i in live], None if b["genre"] in ("sports", "game") else I, ban=ban, memo=memo, wide=b["genre"] in ("sports", "game"))
+        sg, db = EP.assign(S[live], [cand[i] for i in live], {k: ai[i] for k, i in enumerate(live) if i in ai}, fr, [lens[i] for i in live], None if b["genre"] in ("sports", "game") else I, ban=ban, memo=memo, wide=b["genre"] in ("sports", "game"), soft=0.0 if b["genre"] in WORLD else .885)
         return sg, db
     seg, doubt = go()
     for _ in range(2):
@@ -785,7 +794,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         busy_ = [(fr[j]["ep"], fr[j]["t"], fr[j]["t"] + a_) for g in seg for j, a_ in g]
         ok_ = [j for j in range(len(fr)) if j not in took and not any(e == fr[j]["ep"] and x_ - 2 < fr[j]["t"] < z_ + 1 for e, x_, z_ in busy_) and num[fr[j]["ep"]].get("same", "yes") != "no"]
         lv = {k: i for k, i in enumerate(gap)}
-        s2, _ = EP.assign(S[np.ix_(gap, ok_)], [[int(q) for q in np.argsort(-S[i][ok_])[:9]] for i in gap], {}, [fr[j] for j in ok_], [lens[i] for i in gap], None if b["genre"] in ("sports", "game") else I[ok_], wide=b["genre"] in ("sports", "game")) if len(ok_) > 3 else ([[] for _ in gap], set())
+        s2, _ = EP.assign(S[np.ix_(gap, ok_)], [[int(q) for q in np.argsort(-S[i][ok_])[:9]] for i in gap], {}, [fr[j] for j in ok_], [lens[i] for i in gap], None if b["genre"] in ("sports", "game") else I[ok_], wide=b["genre"] in ("sports", "game"), soft=0.0 if b["genre"] in WORLD else .885) if len(ok_) > 3 else ([[] for _ in gap], set())
         add = 0
         for k, g in enumerate(s2):
             if g and float(S[lv[k], ok_[g[0][0]]]) >= lim and left() > 60:

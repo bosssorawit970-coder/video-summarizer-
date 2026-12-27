@@ -746,7 +746,7 @@ def ai_pick(lines: list[str], see: list[str], cand: list[list[int]], fr: list[di
     return out
 
 
-def assign(S: np.ndarray, cand: list[list[int]], ai: dict[int, list[int]], fr: list[dict], lens: list[float], E: np.ndarray | None = None, slen=None, ban: set = frozenset(), memo: dict | None = None, wide: bool = False) -> tuple[list[list[tuple[int, float]]], set[int]]:
+def assign(S: np.ndarray, cand: list[list[int]], ai: dict[int, list[int]], fr: list[dict], lens: list[float], E: np.ndarray | None = None, slen=None, ban: set = frozenset(), memo: dict | None = None, wide: bool = False, soft: float = 0.0) -> tuple[list[list[tuple[int, float]]], set[int]]:
     """→ ([[(ฉาก, กี่วิ)] ต่อประโยค], {ประโยคที่ไม่มั่นใจ}) · ฉากหนึ่งใช้ครั้งเดียวทั้งคลิป และไม่เอาภาพที่หน้าตาเหมือนกันมาก"""
     n = len(cand)
     memo = {} if memo is None else memo
@@ -777,6 +777,12 @@ def assign(S: np.ndarray, cand: list[list[int]], ai: dict[int, list[int]], fr: l
             if E is not None and float(E[q] @ E[j]) > (.985 if here else .955) or _far(fr[q]["h"], fr[j]["h"]) <= (6 if here else 20):
                 return False
         return True
+    at = np.concatenate([[0.0], np.cumsum(lens)])
+    when: dict[int, float] = {}
+
+    def like(i: int, j: int) -> bool:
+        """🔁 คนละฉากแต่หน้าตาเหมือนกัน (ฟิล์มเก่ามุมเดิมจากหลายคลิป) อยู่ใกล้กันในคลิป"""
+        return bool(soft) and E is not None and any(float(E[q] @ E[j]) > (soft if abs(when.get(q, 0.0) - at[i]) < 60 else soft + .035) for q, _ in used if fr[q]["ep"] != PHOTO)
     out: list[list[tuple[int, float]]] = [[] for _ in range(n)]
     doubt: set[int] = set()
     ok = {i: [j for j in ai.get(i) or [] if (i, j) not in ban] for i in range(n)}
@@ -785,6 +791,14 @@ def assign(S: np.ndarray, cand: list[list[int]], ai: dict[int, list[int]], fr: l
     good = {i: len(ok[i]) for i in range(n)}
     order = sorted(range(n), key=lambda i: (good[i] or 9, i))  # ประโยคที่มีตัวเลือกน้อยได้เลือกก่อน
     for i in order:
+        if soft:  # ฉากที่ไม่ซ้ำหน้าตามาก่อน ถ้ายังตรงประโยคพอๆ กัน
+            top = next((j for j in rank[i] if free(j) and L(j) >= min(SEG_MIN, lens[i])), None)
+            if top is not None and like(i, top):
+                alt = next((j for pos, j in enumerate(rank[i][:40]) if (pos < good[i] or S[i, j] > S[i, top] - .06) and free(j) and not like(i, j) and L(j) >= min(SEG_MIN, lens[i])), None)
+                if alt is not None:
+                    rank[i] = [alt] + [j for j in rank[i] if j != alt]
+                    if alt not in ok[i]:
+                        good[i] = max(good[i], 1)
         for pos, j in enumerate(rank[i]):
             if free(j) and L(j) >= min(SEG_MIN, lens[i]):
                 take = min(L(j), lens[i])
@@ -792,6 +806,7 @@ def assign(S: np.ndarray, cand: list[list[int]], ai: dict[int, list[int]], fr: l
                     take = lens[i]
                 out[i].append((j, take))
                 used.append((j, take))
+                when[j] = float(at[i])
                 if i in ai and pos >= good[i]:
                     doubt.add(i)
                 break
@@ -802,7 +817,7 @@ def assign(S: np.ndarray, cand: list[list[int]], ai: dict[int, list[int]], fr: l
             left = lens[i] - sum(d for _, d in out[i])
             if left < .6:
                 break
-            pick = next((j for pos, j in enumerate(rank[i][:24]) if fr[j]["ep"] != PHOTO and free(j) and L(j) >= SEG_MIN and (pos < good[i] or not good[i] or S[i, j] > S[i, out[i][0][0]] - .05)), None)
+            pick = next((j for pos, j in enumerate(rank[i][:24]) if fr[j]["ep"] != PHOTO and free(j) and not like(i, j) and L(j) >= SEG_MIN and (pos < good[i] or not good[i] or S[i, j] > S[i, out[i][0][0]] - .05)), None)
             if pick is None:
                 break
             take = min(L(pick), max(left, SEG_MIN))
@@ -813,6 +828,7 @@ def assign(S: np.ndarray, cand: list[list[int]], ai: dict[int, list[int]], fr: l
                 out[i][-1] = (j0, d0 - (SEG_MIN - left))
             out[i].append((pick, take))
             used.append((pick, take))
+            when[pick] = float(at[i])
         if out[i] and (gap := lens[i] - sum(d for _, d in out[i])) > .05:  # หาฉากต่อไม่ได้แล้ว → ปล่อยฉากสุดท้ายเล่นต่อ
             out[i][-1] = (out[i][-1][0], out[i][-1][1] + gap)
     return out, doubt
