@@ -132,7 +132,7 @@ class JobCancelled(Exception):
 def save(jid: str, **changes) -> None:
     # ผู้ใช้กดยกเลิก → หยุดงานตรงจุดรายงานความคืบหน้าถัดไป
     if jobs.get(jid, {}).get("cancel") and not ({"status", "capcut", "fb", "ccd", "cutcc", "retime", "sfoot", "simg", "cut", "scut", "foot", "gshorts", "preview_progress", "cancel"} & changes.keys()):
-        raise JobCancelled()
+        raise JobCancelled("ยกเลิกแล้ว")
     with lock:  # มีหลายเธรดเขียนพร้อมกัน (ถอดเสียง + วิดีโอตัวอย่าง)
         _done_watch(jid, changes)
         _timeline(jobs[jid], changes)
@@ -3378,7 +3378,7 @@ async def footage_export(req: Request):
         return JSONResponse({"error": "วางลิงก์คลิปอย่างน้อย 1 ลิงก์ หรือกด \"ให้ AI หาคลิปให้\""}, status_code=400)
     if not ST.vision_ready():
         return JSONResponse({"error": "ต้องตั้งค่าคีย์ Gemini ก่อน (AI ต้องดูภาพในคลิป)"}, status_code=400)
-    save(jid, foot={"status": "working", "progress": 0, "message": "รอคิว"})
+    save(jid, foot={"status": "working", "progress": 0, "message": "รอคิว"}, cancel=False)
     executor.submit(do_footage, jid, {"urls": urls, "replace": bool(body.get("replace")), "auto": auto,
                                       "loose": bool(body.get("loose")), "only": bool(body.get("only"))})
     return JSONResponse({"ok": True})
@@ -4051,7 +4051,7 @@ async def autocut_export(req: Request):
         o = {"fill": body.get("fill") if body.get("fill") in ("photos", "mixed", "web") else "reuse", "check_only": True,
              "fresh": _bool(body.get("fresh"), False)}
         save(jid, cut_was=j.get("cut") if (j.get("cut") or {}).get("status") == "done" else None)
-        save(jid, cut={"status": "working", "progress": 0, "message": "รอคิว"})
+        save(jid, cut={"status": "working", "progress": 0, "message": "รอคิว"}, cancel=False)
         executor.submit(do_autocut, jid, o)
         return JSONResponse({"ok": True})
     o = {"fill": body.get("fill") if body.get("fill") in ("photos", "mixed", "web") else "reuse",
@@ -4064,9 +4064,9 @@ async def autocut_export(req: Request):
         if isinstance(body.get("live_edit"), dict) and (j.get("live") or {}).get("items"):
             o["live_edit"] = {str(k): v for k, v in body["live_edit"].items() if isinstance(v, dict)}
     if body.get("from_editor"):  # ✂️ หน้าตัดต่อ: ใช้ภาพเดิม (ไม่หาใหม่) แต่ไม่เปลี่ยนค่าตั้งตัดต่อที่บอสเลือกไว้
-        save(jid, cut={"status": "working", "progress": 0, "message": "รอคิว"})
+        save(jid, cut={"status": "working", "progress": 0, "message": "รอคิว"}, cancel=False)
     else:
-        save(jid, cut={"status": "working", "progress": 0, "message": "รอคิว"}, cut_opts=o)
+        save(jid, cut={"status": "working", "progress": 0, "message": "รอคิว"}, cut_opts=o, cancel=False)
     executor.submit(do_autocut, jid, o)
     return JSONResponse({"ok": True})
 
@@ -4888,7 +4888,7 @@ async def visall_api(req: Request):
         return err
     if "working" in ((j.get("cut") or {}).get("status"), (j.get("foot") or {}).get("status")):
         return JSONResponse({"error": "กำลังทำงานอยู่ รอให้เสร็จก่อน"}, status_code=409)
-    save(jid, foot={"status": "working", "progress": 0, "message": "รอคิว"})
+    save(jid, foot={"status": "working", "progress": 0, "message": "รอคิว"}, cancel=False)
     executor.submit(_match_new, jid)
     return JSONResponse({"ok": True})
 
