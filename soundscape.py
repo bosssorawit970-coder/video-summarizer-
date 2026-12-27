@@ -36,6 +36,19 @@ For each section give:
 The music sits under a narrator: match the story, never a funny track under a serious part. Neighbouring sections must feel different. Reply JSON only:
 {{"sections": [{{"start": <first line number>, "mood": "Thai mood, max 12 chars", "feels": ["Mysterious"], "energy": 3, "queries": ["...", "..."]}}]}}"""
 
+BLOCK_PROMPT = """You are the music supervisor of a Thai narrated YouTube video. Title: {title}
+The video is already divided into {n} parts. Read each part and choose the INSTRUMENTAL background music under the narrator.
+{blocks}
+
+For every part give:
+- "tone": in one short English phrase, what the narrator is doing there (e.g. "curious hook", "introducing the hero", "tense fight", "looking back fondly", "explaining facts")
+- "feels": 1-3 words ONLY from this list: {feels}
+- "energy": 1 (very calm) to 5 (very intense)
+- "queries": 2 short English searches (2-3 words) for instrumental music
+Judge the part as a whole, not single words: a sad word inside an exciting part is still exciting; a comedy series told seriously is not funny music.
+Use Humorous or Bouncy only when the narrator is really joking in most of that part. Opening = hooks the viewer, never sleepy. Ending = warm or hopeful unless the story ends badly.
+Reply JSON only: {{"parts": [{{"part": 1, "tone": "...", "mood": "Thai mood, max 12 chars", "feels": ["Mysterious"], "energy": 3, "queries": ["...", "..."]}}]}}"""
+
 # เสียงฉาก: (รหัส, ป้ายไทย, คำบรรยายภาพให้การ์ดจอเทียบ, คำค้นเสียง CC0, เสียงในโปรแกรมที่ใช้แทนได้, คำไทยในบท)
 SOUNDS = [
     ("crowd", "กองเชียร์สนามกีฬา", "a football match in a stadium with a cheering crowd", "stadium crowd cheering", "", r"สนามกีฬา|สนามฟุตบอล|กองเชียร์|แฟนบอล|ทำประตู|ยิงเข้า|นักเตะ|อัฒจันทร์"),
@@ -84,6 +97,68 @@ def _tidy(out: list[dict], total: float) -> list[dict]:
     while len(keep) > 1 and total - keep[-1]["a"] < MIN_SEC:
         keep.pop()
     return keep
+
+
+def _blocks(lines: list[tuple], total: float) -> list[tuple[float, float]]:
+    """ช่วงเพลงตามหัวข้อบทที่บอสแบ่งไว้ · หัวข้อยาวเกิน 110 วิ → แบ่งครึ่งตรงต้นประโยค · สั้นเกิน → รวมกับช่วงก่อน"""
+    m = [0.0] + [float(x[0]) for x in lines if len(x) > 3 and x[3] and float(x[0]) > 5]
+    if len(m) < 3:  # ไม่ได้แบ่งหัวข้อ → ช่วงละราว 70 วิ
+        n = max(1, round(total / 70))
+        m = [0.0] + [min((float(x[0]) for x in lines), key=lambda v: abs(v - total * k / n)) for k in range(1, n)]
+    m, out = sorted(set(m)), []
+    for a in m:
+        if not out or a - out[-1] >= MIN_SEC:
+            out.append(a)
+    while len(out) > 1 and total - out[-1] < MIN_SEC:
+        out.pop()
+    full: list[float] = []
+    for a, b in zip(out, out[1:] + [total]):
+        k = max(1, round((b - a) / 85)) if b - a > 110 else 1
+        full += [a] + [min((float(x[0]) for x in lines), key=lambda v: abs(v - (a + (b - a) * i / k))) for i in range(1, k)]
+    full = sorted(set(full))
+    return list(zip(full, full[1:] + [total]))
+
+
+def by_blocks(lines: list[tuple], total: float, title: str, cap: float) -> list[dict]:
+    """คลิปยาว: อารมณ์เพลงของแต่ละหัวข้อบท ให้ AI อ่านทั้งท่อน (เดิม AI แบ่งเองได้ 4 ช่วงใน 11 นาที เปิดเรื่องด้วยเพลงหม่น ฉากโดนโจมตีได้เพลงตลก)"""
+    bl = _blocks(lines, total)
+    tx = [" ".join(x[2] for x in lines if a - .3 <= float(x[0]) < b - .3) for a, b in bl]
+    pr = BLOCK_PROMPT.format(title=title[:200], n=len(bl), feels=", ".join(ML.FEELS),
+                             blocks="\n".join(f"PART {k + 1} ({b - a:.0f}s): {t[:900]}" for k, ((a, b), t) in enumerate(zip(bl, tx))))
+    d, t0 = {}, time.time()
+    try:
+        import eppick as EP
+        d = EP._gem(pr, None, cap * .6)
+    except Exception as e:
+        print("🎼 Gemini เลือกอารมณ์เพลงไม่ได้:", str(e)[:100])
+        try:
+            import eyes as EY
+            if EY.ready():
+                d = P._parse_json(EY.ask(pr, None, timeout=max(20, cap - (time.time() - t0))))
+        except Exception as e2:
+            print("🎼 AI ในคอมเลือกอารมณ์เพลงไม่ได้:", str(e2)[:100])
+    got = {}
+    for s in d.get("parts") or []:
+        try:
+            got[int(s["part"]) - 1] = s
+        except (KeyError, TypeError, ValueError):
+            continue
+    out: list[dict] = []
+    for k, ((a, b), t) in enumerate(zip(bl, tx)):
+        s = got.get(k) or {}
+        fl = [f for f in s.get("feels") or [] if f in ML.FEELS][:3]
+        qs = [q for q in (re.sub(r"[^A-Za-z0-9 \-]", " ", str(q)).strip()[:40] for q in s.get("queries") or []) if q][:2]
+        if not fl:  # AI ไม่ตอบ → คำในบทต้องชี้ชัดหลายคำ ไม่งั้นใช้เพลงเล่าเรื่องกลางๆ
+            w, n, lead = ML.by_words(t)
+            fl = list(w) if n >= 4 and lead >= 2 and "Humorous" not in w else ["Mysterious", "Driving"] if not k else ["Uplifting", "Relaxed"] if k == len(bl) - 1 else ["Grooving", "Relaxed"]
+        x = {"a": a, "b": b, "mood": ML.thai_mood(str(s.get("mood") or ""), fl), "feels": fl, "queries": qs or [f"{fl[0].lower()} cinematic", f"{fl[-1].lower()} background"],
+             "energy": int(s["energy"]) if str(s.get("energy")) in ("1", "2", "3", "4", "5") else 0, "tone": str(s.get("tone") or "")[:60]}
+        if out and set(out[-1]["feels"]) == set(fl) and b - out[-1]["a"] <= 125:  # อารมณ์เดียวกันติดกัน = เพลงเดียวต่อเนื่อง
+            out[-1]["b"] = b
+            continue
+        out.append(x)
+    print("🎼 ช่วงเพลง:", " · ".join(f"{s['a']:.0f}s {s['mood']} ({s['tone'] or '-'})" for s in out))
+    return out
 
 
 def sections(lines: list[tuple], total: float, title: str = "", provider: str = "", cap: float = 25) -> list[dict]:

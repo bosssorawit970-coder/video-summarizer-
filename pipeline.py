@@ -2981,11 +2981,13 @@ def edit_cut(base: Path, cuts: list, vol: list, out: Path, voice: Path | None = 
     run(cmd + _final_video_args(False) + tail, timeout=EDIT_CAP)
 
 
-def add_music_clips(video: Path, clips: list[dict], out: Path) -> None:
+def add_music_clips(video: Path, clips: list[dict], out: Path, under: bool = False) -> None:
     """🎵 เพลงหลายช่วง (หน้าตัดต่อ): แต่ละเพลงมี at/dur (วินาทีบนคลิป) off (เริ่มที่วินาทีไหนของเพลง)
     vol (เท่าแบบเดียวกับเพลงทั้งคลิป) fin/fout (เฟดเข้า/ออก) duck (เบาลงตอนพูด) · path = ไฟล์เพลง
-    เพลงสั้นกว่าช่วง → วนเพลง · ภาพไม่ต้องแปลงใหม่"""
+    เพลงสั้นกว่าช่วง → วนเพลง · ภาพไม่ต้องแปลงใหม่
+    under=True (คลิปยาว): พากย์พูดเกือบตลอด ตัวลดเสียงเดิมกดเพลงเหลือ ~30 dB ใต้เสียงพากย์ แทบไม่ได้ยิน → กดน้อยลง ให้อยู่ราว 16-17 dB (วัดจริง: เดิม 30)"""
     dur = float(probe(video)["duration"])
+    gain, squash = (2.3, "threshold=0.05:ratio=2:attack=80:release=900") if under else (1.6, "threshold=0.02:ratio=5:attack=60:release=900")
     norm = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
     inp, fc, duck, flat = ["-i", str(video)], "", [], []
     for c in clips:
@@ -3006,7 +3008,7 @@ def add_music_clips(video: Path, clips: list[dict], out: Path) -> None:
         fo = max(0.0, min(float(c.get("fout") if c.get("fout") is not None else 2.0), cd / 2))
         ms = int(round(at * 1000))
         fc += (f"[{k}:a]{norm},loudnorm=I=-20:TP=-2,{norm},equalizer=f=2200:t=q:w=0.8:g=-3,"
-               f"volume={max(0.0, min(1.5, float(c.get('vol') if c.get('vol') is not None else 0.2))) * 1.6:.3f},"
+               f"volume={max(0.0, min(1.5, float(c.get('vol') if c.get('vol') is not None else 0.2))) * gain:.3f},"
                f"atrim={off:.3f}:{off + cd:.3f},asetpts=PTS-STARTPTS"
                + (f",afade=t=in:st=0:d={fi:.2f}" if fi > 0 else "")
                + (f",afade=t=out:st={max(0.0, cd - fo):.3f}:d={fo:.2f}" if fo > 0 else "")
@@ -3020,7 +3022,7 @@ def add_music_clips(video: Path, clips: list[dict], out: Path) -> None:
     mix = ["[g]"]
     if duck:
         fc += (f"{''.join(duck)}amix=inputs={len(duck)}:duration=longest:dropout_transition=0:normalize=0[db];"
-               f"[db][key]sidechaincompress=threshold=0.02:ratio=5:attack=60:release=900:makeup=1[dd];")
+               f"[db][key]sidechaincompress={squash}:makeup=1[dd];")
         mix.append("[dd]")
     else:
         fc += "[key]anullsink;"

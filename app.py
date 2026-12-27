@@ -1939,7 +1939,8 @@ def _music_start(jid: str, shots: list[dict], total: float, o: dict):
             head = False
 
     def run():
-        secs = SS.sections(lines, total, str((jobs[jid].get("opts") or {}).get("title") or ""),
+        secs = SS.by_blocks([x for x in lines if x[2]], total, str((jobs[jid].get("opts") or {}).get("title") or ""), 60) if total >= 150 and lines else []
+        secs = secs or SS.sections(lines, total, str((jobs[jid].get("opts") or {}).get("title") or ""),
                            "gemini" if os.environ.get("GEMINI_API_KEY") else "", cap=60)  # ทำคู่กับการตัดฉาก รอได้ ไม่ทำให้คลิปช้า
         return secs, SS.fetch_music(secs, ASSETS / "music")
     ex = ThreadPoolExecutor(1)
@@ -4169,7 +4170,7 @@ def _finish_final(jid: str, fresh: bool = False) -> None:
     cut = j.get("cut") or {}
     if e["music"] is not None:
         clips = [dict(m, path=asset_path("music", m["name"])) for m in e["music"]]
-        P.add_music_clips(ed, clips, tmp)
+        P.add_music_clips(ed, clips, tmp, under=j["opts"].get("mode") == "shots" and float(j.get("created") or 0) > 1798329600)  # 🎼 คลิปยาวที่ทำหลังอัปเดตนี้: เพลงได้ยินชัดใต้เสียงพากย์ (งานเก่าดังเท่าเดิม)
     elif cut.get("music") and asset_path("music", cut["music"]):
         P.add_music(ed, asset_path("music", cut["music"]), float(cut.get("music_volume") or 0.2), tmp)
     else:
