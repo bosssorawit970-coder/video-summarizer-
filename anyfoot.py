@@ -311,7 +311,10 @@ def _box(fs: list, logo: bool = True) -> tuple[float, float, float] | None:
         a += 1
     while b > 70 and row[b - 1] < 22:
         b -= 1
-    p = max(a, 90 - b) / 90
+    col, c = np.percentile(np.stack(top), 92, axis=(0, 1)), 0  # แถบดำซ้ายขวา (การ์ตูน/ข่าวเก่า 4:3)
+    while c < 11 and col[c] < 22 and col[63 - c] < 22:
+        c += 1
+    p = max(max(a, 90 - b) / 90, c / 64)
     rs = [(p + .004, p + .004, 1 - 2 * p - .008)] if p > .03 else []
     if not FT.LOOSE[0]:
         rs.append(FT.sub_crop(fs)[0])
