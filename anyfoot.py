@@ -120,6 +120,25 @@ def _blocks(sh: list[dict], ids: list[int]) -> list[list[int]]:
     return [b for b in out if b][:14]
 
 
+def _parts(blocks: list[list[int]], sh: list[dict], most: int = 9) -> list[list[int]]:
+    """สารคดี: ช่วงหนึ่งมีหลายเรื่องย่อย (ชนภูเขาน้ำแข็ง → เรือล่ม → พบซาก) → แบ่งตามหัวข้อบท ไม่เกิน most ประโยค จะได้ค้นคลิปครบทุกเรื่อง"""
+    out: list[list[int]] = []
+    for b in blocks:
+        cur: list[int] = []
+        for i in b:
+            new = any(sh[k].get("head") for k in range(cur[-1] + 1, i)) if cur else False
+            if cur and (len(cur) >= most or new and len(cur) >= 4):
+                out.append(cur)
+                cur = []
+            cur.append(i)
+        if cur:
+            if out and len(cur) < 3 and len(out[-1]) < most + 2 and out[-1][-1] in b:
+                out[-1] += cur
+            else:
+                out.append(cur)
+    return out[:16]
+
+
 def _ai(pr: str, cap: float) -> dict:
     """ถาม AI เป็นตัวหนังสือ: Gemini ก่อน · โควตาหมด/ไม่ตอบ → AI ในคอม (ช้ากว่า แต่โหมดนี้ไม่ตายเพราะโควตา)"""
     t0 = time.time()
@@ -178,7 +197,7 @@ def plan(b: dict, blocks: list[list[int]], sh: list[dict], cap: float = 150) -> 
     t0 = time.time()
 
     def one(k: int) -> dict:
-        ids = blocks[k]
+        ids, part = blocks[k], None
         pr = PLAN.format(about=b["about"], when=b["when"], beware=b["beware"], lang=b["lang"], k=k + 1, n=len(blocks),
                          lines="\n".join(f"{i}. {sh[i]['text'][:220]}" for i in ids))
         for _ in range(2):
@@ -188,13 +207,21 @@ def plan(b: dict, blocks: list[list[int]], sh: list[dict], cap: float = 150) -> 
             try:
                 d = _ai(pr, min(left, 50))
                 see = {int(x["id"]): str(x.get("see") or "")[:160] for x in d.get("lines") or [] if str(x.get("id")).isdigit()}
+                if len(set(see) & set(ids)) < .6 * len(ids) and len(see) == len(ids):  # AI นับเลขประโยคใหม่จาก 1 → เรียงตามลำดับเดิม
+                    see = dict(zip(ids, (see[q] for q in sorted(see))))
                 qs = [re.sub(r"\s+", " ", str(q)).strip()[:90] for q in d.get("queries") or [] if str(q).strip()][:3]
                 if qs and len(set(see) & set(ids)) >= .6 * len(ids):
                     return {"ids": ids, "topic": str(d.get("topic") or "")[:120], "queries": qs, "see": see}
+                print(f"🌍 แผนช่วง {k + 1} ไม่ครบ: คำค้น {len(qs)} · ประโยค {len(set(see) & set(ids))}/{len(ids)}")
+                if qs:
+                    part = {"ids": ids, "topic": str(d.get("topic") or "")[:120], "queries": qs, "see": {i: v for i, v in see.items() if i in ids}}
             except Exception as e:
                 print(f"🌍 วางแผนช่วง {k + 1} พลาด:", str(e)[:100])
-        tx = " ".join(str(sh[i].get("search") or "") for i in ids)[:80]
-        return {"ids": ids, "topic": tx, "queries": [f"{' '.join((b.get('entities') or [])[:2])} footage".strip()], "see": {}}
+        if part:
+            return part
+        qs = list(dict.fromkeys(str(sh[i].get("search") or "").strip() for i in ids if len(str(sh[i].get("search") or "")) > 8))  # คำค้นรายประโยคที่คิดไว้ตั้งแต่แบ่งช็อต
+        qs = [qs[round(q * (len(qs) - 1) / 2)] for q in range(3)] if len(qs) > 3 else qs
+        return {"ids": ids, "topic": " ".join(qs)[:120], "queries": [f"{q} footage" if "footage" not in q else q for q in dict.fromkeys(qs)] or [f"{' '.join((b.get('entities') or [])[:2])} footage".strip()], "see": {}}
     with ThreadPoolExecutor(4) as ex:
         out = list(ex.map(one, range(len(blocks))))
     print(f"⏱ 🌍 วางแผน {len(out)} ช่วง {time.time() - t0:.0f} วิ")
@@ -616,6 +643,8 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     t = time.time()
     b = brief(title, [x["text"] for x in sh if not x.get("head") and x.get("text")])
     blocks = _blocks(sh, want)
+    if b["genre"] not in WORLD:
+        blocks = _parts(blocks, sh)
     say(4, f"🌍 วางแผนภาพ {len(blocks)} ช่วง")
     pl = plan(b, blocks, sh)
     lap("plan", t)
