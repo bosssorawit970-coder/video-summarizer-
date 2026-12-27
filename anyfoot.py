@@ -23,11 +23,12 @@ import eppick as EP
 import pipeline as P
 
 CAP = 900.0
+WORLD = ("sports", "film_series", "anime", "game")  # ทุกคลิปที่ผ่านการตรวจ = เรื่อง/แมตช์เดียวกัน ใช้แทนกันได้
 MAX_VID, MAX_MIN = 22, 170.0  # คลิปที่โหลด / นาทีรวม
 OFFICIAL = re.compile(r"muse|ani-?one|crunchyroll|wetv|iqiyi|youku|\bviu\b|tencent|mango ?tv|netflix|bilibili|toei|tms anime|gundam|aniplex|kadokawa|avex|pony ?canyon|"
                       r"official|ทางการ|gmm|one ?31|ช่อง ?\d|\bch ?[378]\b|workpoint|cj ?enm|\bkbs\b|\bsbs\b|\bmbc\b|\btvn\b|jtbc|trueid|dmm|monomax|cartoon ?club|rose ?animation|dex", re.I)
 SKIP = re.compile(r"reaction|react(?:s|ing) to|watch ?along|podcast|พอดแคสต์|full match replay|\blive\b(?! action)|ถ่ายทอดสด|efootball|\bpes\b|fifa ?2\d|\bfc ?2\d\b|gameplay prediction|predict(?:ion|ed)|"
-                  r"lyrics|karaoke|slowed|nightcore|ringtone|\bamv\b|\bmmv\b|\basmr\b|how to draw|unboxing|10 hours|1 hour", re.I)
+                  r"tik ?tok|\bedits?\b|\bfmv\b|capcut|lyrics|karaoke|slowed|nightcore|ringtone|\bamv\b|\bmmv\b|\basmr\b|how to draw|unboxing|10 hours|1 hour", re.I)
 
 BRIEF = """Read this Thai YouTube script. Title: {title}
 {script}
@@ -57,7 +58,7 @@ When: {when} · Do not confuse with: {beware}
 Parts of the script and their search results (code | title | channel | length | views):
 {cands}
 
-For each part pick the 2-3 results that will really SHOW the subject of that part on screen (match footage, archive film, event footage, official scenes, real places).
+For each part pick the 2-4 results that will really SHOW the subject of that part on screen (match footage, archive film, event footage, official scenes, real places).
 Reject: people talking to a camera, podcasts, reactions, video-game recreations, fan edits with big text, slideshows, a different match/year/person, unrelated topics.
 Prefer official channels, news agencies, museums, broadcasters, and clean uploads. The same code may serve several parts.
 If nothing fits a part, give []. Reply JSON only: {{"parts": [{{"part": 1, "pick": ["V3", "V7"]}}]}}"""
@@ -81,7 +82,9 @@ Name people, teams, places when you can tell (commentary, captions, shirt number
 At most 60 moments, each 2-15 seconds. "same": "no" if this video is about a DIFFERENT match, date, season, person, version or event than the one described above (look at the score, kits, names, date), "part" if it only shows the same people or place at another time, otherwise "yes".
 "talk": true if it is mostly people talking to a camera, an interview or a press conference.
 "ads": true if sponsor boxes, price banners or adverts sit on top of the picture during the footage (a small score bug or one small corner logo is fine).
-Reply JSON only: {{"same": "yes|part|no", "talk": false, "ads": false, "events": [["m:ss", "m:ss", "what is seen, English, max 14 words"]]}}"""
+"vertical": true if the picture is a phone-shaped (vertical) video in the middle with blurred or black sides.
+"subs": true if subtitles or big captions are burned into most of the footage.
+Reply JSON only: {{"same": "yes|part|no", "talk": false, "ads": false, "vertical": false, "subs": false, "events": [["m:ss", "m:ss", "what is seen, English, max 14 words"]]}}"""
 
 LINK = """Video: {about}
 Numbered narration lines (in story order):
@@ -195,7 +198,7 @@ def find(b: dict, pl: list[dict], solo: list[str], cap: float = 80) -> dict[str,
             for x in d.get("parts") or []:
                 k = int(x.get("part") or 0) - 1
                 if 0 <= k < len(pl):
-                    got[k] = [back[c] for c in dict.fromkeys(str(c).strip().upper() for c in x.get("pick") or []) if c in back][:3]
+                    got[k] = [back[c] for c in dict.fromkeys(str(c).strip().upper() for c in x.get("pick") or []) if c in back][:4]
         except Exception as e:
             print("🌍 AI เลือกคลิปไม่ได้ ใช้อันดับการค้น:", str(e)[:100])
             got = {k: sorted(by[k], key=lambda v: seen[v]["rank"])[:2] for k in by}
@@ -205,7 +208,7 @@ def find(b: dict, pl: list[dict], solo: list[str], cap: float = 80) -> dict[str,
         if m:
             order[m[1]] = {"id": m[1], "title": "ลิงก์ของบอส", "ch": "", "dur": 600.0, "mine": True, "parts": list(range(len(pl)))}
     mins = 0.0
-    for r in range(3):  # คลิปอันดับแรกของทุกช่วงก่อน
+    for r in range(4):  # คลิปอันดับแรกของทุกช่วงก่อน
         for k in range(len(pl)):
             if r < len(got.get(k) or []):
                 v = got[k][r]
@@ -269,7 +272,42 @@ def find_list(series: dict | None, title: str, eps: list[dict], cap: float = 60)
     return f"https://www.youtube.com/playlist?list={max(good)[2]}" if good else ""
 
 
-def scenes(ep: int, v: Path, out: Path) -> list[dict]:
+def _box(fs: list, logo: bool = True) -> tuple[float, float, float] | None:
+    """กรอบที่ใช้จริง: ตัดแถบดำบนล่าง (ตัวอย่างหนัง) + ซับฝัง + โลโก้ช่องมุมจอ (กีฬา/เกมไม่ตัดมุม เพราะเป็นป้ายสกอร์)"""
+    from PIL import Image
+    import footage as FT
+    top = []
+    for f in fs:
+        with Image.open(f) as im:
+            top.append(np.asarray(im.convert("L").resize((64, 90)), np.float32))
+    row = np.percentile(np.stack(top), 92, axis=(0, 2))  # แถวที่มืดตลอดทั้งคลิป
+    a, b = 0, 90
+    while a < 20 and row[a] < 22:
+        a += 1
+    while b > 70 and row[b - 1] < 22:
+        b -= 1
+    p = max(a, 90 - b) / 90
+    rs = [(p + .004, p + .004, 1 - 2 * p - .008)] if p > .03 else []
+    if not FT.LOOSE[0]:
+        rs.append(FT.sub_crop(fs)[0])
+        if logo:
+            rs.append(FT.corner_logo(fs))
+    out = None
+    for k, q in enumerate(rs):
+        if not q:
+            continue
+        if out is None:
+            n = q
+        else:
+            x0, y0, x1, y1 = max(out[0], q[0]), max(out[1], q[1]), min(out[0] + out[2], q[0] + q[2]), min(out[1] + out[2], q[1] + q[2])
+            z = min(x1 - x0, y1 - y0)
+            n = (x0 + (x1 - x0 - z) / 2, y0 + (y1 - y0 - z) / 2, z)
+        if n[2] >= (.7 if logo and k == len(rs) - 1 else .6):  # ครอปเกินนี้ภาพแตก → ยอมให้โลโก้ติดมาดีกว่า
+            out = n
+    return out
+
+
+def scenes(ep: int, v: Path, out: Path, logo: bool = True) -> list[dict]:
     """คลิปทั่วไป → ฉาก: ตัดตรงรอยต่อจริง ฉากยาวแบ่งท่อนละ ~5 วิ ภาพตัวแทนไม่ใช่ช่วงภาพซ้อน (eppick ดูแค่คีย์เฟรม → ไฮไลต์บอล 10 นาทีได้ไม่ถึง 60 ฉาก)"""
     import subprocess
     from PIL import Image, ImageFilter
@@ -291,7 +329,7 @@ def scenes(ep: int, v: Path, out: Path) -> list[dict]:
     cut_ = [0] + [k + 1 for k in range(len(s)) if s[k] > max(.55, 3.2 * float(np.median(s[max(0, k - 9):k + 10]))) and s[k] == s[max(0, k - 1):k + 2].max()] + [len(fs)]
     t0, t1 = FT.usable_span(dur)
     try:
-        box, _ = (None, []) if FT.LOOSE[0] else FT.sub_crop(fs[:: max(1, len(fs) // 60)])
+        box = _box(fs[:: max(1, len(fs) // 60)], logo)
     except Exception:
         box = None
     res = []
@@ -324,17 +362,17 @@ def _sec(v) -> float:
     return m[-1] + 60 * (m[-2] if len(m) > 1 else 0) + 3600 * (m[-3] if len(m) > 2 else 0) if m else -1.0
 
 
-def events(b: dict, num: dict[int, dict], cap: float = 75) -> dict[int, list[tuple[float, float, str]]]:
+def events(b: dict, num: dict[int, dict], cap: float = 95) -> dict[int, list[tuple[float, float, str]]]:
     """Gemini เปิดดูคลิปจากลิงก์ YouTube โดยตรง (ไม่ต้องอัปโหลด) → สารบัญว่านาทีไหนเกิดอะไร · รู้ว่าลูกไหนประตูที่เท่าไร ซึ่งดูภาพนิ่งอย่างเดียวไม่รู้"""
     t0 = time.time()
-    use = [n for n, v in num.items() if 40 <= v["dur"] <= 1500][:12]
+    use = [n for n, v in num.items() if 40 <= v["dur"] <= 1500][:18]
 
     def one(n: int):
         if cap - (time.time() - t0) < 12:
             return n, []
         try:
             d = EP._gem(EVENTS.format(about=b["about"] + (f" When: {b['when']}." if b["when"] != "-" else "") + (f" Not to be confused with: {b['beware']}." if b["beware"] != "-" else "")), [{"file_data": {"file_uri": f"https://www.youtube.com/watch?v={num[n]['id']}"}}], min(60, cap - (time.time() - t0)), 45, gen={"mediaResolution": "MEDIA_RESOLUTION_LOW"})
-            num[n]["same"], num[n]["talk"], num[n]["ads"] = str(d.get("same") or "").lower(), d.get("talk") is True, d.get("ads") is True
+            num[n]["same"], num[n]["talk"], num[n]["ads"] = str(d.get("same") or "").lower(), d.get("talk") is True, any(d.get(q) is True for q in ("ads", "vertical", "subs"))
             ev = []
             for e in d.get("events") or []:
                 a, z = _sec(e[0]), _sec(e[1])
@@ -344,7 +382,7 @@ def events(b: dict, num: dict[int, dict], cap: float = 75) -> dict[int, list[tup
         except Exception as e:
             print(f"🌍 ดูสารบัญคลิป {n} ไม่ได้:", str(e)[:90])
             return n, []
-    ex = ThreadPoolExecutor(3)
+    ex = ThreadPoolExecutor(4)
     fs = [ex.submit(one, n) for n in use]
     wait(fs, timeout=cap)
     ex.shutdown(wait=False, cancel_futures=True)
@@ -366,6 +404,9 @@ def link(b: dict, ev: dict[int, list], num: dict[int, dict], pl: list[dict], lin
 
     def one(k: int) -> None:
         ms = [(n, *e) for n in ev for e in ev[n] if k in num[n]["parts"] or num[n].get("mine")]
+        if b["genre"] in WORLD and len(ms) < 150:  # เรื่องเดียวกันทั้งคลิป → ฉากจากคลิปของช่วงอื่นก็ใช้ได้
+            far = [(n, *e) for n in ev for e in ev[n] if not (k in num[n]["parts"] or num[n].get("mine"))]
+            ms += far[k % 3:: max(1, len(far) // (200 - len(ms)))]
         if not ms:
             return
         pr = LINK.format(about=b["about"], lines="\n".join(f"{i}. {lines[i][:200]}" for i in pl[k]["ids"]),
@@ -449,7 +490,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     def look(n: int, f: Path) -> None:
         def go():
             try:
-                return scenes(n, f, wk / "keys" / f"e{n:04}")
+                return scenes(n, f, wk / "keys" / f"e{n:04}", b["genre"] not in ("sports", "game"))
             except Exception as e:
                 print(f"🌍 ดูคลิป {n} ไม่ได้:", str(e)[:100])
                 return []
@@ -470,10 +511,10 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
             print(f"🌍 ไม่ใช้คลิป {n}: {'คนละเหตุการณ์' if num[n].get('same') == 'no' else 'คนพูด/สัมภาษณ์'} | {num[n]['title'][:60]}")
         if len(vids) - len(off) >= 2:
             vids = {n: f for n, f in vids.items() if n not in off}
-        ads = {n for n in vids if num[n].get("ads") and not num[n].get("mine")}  # แถบโฆษณาทับภาพ → ทิ้งเมื่อคลิปอื่นพอใช้
+        ads = {n for n in vids if num[n].get("ads") and not num[n].get("mine")}  # แถบโฆษณา/ซับทับภาพ แนวตั้งขอบเบลอ → ทิ้งเมื่อคลิปอื่นพอใช้
         rest = sum(num[n]["dur"] for n in vids if n not in ads)
         if ads and len(vids) - len(ads) >= 2 and rest >= 2.2 * (float(sh[-1].get("end") or 0) or 600):
-            print(f"🌍 ไม่ใช้คลิปที่มีโฆษณาทับ {sorted(ads)}")
+            print(f"🌍 ไม่ใช้คลิปที่มีโฆษณา/ซับทับ หรือเป็นแนวตั้ง {sorted(ads)}")
             vids = {n: f for n, f in vids.items() if n not in ads}
         ev_ = {n: e for n, e in got_.items() if n in vids}
         at = link(b, ev_, num, pl, {i: sh[i]["text"] for q in pl for i in q["ids"]})
@@ -514,6 +555,8 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         lens.append(min(15.0, max(.8, e - float(sh[i].get("start") or 0))))
     mine = [n for n, v in num.items() if v.get("mine")]
     vp = [([n for n, v in num.items() if of[i] in v["parts"] and not v.get("mine") and n in vids] + mine)[:4] for i in ids]
+    if b["genre"] in WORLD:
+        vp = [v + [n for n in vids if n not in v] for v in vp]
     w = CC.work_of(series) if series else None
     nm = CC.named(lines, w, 20) if w else [[] for _ in lines]
     names = [[w["chars"][k]["name"] for k in g] for g in nm]
@@ -573,7 +616,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     doubt = {i for i in doubt if seg[i]}
     gap = [i for i in range(len(ids)) if i in none or not seg[live.index(i)]]  # ประโยคตัวเลข/ความเห็น: ฉากจริงของเรื่องเดียวกันที่ยังไม่ใช้ ดีกว่าค้างภาพเดิม
     if gap and sc:
-        lim = float(np.median(list(sc.values()))) - (.12 if b["genre"] == "sports" else .05)
+        lim = float(np.median(list(sc.values()))) - (.12 if b["genre"] in WORLD else .05)
         took = {j for g in seg for j, _ in g} | {j for _, j in ban}
         busy_ = [(fr[j]["ep"], fr[j]["t"], fr[j]["t"] + a_) for g in seg for j, a_ in g]
         ok_ = [j for j in range(len(fr)) if j not in took and not any(e == fr[j]["ep"] and x_ - 2 < fr[j]["t"] < z_ + 1 for e, x_, z_ in busy_) and num[fr[j]["ep"]].get("same", "yes") != "no"]
