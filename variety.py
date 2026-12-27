@@ -142,7 +142,7 @@ def choose(cur: float, dup: bool, cand: list[tuple[float, Path]], have: bool) ->
 
 
 def run(shots: list[dict], own: Path, wd: Path, title: str = "", empties: bool = True, say=lambda m: None, cap: float = 240,
-        series: dict | None = None) -> dict:
+        series: dict | None = None, real: bool = False) -> dict:
     """แก้ shots ในตัว · คืน {"dup","weak","empty","changed","sec"}"""
     t0 = time.time()
     left = lambda: cap - (time.time() - t0)
@@ -178,7 +178,7 @@ def run(shots: list[dict], own: Path, wd: Path, title: str = "", empties: bool =
     if S is not None:
         pos = {k: n for n, k in enumerate(foot)}
         M = {a: {b: S[pos[a]][pos[b]] for b in foot} for a in foot}
-        dup = repeats(M, foot, t, score)
+        dup = repeats(M, foot, t, score, .97 if real else LIKE)  # ฟุตเทจทุกแนวเลือกฉากไม่ซ้ำมาแล้ว (มุมกว้างสนามบอลหน้าตาคล้ายกันหมด ≠ ซ้ำ)
     weak = {k for k in foot if score[k] < 5.5} - dup
     kept: dict[str, list[int]] = {}
     again: set[int] = set()

@@ -48,7 +48,7 @@ Below is part {k} of {n} of the narration.
 
 Reply JSON only:
 {{"topic": "what this part shows, English, max 12 words, with names",
-"queries": ["3 different YouTube searches that would find videos SHOWING what this part talks about: real footage, official highlights, archive film, documentary b-roll, official scenes/trailer. Name the exact people, event, place and year. Mostly English; one in {lang} when that is not English. Never 'reaction', 'explained', 'review'."],
+"queries": ["3 different YouTube searches that would find videos SHOWING what this part talks about: real footage, official highlights, archive film, documentary b-roll, official scenes/trailer. Name the exact people, event, place and year. Make the three really different: 1) the exact event of this part, 2) the person, thing or place this part is about (same season/era), 3) atmosphere of the place or a wider event. Mostly English; one in {lang} when that is not English. Never 'reaction', 'explained', 'review'."],
 "lines": [{{"id": <line number>, "see": "the ideal picture for that line, plain English, max 16 words: who (clothes, team kit, hair), doing what, where. Something a camera can see. For an abstract line: a fitting real moment of the same story."}}]}}
 Every line number must appear once in "lines"."""
 
@@ -159,6 +159,9 @@ def _yt(q: str, n: int = 8, plist: bool = False) -> list[dict]:
         return [e for e in ((y.extract_info(u, download=False) or {}).get("entries") or []) if e and e.get("id")]
 
 
+TALKY = re.compile(r"press conference|post[- ]?match|interview|reacts?\b|\bon\b .*(?:penalty|defeat|win\b)|แถลงข่าว|สัมภาษณ์|วิเคราะห์|fan ?tv|fan ?cam|\brant\b|talk\b", re.I)
+
+
 def find(b: dict, pl: list[dict], solo: list[str], cap: float = 80) -> dict[str, dict]:
     """→ {รหัสวิดีโอ: {title, dur, parts: [ช่วงที่]}} เรียงตามความสำคัญ"""
     t0 = time.time()
@@ -174,7 +177,7 @@ def find(b: dict, pl: list[dict], solo: list[str], cap: float = 80) -> dict[str,
             continue
         for r, e in enumerate(f.result()):
             t, d = str(e.get("title") or ""), float(e.get("duration") or 0)
-            if not 40 <= d <= 1800 or SKIP.search(t) or "/shorts/" in str(e.get("url") or ""):
+            if not 40 <= d <= 1800 or SKIP.search(t) or b["genre"] == "sports" and TALKY.search(t) or "/shorts/" in str(e.get("url") or ""):
                 continue
             v = seen.setdefault(e["id"], {"id": e["id"], "title": t, "ch": str(e.get("channel") or e.get("uploader") or ""), "dur": d, "views": int(e.get("view_count") or 0), "rank": r, "parts": []})
             v["rank"] = min(v["rank"], r)
@@ -328,7 +331,7 @@ def events(b: dict, num: dict[int, dict], cap: float = 75) -> dict[int, list[tup
         if cap - (time.time() - t0) < 12:
             return n, []
         try:
-            d = EP._gem(EVENTS.format(about=b["about"]), [{"file_data": {"file_uri": f"https://www.youtube.com/watch?v={num[n]['id']}"}}], min(60, cap - (time.time() - t0)), 45)
+            d = EP._gem(EVENTS.format(about=b["about"]), [{"file_data": {"file_uri": f"https://www.youtube.com/watch?v={num[n]['id']}"}}], min(60, cap - (time.time() - t0)), 45, gen={"mediaResolution": "MEDIA_RESOLUTION_LOW"})
             ev = []
             for e in d.get("events") or []:
                 a, z = _sec(e[0]), _sec(e[1])

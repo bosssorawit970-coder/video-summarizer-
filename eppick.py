@@ -239,7 +239,7 @@ def arcs_of(eps: list[dict], title: str, memo: Path, cap: float = 60) -> list[di
 _SLOW: dict[str, float] = {}
 
 
-def _gem(pr: str, parts: list | None, cap: float, each: float = 26, big: bool = False) -> dict:
+def _gem(pr: str, parts: list | None, cap: float, each: float = 26, big: bool = False, gen: dict | None = None) -> dict:
     """ถาม Gemini แบบไม่รอค้าง: รอบละไม่เกิน each วิ ไม่ตอบ/503 = สลับรุ่นลองใหม่ทันที (ช่วงค่ำรุ่นเดียวค้างทีละ 60 วิ ทั้งที่รุ่นข้างๆ ตอบใน 8 วิ)"""
     import os
     import urllib.error
@@ -248,7 +248,7 @@ def _gem(pr: str, parts: list | None, cap: float, each: float = 26, big: bool = 
     if not key:
         raise RuntimeError("ไม่มีคีย์ Gemini")
     body = json.dumps({"contents": [{"role": "user", "parts": [{"text": pr}, *(parts or [])]}],
-                       "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"}}).encode()
+                       "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json", **(gen or {})}}).encode()
     while (left := cap - (time.time() - t0)) > 6:
         ms = list(P.gemini_models() or P.GEMINI_FALLBACK)
         lite, full = [m for m in ms if "lite" in m], [m for m in ms if "lite" not in m]
