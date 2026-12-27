@@ -289,7 +289,7 @@ def choose(shots: list[dict], own: Path, total: float, title: str, wd: Path, mod
         if foreign and not re.search(r"[ก-๙]", g["th"]) and not sport and g["tag"] and TAGS[g["tag"][0]][0] == "talk":  # พูดภาษาอื่นล้วนๆ แต่ไม่มีคำแปล → คนดูไม่เข้าใจ
             continue
         (spare if full else out).append({"id": f"L{g['i']}", "i": g["i"], "v": g["v"], "s": round(g["s"] + g["a"], 2), "len": round(g["b"] - g["a"], 2), "box": g["box"], "why": g["why"],
-                    "tag": TAGS[g["tag"][0]][1] if g["tag"] else "", "th": g["th"] if foreign and re.search(r"[ก-๙]", g["th"]) else ""})
+                    "tag": "" if not g["tag"] else "กองเชียร์ร้องเพลง" if sport and TAGS[g["tag"][0]][0] == "song" else TAGS[g["tag"][0]][1], "th": g["th"] if foreign and re.search(r"[ก-๙]", g["th"]) else ""})
     out.sort(key=lambda o: o["i"])
     try:
         (own.parent / "live_pool.json").write_text(json.dumps({o["id"]: {**o, "line": shots[o["i"]]["text"][:90]} for o in out + spare}, ensure_ascii=False), encoding="utf-8")
