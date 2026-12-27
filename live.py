@@ -192,7 +192,7 @@ def _pauses(shots: list[dict], voice: Path) -> dict[int, float]:
     return out
 
 
-def choose(shots: list[dict], own: Path, total: float, title: str, wd: Path, model: str, say=lambda m: None, cap: float = CAP, sport: bool = False, voice: Path | None = None) -> list[dict]:
+def choose(shots: list[dict], own: Path, total: float, title: str, wd: Path, model: str, say=lambda m: None, cap: float = CAP, sport: bool = False, voice: Path | None = None, real: bool = False) -> list[dict]:
     """→ [{i, v, s, len, th, why, box}] เรียงตามเวลา"""
     import anyfoot as AF
     import eppick as EP
@@ -280,6 +280,8 @@ def choose(shots: list[dict], own: Path, total: float, title: str, wd: Path, mod
     for g in [*got, *({**c, "a": w[0], "b": w[1], "th": "", "why": ""} for c in sorted(cs, key=lambda c: -c["base"]) if not any(x["i"] == c["i"] for x in got) for w in [auto(c)])]:
         t = float(shots[g["i"]]["end"])
         full = "pt" not in g or len(out) >= n or any(abs(t - float(shots[o["i"]]["end"])) < APART for o in out)
+        if real and sum(max(0.0, min(b_, g["b"]) - max(a_, g["a"])) for a_, b_, _ in g["say"]) > .4 * (g["b"] - g["a"]):
+            full = True  # สารคดี/ข่าว: ช่วงที่คนพูดยาว = ผู้บรรยาย/สัมภาษณ์ของช่องอื่น → ไม่แทรกเอง (มีให้เลือกในหน้าตัดต่อ)
         if full and (len(spare) >= 10 or time.time() - t1 > 25):
             continue
         f = {"video": Path(g["v"]), "t": g["s"] + g["a"], "box": g["box"]}

@@ -273,6 +273,8 @@ def find(b: dict, pl: list[dict], solo: list[str], cap: float = 80) -> dict[str,
                     continue
                 mins += seen[v]["dur"] / 60
                 order[v] = {**seen[v], "parts": [k]}
+    for v in order.values():
+        v["topics"] = " / ".join(str(pl[k].get("topic") or "") for k in v["parts"][:4] if k < len(pl))
     print(f"⏱ 🌍 ค้น {len(jobs)} คำ เจอ {len(seen)} คลิป เลือก {len(order)} ({mins:.0f} นาที) · {time.time() - t0:.0f} วิ")
     for v in order.values():
         print(f"   🌍 ช่วง {[k + 1 for k in v['parts']][:6]} ← {v['title'][:70]} | {v['ch'][:26]}")
@@ -501,7 +503,7 @@ def events(b: dict, num: dict[int, dict], cap: float = 95) -> dict[int, list[tup
         if cap - (time.time() - t0) < 12:
             return n, []
         try:
-            d = EP._gem(EVENTS.format(about=b["about"] + (f" When: {b['when']}." if b["when"] != "-" else "") + (f" Not to be confused with: {b['beware']}." if b["beware"] != "-" else "")), [{"file_data": {"file_uri": f"https://www.youtube.com/watch?v={num[n]['id']}"}}], min(60, cap - (time.time() - t0)), 45, gen={"mediaResolution": "MEDIA_RESOLUTION_LOW"})
+            d = EP._gem(EVENTS.format(about=b["about"] + (f" The narration also covers: {num[n]['topics'][:300]}. Footage of any of those subjects counts as the same story, answer same: yes." if num[n].get("topics") and b["genre"] not in WORLD else "") + (f" When: {b['when']}." if b["when"] != "-" else "") + (f" Not to be confused with: {b['beware']}." if b["beware"] != "-" else "")), [{"file_data": {"file_uri": f"https://www.youtube.com/watch?v={num[n]['id']}"}}], min(60, cap - (time.time() - t0)), 45, gen={"mediaResolution": "MEDIA_RESOLUTION_LOW"})
             num[n]["same"], num[n]["talk"] = str(d.get("same") or "").lower(), d.get("talk") is True
             num[n]["ads"] = 2 if d.get("ads") is True or d.get("vertical") is True else 1 if d.get("subs") is True else 0
             ev = []

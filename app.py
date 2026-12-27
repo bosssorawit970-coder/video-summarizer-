@@ -2110,7 +2110,8 @@ def _live_put(jid: str, shots: list[dict], total: float, say) -> tuple[list[dict
             total = float(P.probe(d / j["live"]["src0"])["duration"])
             save(jid, source=j["live"]["src0"], live=None)
         wd = _work(d, "work_live")
-        its = LV.choose(shots, d / "own", total, title, wd, "large-v3-turbo" if P.has_gpu() else "small", say, sport=(j.get("anyfoot") or {}).get("genre") == "sports", voice=d / j["source"])
+        its = LV.choose(shots, d / "own", total, title, wd, "large-v3-turbo" if P.has_gpu() else "small", say, sport=(j.get("anyfoot") or {}).get("genre") == "sports", voice=d / j["source"],
+                        real=(j.get("anyfoot") or {}).get("genre", "anime") not in ("anime", "film_series", "sports", "game", "music"))
         shutil.rmtree(wd, ignore_errors=True)
         if not its:
             save(jid, live={"n": 0})
@@ -3208,7 +3209,7 @@ def _any_footage(jid: str, urls: list[str], prog) -> bool:
         if not st:
             return False
         (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
-        save(jid, shots=_shots_public(sh), vis=True, imgchk=None, anyfoot=st,
+        save(jid, shots=_shots_public(sh), vis=True, imgchk=None, vary=None, anyfoot=st,
              foot={"status": "done", "progress": 100, "matched": st["matched"], "total": st["shots"], "how": "any",
                    "message": f"ฟุตเทจจริง {st['matched']} ช็อต จาก {st['videos']} คลิป" + (f" · อีก {st['empty']} ช็อตใช้ภาพนิ่ง/กราฟิก" if st["empty"] else "")})
         return True
