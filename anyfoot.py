@@ -38,6 +38,7 @@ Answer JSON only, in English:
 {{"genre": "sports|news|history|documentary|science|game|film_series|anime|music|people|business|travel|other",
 "about": "one sentence: exactly what this video is about, with the full names, teams, competition, title, year",
 "entities": ["the main people / teams / places / works, official English spelling (add the original-language name when not English)"],
+"result": "only for a sports match: the final score exactly as the script says, written like 'Arsenal 3-2 Manchester United' (score order must match the team order), '' otherwise",
 "when": "exact date, season or era the events belong to ('' if timeless)",
 "beware": "what could be confused with it (another match of the same teams, a namesake, a remake, a video game version), '' if nothing",
 "lang": "language in which original footage of this is mostly uploaded"}}"""
@@ -142,11 +143,31 @@ def _ai(pr: str, cap: float) -> dict:
 _OUT, _ONE = [0.0], threading.Lock()
 
 
+def other_match(result: str, title: str) -> bool:
+    """ชื่อคลิปบอกสกอร์ของสองทีมนี้ แต่ไม่ใช่สกอร์ในบท (รวมสกอร์กลับข้าง 3-2 กับ 2-3) = คนละนัด · อ่านไม่ออก = False"""
+    sc = r"(?<![\d/-])(\d{1,2})\s*[-–:]\s*(\d{1,2})(?![\d/-])"
+    m = re.search(sc, result or "")
+    if not m:
+        return False
+    stem = lambda s: {w[:3] for w in re.findall(r"[a-zà-ÿ]{3,}", s.lower()) if w not in ("the", "club", "united", "utd", "city", "real", "football")}
+    a, b = stem(result[:m.start()]), stem(result[m.end():])
+    a, b = a - b, b - a
+    q = re.search(sc, title)
+    if not a or not b or not q or max(int(q[1]), int(q[2])) > 15:
+        return False
+    at = lambda st: min([x.start() for w in st for x in re.finditer(r"\b" + w, title.lower())] or [999])
+    pa, pb = at(a), at(b)
+    if 999 in (pa, pb):
+        return False
+    return (q[1], q[2]) != ((m[1], m[2]) if pa < pb else (m[2], m[1]))
+
+
 def brief(title: str, texts: list[str], cap: float = 45) -> dict:
     s = "\n".join(texts)
     s = s if len(s) < 9000 else s[:5500] + "\n...\n" + s[-3000:]
     d = _ai(BRIEF.format(title=title or "-", script=s), cap)
     d["about"] = str(d.get("about") or title)[:400]
+    d["result"] = str(d.get("result") or "")[:120]
     for k in ("when", "beware", "lang"):
         d[k] = str(d.get(k) or ("English" if k == "lang" else "-"))[:200]
     print(f"🌍 แนว {d.get('genre')}: {d['about'][:160]}")
@@ -199,6 +220,7 @@ def find(b: dict, pl: list[dict], solo: list[str], cap: float = 80) -> dict[str,
     fs = [(k, q, ex.submit(_yt, q)) for k, q in jobs]
     wait([f for *_, f in fs], timeout=cap * .5)
     ex.shutdown(wait=False, cancel_futures=True)
+    skip: set[str] = set()
     seen: dict[str, dict] = {}
     by: dict[int, list[str]] = {k: [] for k in range(len(pl))}
     for k, q, f in fs:
@@ -208,10 +230,15 @@ def find(b: dict, pl: list[dict], solo: list[str], cap: float = 80) -> dict[str,
             t, d = str(e.get("title") or ""), float(e.get("duration") or 0)
             if not 40 <= d <= 1800 or SKIP.search(t) or b["genre"] == "sports" and TALKY.search(t) or "/shorts/" in str(e.get("url") or ""):
                 continue
+            if b["genre"] == "sports" and other_match(b.get("result") or "", t):
+                skip.add(t)
+                continue
             v = seen.setdefault(e["id"], {"id": e["id"], "title": t, "ch": str(e.get("channel") or e.get("uploader") or ""), "dur": d, "views": int(e.get("view_count") or 0), "rank": r, "parts": []})
             v["rank"] = min(v["rank"], r)
             if e["id"] not in by[k]:
                 by[k].append(e["id"])
+    if skip:
+        print(f"🌍 ข้ามคลิปคนละนัด {len(skip)} คลิป เช่น {min(skip)[:60]}")
     code = {v: f"V{i + 1}" for i, v in enumerate(seen)}
     back = {c: v for v, c in code.items()}
     got: dict[int, list[str]] = {}
