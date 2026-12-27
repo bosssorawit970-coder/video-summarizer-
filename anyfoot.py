@@ -410,8 +410,8 @@ def bars(img, box) -> tuple[float, float, float] | None:
         return max(l, r) if min(v[l], v[l + 1]) > 30 and min(v[n - 1 - r], v[n - 2 - r]) > 30 else 0
     if not edge(col, 42) and not edge(row, 16):  # ขอบดำข้างเดียว (ฟิล์มเก่าสแกนเยื้อง) · ต้องตัดคมเกือบทั้งแนว
         def one(m: np.ndarray) -> int:
-            k = next((k for k in range(17) if np.percentile(m[:, k], 94) > 24), 17)
-            return k if 3 <= k <= 16 and float((m[:, k + 1] > 34).mean()) > .6 else 0
+            k = next((k for k in range(28) if np.percentile(m[:, k], 94) > 24), 28)
+            return k if 3 <= k <= 27 and float((m[:, k + 1] > 34).mean()) > .6 else 0
         l, r = one(a), one(a[:, ::-1])
         if l or r:
             x0, w = (l + .8) / 128 if l else 0.0, 1 - ((l + .8) if l else 0) / 128 - ((r + .8) if r else 0) / 128
@@ -711,7 +711,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
                 continue
             if q != f.get("box"):
                 f["box"], nb, f["thin"] = q, nb + 1, q[2] < .6  # ภาพแคบกลางจอ (แนวตั้ง) = ขยายแล้วแตก ไม่ใช้
-        keep = [i for i, f in enumerate(fr) if not f.get("thin")]
+        keep = [i for i, f in enumerate(fr) if not f.get("thin") and not (f.get("range", 99) < 60 or f.get("flat", 0) > .6)]  # ท้องฟ้าโล่ง/ภาพขาวโพลน = จอว่าง ไม่มีอะไรให้ดู
         if len(fr) > len(keep) >= max(20, .3 * len(fr)):
             fr, I, bad = [fr[i] for i in keep], I[keep], bad[keep]
         if nb:

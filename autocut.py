@@ -229,13 +229,17 @@ def snap_to_voice(shots: list[dict], voice: Path) -> int:
     return moved
 
 
+def _pic(s: dict) -> str:
+    return str(s.get("own") or s.get("hold") or s.get("auto") or "")
+
+
 def _scenes(shots: list[dict], total: float) -> list[dict]:
     """ช็อตลิสต์ → ฉาก (start = เริ่มพูด · a/b = ช่วงเวลาของฉากบนไทม์ไลน์ ไม่มีช่องว่าง)"""
     body = [dict(s, _is=[i]) for i, s in enumerate(shots) if not s.get("head") and ((s.get("text") or "").strip() or s.get("live"))]
     out: list[dict] = []
     for s in body:
         if out and not s.get("live") and not out[-1].get("live") and (float(s["end"]) - float(s["start"]) < MIN_SHOT
-                    or float(out[-1]["end"]) - float(out[-1]["start"]) < MIN_SHOT) and not (s.get("own") and out[-1].get("own")):
+                    or float(out[-1]["end"]) - float(out[-1]["start"]) < MIN_SHOT) and not (_pic(s) and _pic(out[-1])):  # ต่างคนต่างมีภาพ → ไม่รวม (เดิมรวมแล้วคลิปสั้น 0.9 วิของประโยคแรกวนกระพริบทับรูปของประโยคหลัง)
             prev = out[-1]  # รวมเข้าฉากก่อนหน้า
             prev["text"] = (prev["text"] + " " + s["text"]).strip()
             prev["end"] = s["end"]

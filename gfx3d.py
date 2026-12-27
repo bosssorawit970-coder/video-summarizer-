@@ -512,6 +512,10 @@ def _auto_nums(texts: list[str], provider: str = "", max_n: int = 4, skip_first:
             g = _guess_one(str(t))
             if g:
                 picks[i] = clean(g)
+    for i, g in list(picks.items()):  # "ปี 1957 …" = บอกปี ไม่ใช่จำนวน (เคยขึ้น "1,957 ปี")
+        if g and g.get("kind") == "bignum" and _re.fullmatch(r"(1[4-9]|2[0-5])\d\d", str(g.get("number") or "").replace(",", "").strip()) \
+                and _re.search(r"(ปี|ค\.ศ\.|พ\.ศ\.|คริสต์ศักราช|[ก-๙]คม|[ก-๙]ยน|กุมภาพันธ์)\s*" + str(g["number"]).replace(",", ""), str(texts[i])):
+            picks.pop(i)
     out: dict[int, dict] = {}
     for g in picks.values():
         if g:
