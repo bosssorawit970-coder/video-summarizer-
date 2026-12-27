@@ -1860,7 +1860,7 @@ def _prep_images(jid: str, shots: list[dict], total: float, fill: str, fresh: bo
                 (d / "shots.json").write_text(json.dumps(shots, ensure_ascii=False), encoding="utf-8")
                 fresh = False
             st = VR.run(shots, d / "own", _work(d, "work_vary"), str((jobs[jid].get("opts") or {}).get("title") or jobs[jid].get("name") or ""),
-                        empties=vis, series=SR.of_shots(jobs[jid].get("name") or "", shots) or None, real=bool(jobs[jid].get("anyfoot")), say=lambda m: prog(3, "🔁 " + m))
+                        empties=vis, series=SR.of_shots(jobs[jid].get("name") or "", shots) or None, real=bool(jobs[jid].get("anyfoot")), wide=(jobs[jid].get("anyfoot") or {}).get("genre") in ("sports", "film_series", "anime", "game"), say=lambda m: prog(3, "🔁 " + m))
             if jobs[jid].get("anyfoot"):
                 import picks as PK
                 st["filled"] = PK.fill(d, shots)

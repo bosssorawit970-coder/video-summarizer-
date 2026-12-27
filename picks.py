@@ -13,13 +13,15 @@ import numpy as np
 KEEP, MOST = 12, 24  # ฉากสำรองต่อช็อต · ให้ดูมากสุดกี่ช็อต
 
 
-def save_alts(d: Path, items: list[dict], S: np.ndarray, first: dict[int, list[int]], fr: list[dict], seg: list[list[tuple[int, float]]], skip=frozenset()) -> int:
+def save_alts(d: Path, items: list[dict], S: np.ndarray, first: dict[int, list[int]], fr: list[dict], seg: list[list[tuple[int, float]]], skip=frozenset(), E: np.ndarray | None = None) -> int:
     """items = ช็อต (ตามแถวของ S) · first = ที่ AI เลือกไว้ (มาก่อน) · seg = ฉากที่ใช้จริง → จำนวนรูปสำรองที่เก็บ"""
     from PIL import Image
     out = d / "alts"
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     used = {j for g in seg for j, _ in g}
+    ul = sorted(used)
+    twin = (lambda j: bool(ul) and float((E[ul] @ E[j]).max()) > .90) if E is not None else (lambda j: False)  # คนละฉากแต่หน้าตาเหมือนที่ใช้ไปแล้ว
     data, need = {}, {}
     for i, x in enumerate(items):
         mine = [j for j, _ in seg[i]] if i < len(seg) else []
@@ -33,14 +35,14 @@ def save_alts(d: Path, items: list[dict], S: np.ndarray, first: dict[int, list[i
             got.append(j)
             if len(got) >= KEEP:
                 break
-        got.sort(key=lambda j: j in used)  # ฉากที่ยังไม่ได้ใช้ที่อื่นมาก่อน
+        got.sort(key=lambda j: j in used or twin(j))  # ฉากที่ยังไม่ได้ใช้ที่อื่นมาก่อน
         x["ak"], x["pq"] = str(i), round(float(S[i, mine[0]]), 3) if mine else -1.0
         data[str(i)] = []
         for j in got:
             f = fr[j]
             nm = hashlib.sha1(f"{f['video']}|{f['t']:.2f}".encode()).hexdigest()[:14] + ".jpg"
             need[nm] = f
-            data[str(i)].append({"f": nm, "s": round(float(S[i, j]), 3), "v": str(Path(f["video"]).resolve()), "t": round(float(f["t"]), 2), "box": [round(float(v), 4) for v in f["box"]] if f.get("box") else None, "sl": round(float(f.get("sl", 99)), 2), "u": j in used})
+            data[str(i)].append({"f": nm, "s": round(float(S[i, j]), 3), "v": str(Path(f["video"]).resolve()), "t": round(float(f["t"]), 2), "box": [round(float(v), 4) for v in f["box"]] if f.get("box") else None, "sl": round(float(f.get("sl", 99)), 2), "u": j in used or twin(j)})
 
     def thumb(q) -> None:
         nm, f = q

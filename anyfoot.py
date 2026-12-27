@@ -83,7 +83,7 @@ List what is VISIBLE, in time order, as the moments an editor would cut out: goa
 Name people, teams, places when you can tell (commentary, captions, shirt numbers). Skip adverts, title cards, and people talking to the camera.
 At most 60 moments, each 2-15 seconds. "same": "no" if this video is about a DIFFERENT match, date, season, person, version or event than the one described above (look at the score, kits, names, date), "part" if it only shows the same people or place at another time, otherwise "yes".
 "talk": true if it is mostly people talking to a camera, an interview or a press conference.
-"ads": true if sponsor boxes, price banners or adverts sit on top of the picture during the footage (a small score bug or one small corner logo is fine).
+"ads": true if sponsor boxes, price banners or adverts sit on top of the picture during the footage, or a watermark / burned-in text such as "PREVIEW ONLY" or a running timecode lies across it (a small score bug or one small corner logo is fine).
 "vertical": true if the picture is a phone-shaped (vertical) video in the middle with blurred or black sides.
 "subs": true if subtitles or big captions are burned into most of the footage.
 Reply JSON only: {{"same": "yes|part|no", "talk": false, "ads": false, "vertical": false, "subs": false, "events": [["m:ss", "m:ss", "what is seen, English, max 14 words"]]}}"""
@@ -417,6 +417,33 @@ def _box(fs: list, logo: bool = True) -> tuple[float, float, float] | None:
     return out
 
 
+def stamped(fs: list) -> bool:
+    """ลายน้ำ/ตัวหนังสือประทับกลางภาพตลอดทั้งคลิป (เช่น "PREVIEW ONLY" ของคลังฟิล์ม) = เส้นขอบที่อยู่จุดเดิมแทบทุกฉาก · โลโก้มุมจอไม่นับ (ครอปออกได้)"""
+    from PIL import Image
+    fs = fs[:: max(1, len(fs) // 48)]
+    if len(fs) < 12:
+        return False
+    a = []
+    for f in fs:
+        with Image.open(f) as im:
+            a.append(np.asarray(im.convert("RGB").resize((320, 180), Image.LANCZOS), np.float32))
+    a = np.stack(a)
+    s, a = a.max(3) - a.min(3), a.mean(3)
+    if float(np.abs(np.diff(a, axis=0)).mean((1, 2)).mean()) < 9:  # ทั้งคลิปแทบเป็นภาพเดียว → แยกลายน้ำกับภาพไม่ออก
+        return False
+    e = np.abs(np.diff(a, axis=2))[:, 1:, :] + np.abs(np.diff(a, axis=1))[:, :, 1:]
+
+    def count(p) -> int:
+        p[p.mean(1) > .3, :] = False  # เส้นตรงยาว = ขอบแถบดำ
+        p[:, p.mean(0) > .3] = False
+        h, w = p.shape
+        p[: int(h * .2), : int(w * .28)] = p[: int(h * .2), int(w * .72):] = p[int(h * .8):, : int(w * .28)] = p[int(h * .8):, int(w * .72):] = False
+        return int(p.sum())
+    if float(np.median(s)) < 6 and count((s > 28).mean(0) > .4) > 70:  # หนังขาวดำ แต่มีสีอยู่ที่เดิมตลอด = ลายน้ำแน่
+        return True
+    return count((e > 30).mean(0) > .8) > 150
+
+
 def bars(img, box) -> tuple[float, float, float] | None:
     """ฉากเก่า 4:3 / ภาพเล็กกลางจอ ที่ปนอยู่ในคลิปจอกว้าง → กรอบที่ตัดขอบดำออก (ตรวจทีละฉาก) · ไม่มีขอบ = กรอบเดิม"""
     from PIL import Image
@@ -438,7 +465,7 @@ def bars(img, box) -> tuple[float, float, float] | None:
     if not edge(col, 42) and not edge(row, 16):  # ขอบดำข้างเดียว (ฟิล์มเก่าสแกนเยื้อง) · ต้องตัดคมเกือบทั้งแนว
         def one(m: np.ndarray) -> int:
             k = next((k for k in range(28) if np.percentile(m[:, k], 94) > 24), 28)
-            return k if 3 <= k <= 27 and float((m[:, k + 1] > 34).mean()) > .6 else 0
+            return k if 3 <= k <= 27 and float((m[:, k + 1] > 30).mean()) > .4 and float(m[:, k + 1].mean() - m[:, k - 1].mean()) > 12 else 0
         l, r = one(a), one(a[:, ::-1])
         if l or r:
             x0, w = (l + .8) / 128 if l else 0.0, 1 - ((l + .8) if l else 0) / 128 - ((r + .8) if r else 0) / 128
@@ -454,10 +481,14 @@ def bars(img, box) -> tuple[float, float, float] | None:
 FACE = re.compile(r"interview|talking head|to camera|historian|expert|anchor|reporter|presenter|commentator|\bhost\b|narrator", re.I)
 
 
+COMMON = {"atlantic", "pacific", "ocean", "earth", "world", "north", "south", "east", "west", "american", "british", "european", "english", "french", "german", "russian", "soviet", "edwardian", "victorian", "vintage", "morse", "january",
+          "february", "march", "april", "june", "july", "august", "september", "october", "november", "december"}
+
+
 def alone(see: str, seen: str) -> list[str]:
     """ชื่อเฉพาะในภาพที่อยากได้ แต่ไม่มีคลิปไหนพูดถึงเลย (คลิปที่ได้ไม่มีคน/สิ่งนี้แน่)"""
     w = re.findall(r"[A-Za-zÀ-ÿ][\w'’-]+", see)
-    return [q for q in w[1:] if q[0].isupper() and len(q) >= 4 and q.lower().rstrip("s") not in seen]
+    return [q for q in w[1:] if q[0].isupper() and len(q) >= 4 and q.lower() not in COMMON and q.lower().rstrip("s") not in seen]
 
 
 def upright(fs: list) -> bool:
@@ -485,6 +516,9 @@ def scenes(ep: int, v: Path, out: Path, logo: bool = True) -> list[dict]:
         return []
     if upright(fs[:: max(1, len(fs) // 40)]):
         print(f"🌍 คลิป {ep} เป็นแนวตั้งขอบเบลอ ไม่ใช้")
+        return []
+    if stamped(fs):
+        print(f"🌍 คลิป {ep} มีลายน้ำกลางภาพ ไม่ใช้")
         return []
     H, sm = [], []
     for f in fs:
@@ -716,9 +750,10 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     t = time.time()
     say(46, f"🌍 การ์ดจอดู {len(fr)} ฉาก")
     I = SM.eye_image([f["img"] for f in fr], lambda p, m: say(46 + p * .12, "🌍 " + m), fast=True)
-    T = SM.eye_text(TALK + GAMEY + REAL)
+    gm = GAMEY if b["genre"] in WORLD else GAMEY + ["a silent film title card, white words on a black background", "a page of printed text"]
+    T = SM.eye_text(TALK + gm + REAL)
     z = I @ T.T
-    a, c = len(TALK), len(TALK) + len(GAMEY)
+    a, c = len(TALK), len(TALK) + len(gm)
     bad = np.maximum(z[:, :a].max(1), z[:, a:c].max(1)) - z[:, c:].max(1)
     if b.get("genre") == "game":
         bad = z[:, :a].max(1) - z[:, c:].max(1)
@@ -856,6 +891,14 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         out = own / f"foot_{ids[live[i]]:03}.mp4"
         try:
             EP.cut(seg[i], fr, out)
+            if b["genre"] not in WORLD and len(seg[i]) == 1:  # ตรวจคลิปที่ตัดแล้วอีกที: ขอบดำที่โผล่กลางฉาก
+                q = bars(out.with_suffix(".png"), None)
+                if q and q[2] < .6:
+                    return ""
+                if q:
+                    j, o_ = seg[i][0][0], fr[seg[i][0][0]].get("box") or (0.0, 0.0, 1.0)
+                    if o_[2] * q[2] >= .5:
+                        EP.cut([(0, seg[i][0][1])], [{**fr[j], "box": (o_[0] + o_[2] * q[0], o_[1] + o_[2] * q[1], o_[2] * q[2])}], out)
             return out.name
         except Exception as e:
             print(f"🌍 ตัดฉากของช็อต {ids[live[i]] + 1} ไม่ได้:", str(e)[:100])
@@ -888,7 +931,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
           "doubt": len(doubt), "sec": sec, "total": round(time.time() - t0)}
     try:
         import picks as PK
-        PK.save_alts(d, [sh[i] for i in ids], S, ai, fr, [seg[live.index(i)] if i in live else [] for i in range(len(ids))])  # 🖼 ฉากสำรองให้บอสแตะเลือก
+        PK.save_alts(d, [sh[i] for i in ids], S, ai, fr, [seg[live.index(i)] if i in live else [] for i in range(len(ids))], E=None if b["genre"] in ("sports", "game") else I)  # 🖼 ฉากสำรองให้บอสแตะเลือก
     except Exception as e:
         print("🖼 เก็บฉากสำรองไม่ได้:", str(e)[:100])
     try:
