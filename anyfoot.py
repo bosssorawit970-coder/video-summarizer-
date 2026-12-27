@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 import urllib.parse
 from collections import Counter
@@ -118,10 +119,33 @@ def _blocks(sh: list[dict], ids: list[int]) -> list[list[int]]:
     return [b for b in out if b][:14]
 
 
+def _ai(pr: str, cap: float) -> dict:
+    """ถาม AI เป็นตัวหนังสือ: Gemini ก่อน · โควตาหมด/ไม่ตอบ → AI ในคอม (ช้ากว่า แต่โหมดนี้ไม่ตายเพราะโควตา)"""
+    t0 = time.time()
+    if time.time() > _OUT[0]:
+        try:
+            return EP._gem(pr, None, min(cap, 40))
+        except Exception as e:
+            if "429" in str(e) or "โควตา" in str(e):
+                _OUT[0] = time.time() + 240  # โควตาหมด: 4 นาทีนี้ไม่ต้องรอ Gemini อีก
+            print("🌍 Gemini ไม่ตอบ ใช้ AI ในคอมแทน:", str(e)[:80])
+    import eyes as EY
+    if not EY.ready():
+        raise RuntimeError("ไม่มี AI ให้ถาม")
+    with _ONE:
+        d = P._parse_json(EY.ask(pr, None, timeout=max(30, cap - (time.time() - t0) + 20)))
+    if not isinstance(d, dict):
+        raise RuntimeError("AI ในคอมตอบผิดรูปแบบ")
+    return d
+
+
+_OUT, _ONE = [0.0], threading.Lock()
+
+
 def brief(title: str, texts: list[str], cap: float = 45) -> dict:
     s = "\n".join(texts)
     s = s if len(s) < 9000 else s[:5500] + "\n...\n" + s[-3000:]
-    d = EP._gem(BRIEF.format(title=title or "-", script=s), None, cap)
+    d = _ai(BRIEF.format(title=title or "-", script=s), cap)
     d["about"] = str(d.get("about") or title)[:400]
     for k in ("when", "beware", "lang"):
         d[k] = str(d.get(k) or ("English" if k == "lang" else "-"))[:200]
@@ -129,7 +153,7 @@ def brief(title: str, texts: list[str], cap: float = 45) -> dict:
     return d
 
 
-def plan(b: dict, blocks: list[list[int]], sh: list[dict], cap: float = 90) -> list[dict]:
+def plan(b: dict, blocks: list[list[int]], sh: list[dict], cap: float = 150) -> list[dict]:
     t0 = time.time()
 
     def one(k: int) -> dict:
@@ -141,7 +165,7 @@ def plan(b: dict, blocks: list[list[int]], sh: list[dict], cap: float = 90) -> l
             if left < 8:
                 break
             try:
-                d = EP._gem(pr, None, min(left, 50))
+                d = _ai(pr, min(left, 50))
                 see = {int(x["id"]): str(x.get("see") or "")[:160] for x in d.get("lines") or [] if str(x.get("id")).isdigit()}
                 qs = [re.sub(r"\s+", " ", str(q)).strip()[:90] for q in d.get("queries") or [] if str(q).strip()][:3]
                 if qs and len(set(see) & set(ids)) >= .6 * len(ids):
@@ -194,7 +218,7 @@ def find(b: dict, pl: list[dict], solo: list[str], cap: float = 80) -> dict[str,
     if seen:
         txt = "\n".join(f"PART {k + 1}: {p['topic']}\n" + "\n".join(f"{code[v]} | {seen[v]['title'][:90]} | {seen[v]['ch'][:30]} | {seen[v]['dur'] / 60:.1f} min | {seen[v]['views']}" for v in by[k][:14]) for k, p in enumerate(pl))
         try:
-            d = EP._gem(RANK.format(about=b["about"], when=b["when"], beware=b["beware"], cands=txt[:26000]), None, max(12, cap - (time.time() - t0)))
+            d = _ai(RANK.format(about=b["about"], when=b["when"], beware=b["beware"], cands=txt[:26000]), max(12, cap - (time.time() - t0)))
             for x in d.get("parts") or []:
                 k = int(x.get("part") or 0) - 1
                 if 0 <= k < len(pl):
@@ -202,6 +226,8 @@ def find(b: dict, pl: list[dict], solo: list[str], cap: float = 80) -> dict[str,
         except Exception as e:
             print("🌍 AI เลือกคลิปไม่ได้ ใช้อันดับการค้น:", str(e)[:100])
             got = {k: sorted(by[k], key=lambda v: seen[v]["rank"])[:2] for k in by}
+    if seen and not any(got.values()):
+        got = {k: sorted(by[k], key=lambda v: seen[v]["rank"])[:2] for k in by}
     order: dict[str, dict] = {}
     for u in solo:  # ลิงก์ที่บอสส่งมาเอง = ใช้ได้กับทุกช่วง
         m = re.search(r"(?:v=|youtu\.be/|shorts/|live/)([\w-]{11})", u)
@@ -235,8 +261,8 @@ def find_list(series: dict | None, title: str, eps: list[dict], cap: float = 60)
     key = lambda s: re.sub(r"[^a-z0-9ก-๙\u3040-\u30ff\u4e00-\u9fff]", "", str(s).lower())
     d = {}
     try:  # ชื่อสั้นๆ อย่าง "REBORN!" ค้นแล้วได้ละครสั้นเรื่องอื่นหมด → ต้องใช้ชื่อเต็มและชื่อไทยทางการ
-        d = EP._gem(f"The series: {w.get('title')} (other names: {', '.join(map(str, (w.get('names') or [])[:8]))}). Topic of the video about it: {title[:120]}\n"
-                    'Reply JSON only: {"full": "full official romanized/English title", "native": "title in its original language", "thai": "official Thai title used by Thai licensors, empty if none"}', None, 14)
+        d = _ai(f"The series: {w.get('title')} (other names: {', '.join(map(str, (w.get('names') or [])[:8]))}). Topic of the video about it: {title[:120]}\n"
+                    'Reply JSON only: {"full": "full official romanized/English title", "native": "title in its original language", "thai": "official Thai title used by Thai licensors, empty if none"}', 14)
     except Exception:
         pass
     full, th, nat = (str(d.get(k) or "").strip()[:80] for k in ("full", "thai", "native"))
@@ -456,7 +482,7 @@ def link(b: dict, ev: dict[int, list], num: dict[int, dict], pl: list[dict], lin
         pr = LINK.format(about=b["about"], lines="\n".join(f"{i}. {lines[i][:200]}" for i in pl[k]["ids"]),
                          events="\n".join(f"M{q + 1} | {'clip ' + str(m[0])} {int(m[1] // 60)}:{int(m[1] % 60):02} | {m[3]}" for q, m in enumerate(ms[:240])))
         try:
-            d = EP._gem(pr, None, max(10, cap - (time.time() - t0)))
+            d = _ai(pr, max(10, cap - (time.time() - t0)))
         except Exception as e:
             print("🌍 จับคู่เหตุการณ์พลาด:", str(e)[:90])
             return

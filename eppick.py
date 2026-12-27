@@ -270,6 +270,9 @@ def _gem(pr: str, parts: list | None, cap: float, each: float = 26, big: bool = 
             _SLOW[m] = time.time()
             if e.code == 429 and "perday" in str(getattr(e, "_raw", "")).lower().replace("_", ""):
                 P._gemini_spent[m] = P._pt_today()
+            elif e.code == 404:  # รุ่นที่ Google ปิดแล้ว → วันนี้ไม่ต้องลองอีก
+                P._gemini_spent[m] = P._pt_today()
+                continue
             elif e.code in (400, 401, 403):
                 raise RuntimeError(f"Gemini ปฏิเสธ ({e.code})") from None
             time.sleep(min(3 if e.code != 429 else 8, max(0, left - 6)))
