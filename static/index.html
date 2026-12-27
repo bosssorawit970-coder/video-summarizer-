@@ -1629,7 +1629,7 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
       </div>
       <div class="edBar"><div class="lb" id="edLb"></div><div class="edTools" id="edTools"></div></div>
       <div class="edAdd">
-        <button type="button" data-add="motion" data-ic="gfx">โมชั่น</button><button type="button" data-add="text" data-ic="text">ข้อความ</button><button type="button" data-add="sticker" data-ic="sticker">สติกเกอร์</button><button type="button" data-add="sfx" data-ic="star">เอฟเฟกต์</button><button type="button" data-add="music" data-ic="music" class="edLong">เพลง</button><button type="button" data-add="gfx" data-ic="gfx">กราฟิก</button>
+        <button type="button" data-add="motion" data-ic="gfx">โมชั่น</button><button type="button" data-add="text" data-ic="text">ข้อความ</button><button type="button" data-add="sticker" data-ic="sticker">สติกเกอร์</button><button type="button" data-add="sfx" data-ic="star">เอฟเฟกต์</button><button type="button" data-add="music" data-ic="music" class="edLong">เพลง</button><button type="button" data-add="gfx" data-ic="gfx">กราฟิก</button><button type="button" data-add="real" data-ic="hear" class="edShort">เสียงลิงก์</button>
       </div>
       <div class="edSheet hidden" id="edSheet"></div>
       <input type="file" id="edUp" accept="image/*,video/*" class="hidden">
@@ -4193,7 +4193,7 @@ function edOpen() {
   $("#edName").textContent = job.plan?.title || job.name || "คลิป";
   const v = $("#edVid"), want = edStory ? `/api/jobs/${job.id}/output?t=${job.ovl?.v || job.music_ver || 1}` : `/api/jobs/${job.id}/files/final.mp4?v=${job.ovl?.v || job.cut?.duration || 1}`;
   if (!v.src.includes(`/api/jobs/${job.id}/`)) v.src = want;
-  document.querySelectorAll("#ed .edLong").forEach(x => x.classList.toggle("hidden", edStory));
+  document.querySelectorAll("#ed .edLong").forEach(x => x.classList.toggle("hidden", edStory)); document.querySelectorAll("#ed .edShort").forEach(x => x.classList.toggle("hidden", !edStory || !window.NX?.rlOpen));
   edMarkA = null;
   edHistOn = false; Promise.all([ovlInit(), edlInit()]).then(() => { edHistReset(); edRender(); }); edRender();
   history.pushState({ed: 1}, "");
@@ -4815,6 +4815,10 @@ document.querySelectorAll("#ed [data-add][data-ic]").forEach(b => b.insertAdjace
 document.querySelectorAll("#ed [data-add]").forEach(b => b.onclick = () => {
   const v = $("#edVid"), t = Math.round((v.currentTime || 0) * 10) / 10, k = b.dataset.add;
   v.pause();
+  if (k === "real") {  // 🔊 เสียงจริงจากลิงก์ → หน้าแยก (แทรกแล้วคลิปยาวขึ้น)
+    if (edDirty.size) return alert("มีฉากที่แก้ไว้ยังไม่ได้ทำวิดีโอ กดทำวิดีโอก่อน แล้วค่อยใส่เสียงจากลิงก์");
+    edClose(); setTimeout(() => window.NX.rlOpen(), 80); return;
+  }
   if (k === "gfx") {  // 🎬 ฉากกราฟิกของฉากที่เส้นแดงอยู่ (ไม่ต้องเลือกฉากก่อน)
     const sc = edScenes(), t0 = v.currentTime || 0;
     let i = sc.findIndex(s => t0 >= s.a && t0 < s.b); if (i < 0) i = Math.max(0, sc.length - 1);

@@ -131,7 +131,7 @@ class JobCancelled(Exception):
 
 def save(jid: str, **changes) -> None:
     # ผู้ใช้กดยกเลิก → หยุดงานตรงจุดรายงานความคืบหน้าถัดไป
-    if jobs.get(jid, {}).get("cancel") and not ({"status", "capcut", "fb", "ccd", "cutcc", "retime", "sfoot", "simg", "cut", "scut", "foot", "gshorts", "preview_progress", "cancel"} & changes.keys()):
+    if jobs.get(jid, {}).get("cancel") and not ({"status", "capcut", "fb", "ccd", "cutcc", "retime", "sfoot", "simg", "cut", "scut", "foot", "gshorts", "realst", "preview_progress", "cancel"} & changes.keys()):
         raise JobCancelled("ยกเลิกแล้ว")
     with lock:  # มีหลายเธรดเขียนพร้อมกัน (ถอดเสียง + วิดีโอตัวอย่าง)
         _done_watch(jid, changes)
@@ -147,7 +147,7 @@ def save(jid: str, **changes) -> None:
 
 
 # ⏱ บันทึกเวลาแต่ละขั้นของทุกงาน (เปลี่ยนขั้น/สถานะ/งานย่อย → จดเวลา) — ช้าที่ไหนรู้ทันที ไม่ต้องเดา
-SUBTASKS = ("cut", "scut", "capcut", "fb", "foot", "gshorts", "review", "ccd", "simg", "sfoot", "retime", "cutcc")
+SUBTASKS = ("cut", "scut", "capcut", "fb", "foot", "gshorts", "review", "ccd", "simg", "sfoot", "retime", "cutcc", "realst")
 
 
 def _timeline(j: dict, ch: dict) -> None:
@@ -173,7 +173,7 @@ STEP_TH = {"queued": "รอคิว", "download": "โหลดคลิป", 
            "images": "หาภาพ/วาดภาพ", "render": "ตัดต่อ+พากย์", "preview": "ทำวิดีโอตัวอย่าง", "shots": "แบ่งช็อต",
            "cut": "ตัดต่อคลิปยาว", "scut": "ตัด Shorts", "capcut": "ส่งออก CapCut", "fb": "เวอร์ชัน Facebook",
            "foot": "หาคลิปประกอบ", "gshorts": "Shorts เกม", "review": "ตรวจคลิป", "ccd": "CapCut ภาพดิบ",
-           "simg": "หาภาพแทนภาพซ้ำ", "sfoot": "แทรกวิดีโอ", "retime": "ฟังเสียงใหม่", "cutcc": "CapCut คลิปยาว"}
+           "simg": "หาภาพแทนภาพซ้ำ", "sfoot": "แทรกวิดีโอ", "retime": "ฟังเสียงใหม่", "cutcc": "CapCut คลิปยาว", "realst": "ใส่เสียงจากลิงก์"}
 
 
 def timing(j: dict) -> list[tuple[str, float]]:
@@ -1301,6 +1301,18 @@ def do_render_story(jid: str) -> None:
                 print("ต่อฉากจบไม่ได้:", str(e)[-300:])
                 P.TTS_NOTES.append("ต่อฉากจบไม่สำเร็จ")
             shutil.rmtree(_work(d, "work_end"), ignore_errors=True)
+        (d / "noreal.mp4").unlink(missing_ok=True)
+        for s_ in plan["scenes"]:
+            s_.pop("t_raw", None)
+        if j.get("real"):  # 🔊 เสียงจริงจากลิงก์ที่บอสวางไว้ → แทรกให้เหมือนเดิม
+            save(jid, progress=97, message="แทรกเสียงจริงจากลิงก์")
+            try:
+                shutil.copy(out, d / "noreal.mp4")
+                _real_insert(jid, plan, out)
+            except Exception as e:
+                print("แทรกเสียงจริงไม่ได้:", str(e)[-200:])
+                P.TTS_NOTES.append("แทรกเสียงจริงจากลิงก์ไม่สำเร็จ")
+                save(jid, real_got=[])
         shutil.copy(out, d / "nomusic.mp4")  # 🎵 เก็บแบบไม่มีเพลงไว้ → เปลี่ยน/ลบเพลงหลังทำคลิปได้ในไม่กี่วิ ไม่ต้องทำใหม่
         if music:
             save(jid, progress=98, message="ใส่เพลงประกอบ")
@@ -3460,7 +3472,7 @@ def do_game_shorts(jid: str, n: int = 3) -> None:
 
 
 # ───────── 💾 จัดการพื้นที่: ไฟล์ต้นฉบับ (คลิปเกม 3GB) กินที่ → ลบเองหรือลบอัตโนมัติ เก็บคลิปที่ทำเสร็จไว้ ─────────
-KEEP_FILES = re.compile(r"^(output\.mp4|final\.mp4|final_base\.mp4|nomusic\.mp4|final_nomusic\.mp4|facebook\.mp4|guide\.mp4|short_\d+\.mp4|thumb\.jpg|cover_\d+\.jpg|"
+KEEP_FILES = re.compile(r"^(output\.mp4|noreal\.mp4|final\.mp4|final_base\.mp4|nomusic\.mp4|final_nomusic\.mp4|facebook\.mp4|guide\.mp4|short_\d+\.mp4|thumb\.jpg|cover_\d+\.jpg|"
                         r"frame_\d+\.jpg|.*\.(json|srt|csv|txt))$")
 STORAGE_CFG = JOBS_DIR / "_assets" / "storage.json"
 
@@ -4679,6 +4691,183 @@ async def pics_api(req: Request):
 
 
 _PICK = threading.Lock()
+
+
+# ───────── 🔊 คลิปสั้น: เสียงจริงจากลิงก์ ─────────
+def _real_srcs(d: Path) -> list[dict]:
+    out = []
+    for f in sorted((d / "footage").glob("*.mp4"), key=lambda f: (not f.name.startswith("real_"), f.name)):
+        if not re.fullmatch(r"(src_\d+|real_[0-9a-f]+)\.mp4", f.name):
+            continue
+        rd = lambda x: f.with_suffix(x).read_text(encoding="utf-8", errors="ignore").strip() if f.with_suffix(x).is_file() else ""
+        out.append({"src": f.name, "url": rd(".url"), "title": rd(".txt")[:90] or f.stem})
+    return out
+
+
+def _real_get(d: Path, url: str, say=lambda m: None) -> str:
+    """ลิงก์ → ชื่อไฟล์ใน footage/ (มีแล้วไม่โหลดซ้ำ) · เพดาน 5 นาที"""
+    from concurrent.futures import TimeoutError as FutTimeout
+    for x in _real_srcs(d):
+        if x["url"] == url:
+            return x["src"]
+    fd = d / "footage"
+    fd.mkdir(exist_ok=True)
+    dst = fd / f"real_{hashlib.md5(url.encode()).hexdigest()[:8]}.mp4"
+    tmp = fd / (dst.stem + "_dl")
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir()
+    ex = ThreadPoolExecutor(1)
+    try:
+        f, title = ex.submit(P.download_url, url, tmp, lambda p, m: say(f"โหลดคลิปจากลิงก์ {p:.0f}%")).result(timeout=300)
+        shutil.move(str(f), dst)
+        dst.with_suffix(".url").write_text(url, encoding="utf-8")
+        dst.with_suffix(".txt").write_text(str(title or "")[:200], encoding="utf-8")
+    except (TimeoutError, FutTimeout):
+        raise RuntimeError("โหลดคลิปจากลิงก์นานเกิน 5 นาที ลองคลิปที่สั้นกว่านี้")
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+    return dst.name
+
+
+def _real_insert(jid: str, plan: dict, out: Path, say=lambda m: None) -> None:
+    """noreal.mp4 + รายการที่บอสวาง → out (ยังไม่มีเพลง) + เลื่อนเวลาฉากและของที่ใส่เพิ่ม"""
+    import realsnd as RS
+    d, j = job_dir(jid), jobs[jid]
+    sc, t0 = plan.get("scenes") or [], float(plan.get("t0") or 0)
+    items = RS.clean(j.get("real") or [], len(sc))
+    old, got = j.get("real_got") or [], []
+    if items:
+        have = {x["src"]: x["url"] for x in _real_srcs(d)}
+        for o in items:  # ไฟล์ต้นฉบับถูกล้าง/เปลี่ยนเป็นลิงก์อื่นไปแล้ว → โหลดของเดิมกลับมา
+            if o["src"] not in have or (o["url"] and have[o["src"]] and have[o["src"]] != o["url"]):
+                if not o["url"]:
+                    raise RuntimeError("ไม่พบคลิปต้นทางของเสียงนี้แล้ว ใส่ลิงก์ใหม่")
+                o["src"] = _real_get(d, o["url"], say)
+        tmp, wd = out.with_name(out.stem + "_real.mp4"), _work(d, "work_real")
+        try:
+            got = RS.insert(d / "noreal.mp4", [t0 + float(s.get("t_raw", s.get("t") or 0)) for s in sc], items, d / "footage", tmp, wd, say, t0)
+            tmp.replace(out)
+        finally:
+            shutil.rmtree(wd, ignore_errors=True)
+            tmp.unlink(missing_ok=True)
+    else:
+        shutil.copy(d / "noreal.mp4", out)
+    RS.shift_scenes(sc, got)
+    ov = [dict(x, t=round(RS.to_new(RS.to_raw(float(x.get("t") or 0), old), got), 2)) for x in j.get("overlays") or []]
+    save(jid, plan=plan, real=items, real_got=got, **({"overlays": ov} if ov else {}))
+
+
+def do_real(jid: str) -> None:
+    t0 = time.time()
+    say = lambda m: save(jid, realst={"status": "working", "message": m})
+    d, j = job_dir(jid), jobs[jid]
+    try:
+        r, nm = j.get("render_opts") or {}, d / "nomusic.mp4"
+        if not (d / "noreal.mp4").exists():
+            if not nm.exists():
+                if r.get("music") or j.get("overlays"):
+                    raise RuntimeError("คลิปนี้ไม่มีไฟล์แบบไม่มีเพลงเก็บไว้ ต้องกดทำวิดีโอใหม่ก่อน")
+                shutil.copy(d / "output.mp4", nm)
+            shutil.copy(nm, d / "noreal.mp4")
+        say("เตรียมเสียงจริง")
+        _real_insert(jid, j["plan"], nm, say)
+        say("ใส่เพลงและประกอบคลิป")
+        remix_music(jid, r.get("music") or "", r.get("music_volume", .25))
+        save(jid, output_duration=P.probe(d / "output.mp4")["duration"], music_ver=int(time.time()),
+             realst={"status": "done", "message": f"เสร็จแล้ว ใช้เวลา {time.time() - t0:.0f} วิ", "op": "apply"})
+    except Exception as e:
+        traceback.print_exc()
+        save(jid, realst={"status": "error", "message": P.error_text(e), "op": "apply"})
+
+
+def do_real_find(jid: str, src: str, url: str, want: str) -> None:
+    import realsnd as RS
+    d = job_dir(jid)
+    say = lambda m: save(jid, realst={"status": "working", "message": m})
+    try:
+        src = src or _real_get(d, url, say)
+        x = next(x for x in _real_srcs(d) if x["src"] == src)
+        wd = _work(d, "work_real")
+        fs = RS.find(d / "footage" / src, want, wd, say, 6)
+        shutil.rmtree(wd, ignore_errors=True)
+        save(jid, real_found={**x, "want": want, "items": fs}, realst={"status": "done", "message": "" if fs else "คลิปนี้ไม่มีช่วงเสียงที่ใช้ได้", "op": "find"})
+    except Exception as e:
+        traceback.print_exc()
+        save(jid, realst={"status": "error", "message": P.error_text(e), "op": "find"})
+
+
+async def real_api(req: Request):
+    """🔊 เสียงจริงจากลิงก์ (คลิปสั้น): GET = รายการ+คลิปที่มี · POST {op: find, src|url, want} | {op: apply, items}"""
+    import realsnd as RS
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    d = job_dir(jid)
+    if (j.get("opts") or {}).get("mode") != "story" or not (d / "output.mp4").exists():
+        return JSONResponse({"error": "ใช้ได้กับคลิปที่ทำเสร็จแล้ว"}, status_code=409)
+    if req.method == "GET":
+        return JSONResponse({"items": j.get("real") or [], "srcs": _real_srcs(d), "found": j.get("real_found"), "st": j.get("realst"),
+                             "scenes": [str(s.get("narration") or "")[:160] for s in (j.get("plan") or {}).get("scenes") or []]})
+    if j.get("status") != "done" or (j.get("realst") or {}).get("status") == "working":
+        return JSONResponse({"error": "กำลังทำงานอยู่ รอสักครู่"}, status_code=409)
+    b = await req.json()
+    if b.get("op") == "find":
+        src, url = str(b.get("src") or ""), str(b.get("url") or "").strip()
+        if src and src not in {x["src"] for x in _real_srcs(d)}:
+            return JSONResponse({"error": "ไม่พบคลิปนี้"}, status_code=404)
+        if not src and not re.match(r"https?://\S+$", url):
+            return JSONResponse({"error": "วางลิงก์คลิปก่อน"}, status_code=400)
+        save(jid, realst={"status": "working", "message": "เริ่มหาเสียง"})
+        threading.Thread(target=do_real_find, args=(jid, src, url, str(b.get("want") or "").strip()[:80]), daemon=True).start()
+    elif b.get("op") == "apply":
+        items = RS.clean(b.get("items"), len(j["plan"]["scenes"]))
+        shutil.rmtree(d / "real_prev", ignore_errors=True)
+        save(jid, real=items, realst={"status": "working", "message": "เริ่มแทรกเสียง"})
+        threading.Thread(target=do_real, args=(jid,), daemon=True).start()
+    else:
+        return JSONResponse({"error": "คำสั่งไม่ถูกต้อง"}, status_code=400)
+    return JSONResponse({"ok": True})
+
+
+_REAL_REF: dict = {}
+
+
+async def real_prev(req: Request):
+    """ตัวอย่างช่วงเสียง+ภาพ ก่อนแทรกจริง (~2-5 วิ)"""
+    import live as LV
+    import realsnd as RS
+    jid = req.path_params["jid"]
+    j, err = _get(jid)
+    if err:
+        return err
+    q, d = dict(req.query_params), job_dir(jid)
+    if q.get("pic") == "0":
+        q["pic"] = False
+    sc = (j.get("plan") or {}).get("scenes") or []
+    it = RS.clean([q], len(sc))
+    if not it or it[0]["src"] not in {x["src"] for x in _real_srcs(d)}:
+        return JSONResponse({"error": "ไม่พบ"}, status_code=404)
+    out = d / "real_prev" / (hashlib.md5(json.dumps(it[0], sort_keys=True).encode()).hexdigest()[:12] + ".mp4")
+
+    def work():
+        raw = next((f for f in (d / "noreal.mp4", d / "nomusic.mp4", d / "output.mp4") if f.exists()))
+        i = P.probe(raw)
+        k = (jid, int(raw.stat().st_mtime))
+        if k not in _REAL_REF:
+            _REAL_REF[k] = LV._level(LV._pcm(raw, 0, float(i["duration"]), LV.SR, 2))
+        out.parent.mkdir(exist_ok=True)
+        wd = out.with_suffix("")
+        t0 = float(j["plan"].get("t0") or 0)
+        RS.preview(it[0], raw, [t0 + float(s.get("t_raw", s.get("t") or 0)) for s in sc], d / "footage" / it[0]["src"], out, wd, _REAL_REF[k], i["height"] > i["width"])
+        shutil.rmtree(wd, ignore_errors=True)
+    try:
+        if not out.is_file():
+            await asyncio.to_thread(work)
+    except Exception as e:
+        return JSONResponse({"error": P.error_text(e)}, status_code=500)
+    return FileResponse(out, media_type="video/mp4", headers={"Cache-Control": "max-age=3600"})
 
 
 async def alt_file(req: Request):
@@ -6815,7 +7004,7 @@ async def autostart(req: Request):
 POWER = {"pending": ""}  # "" | "after_jobs" | "now"
 
 
-_SUBTASKS = ("capcut", "fb", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "gshorts", "foot")
+_SUBTASKS = ("capcut", "fb", "ccd", "cutcc", "retime", "sfoot", "simg", "review", "cut", "scut", "gshorts", "foot", "realst")
 
 
 def _busy() -> bool:
@@ -7422,6 +7611,8 @@ app = Starlette(routes=[
     Route("/api/jobs/{jid}/shotsback", shots_back_api, methods=["POST"]),
     Route("/api/jobs/{jid}/imgchk", imgchk_api, methods=["POST"]),
     Route("/api/jobs/{jid}/pics", pics_api, methods=["GET", "POST"]),
+    Route("/api/jobs/{jid}/real", real_api, methods=["GET", "POST"]),
+    Route("/api/jobs/{jid}/real/prev.mp4", real_prev),
     Route("/api/jobs/{jid}/alts/{name}", alt_file),
     Route("/api/jobs/{jid}/live", live_api),
     Route("/api/jobs/{jid}/live/{lid}.mp4", live_prev),

@@ -294,3 +294,28 @@ body.nx .pkBot .nxAlt:disabled{background:#c9cbd2}
 .pkEnd{flex:1;display:flex;flex-direction:column;justify-content:center;gap:10px;padding:16px;text-align:center}
 .pkEnd h2{margin:0;font:600 24px/1.4 Kanit,sans-serif}.pkEnd p{margin:0 0 8px;color:var(--muted);font-size:16px;line-height:1.5}.pkEnd .er{color:#b3202a}
 @media (min-width:700px){.pkG{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+/* 🔊 เสียงจริงจากลิงก์ (คลิปสั้น) */
+#nxRl{display:none}
+#nxRl.on{display:flex;flex-direction:column;position:fixed;inset:0;height:100dvh;z-index:70;background:#f4f5f8;color:var(--ink);font-family:"IBM Plex Sans Thai",sans-serif}
+#nxRl>*{width:100%;max-width:560px;margin:0 auto;box-sizing:border-box}
+.rlMid{flex:1;min-height:0;overflow:auto;padding:4px 16px 20px}
+.rlLb{font:600 16px/1.4 Kanit,sans-serif;margin:16px 0 8px}
+body.nx #nxRl input{width:100%;box-sizing:border-box;min-height:50px;border:1.5px solid var(--line);border-radius:14px;background:#fff;color:var(--ink);font:400 16px "IBM Plex Sans Thai",sans-serif;padding:8px 14px;margin:0 0 8px}
+body.nx #nxRl :is(.rlSrc,.rlAt button,.rlIt button,.rlFx button,.rlSeg button,.rlSt button){border:1.5px solid var(--line);background:#fff;color:var(--ink);box-shadow:none;font:400 15.5px/1.45 "IBM Plex Sans Thai",sans-serif;min-height:46px;border-radius:12px;padding:8px 12px;margin:0}
+body.nx #nxRl button.rlSrc{display:block;width:100%;text-align:left;margin:0 0 8px!important;overflow-wrap:anywhere}
+body.nx #nxRl [aria-pressed=true]{border-color:#d92d37!important;font-weight:600!important;box-shadow:inset 0 0 0 1px #d92d37!important}
+.rlFx{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.rlFx b,.rlFx small{display:block}#nxRl small{color:var(--muted);font-size:13.5px;font-weight:400}
+.rlIt{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:0 0 8px}
+body.nx #nxRl .rlIt button:first-child{text-align:left;min-width:0}.rlIt b{display:block;font-weight:600;overflow-wrap:anywhere}
+body.nx #nxRl .rlIt button:last-child{color:#b3202a}
+.rlPv{height:min(44dvh,400px);display:grid;place-items:center;background:#17181c;border-radius:16px;overflow:hidden;margin:4px 0 12px}
+.rlPv video{height:100%;max-width:100%;display:block;min-height:0}
+.rlSt{display:grid;grid-template-columns:1fr 52px 84px 52px;align-items:center;gap:6px;margin:0 0 8px;font-size:16px}.rlSt b{text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
+body.nx #nxRl .rlSt button{font-size:22px;padding:0}
+.rlAt{max-height:216px;overflow:auto;display:grid;gap:6px}
+body.nx #nxRl .rlAt button{text-align:left;overflow-wrap:anywhere}
+.rlSeg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
+body.nx #nxRl .rlSeg button{padding:8px 4px}
+.rlBot{padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid #ecedf1}.rlBot button{width:100%}.rlBot .nxHint{text-align:center;margin:6px 0 0}

@@ -105,6 +105,8 @@ function build() {
     <button type="button" class="nxLine" id="nxShare" style="margin-top:8px" hidden>แชร์ / บันทึกลงคลังภาพ</button><div class="nxHint" id="nxWarn" style="margin:12px 4px 0"></div><div class="nxMore" id="nxDoneM"></div></div>`));
   more("#nxDoneM", [["เปลี่ยนเพลง", ["#mixBox"]], ["ชื่อคลิป คำอธิบาย แท็ก", ["#postBox"]], ["ภาพปก", ["#thumbBox"]], ["ตรวจคลิปก่อนอัป", ["#doneQc", "#rvBox"]],
     ["ทำเวอร์ชัน Facebook", ["#fbBox"]], ["ส่งเข้า CapCut", ["#ccBox"]], ["แพ็กเกม + Shorts", ["#gpBox"]]]);
+  q("#nxDoneM").prepend(el(`<section id="nxRlS"><button type="button">ใส่เสียงจริงจากลิงก์</button></section>`));
+  q("#nxRlS button").onclick = () => { q("#outVid").pause(); rlOpen(); };
   q("#nxDoneM").append(el(`<section id="nxTl"><button type="button">ตัดต่อละเอียดบนไทม์ไลน์</button></section>`), el(`<section id="nxAllSc"><button type="button">แก้ทุกอย่างรายฉาก</button></section>`),
     el(`<section><button type="button" class="repBtn">ก๊อปรายงานส่ง Claude</button></section>`));
   q("#nxTl button").onclick = () => edOpen();
@@ -214,7 +216,7 @@ function homePaint() {
   if (k !== kindNow) { kindNow = k; useMode(k); r = read(); }  // เสียงของโหมดนี้มาก่อน แล้วค่อยบอกเครดิต
   t.style.height = "auto"; t.style.height = Math.min(document.activeElement === t ? innerHeight * .4 : 118, Math.max(118, t.scrollHeight)) + "px";
   s.hidden = !r.say; s.classList.toggle("ask", !!r.ask);
-  s.innerHTML = r.say ? `<b>${r.ask ? "อีกนิดเดียว:" : "เข้าใจแล้ว:"}</b> ${h(r.say)}${r.alt ? ` <button type="button" data-alt="${r.alt[0]}">${r.alt[1]}</button>` : ""}${k === "talk" ? styleSel() : ""}` : "";
+  s.innerHTML = r.say ? `<b>${r.ask ? "อีกนิดเดียว:" : "เข้าใจแล้ว:"}</b> ${h(r.say)}${r.alt ? ` <button type="button" data-alt="${r.alt[0]}">${r.alt[1]}</button>` : ""}${k === "talk" ? styleSel() : ""}${k === "story" && r.urls.length && r.sub !== "link" ? `<br>ใช้เฉพาะภาพจากลิงก์ ถ้าอยากได้เสียงด้วย พอคลิปเสร็จกด "ใส่เสียงจริงจากลิงก์"` : ""}` : "";
   if (q("#nxSty")) q("#nxSty").onchange = e => { q("#talkStyle0").value = e.target.value; q("#talkStyle0").dispatchEvent(new Event("change", {bubbles: true})); };
   q("#nxGo").disabled = !r.ok; chkPaint(r);
   const nf = pics.length; q("#nxAddPic span").textContent = nf ? `รูป / คลิป (${nf})` : "+ รูป / คลิป"; q("#nxAddAud span").textContent = aud ? "เปลี่ยนเสียง" : "+ ไฟล์เสียง";
@@ -596,12 +598,82 @@ function onDone() {
   q("#nxDl").href = `/api/jobs/${job.id}/output?download=1`;
   q("#nxShare").hidden = q("#shareBtn").classList.contains("hidden"); q("#nxCap").textContent = "ก๊อปแคปชัน"; q("#nxCap").disabled = !job.post;
   qa("#nxDoneM>section").forEach(s => { s.classList.remove("on"); if (s._ids) s.hidden = !s._ids.some(id => q(id) && !q(id).classList.contains("hidden")); });
-  q("#nxTl").hidden = !st; q("#nxAllSc").hidden = !st;
+  q("#nxTl").hidden = !st; q("#nxAllSc").hidden = !st; q("#nxRlS").hidden = !st;
 }
 async function capCopy() {
   const t = q("#postText").value, b = q("#nxCap");
   try { await navigator.clipboard.writeText(t); } catch (e) { const x = document.createElement("textarea"); x.value = t; document.body.append(x); x.select(); document.execCommand("copy"); x.remove(); }
   b.textContent = "ก๊อปแล้ว"; setTimeout(() => b.textContent = "ก๊อปแคปชัน", 1800);
+}
+
+// ───────── 🔊 เสียงจริงจากลิงก์ (คลิปสั้น) ─────────
+let rl = null, rlT = null;
+const rlFmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
+const rlWhere = at => at <= 0 ? "เปิดคลิป ก่อนเริ่มพูด" : at >= rl.scenes.length ? "ท้ายคลิป" : `หลัง "…${rl.scenes[at - 1].slice(-28).replace(/^[\u0e30-\u0e3a\u0e45-\u0e4e\s]+/, "")}"`;
+const rlPrev = o => `/api/jobs/${rl.id}/real/prev.mp4?` + new URLSearchParams({src: o.src, s: o.s, len: o.len, gain: o.gain || 0, at: o.at, pic: o.pic === false ? 0 : 1, ...(o.cx != null ? {cx: o.cx} : {})});
+async function rlOpen() {
+  const id = job.id; let r; try { r = await api(`/api/jobs/${id}/real`); } catch (e) { return alert(e.message); }
+  rl = {id, ...r, items: r.items || [], was: JSON.stringify(r.items || []), src: r.found?.src || r.srcs[0]?.src || "", want: r.found?.want || "", url: "", ed: null, k: -1};
+  if (!q("#nxRl")) B.append(el(`<div id="nxRl" class="rl" role="dialog" aria-label="เสียงจริงจากลิงก์"></div>`));
+  const R = q("#nxRl"); R.classList.add("on"); B.style.overflow = "hidden"; R.onclick = rlTap; R.oninput = e => { if (e.target.id === "rlUrl") rl.url = e.target.value; if (e.target.id === "rlWant") rl.want = e.target.value; };
+  history.pushState({rl: 1}, ""); rlPaint(); if (rl.st?.status === "working") rlWatch();
+}
+function rlClose(pop) { if (!rl) return; clearTimeout(rlT); rl = null; const R = q("#nxRl"); R.classList.remove("on"); R.innerHTML = ""; B.style.overflow = ""; if (!pop && history.state?.rl) history.back(); }
+addEventListener("popstate", () => { if (!rl) return; if (rl.ed) { rl.ed = null; history.pushState({rl: 1}, ""); return rlPaint(); } rlClose(true); });
+function rlPaint(keep) {
+  const R = q("#nxRl"), y = q(".rlMid", R)?.scrollTop || 0, w = rl.st?.status === "working", dirty = JSON.stringify(rl.items) !== rl.was, F = rl.found && !rl.url && rl.found.src === rl.src ? rl.found : null;
+  const top = (t, k, b) => `<div class="pkTop"><button type="button" data-k="${k}">${b}</button><b>${t}</b><span></span></div>`;
+  if (rl.ed) {
+    const o = rl.ed, st = (k, t, v) => `<div class="rlSt"><span>${t}</span><button type="button" data-n="${k}" data-v="-0.2" aria-label="${t} ลด">−</button><b>${v}</b><button type="button" data-n="${k}" data-v="0.2" aria-label="${t} เพิ่ม">+</button></div>`;
+    const seg = (k, t, L, now) => `<div class="rlLb">${t}</div><div class="rlSeg">${L.map(([v, n]) => `<button type="button" data-g="${k}" data-v="${v}" aria-pressed="${String(v) === String(now)}">${n}</button>`).join("")}</div>`;
+    R.innerHTML = `${top("ตั้งค่าเสียงนี้", "bk", "กลับ")}<div class="rlMid"><div class="rlPv"><video src="${h(rlPrev(o))}" playsinline controls ${keep ? "autoplay" : ""}></video></div>
+      ${st("s", "เริ่มที่", rlFmt(o.s))}${st("len", "ยาว", `${o.len.toFixed(1)} วิ`)}
+      <div class="rlLb">วางตรงไหน</div><div class="rlAt">${[...rl.scenes.keys(), rl.scenes.length].map(i => `<button type="button" data-g="at" data-v="${i}" aria-pressed="${i === o.at}">${h(rlWhere(i))}</button>`).join("")}</div>
+      ${seg("gain", "ความดัง", [[-5, "เบาลง"], [0, "เท่าเสียงพากย์"], [4, "ดังขึ้น"]], o.gain || 0)}
+      ${seg("pic", "ภาพตอนมีเสียง", [["1", "จากคลิปนี้"], ["0", "ภาพเดิมค้างไว้"]], o.pic === false ? "0" : "1")}
+      ${o.pic === false ? "" : seg("cx", "เลื่อนกรอบภาพ", [["", "ให้เอง"], [.15, "ซ้าย"], [.5, "กลาง"], [.85, "ขวา"]].concat(o.cx != null && ![.15, .5, .85].includes(o.cx) ? [[o.cx, "ที่ตั้งไว้"]] : []), o.cx ?? "")}
+      </div><div class="rlBot"><button type="button" class="nxAlt" data-k="ok">${rl.k < 0 ? "ใส่จุดนี้" : "ใช้ค่านี้"}</button></div>`;
+    q(".rlMid", R).scrollTop = keep ? y : 0; if (!keep) { const a = q('.rlAt [aria-pressed="true"]', R); if (a) a.parentElement.scrollTop = Math.max(0, a.offsetTop - a.parentElement.offsetTop - 50); } return;
+  }
+  R.innerHTML = `${top("เสียงจริงจากลิงก์", "x", "ปิด")}<div class="rlMid">
+    ${rl.st?.status === "error" ? `<div class="nxNote">${h(rl.st.message)}</div>` : ""}
+    ${rl.items.length ? `<div class="rlLb">เสียงที่ใส่ในคลิปนี้</div>${rl.items.map((o, i) => `<div class="rlIt"><button type="button" data-e="${i}"><b>${h(rlWhere(o.at))}</b><small>ยาว ${o.len.toFixed(1)} วิ แตะเพื่อฟัง/แก้</small></button><button type="button" data-d="${i}" aria-label="ลบเสียงจุดที่ ${i + 1}">ลบ</button></div>`).join("")}` : ""}
+    <div class="rlLb">${rl.items.length ? "เพิ่มเสียงอีกจุด" : "เอาเสียงจากคลิปไหน"}</div>
+    ${rl.srcs.map(x => `<button type="button" class="rlSrc" data-src="${x.src}" aria-pressed="${!rl.url && x.src === rl.src}">${h(x.title)}</button>`).join("")}
+    <input type="url" id="rlUrl" inputmode="url" autocomplete="off" placeholder="หรือวางลิงก์อื่น" value="${h(rl.url)}">
+    <input type="text" id="rlWant" maxlength="80" placeholder="อยากได้เสียงอะไร เช่น เสียงคำราม" value="${h(rl.want)}">
+    <button type="button" class="nxLine" data-k="find"${w ? " disabled" : ""}>หาเสียงในคลิปนี้</button>
+    ${w ? `<div class="nxHint" role="status">${h(rl.st.message || "กำลังทำ")}</div>` : F ? F.items.length ? `<div class="rlLb">ช่วงที่น่าจะใช่ แตะเพื่อฟัง</div><div class="rlFx">${F.items.map((x, i) => `<button type="button" data-f="${i}"><b>${rlFmt(x.s)}</b><small>${x.len.toFixed(1)} วิ</small></button>`).join("")}</div>` : `<div class="nxHint">ไม่เจอช่วงเสียงที่ใช้ได้ในคลิปนี้</div>` : ""}
+    </div>${dirty || w && rl.go ? `<div class="rlBot"><button type="button" class="nxMain" data-k="go"${w ? " disabled" : ""}>${w ? h(rl.st.message || "กำลังทำ") : "ใส่ลงคลิป"}</button><div class="nxHint">ราว 1 นาที เสียงพากย์เดิม ไม่เสียเครดิต</div></div>` : ""}`;
+  q(".rlMid", R).scrollTop = y;
+}
+function rlWatch() {
+  clearTimeout(rlT); const id = rl.id;
+  rlT = setTimeout(async () => {
+    if (rl?.id !== id) return; const r = await api(`/api/jobs/${id}/real`).catch(() => null); if (rl?.id !== id) return;
+    if (!r) return rlWatch();
+    const go = rl.go; rl.st = r.st; rl.srcs = r.srcs;
+    if (r.st?.status === "working") { if (!rl.ed && !["rlUrl", "rlWant"].includes(document.activeElement?.id)) rlPaint(); return rlWatch(); }
+    rl.go = false;
+    if (go && r.st?.status === "done") { rlClose(); return openJob(id); }
+    if (!go && r.st?.status === "done" && r.found) { rl.found = r.found; rl.src = r.found.src; rl.url = ""; }
+    if (!rl.ed) rlPaint();
+  }, 1500);
+}
+async function rlTap(e) {
+  const b = e.target.closest("button"); if (!b || !rl) return; const D = b.dataset, o = rl.ed;
+  if (D.k === "x") { if (JSON.stringify(rl.items) !== rl.was && !rl.go && !confirm("ยังไม่ได้ใส่ลงคลิป ปิดเลยไหม")) return; return rlClose(); }
+  if (D.k === "bk") { rl.ed = null; return rlPaint(); }
+  if (D.k === "ok") { if (rl.k < 0) rl.items.push(o); else rl.items[rl.k] = o; rl.items.sort((a, c) => a.at - c.at); rl.ed = null; return rlPaint(); }
+  if (D.src) { rl.src = D.src; rl.url = ""; return rlPaint(); }
+  if (D.d) { rl.items.splice(+D.d, 1); return rlPaint(); }
+  if (D.e) { rl.k = +D.e; rl.ed = {...rl.items[rl.k]}; return rlPaint(); }
+  if (D.f) { if (rl.items.length >= 6) return alert("ใส่ได้ไม่เกิน 6 จุดต่อคลิป"); const x = rl.found.items[+D.f]; rl.k = -1; rl.ed = {at: rl.items.some(i => !i.at) ? 1 : 0, src: rl.found.src, url: rl.found.url, title: rl.found.title, s: x.s, len: x.len, gain: 0, pic: true}; return rlPaint(); }
+  if (D.n) { const v = +D.v; o[D.n] = +(D.n === "s" ? Math.max(0, o.s + v) : Math.min(8, Math.max(.8, o.len + v))).toFixed(2); return rlPaint(true); }
+  if (D.g) { if (D.g === "cx") { if (D.v === "") delete o.cx; else o.cx = +D.v; } else if (D.g === "pic") o.pic = D.v === "1"; else o[D.g] = +D.v; return rlPaint(true); }
+  const post = async (body, go) => { try { await jpost(`/api/jobs/${rl.id}/real`, body); rl.st = {status: "working", message: go ? "เริ่มแทรกเสียง" : "เริ่มหาเสียง"}; rl.go = go; rlPaint(); rlWatch(); } catch (er) { alert(er.message); } };
+  if (D.k === "find") return post(rl.url.trim() ? {op: "find", url: rl.url.trim(), want: rl.want} : {op: "find", src: rl.src, want: rl.want}, false);
+  if (D.k === "go") return post({op: "apply", items: rl.items}, true);
 }
 
 // ───────── เลือกภาพที่ไม่แน่ใจ ─────────
@@ -873,7 +945,7 @@ async function ready() {  // หน้าเดิมโหลดการตั
   const hs = location.hash.slice(1); if (["", "work", "tools", "set"].includes(hs)) go({"": "nxHome", work: "nxWork", tools: "nxTools", set: "nxSet"}[hs]);
 }
 
-window.NX = {on: true, onShow, route, onProgress, onFail, onDone, onLong, startDone, ready, autoCut: null,
+window.NX = {on: true, rlOpen, onShow, route, onProgress, onFail, onDone, onLong, startDone, ready, autoCut: null,
   shots() { if (on && view === "s-shots") shotsPaint(); },
   assetsReady() { if (on && view === "nxHome") { kindNow = ""; homePaint(); } if (on && view === "nxEdit" && tab === "music") editPaint(); }};
 build(); wire(); hideAll(); q("#nxHome").classList.remove("hidden"); paintNav();
