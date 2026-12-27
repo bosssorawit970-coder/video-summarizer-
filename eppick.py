@@ -239,6 +239,9 @@ def arcs_of(eps: list[dict], title: str, memo: Path, cap: float = 60) -> list[di
 _SLOW: dict[str, float] = {}
 
 
+_FULL = {"bad": 0, "until": 0.0}
+
+
 def _gem(pr: str, parts: list | None, cap: float, each: float = 26, big: bool = False, gen: dict | None = None) -> dict:
     """ถาม Gemini แบบไม่รอค้าง: รอบละไม่เกิน each วิ ไม่ตอบ/503 = สลับรุ่นลองใหม่ทันที (ช่วงค่ำรุ่นเดียวค้างทีละ 60 วิ ทั้งที่รุ่นข้างๆ ตอบใน 8 วิ)"""
     import os
@@ -250,6 +253,8 @@ def _gem(pr: str, parts: list | None, cap: float, each: float = 26, big: bool = 
     body = json.dumps({"contents": [{"role": "user", "parts": [{"text": pr}, *(parts or [])]}],
                        "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json", **(gen or {})}}).encode()
     while (left := cap - (time.time() - t0)) > 6:
+        if time.time() < _FULL["until"]:
+            raise RuntimeError(f"โควตา Gemini เต็มทุกรุ่นตอนนี้ (429) · พัก {_FULL['until'] - time.time():.0f} วิ")
         ms = list(P.gemini_models() or P.GEMINI_FALLBACK)
         lite, full = [m for m in ms if "lite" in m], [m for m in ms if "lite" not in m]
         ms = full[:3] if big and full else lite[:3] + full[:1]  # big = งานเขียน/คิด เอาเฉพาะรุ่นใหญ่ (คนเรียกมีรุ่นเล็กสำรองคู่ไว้)
@@ -262,12 +267,17 @@ def _gem(pr: str, parts: list | None, cap: float, each: float = 26, big: bool = 
                 d = P._gemini_post(m, body, key)
             text = "".join(p.get("text", "") for p in (((d.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []))
             out = P._parse_json(text)
+            _FULL["bad"] = 0
             if isinstance(out, dict):
                 return out
             last = "ตอบผิดรูปแบบ"
         except urllib.error.HTTPError as e:
             last = f"{m} {e.code}"
             _SLOW[m] = time.time()
+            if e.code == 429:  # ติดกัน 12 ครั้งไม่มีรุ่นไหนตอบ = โควตาเต็มจริง → ไป AI ในคอมเลย ไม่รอขั้นละ 95 วิ
+                _FULL["bad"] += 1
+                if _FULL["bad"] >= 12:
+                    _FULL.update(bad=0, until=time.time() + 90)
             if e.code == 429 and "perday" in str(getattr(e, "_raw", "")).lower().replace("_", ""):
                 P._gemini_spent[m] = P._pt_today()
             elif e.code == 404:  # รุ่นที่ Google ปิดแล้ว → วันนี้ไม่ต้องลองอีก

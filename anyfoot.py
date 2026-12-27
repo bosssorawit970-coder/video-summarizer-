@@ -130,9 +130,9 @@ def _ai(pr: str, cap: float) -> dict:
                 _OUT[0] = time.time() + 240  # โควตาหมด: 4 นาทีนี้ไม่ต้องรอ Gemini อีก
             print("🌍 Gemini ไม่ตอบ ใช้ AI ในคอมแทน:", str(e)[:80])
     import eyes as EY
-    if not EY.ready():
-        raise RuntimeError("ไม่มี AI ให้ถาม")
     with _ONE:
+        if not EY.ready():
+            raise RuntimeError("ไม่มี AI ให้ถาม")
         d = P._parse_json(EY.ask(pr, None, timeout=max(30, cap - (time.time() - t0) + 20)))
     if not isinstance(d, dict):
         raise RuntimeError("AI ในคอมตอบผิดรูปแบบ")
