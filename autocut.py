@@ -168,27 +168,129 @@ def _implausible(shots: list[dict], voice: Path) -> int:
     return bad
 
 
+def _loud(voice: Path) -> tuple["np.ndarray", float]:
+    """ความดังทุก 10 มิลลิวินาที (dB) + ความยาวไฟล์ — ใช้หาจุดเว้นหายใจสั้นๆ ที่ silencedetect มองไม่เห็น"""
+    import subprocess
+    import live as LV
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(LV.gap_file(voice)), "-ac", "1", "-ar", "16000",
+                          "-f", "s16le", "-"], capture_output=True, timeout=600).stdout
+    x = np.frombuffer(raw[:len(raw) // 2 * 2], np.int16)
+    n = len(x) // 160
+    e = np.empty(n)
+    for a in range(0, n, 60000):  # ทีละ 10 นาที ไม่กินแรม
+        f = x[a * 160:(a + 60000) * 160].astype(np.float32) / 32768
+        f = f[:len(f) // 160 * 160].reshape(-1, 160)
+        e[a:a + len(f)] = (f ** 2).mean(1)
+    e = np.convolve(e, np.ones(2) / 2, "same")
+    return 10 * np.log10(e + 1e-12), len(x) / 16000
+
+
+def fit_voice(shots: list[dict], voice: Path) -> int:
+    """🎯 จัดต้นประโยคทุกประโยคพร้อมกัน (คิดทั้งคลิป ไม่ใช่ทีละประโยค): ต้องเริ่มหลังจุดเว้นหายใจ
+    ความยาวต้องพอดีกับจำนวนตัวอักษร และไม่ห่างจากเวลาที่ถอดเสียงได้ — เดิมดูดเข้าจุดเว้นที่ใกล้สุดทีละประโยค
+    จึงไปเกาะจุดเว้นกลางประโยค ภาพ/ซับมาก่อนหรือช้ากว่าเสียง ~1 วิ (คลิปดูม 16 จาก 125 ประโยค)
+    คืนจำนวนประโยคที่ขยับ · 0 = จัดไม่ได้ (ใช้วิธีเดิม)"""
+    import math
+    body = [(i, x) for i, x in enumerate(shots) if not x.get("head") and (x.get("text") or "").strip()]
+    db, total = _loud(voice)
+    N = len(body)
+    if N < 3 or len(db) < 200:
+        return 0
+    q = db < np.percentile(db, 90) - 27
+    edge = np.flatnonzero(np.diff(np.concatenate([[0], q.astype(np.int8), [0]])))
+    runs = [(float(a) * .01, float(b) * .01) for a, b in zip(edge[::2], edge[1::2]) if b - a >= 3]
+    cum = np.concatenate([[0], np.cumsum(~q)]) * .01
+    spk = lambda t: float(cum[max(0, min(len(cum) - 1, int(round(t * 100))))])  # วินาทีที่พูดจริงสะสม
+    if len(runs) < N / 3 or cum[-1] < 5:
+        return 0
+    chars = [max(2, len(re.sub(r"[^\u0e01-\u0e30\u0e32\u0e33\u0e40-\u0e45A-Za-z0-9]", "", x["text"]))) for _, x in body]
+    rate = sum(chars) / cum[-1]
+    raw = [float(x["start"]) for _, x in body]
+    first = next((b for a, b in runs if a < .05), 0.0)
+    cand = [[(min(first, raw[0] + 1.0), 1.0)]]
+    for k in range(1, N):
+        c = [(b, b - a) for a, b in runs if abs(b - raw[k]) <= 1.6]
+        if not any(abs(b - raw[k]) < .12 for b, _ in c):
+            c.append((raw[k] + .08, 0.0))  # พูดต่อกันไม่เว้น = เชื่อเวลาจากถอดเสียง
+        cand.append(c)
+    cand.append([(total, 1.0)])
+    best: list[dict] = [{0: (0.0, 0)}]
+    for k in range(1, N + 1):
+        cur = {}
+        for n, (t, p) in enumerate(cand[k]):
+            u = 0.0
+            if k < N:
+                u = .3 * min(1.2, abs(t - raw[k] - .1)) + .5 * (1 - min(p, .25) / .25)
+                if body[k][0] - body[k - 1][0] > 1 and p < .45:
+                    u += 1.2  # ขึ้นบทใหม่ = เว้นยาวกว่าปกติเสมอ
+            for m, (c0, _) in best[k - 1].items():
+                t0 = cand[k - 1][m][0]
+                if t <= t0 + .35:
+                    continue
+                z = c0 + u + 2 * abs(math.log(max(.05, spk(t) - spk(t0)) * rate / chars[k - 1]))
+                if k < N:
+                    z += .1 * min(1.0, abs((t - raw[k]) - (t0 - raw[k - 1])))
+                if n not in cur or z < cur[n][0]:
+                    cur[n] = (z, m)
+        if not cur:
+            return 0
+        best.append(cur)
+    n, at = 0, [0.0] * N
+    for k in range(N, 0, -1):
+        n = best[k][n][1]
+        at[k - 1] = cand[k - 1][n][0]
+    moved = 0
+    for k, (_, x) in enumerate(body):
+        t = round(max(0.0, float(at[k]) - .08), 2)
+        moved += abs(t - raw[k]) > .05
+        x["start"] = t if k else raw[0]
+    for k, (_, x) in enumerate(body):
+        x["end"] = nxt = float(body[k + 1][1]["start"]) if k + 1 < N else round(max(float(x["end"]), 0.0) or total, 2)
+        lim = at[k + 1] if k + 1 < N else total
+        gap = next((a for a, b in runs if abs(b - lim) < .02 and a > at[k] + .3), None)
+        x["_said"] = round(min(gap + .1, nxt), 2) if gap else nxt
+    for i, x in enumerate(shots):  # ชื่อบทเลื่อนตามช็อตแรกของบท
+        if x.get("head"):
+            n2 = next((y for y in shots[i + 1:] if not y.get("head")), None)
+            if n2:
+                x["start"] = x["end"] = n2["start"]
+    return max(1, moved)
+
+
 def time_lines(shots: list[dict], voice: Path) -> tuple[list[dict], str, int]:
-    """🎯 เวลาซับ/เปลี่ยนภาพ: ลองทั้ง 2 วิธี แล้วเลือกแบบที่มีประโยคเวลาผิดน้อยกว่า
+    """🎯 เวลาซับ/เปลี่ยนภาพ: ลองทุกวิธี แล้วเลือกแบบที่มีประโยคเวลาผิดน้อยกว่า
     ก) เชื่อเวลาจากการฟังเสียง แล้วขยับเข้าจุดเว้นหายใจใกล้ๆ  ข) จัดใหม่ทั้งคลิปจากจังหวะพูด (ใช้เมื่อฟังเสียงพลาดหนัก)
     คืน (ช็อตที่จัดเวลาแล้ว, วิธีที่เลือก, จำนวนประโยคที่ยังน่าสงสัย)"""
+    try:
+        f = [dict(x) for x in shots]
+        if fit_voice(f, voice):
+            bf = _implausible(f, voice)
+            if bf == 0:
+                return f, "fit", 0
+        else:
+            f, bf = None, 999
+    except Exception as e:
+        print("จัดเวลาทั้งคลิปพร้อมกันไม่ได้ (ใช้วิธีเดิม):", str(e)[-200:])
+        f, bf = None, 999
     a = [dict(x) for x in shots]
     snap_to_voice(a, voice)
     try:
         ba = _implausible(a, voice)
     except Exception:
         return a, "snap", -1
+    if f and bf <= ba:
+        return f, "fit", bf  # เท่ากัน = เชื่อแบบคิดทั้งคลิป
     if ba == 0:
         return a, "snap", 0
     b = [dict(x) for x in shots]
     try:
         if realign(b, voice):
             bb = _implausible(b, voice)
-            if bb < ba:
+            if bb < min(ba, bf if f else 999):
                 return b, "realign", bb
     except Exception as e:
         print("จัดเวลาใหม่ทั้งคลิปไม่ได้:", str(e)[-200:])
-    return a, "snap", ba
+    return a, "snap", ba  # fit แพ้ snap ไปแล้วด้านบน
 
 
 def snap_to_voice(shots: list[dict], voice: Path) -> int:
