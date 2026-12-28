@@ -1105,7 +1105,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
             print("🌍 แยกการ์ตูนวาดเองไม่ทัน:", str(e)[:80] or type(e).__name__)
         fk = fakes(fr, I)
         keep = [i for i in range(len(fr)) if not fk[i]]
-        if len(fr) > len(keep) >= max(80, 1.2 * len(want)):
+        if len(fr) > len(keep) >= max(80, 3 * len(want)) and len({fr[i]["ep"] for i in keep}) >= 3:
             fr, I, bad = [fr[i] for i in keep], I[keep], bad[keep]
         elif fk.any():
             bad = bad + .1 * fk
@@ -1228,7 +1228,8 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
             look_ = {j for _, j, _ in js if fr[j].get("clean")}
             pop_ = popups(fr, sorted(look_))
             for ep, k in Counter(fr[j]["ep"] for j in pop_).items():  # คลิปที่โดนเกินครึ่งของที่หยิบมา → เลิกใช้ทั้งคลิป ไม่ใช่ไล่เปลี่ยนทีละฉาก
-                if k >= 4 and k >= .5 * sum(fr[j]["ep"] == ep for j in look_) and sum(f["ep"] != ep and f.get("clean") is not False for f in fr) >= 1.5 * len(live):
+                rest = [f["ep"] for j, f in enumerate(fr) if f["ep"] != ep and f.get("clean") is not False and j not in pop_]
+                if k >= 4 and k >= .5 * sum(fr[j]["ep"] == ep for j in look_) and len(rest) >= 3 * len(live) and sum(v >= .5 * len(live) for v in Counter(rest).values()) >= 3:  # ต้องเหลือภาพพอ ≥3 คลิป ไม่งั้นภาพวนซ้ำ
                     pop_ |= {j for j, f in enumerate(fr) if f["ep"] == ep}
                     print(f"🚫 คลิป {ep} มีตัวหนังสือ/ป้ายของช่องอื่นทับเกือบทั้งคลิป → ไม่ใช้")
             for j in pop_:
