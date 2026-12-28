@@ -555,6 +555,48 @@ These are fine, do not list them: speech balloons, caption boxes, titles and let
 Reply JSON only: {"bad": ["T3", "T18"]}"""
 
 
+FAKE = """Every numbered tile is one frame from YouTube videos that retell the stories of published comics.
+List the codes of the tiles that do NOT show the real published art (or a real film / series scene):
+- cartoon characters drawn by the YouTuber: simple flat shapes, big round heads, dot or ball eyes, clean vector backgrounds without ink lines;
+- motion graphics, icons, maps, charts, typed text cards, channel intros, end screens;
+- AI-generated pictures.
+Real comic panels, pages and covers of any age and style, with or without speech balloons, are fine: do not list them.
+Reply JSON only: {"bad": ["T3", "T18"]}"""
+
+
+def fakes(fr: list[dict], I: np.ndarray, cap: float = 40) -> np.ndarray:
+    """คลิปเล่าคอมมิกที่ปนการ์ตูนวาดเอง: ให้ AI ดูตัวอย่างคลิปละ 20 ฉาก แล้วเทียบฉากที่เหลือด้วยหน้าตาภาพ (การ์ดจอ) → ฉากที่ไม่ใช่ภาพคอมมิกจริง"""
+    import footage as FT
+    t0, out, by = time.time(), np.zeros(len(fr), bool), {}
+    for i, f in enumerate(fr):
+        by.setdefault(f["ep"], []).append(i)
+    pick = [g[int(k)] for g in by.values() for k in np.linspace(0, len(g) - 1, min(20, len(g)))]
+    tiles = [{"code": f"T{k + 1}", "img": fr[i]["img"]} for k, i in enumerate(pick)]
+    y = np.full(len(pick), -1)
+
+    def one(a: int) -> None:
+        g = tiles[a:a + 48]
+        try:
+            d = EP._gem(FAKE, FT._sheets(g), max(8, cap - (time.time() - t0)), each=20)
+            bad = {str(v).strip().upper() for v in d.get("bad") or []}
+            y[a:a + len(g)] = [x["code"] in bad for x in g]
+        except Exception as e:
+            print("🌍 แยกการ์ตูนวาดเองไม่ได้หนึ่งชุด:", str(e)[:100])
+    with ThreadPoolExecutor(5) as ex:
+        list(ex.map(one, range(0, len(tiles), 48)))
+    ok = np.flatnonzero(y >= 0)
+    if len(ok) < 20 or not (y[ok] == 1).any():
+        return out
+    X = I[:, :-1] / np.maximum(1e-6, np.linalg.norm(I[:, :-1], axis=1, keepdims=True))
+    sim = X @ X[np.array(pick)[ok]].T
+    top = np.argsort(-sim, axis=1)[:, :5]
+    out = (y[ok][top] == 1).mean(1) >= .6
+    for k in ok:
+        out[pick[k]] = y[k] == 1
+    print(f"🌍 การ์ตูนวาดเอง/กราฟิกที่ไม่ใช่ภาพคอมมิกจริง {int(out.sum())}/{len(fr)} ฉาก (คลิป {', '.join(f'{n}:{int(out[g].sum())}/{len(g)}' for n, g in by.items() if out[g].any())}) · {time.time() - t0:.0f} วิ")
+    return out
+
+
 def popups(fr: list[dict], js: list[int], cap: float = 40) -> set[int]:
     """🚫 ปุ่มกดไลก์/ติดตาม โลโก้ช่องเด้งกลางจอ การ์ดข้อมูล ที่โผล่ระหว่างฉาก → ฉากที่ห้ามใช้ · AI ไม่ตอบ = ข้าม ไม่ทำให้งานช้า"""
     from io import BytesIO
@@ -925,6 +967,13 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     print(f"🌍 ตัดคนพูดหน้ากล้อง/การ์ดตัวหนังสือ {len(fr) - len(keep)}/{len(fr)} ฉาก")
     if len(keep) >= max(20, .25 * len(fr)):
         fr, I, bad = [fr[i] for i in keep], I[keep], bad[keep]
+    if b.get("comic") and left() > 150:
+        fk = fakes(fr, I)
+        keep = [i for i in range(len(fr)) if not fk[i]]
+        if len(fr) > len(keep) >= max(80, 1.2 * len(want)):
+            fr, I, bad = [fr[i] for i in keep], I[keep], bad[keep]
+        elif fk.any():
+            bad = bad + .1 * fk
     if b["genre"] not in WORLD:
         talk = [(n, x_ - 1, y_ + 1) for n, e in ev_.items() for x_, y_, s_ in e if FACE.search(s_)]  # สารบัญบอกว่าช่วงนี้คนนั่งให้สัมภาษณ์
         keep = [i for i, f in enumerate(fr) if not any(n == f["ep"] and x_ <= f["t"] <= y_ for n, x_, y_ in talk)]
