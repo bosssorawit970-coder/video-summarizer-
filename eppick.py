@@ -631,6 +631,35 @@ def shot_len(video: Path, t: float, most: float = 8.0) -> float:
     return len(a) / fps
 
 
+def prefill(memo: dict, cand: list[list[int]], fr: list[dict]):
+    """⚡ วัดความยาวฉากของผู้เข้ารอบไว้ก่อน ระหว่างรอ AI เลือกภาพ (เดิมมาวัดทีหลัง ~40 วิ) → ฟังก์ชันสั่งหยุด"""
+    import itertools
+    import threading
+    todo = iter(list(dict.fromkeys(j for q in itertools.zip_longest(*cand) for j in q if j is not None and j not in memo and fr[j]["ep"] != PHOTO)))
+    stop, lock = threading.Event(), threading.Lock()
+
+    def work():
+        while not stop.is_set():
+            with lock:
+                j = next(todo, None)
+            if j is None:
+                return
+            try:
+                v = shot_len(fr[j]["video"], fr[j]["t"] + .04)
+            except Exception:
+                continue
+            memo.setdefault(j, v)
+    ts = [threading.Thread(target=work, daemon=True) for _ in range(5)]
+    for t in ts:
+        t.start()
+
+    def end():
+        stop.set()
+        for t in ts:
+            t.join(10)
+    return end
+
+
 # ───────── เลือกฉาก ─────────
 
 def scores(fr: list[dict], see: list[str], lines: list[str], pl: list[list[int]], must: list[list[int]], ev: dict, I=None, T=None) -> np.ndarray:
@@ -1105,9 +1134,12 @@ def run(d: Path, sh: list[dict], urls: list[str], title: str, series: dict | Non
     ks = [k for k, _ in Counter(k for q in nm for k in q).most_common()]
     rf = CC.refs(w, ks, wk / "refs") if w and ks else []
     refs = [{"name": w["chars"][x["k"]]["name"], "img": x["img"]} for x in rf]
+    memo: dict = {}
+    end_ = prefill(memo, cand, fr)
     ai = ai_pick(lines, pl["see"], cand, fr, title, refs, names, min(200, left() * .4), lambda p, m: say(58 + p * .17, "📺 " + m), extra=min(200, max(0, left() * .3)))
     lap("pick", t)
-    t, ban, memo = time.time(), set(), {}
+    end_()
+    t, ban = time.time(), set()
     seg, doubt = assign(S, cand, ai, fr, lens, X, ban=ban, memo=memo)
     sure: dict = {}
     main = {k for k, n in Counter(k for q in nm for k in set(q)).most_common(2) if n >= 5}

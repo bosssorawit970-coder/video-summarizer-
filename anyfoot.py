@@ -1174,9 +1174,12 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     tpl = CHOOSE.format(title=(b["about"] + (f" When: {b['when']}." if b["when"] != "-" else "") + (f" Do not confuse with: {b['beware']}." if b["beware"] != "-" else "")).replace("{", "(").replace("}", ")"),
                         more=C_PICK if b.get("comic") else "",
                         refs="The first sheets hold R tiles: official portraits, proof of who is who: {refs}" if refs else "")
+    memo: dict = {j: f["len"] for j, f in enumerate(fr) if f.get("sure")}
+    end_ = EP.prefill(memo, cand, fr)
     ai = EP.ai_pick(lines, [s + (" (the exact moment is among the candidates)" if at.get(i) or said.get(i) else "") for s, i in zip(see, ids)], cand, fr, title, refs, names, min(200, left() * .45), lambda p, m: say(58 + p * .17, "🌍 " + m), extra=min(120, max(0, left() * .2)), tpl=tpl)
     lap("pick", t)
-    t, ban, memo = time.time(), set(), {}
+    end_()
+    t, ban = time.time(), set()
     for i, k in enumerate(ids):  # สารบัญเห็นทั้งคลิป (รู้ว่าลูกไหนประตูที่เท่าไร) · ภาพนิ่งบอกไม่ได้ → จังหวะที่ชี้ตรงนำหน้า
         if at.get(k):
             pos = {(n, a_): q for q, (n, a_, _) in enumerate(at[k])}
@@ -1193,7 +1196,6 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
             if top and (yes or i not in ai or b.get("comic") and said[k][0][3] == 3):
                 ok_ = [j for j in yes if in_.get(j, 0) >= .10 and not fr[j].get("small")]
                 ai[i] = list(dict.fromkeys(ok_ + (top[:1] + yes[:1] if b.get("comic") and said[k][0][3] == 3 else yes[:1] + top[:1]) + top[1:2] + yes))[:5]
-    memo.update({j: f["len"] for j, f in enumerate(fr) if f.get("sure")})
     none = {i for i in range(len(ids)) if i in ai and not ai[i]}  # AI ดูแล้วไม่มีฉากไหนตรง → เว้นให้ภาพนิ่ง/กราฟิก
     live = [i for i in range(len(ids)) if i not in none]
     if len(live) < 5:
