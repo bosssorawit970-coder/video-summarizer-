@@ -502,14 +502,17 @@ def framed(clip: Path) -> tuple[float, float, float] | None:
 
 
 def _edges(a: np.ndarray) -> tuple[float, float, float, float]:
-    """ขอบดำสนิทตัดคม (ซ้าย ขวา บน ล่าง เป็นสัดส่วนของจอ) · ข้างเดียวก็นับ"""
-    def side(m: np.ndarray) -> float:
+    """ขอบดำสนิทตัดคม (ซ้าย ขวา บน ล่าง เป็นสัดส่วนของจอ) · ข้างเดียวก็นับ · สองข้างเท่ากัน = ขอบแน่ ภาพมืดครึ่งจอก็ยังนับ"""
+    def side(m: np.ndarray) -> tuple[float, float]:
         n, p = m.shape[1], np.percentile(m, 97, axis=0)
         k = next((k for k in range(n) if p[k] > 22), n)
-        if k < 3 or k > n * .5:
-            return 0.0
-        return (k + 1) / n if float((m[:, k + 2:k + 6].mean(1) > 30).mean()) > .45 else 0.0
-    return side(a), side(a[:, ::-1]), side(a.T), side(a[::-1].T)
+        return (0.0, 0.0) if k < 3 or k > n * .5 else ((k + 1) / n, float((m[:, k + 2:k + 6].mean(1) > 30).mean()))
+    out = []
+    for m in (a, a.T):
+        (x, u), (y, v) = side(m), side(m[:, ::-1])
+        lim = .2 if x and y and abs(x - y) < .03 else .45
+        out += [x if u > lim else 0.0, y if v > lim else 0.0]
+    return tuple(out)
 
 
 def unbar(clip: Path) -> tuple[float, float, float] | None:
