@@ -28,16 +28,16 @@ Answer with an empty list when the sound would only be decoration: skin, food fa
 Never: real people dying, being hurt, crying or screaming, gunshots or crashes with real victims, songs or music, sounds nobody could have recorded (say so by leaving it out), anybody just talking.
 "after": the number of the line after which it plays; that line must have just named the thing, be a complete sentence, and not be one of the last two lines. Use 0 (before line 1) only when the first line itself is about that sound.
 Two moments must be different lines at least 2 apart; the second only when it adds something. Most stories deserve 0 or 1.
-Reply JSON only: {{"moments": [{{"after": 2, "sound": "what we hear, plain English, max 10 words", "picture": "what must be visible, max 12 words", "queries": ["2 YouTube searches for a real recording of exactly this, English or original language"], "sure": <1-10 how much viewers would want to hear it>}}]}}"""
+Reply JSON only: {{"moments": [{{"after": 2, "sound": "ONE natural sound from ONE source, plain English, max 8 words, e.g. 'a cat meowing loudly'", "picture": "what must be visible, max 12 words", "queries": ["3 YouTube searches for real video in which the thing is SEEN making this sound (e.g. 'cat meowing loudly close up', 'ship horn blast harbour'), English or original language, never the words 'sound effect'"], "sure": <1-10 how much viewers would want to hear it>}}]}}"""
 
 RANK = """Pick source videos that contain the REAL sound, heard clearly with its picture, for a YouTube Short.
 {wants}
 Prefer: raw footage, official or archive clips, close recordings, short videos. Reject: reactions, tutorials, songs, remixes, AI-made, memes with music on top, compilations with a talking host, "10 hours", slideshows.
-Reply JSON only: {{"picks": [{{"moment": 1, "codes": ["V2", "V5", "V1"]}}]}} best first, max 3 per moment, [] if none looks right."""
+Reply JSON only: {{"picks": [{{"moment": 1, "codes": ["V2", "V5", "V1"]}}]}} best first, max 6 per moment, [] if none looks right."""
 
 JUDGE = """You check short sound clips for a YouTube Short. Wanted sound: {sound}. Wanted picture: {picture}.
 For each candidate you get its code, then its audio, and one sheet of picture tiles (code A = start, B = middle).
-Listen to each. "real": is this clearly the wanted sound, a genuine recording of it, loud enough and recognisable within one second? "voice": is a person talking or singing over it? "music": is music playing over it? "shows": do the tiles show the wanted thing (not a logo, title card, talking host, wall of text)? "good": 1-10, how strong it would feel in the video.
+Listen to each. "real": is this clearly the wanted sound, a genuine recording of it, loud enough and recognisable within one second? "voice": is a person talking or singing over it? "music": is music playing over it? "shows": do the tiles show the wanted thing (not a logo, title card, talking host, wall of text)? "good": 1-10 for the sound alone, ignoring the picture: how clear, clean and strong it is.
 Be strict: a wrong or weak sound is worse than none.
 Reply JSON only: {{"clips": [{{"code": "K1", "heard": "max 8 words", "real": true, "voice": false, "music": false, "shows": true, "good": 8}}]}}"""
 
@@ -55,7 +55,7 @@ def sense(title: str, lines: list[str], ask) -> list[dict]:
             at = int(m.get("after"))
         except (TypeError, ValueError):
             continue
-        qs = [re.sub(r"\s+", " ", str(q)).strip()[:90] for q in m.get("queries") or [] if len(str(q).strip()) > 3][:2]
+        qs = [re.sub(r"\s+", " ", str(q)).strip()[:90] for q in m.get("queries") or [] if len(str(q).strip()) > 3][:3]
         if not 0 <= at <= n - 2 or not qs or _num(m.get("sure")) < 7 or any(abs(o["at"] - at) < 2 for o in out):
             continue
         out.append({"at": at, "sound": str(m.get("sound") or "")[:90], "picture": str(m.get("picture") or "")[:110], "q": qs, "sure": _num(m.get("sure"))})
@@ -95,10 +95,10 @@ def search(ms: list[dict], yt, ask, left) -> None:
     try:
         txt = "\n".join(f"MOMENT {k + 1}: sound: {m['sound']} | picture: {m['picture']}\n" + "\n".join(f"{code[v]} | {seen[v]['t'][:90]} | {seen[v]['ch'][:28]} | {seen[v]['d']:.0f}s | {seen[v]['v']} views" for v in by[k][:12]) for k, m in enumerate(ms))
         for x in ask(RANK.format(wants=txt), min(30, max(12, left()))).get("picks") or []:
-            got[int(_num(x.get("moment"))) - 1] = [back[c] for c in dict.fromkeys(str(c).strip().upper() for c in x.get("codes") or []) if c in back][:3]
+            got[int(_num(x.get("moment"))) - 1] = [back[c] for c in dict.fromkeys(str(c).strip().upper() for c in x.get("codes") or []) if c in back][:6]
     except Exception as e:
         print("🔊 AI เลือกคลิปเสียงไม่ได้ ใช้อันดับค้นหา:", str(e)[:90])
-        got = {k: by[k][:2] for k in by}
+        got = {k: by[k][:4] for k in by}
     for k, m in enumerate(ms):
         m["urls"] = [(f"https://www.youtube.com/watch?v={v}", seen[v]["t"]) for v in got.get(k) or []]
 
@@ -123,6 +123,15 @@ def tight(c: dict) -> dict:
     a = 0 if a <= 3 else a - 2
     e = next((k for k in range(a + 12, len(on) - 6) if not any(on[k:k + 6])), len(on))
     return {**c, "s": round(c["s"] + a * .05, 2), "len": round(float(min(3.4, max(1.6, (e - a) * .05 + .25))), 2)}
+
+
+def still(f: Path, s: float, n: float) -> bool:
+    """ภาพนิ่งแปะเสียง (ไม่ใช่คลิปที่เห็นของจริงขยับ) → ให้คลิปที่ภาพขยับมาก่อน"""
+    import subprocess
+    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{s:.2f}", "-t", f"{n:.2f}", "-i", str(f), "-an", "-vf", "fps=4,scale=64:36,format=gray", "-f", "rawvideo", "-"], capture_output=True, timeout=30).stdout
+    a = np.frombuffer(r, np.uint8).astype(np.float32)
+    a = a[:len(a) // 2304 * 2304].reshape(-1, 2304)
+    return len(a) > 2 and float(np.abs(np.diff(a, axis=0)).mean()) < .8
 
 
 def judge(m: dict, cs: list[dict], wd: Path, gem, cap: float) -> dict | None:
@@ -150,8 +159,9 @@ def judge(m: dict, cs: list[dict], wd: Path, gem, cap: float) -> dict | None:
         if not 0 <= k < len(cs):
             continue
         ok = x.get("real") is True and x.get("voice") is not True and x.get("music") is not True and _num(x.get("good")) >= 7
-        v = _num(x.get("good")) + (1.5 if x.get("shows") is True else 0) + 2 * (cs[k]["fit"] or 0)
-        print(f"   🔊 {'✓' if ok else '✗'} {cs[k]['title'][:34]} {cs[k]['s']:.1f} วิ · {str(x.get('heard') or '')[:50]} · {_num(x.get('good')):.0f}/10" + ("" if x.get("shows") is True else " · ภาพไม่ตรง"))
+        st = ok and still(cs[k]["f"], cs[k]["s"], cs[k]["len"])
+        v = _num(x.get("good")) + (1.5 if x.get("shows") is True else 0) + 2 * (cs[k]["fit"] or 0) - (1.6 if st else 0)
+        print(f"   🔊 {'✓' if ok else '✗'} {cs[k]['title'][:34]} {cs[k]['s']:.1f} วิ · {str(x.get('heard') or '')[:50]} · {_num(x.get('good')):.0f}/10" + ("" if x.get("shows") is True else " · ภาพไม่ตรง") + (" · ภาพนิ่ง" if st else ""))
         if ok and (best is None or v > best[0]):
             best = (v, {**cs[k], "pic": x.get("shows") is True})
     return best and best[1]
@@ -172,47 +182,54 @@ def run(title: str, lines: list[str], folder: Path, wd: Path, get, ask, gem, yt,
     search(ms, yt, ask, left)
     wd.mkdir(parents=True, exist_ok=True)
     got: dict[str, str] = {}
-    want = list(dict.fromkeys(u for r in range(3) for m in ms for u, _ in m["urls"][r:r + 1]))[:5]
-    ex = ThreadPoolExecutor(3)
-
-    def load(u):
-        got[u] = get(u)
-    fs = [ex.submit(load, u) for u in want if left() > 40]
-    wait(fs, timeout=max(1, min(70, left() - 55)))
-    ex.shutdown(wait=False, cancel_futures=True)
-    for u, f in zip(want, fs):
-        if f.done() and not f.cancelled() and f.exception():
-            print("🔊 โหลดคลิปเสียงไม่ได้:", str(f.exception())[:80])
     items, notes, used = [], [], set()
-    for k, m in enumerate(ms):
+
+    def load(us: list[str], cap: float) -> None:
+        ex = ThreadPoolExecutor(3)
+
+        def one(u):
+            got[u] = get(u)
+        fs = [ex.submit(one, u) for u in us]
+        wait(fs, timeout=max(1, cap))
+        ex.shutdown(wait=False, cancel_futures=True)
+        for f in fs:
+            if f.done() and not f.cancelled() and f.exception():
+                print("🔊 โหลดคลิปเสียงไม่ได้:", str(f.exception())[:80])
+
+    def pick(k: int, m: dict, us: list[tuple[str, str]]) -> dict | None:
         cs = []
-        for u, t in m["urls"]:
+        for u, t in us:
             if u not in got or left() < 25:
                 continue
             try:
-                for c in RS.find(folder / got[u], m["sound"], wd / f"f{k}", most=4)[:3]:
-                    if (got[u], c["s"]) not in used:
-                        cs.append({**c, "f": folder / got[u], "src": got[u], "url": u, "title": t})
+                cs += [{**c, "f": folder / got[u], "src": got[u], "url": u, "title": t} for c in RS.find(folder / got[u], m["sound"], wd / f"f{k}", most=4)[:3]]
             except Exception as e:
                 print("🔊 ฟังคลิปนี้ไม่ได้:", str(e)[:80])
-        cs = sorted(cs, key=lambda c: -(c["fit"] if c["fit"] is not None else -1))[:8]
         same: list[dict] = []
-        for c in map(tight, cs):
+        for c in map(tight, sorted(cs, key=lambda c: -(c["fit"] if c["fit"] is not None else -1))[:9]):
             if not any(c["src"] == q["src"] and abs(c["s"] - q["s"]) < .8 for q in same) and (c["src"], c["s"]) not in used:
                 same.append(c)
-        cs = same[:7]
-        if not cs or left() < 12:
-            print(f"🔊 ไม่เจอเสียง “{m['sound']}”")
-            continue
+        if not same or left() < 12:
+            return None
         try:
-            b = judge(m, cs, wd, gem, min(50, left()))
+            return judge(m, same[:7], wd, gem, min(50, left()))
         except Exception as e:
             print("🔊 ให้ AI ฟังตรวจไม่ได้ → ไม่ใส่ (กันเสียงผิด):", str(e)[:90])
+            return None
+    n1 = 3 if len(ms) == 1 else 2
+    load(list(dict.fromkeys(u for m in ms for u, _ in m["urls"][:n1])), min(70, left() - 60))
+    for k, m in enumerate(ms):
+        b = pick(k, m, m["urls"][:n1])
+        if not b and len(m["urls"]) > n1 and left() > 70:  # รอบแรกไม่ใช่ → ลองคลิปถัดไปอีกรอบเดียว
+            print(f"🔊 รอบแรกยังไม่ใช่ ลองคลิปอื่นของ “{m['sound']}”")
+            load([u for u, _ in m["urls"][n1:n1 + 3]], min(45, left() - 50))
+            b = pick(k, m, m["urls"][n1:n1 + 3])
+        if not b:
+            print(f"🔊 ไม่เจอเสียง “{m['sound']}” ที่ใช้ได้จริง → ไม่ใส่")
             continue
-        if b:
-            used.add((b["src"], b["s"]))
-            items.append({"at": m["at"], "src": b["src"], "url": b["url"], "s": b["s"], "len": b["len"], "gain": 0, "pic": b["pic"], "title": b["title"][:80]})
-            notes.append({"sound": m["sound"], "title": b["title"]})
+        used.add((b["src"], b["s"]))
+        items.append({"at": m["at"], "src": b["src"], "url": b["url"], "s": b["s"], "len": b["len"], "gain": 0, "pic": b["pic"], "title": b["title"][:80]})
+        notes.append({"sound": m["sound"], "title": b["title"]})
     keep = {o["src"] for o in items}
     for u, n in got.items():  # คลิปที่โหลดมาแต่ไม่ได้ใช้ → ลบ ไม่ให้รกในหน้าเลือกเสียง
         if n not in keep and n.startswith("real_"):
