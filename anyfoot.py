@@ -177,16 +177,26 @@ def _parts(blocks: list[list[int]], sh: list[dict], most: int = 9) -> list[list[
     return out[:16]
 
 
-def _ai(pr: str, cap: float) -> dict:
+def _ai(pr: str, cap: float, patient: float = 0) -> dict:
     """ถาม AI เป็นตัวหนังสือ: Gemini ก่อน · โควตาหมด/ไม่ตอบ → AI ในคอม (ช้ากว่า แต่โหมดนี้ไม่ตายเพราะโควตา)"""
     t0 = time.time()
-    if time.time() > _OUT[0]:
+    for again in (False, True):
+        if again:  # ⏳ โควตาต่อนาทีเต็ม: รอให้กลับมา (~1 นาที) แล้วถามใหม่ ได้แผนครบกว่าและเร็วกว่าต่อคิว AI ในคอม · patient = ยอมรอกี่วิ
+            w = EP._FULL["until"] - time.time()
+            if not 0 < w <= patient or _OUT[0] > time.time():
+                break
+            time.sleep(w + 1 + (hash(pr) % 40) / 10)
+            t0 = time.time()
+        if time.time() <= _OUT[0]:
+            break
         try:
             return EP._gem(pr, None, min(cap, 40))
         except Exception as e:
-            if "429" in str(e) or "โควตา" in str(e):
-                _OUT[0] = time.time() + 240  # โควตาหมด: 4 นาทีนี้ไม่ต้องรอ Gemini อีก
-            print("🌍 Gemini ไม่ตอบ ใช้ AI ในคอมแทน:", str(e)[:80])
+            full = "429" in str(e) or "โควตา" in str(e)
+            if full and again:
+                _OUT[0] = time.time() + 240  # รอแล้วยังเต็ม = โควตาทั้งวันหมด: 4 นาทีนี้ไม่ต้องรอ Gemini อีก
+            if again or not full or not patient:
+                print("🌍 Gemini ไม่ตอบ ใช้ AI ในคอมแทน:", str(e)[:80])
     import eyes as EY
     with _ONE:
         if time.time() - t0 > cap:  # รอคิว AI ในคอมจนหมดเวลาแล้ว (โควตา Gemini เต็ม เคยรอ 226 วิ)
@@ -224,7 +234,7 @@ def other_match(result: str, title: str) -> bool:
 def brief(title: str, texts: list[str], cap: float = 45) -> dict:
     s = "\n".join(texts)
     s = s if len(s) < 9000 else s[:5500] + "\n...\n" + s[-3000:]
-    d = _ai(BRIEF.format(title=title or "-", script=s), cap)
+    d = _ai(BRIEF.format(title=title or "-", script=s), cap, patient=85)
     d["about"] = str(d.get("about") or title)[:400]
     d["result"] = str(d.get("result") or "")[:120]
     for k in ("when", "beware", "lang"):
@@ -265,7 +275,7 @@ def plan(b: dict, blocks: list[list[int]], sh: list[dict], cap: float = 150) -> 
             if left < 8 or _ == 2 and left < cap * .5:
                 break
             try:
-                raw = _ai(pr, min(left, 50))
+                raw = _ai(pr, min(left, 50), patient=max(0, left - 45))
                 d = _shape(raw)
                 see = {int(x["id"]): str(x.get("see") or "")[:160] for x in d.get("lines") or [] if str(x.get("id")).isdigit()}
                 if len(set(see) & set(ids)) < .6 * len(ids) and len(see) == len(ids):  # AI นับเลขประโยคใหม่จาก 1 → เรียงตามลำดับเดิม
