@@ -501,6 +501,85 @@ def framed(clip: Path) -> tuple[float, float, float] | None:
     return ((1 - min(z)) / 2, (1 - min(z)) / 2, min(z)) if max(z) - min(z) < .06 and min(z) >= .6 else None
 
 
+def _edges(a: np.ndarray) -> tuple[float, float, float, float]:
+    """ขอบดำสนิทตัดคม (ซ้าย ขวา บน ล่าง เป็นสัดส่วนของจอ) · ข้างเดียวก็นับ"""
+    def side(m: np.ndarray) -> float:
+        n, p = m.shape[1], np.percentile(m, 97, axis=0)
+        k = next((k for k in range(n) if p[k] > 22), n)
+        if k < 3 or k > n * .5:
+            return 0.0
+        return (k + 1) / n if float((m[:, k + 2:k + 6].mean(1) > 30).mean()) > .45 else 0.0
+    return side(a), side(a[:, ::-1]), side(a.T), side(a[::-1].T)
+
+
+def unbar(clip: Path) -> tuple[float, float, float] | None:
+    """ช็อตที่ตัดแล้วยังมีขอบดำข้างใดข้างหนึ่ง (ช่องคอมมิก/ภาพนิ่งที่คลิปต้นทางวางเยื้อง)
+    → กรอบที่ตัดออก · ตัดแล้วภาพแตก = เติมพื้นเบลอแทนสีดำในไฟล์เดิมเลย (คืน None)"""
+    import subprocess
+    from io import BytesIO
+    from PIL import Image
+    d, got = float(P.probe(clip)["duration"] or 0), []
+    for t in (.04, .27, .5, .73, .95):
+        b = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{d * t:.2f}", "-i", str(clip), "-frames:v", "1", "-vf", "scale=320:180", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "3", "-"], capture_output=True, timeout=20).stdout
+        if b:
+            with Image.open(BytesIO(b)) as im:
+                got.append(_edges(np.asarray(im.convert("L"), np.float32)))
+    if len(got) < 3:
+        return None
+    l, r, t, b = (max(v) + .004 if sum(x > 0 for x in v) * 2 > len(v) else 0.0 for v in zip(*got))
+    w, h = 1 - l - r, 1 - t - b
+    s = min(w, h)
+    if s > .985 or min(w, h) < .3:
+        return None
+    if s >= .66:
+        return l + (w - s) / 2, t + (h - s) * .4, s
+    tmp = clip.with_name(clip.stem + "_ub.mp4")
+    try:
+        P.run(["ffmpeg", "-y", "-v", "error", "-i", str(clip), "-filter_complex",
+               f"[0:v]crop=iw*{w:.4f}:ih*{h:.4f}:iw*{l:.4f}:ih*{t:.4f},split[a][b];[a]scale=320:180:force_original_aspect_ratio=increase,crop=320:180,boxblur=12:2,eq=brightness=-.12,scale=1280:720[g];"
+               "[b]scale=1280:720:force_original_aspect_ratio=decrease[f];[g][f]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[v]", "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", str(tmp)], timeout=60)
+        tmp.replace(clip)
+        P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{d * .4:.2f}", "-i", str(clip), "-frames:v", "1", "-vf", "scale=640:-2", str(clip.with_suffix(".png"))])
+    finally:
+        tmp.unlink(missing_ok=True)
+    return None
+
+
+POPUP = """Every numbered tile is one frame cut from somebody's YouTube video. The frames will be reused as plain footage, so nothing the uploader added on top may remain.
+List the codes of the tiles where you can see:
+- like / subscribe / share / bell buttons, a social media handle, a pop-up banner or an advert;
+- the logo or name of a YouTube channel as a large card or box over the picture;
+- an information card made by the uploader: typed facts, a profile, a list, a ranking, a quiz (more text than picture);
+- an end screen with thumbnails of other videos.
+These are fine, do not list them: speech balloons, caption boxes, titles and lettering that belong to a comic, signs inside the scene, a tiny faint watermark in a corner.
+Reply JSON only: {"bad": ["T3", "T18"]}"""
+
+
+def popups(fr: list[dict], js: list[int], cap: float = 40) -> set[int]:
+    """🚫 ปุ่มกดไลก์/ติดตาม โลโก้ช่องเด้งกลางจอ การ์ดข้อมูล ที่โผล่ระหว่างฉาก → ฉากที่ห้ามใช้ · AI ไม่ตอบ = ข้าม ไม่ทำให้งานช้า"""
+    from io import BytesIO
+    import footage as FT
+    t0, tl = time.time(), [(j, b) for j in dict.fromkeys(js) for b in fr[j].get("peek") or []]
+    back = {f"T{k + 1}": j for k, (j, _) in enumerate(tl)}
+    tiles = [{"code": f"T{k + 1}", "img": BytesIO(b)} for k, (_, b) in enumerate(tl)]
+
+    def one(g: list) -> set[int]:
+        try:
+            d = EP._gem(POPUP, FT._sheets(g), max(8, cap - (time.time() - t0)), each=20)
+            return {back[c] for c in (str(v).strip().upper() for v in d.get("bad") or []) if c in back}
+        except Exception as e:
+            print("🚫 ตรวจปุ่ม/การ์ดของช่องอื่นไม่ได้หนึ่งชุด:", str(e)[:100])
+            return set()
+    with ThreadPoolExecutor(5) as ex:
+        out = set().union(*ex.map(one, [tiles[k:k + 60] for k in range(0, len(tiles), 60)]))
+    if len(out) > .4 * len(set(js)):  # ตอบว่าเสียเกือบครึ่ง = AI เข้าใจผิด
+        print(f"🚫 AI บอกว่ามีของช่องอื่นทับ {len(out)} ฉาก มากผิดปกติ ไม่เชื่อ")
+        return set()
+    if out:
+        print(f"🚫 เจอปุ่มติดตาม/โลโก้/การ์ดของช่องอื่นทับ {len(out)} ฉาก → เปลี่ยนฉาก · {time.time() - t0:.0f} วิ")
+    return out
+
+
 def bars(img, box) -> tuple[float, float, float] | None:
     """ฉากเก่า 4:3 / ภาพเล็กกลางจอ ที่ปนอยู่ในคลิปจอกว้าง → กรอบที่ตัดขอบดำออก (ตรวจทีละฉาก) · ไม่มีขอบ = กรอบเดิม"""
     from PIL import Image
@@ -954,6 +1033,11 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         with ThreadPoolExecutor(6) as ex:
             for (i, j, a_), dirty in zip(js, ex.map(lambda q: EP._texty(fr[q[1]], q[2], not b.get("comic")), js)):
                 fr[j]["clean"] = not dirty
+        if left() > 120 and b["genre"] not in ("sports", "game"):
+            for j in popups(fr, [j for _, j, _ in js if fr[j].get("clean")]):
+                fr[j]["clean"] = False
+        for f in fr:
+            f.pop("peek", None)
         dirt = {j for g in seg for j, _ in g if fr[j].get("clean") is False}
         if not dirt:
             break
@@ -1014,7 +1098,13 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
                 if q:
                     j, o_ = seg[i][0][0], fr[seg[i][0][0]].get("box") or (0.0, 0.0, 1.0)
                     if o_[2] * q[2] >= .5:
-                        EP.cut([(0, seg[i][0][1])], [{**fr[j], "box": (o_[0] + o_[2] * q[0], o_[1] + o_[2] * q[1], o_[2] * q[2])}], out)
+                        fr[j] = {**fr[j], "box": (o_[0] + o_[2] * q[0], o_[1] + o_[2] * q[1], o_[2] * q[2])}
+                        EP.cut(seg[i], fr, out)
+                q = unbar(out)
+                j, o_ = seg[i][0][0], fr[seg[i][0][0]].get("box") or (0.0, 0.0, 1.0)
+                if q and o_[2] * q[2] >= .5:
+                    fr[j] = {**fr[j], "box": (o_[0] + o_[2] * q[0], o_[1] + o_[2] * q[1], o_[2] * q[2])}
+                    EP.cut(seg[i], fr, out)
             return out.name
         except Exception as e:
             print(f"🌍 ตัดฉากของช็อต {ids[live[i]] + 1} ไม่ได้:", str(e)[:100])

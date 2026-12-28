@@ -848,6 +848,7 @@ def _texty(f: dict, d: float, words: bool = True) -> bool:
                 im = im.convert("RGB")
                 if not 14 <= float(np.asarray(im.convert("L")).mean()) <= 249:  # จอดำ/ขาวล้วนกลางฉาก
                     return True
+                f.setdefault("peek", []).append(b)
                 if words and (_has_text(im.convert("L")) or _has_text(np.asarray(im).max(2))):
                     return True
         except Exception:
