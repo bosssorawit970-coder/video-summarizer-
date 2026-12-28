@@ -546,13 +546,14 @@ def unbar(clip: Path) -> tuple[float, float, float] | None:
 
 
 POPUP = """Every numbered tile is one frame cut from somebody's YouTube video. The frames will be reused as plain footage, so nothing the uploader added on top may remain.
-List the codes of the tiles where you can see:
+"bad": the codes of the tiles where you can see:
 - like / subscribe / share / bell buttons, a social media handle, a pop-up banner or an advert;
-- the logo or name of a YouTube channel as a large card or box over the picture;
+- the logo or name of a YouTube channel as a large card or box in the middle of the picture;
 - an information card made by the uploader: typed facts, a profile, a list, a ranking, a quiz (more text than picture);
 - an end screen with thumbnails of other videos.
-These are fine, do not list them: speech balloons, caption boxes, titles and lettering that belong to a comic, signs inside the scene, a tiny faint watermark in a corner.
-Reply JSON only: {"bad": ["T3", "T18"]}"""
+"mark": the codes of the tiles whose only fault is a small channel name or watermark near a corner. Never put these in "bad".
+Fine, in neither list: speech balloons, caption boxes, covers, titles and lettering that belong to a comic, signs inside the scene.
+Reply JSON only: {"bad": ["T3", "T18"], "mark": ["T7"]}"""
 
 
 FAKE = """Every numbered tile is one frame from YouTube videos that retell the stories of published comics.
@@ -603,12 +604,22 @@ def popups(fr: list[dict], js: list[int], cap: float = 40) -> set[int]:
     import footage as FT
     t0, tl = time.time(), [(j, b) for j in dict.fromkeys(js) for b in fr[j].get("peek") or []]
     back = {f"T{k + 1}": j for k, (j, _) in enumerate(tl)}
-    tiles = [{"code": f"T{k + 1}", "img": BytesIO(b)} for k, (_, b) in enumerate(tl)]
+
+    def seen(j: int, b: bytes) -> BytesIO:  # เห็นเท่าที่จะขึ้นในคลิปจริง (ตัดโลโก้มุมจอออกแล้ว)
+        from PIL import Image
+        q, o = fr[j].get("box"), BytesIO()
+        if not q:
+            return BytesIO(b)
+        with Image.open(BytesIO(b)) as im:
+            im.crop((int(im.width * q[0]), int(im.height * q[1]), int(im.width * (q[0] + q[2])), int(im.height * (q[1] + q[2])))).convert("RGB").save(o, "JPEG", quality=88)
+        return BytesIO(o.getvalue())
+    tiles = [{"code": f"T{k + 1}", "img": seen(j, b)} for k, (j, b) in enumerate(tl)]
 
     def one(g: list) -> set[int]:
         try:
             d = EP._gem(POPUP, FT._sheets(g), max(8, cap - (time.time() - t0)), each=20)
-            return {back[c] for c in (str(v).strip().upper() for v in d.get("bad") or []) if c in back}
+            mk = {str(v).strip().upper() for v in d.get("mark") or []}
+            return {back[c] for c in (str(v).strip().upper() for v in d.get("bad") or []) if c in back and c not in mk}
         except Exception as e:
             print("🚫 ตรวจปุ่ม/การ์ดของช่องอื่นไม่ได้หนึ่งชุด:", str(e)[:100])
             return set()
@@ -1031,7 +1042,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     if b.get("comic"):  # เรื่องจากคอมมิก: หน้าคอมมิกจริงมาก่อนภาพหนัง/ภาพเหมือนจริง (ยกเว้นประโยคที่พูดถึงหนัง) · หน้าเล็กบนพื้นเบลอไว้หลังสุด
         q_ = SM.eye_text(C_REAL + C_LIVE)
         g_ = I @ q_.T
-        live_ = np.clip((g_[:, len(C_REAL):].max(1) - g_[:, :len(C_REAL)].max(1)) * 2 + .02, 0, .12)
+        live_ = np.clip((g_[:, len(C_REAL):].max(1) - g_[:, :len(C_REAL)].max(1)) * 4 + .04, 0, .3)
         with ThreadPoolExecutor(6) as ex:
             thin_ = np.array([.08 if v < .5 else 0 for v in ex.map(lambda f: spread(f["img"]), fr)], np.float32)
         for f, v in zip(fr, thin_):
