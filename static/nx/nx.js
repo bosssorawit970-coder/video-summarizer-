@@ -105,7 +105,7 @@ function build() {
     <button type="button" class="nxLine" id="nxShare" style="margin-top:8px" hidden>แชร์ / บันทึกลงคลังภาพ</button><div class="nxHint" id="nxWarn" style="margin:12px 4px 0"></div><div class="nxMore" id="nxDoneM"></div></div>`));
   more("#nxDoneM", [["เปลี่ยนเพลง", ["#mixBox"]], ["ชื่อคลิป คำอธิบาย แท็ก", ["#postBox"]], ["ภาพปก", ["#thumbBox"]], ["ตรวจคลิปก่อนอัป", ["#doneQc", "#rvBox"]],
     ["ทำเวอร์ชัน Facebook", ["#fbBox"]], ["ส่งเข้า CapCut", ["#ccBox"]], ["แพ็กเกม + Shorts", ["#gpBox"]]]);
-  q("#nxDoneM").prepend(el(`<section id="nxRlS"><button type="button">ใส่เสียงจริงจากลิงก์</button></section>`));
+  q("#nxDoneM").prepend(el(`<section id="nxRlS"><button type="button">ใส่เสียงจริง</button></section>`));
   q("#nxRlS button").onclick = () => { q("#outVid").pause(); rlOpen(); };
   q("#nxDoneM").append(el(`<section id="nxTl"><button type="button">ตัดต่อละเอียดบนไทม์ไลน์</button></section>`), el(`<section id="nxAllSc"><button type="button">แก้ทุกอย่างรายฉาก</button></section>`),
     el(`<section><button type="button" class="repBtn">ก๊อปรายงานส่ง Claude</button></section>`));
@@ -635,16 +635,17 @@ function rlPaint(keep) {
       </div><div class="rlBot"><button type="button" class="nxAlt" data-k="ok">${rl.k < 0 ? "ใส่จุดนี้" : "ใช้ค่านี้"}</button></div>`;
     q(".rlMid", R).scrollTop = keep ? y : 0; if (!keep) { const a = q('.rlAt [aria-pressed="true"]', R); if (a) a.parentElement.scrollTop = Math.max(0, a.offsetTop - a.parentElement.offsetTop - 50); } return;
   }
-  R.innerHTML = `${top("เสียงจริงจากลิงก์", "x", "ปิด")}<div class="rlMid">
+  R.innerHTML = `${top("เสียงจริงในคลิป", "x", "ปิด")}<div class="rlMid">
     ${rl.st?.status === "error" ? `<div class="nxNote">${h(rl.st.message)}</div>` : ""}
     ${rl.items.length ? `<div class="rlLb">เสียงที่ใส่ในคลิปนี้</div>${rl.items.map((o, i) => `<div class="rlIt"><button type="button" data-e="${i}"><b>${h(rlWhere(o.at))}</b><small>ยาว ${o.len.toFixed(1)} วิ แตะเพื่อฟัง/แก้</small></button><button type="button" data-d="${i}" aria-label="ลบเสียงจุดที่ ${i + 1}">ลบ</button></div>`).join("")}` : ""}
-    <div class="rlLb">${rl.items.length ? "เพิ่มเสียงอีกจุด" : "เอาเสียงจากคลิปไหน"}</div>
+    ${rl.items.length || JSON.parse(rl.was).length ? "" : `<button type="button" class="nxMain" data-k="auto"${w ? " disabled" : ""}>${w && rl.go ? h(rl.st.message || "กำลังทำ") : "หาเสียงจริงให้เอง"}</button><div class="nxHint" role="status" style="margin-top:8px">${rl.st?.op === "auto" && rl.st.status === "done" ? h(rl.st.message) : "AI อ่านบท หาคลิปที่มีเสียงนั้นจริง แล้วแทรกให้ ราว 1 ถึง 3 นาที"}</div>`}
+    <div class="rlLb">${rl.items.length ? "เพิ่มเสียงอีกจุด" : "หรือเลือกคลิปเอง"}</div>
     ${rl.srcs.map(x => `<button type="button" class="rlSrc" data-src="${x.src}" aria-pressed="${!rl.url && x.src === rl.src}">${h(x.title)}</button>`).join("")}
-    <input type="url" id="rlUrl" inputmode="url" autocomplete="off" placeholder="หรือวางลิงก์อื่น" value="${h(rl.url)}">
+    <input type="url" id="rlUrl" inputmode="url" autocomplete="off" placeholder="${rl.srcs.length ? "หรือวางลิงก์อื่น" : "วางลิงก์คลิป"}" value="${h(rl.url)}">
     <input type="text" id="rlWant" maxlength="80" placeholder="อยากได้เสียงอะไร เช่น เสียงคำราม" value="${h(rl.want)}">
     <button type="button" class="nxLine" data-k="find"${w ? " disabled" : ""}>หาเสียงในคลิปนี้</button>
-    ${w ? `<div class="nxHint" role="status">${h(rl.st.message || "กำลังทำ")}</div>` : F ? F.items.length ? `<div class="rlLb">ช่วงที่น่าจะใช่ แตะเพื่อฟัง</div><div class="rlFx">${F.items.map((x, i) => `<button type="button" data-f="${i}"><b>${rlFmt(x.s)}</b><small>${x.len.toFixed(1)} วิ</small></button>`).join("")}</div>` : `<div class="nxHint">ไม่เจอช่วงเสียงที่ใช้ได้ในคลิปนี้</div>` : ""}
-    </div>${dirty || w && rl.go ? `<div class="rlBot"><button type="button" class="nxMain" data-k="go"${w ? " disabled" : ""}>${w ? h(rl.st.message || "กำลังทำ") : "ใส่ลงคลิป"}</button><div class="nxHint">ราว 1 นาที เสียงพากย์เดิม ไม่เสียเครดิต</div></div>` : ""}`;
+    ${w && !(rl.go && !rl.items.length) ? `<div class="nxHint" role="status">${h(rl.st.message || "กำลังทำ")}</div>` : F ? F.items.length ? `<div class="rlLb">ช่วงที่น่าจะใช่ แตะเพื่อฟัง</div><div class="rlFx">${F.items.map((x, i) => `<button type="button" data-f="${i}"><b>${rlFmt(x.s)}</b><small>${x.len.toFixed(1)} วิ</small></button>`).join("")}</div>` : `<div class="nxHint">ไม่เจอช่วงเสียงที่ใช้ได้ในคลิปนี้</div>` : ""}
+    </div>${dirty || w && rl.go && rl.items.length ? `<div class="rlBot"><button type="button" class="nxMain" data-k="go"${w ? " disabled" : ""}>${w ? h(rl.st.message || "กำลังทำ") : "ใส่ลงคลิป"}</button><div class="nxHint">ราว 1 นาที เสียงพากย์เดิม ไม่เสียเครดิต</div></div>` : ""}`;
   q(".rlMid", R).scrollTop = y;
 }
 function rlWatch() {
@@ -655,8 +656,8 @@ function rlWatch() {
     const go = rl.go; rl.st = r.st; rl.srcs = r.srcs;
     if (r.st?.status === "working") { if (!rl.ed && !["rlUrl", "rlWant"].includes(document.activeElement?.id)) rlPaint(); return rlWatch(); }
     rl.go = false;
-    if (go && r.st?.status === "done") { rlClose(); return openJob(id); }
-    if (!go && r.st?.status === "done" && r.found) { rl.found = r.found; rl.src = r.found.src; rl.url = ""; }
+    if (go && r.st?.status === "done" && r.st.op !== "auto") { rlClose(); return openJob(id); }
+    if (!go && r.st?.status === "done" && r.st.op === "find" && r.found) { rl.found = r.found; rl.src = r.found.src; rl.url = ""; }
     if (!rl.ed) rlPaint();
   }, 1500);
 }
@@ -671,9 +672,10 @@ async function rlTap(e) {
   if (D.f) { if (rl.items.length >= 6) return alert("ใส่ได้ไม่เกิน 6 จุดต่อคลิป"); const x = rl.found.items[+D.f]; rl.k = -1; rl.ed = {at: rl.items.some(i => !i.at) ? 1 : 0, src: rl.found.src, url: rl.found.url, title: rl.found.title, s: x.s, len: x.len, gain: 0, pic: true}; return rlPaint(); }
   if (D.n) { const v = +D.v; o[D.n] = +(D.n === "s" ? Math.max(0, o.s + v) : Math.min(8, Math.max(.8, o.len + v))).toFixed(2); return rlPaint(true); }
   if (D.g) { if (D.g === "cx") { if (D.v === "") delete o.cx; else o.cx = +D.v; } else if (D.g === "pic") o.pic = D.v === "1"; else o[D.g] = +D.v; return rlPaint(true); }
-  const post = async (body, go) => { try { await jpost(`/api/jobs/${rl.id}/real`, body); rl.st = {status: "working", message: go ? "เริ่มแทรกเสียง" : "เริ่มหาเสียง"}; rl.go = go; rlPaint(); rlWatch(); } catch (er) { alert(er.message); } };
+  const post = async (body, go) => { try { await jpost(`/api/jobs/${rl.id}/real`, body); rl.st = {status: "working", message: go && rl.items.length ? "เริ่มแทรกเสียง" : "กำลังหาเสียง"}; rl.go = go; rlPaint(); rlWatch(); } catch (er) { alert(er.message); } };
   if (D.k === "find") return post(rl.url.trim() ? {op: "find", url: rl.url.trim(), want: rl.want} : {op: "find", src: rl.src, want: rl.want}, false);
   if (D.k === "go") return post({op: "apply", items: rl.items}, true);
+  if (D.k === "auto") return post({op: "auto"}, true);
 }
 
 // ───────── เลือกภาพที่ไม่แน่ใจ ─────────

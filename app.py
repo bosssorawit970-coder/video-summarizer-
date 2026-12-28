@@ -1310,7 +1310,7 @@ def do_render_story(jid: str) -> None:
             its, nt = ra(out)
             if its:
                 save(jid, real=its)
-                P.TTS_NOTES.append("🔊 ใส่เสียงจริงให้ " + str(len(its)) + " จุด (" + " · ".join(x["title"][:40] for x in nt) + ") แก้/ลบได้ที่ปุ่ม ใส่เสียงจริงจากลิงก์")
+                P.TTS_NOTES.append("🔊 ใส่เสียงจริงให้ " + str(len(its)) + " จุด (" + " · ".join(x["title"][:40] for x in nt) + ") แก้หรือลบได้ที่ปุ่ม ใส่เสียงจริง")
         if j.get("real"):  # 🔊 เสียงจริงจากลิงก์ที่บอสวางไว้ → แทรกให้เหมือนเดิม
             save(jid, progress=97, message="แทรกเสียงจริงจากลิงก์")
             try:
@@ -4772,24 +4772,47 @@ def _real_insert(jid: str, plan: dict, out: Path, say=lambda m: None) -> None:
     save(jid, plan=plan, real=items, real_got=got, **({"overlays": ov} if ov else {}))
 
 
-def _auto_real(jid: str):
-    """🔊 คลิปสั้น: เริ่มหาเสียงจริงของเรื่องนี้เบื้องหลัง → ฟังก์ชันรอผล(ไฟล์คลิป) · None = ไม่ต้องหา
-    หาครั้งเดียวต่องาน: บอสลบออก/แก้เองแล้ว ไม่ใส่กลับมาอีก"""
+def _real_hunt(jid: str, **kw) -> tuple[list, list]:
+    """AI อ่านบทของงานนี้ → หาเสียงจริงที่ตรง (autosnd) → (รายการ, ที่มา)"""
     import anyfoot as AF
     import autosnd as AS
     import eppick as EP
     d, j = job_dir(jid), jobs[jid]
+    plan = j.get("plan") or {}
+    return AS.run(plan.get("title") or j.get("name") or "", [str(s.get("narration") or "") for s in plan.get("scenes") or []], d / "footage", _work(d, "work_autosnd"),
+                  lambda u: _real_get(d, u), lambda q, c: AF._ai(q, c), lambda q, p, c: EP._gem(q, p, c, each=40), AF._yt, **kw)
+
+
+def do_real_auto(jid: str) -> None:
+    """ปุ่มในคลิปที่เสร็จแล้ว: หาเสียงจริงให้เอง → แทรกเลย"""
+    try:
+        if not os.environ.get("GEMINI_API_KEY"):
+            raise RuntimeError("ต้องตั้งค่าคีย์ Gemini ก่อน (AI ต้องฟังเสียงตรวจ)")
+        its, _ = _real_hunt(jid, say=lambda m: save(jid, realst={"status": "working", "message": m}))
+        if not its:
+            save(jid, realst={"status": "done", "message": "ไม่เจอเสียงจริงที่ตรงกับเรื่องนี้ เลยไม่ได้ใส่ ลองวางลิงก์เองได้", "op": "auto"})
+            return
+        save(jid, real=its)
+    except Exception as e:
+        traceback.print_exc()
+        save(jid, realst={"status": "error", "message": P.error_text(e), "op": "auto"})
+        return
+    do_real(jid)
+
+
+def _auto_real(jid: str):
+    """🔊 คลิปสั้น: เริ่มหาเสียงจริงของเรื่องนี้เบื้องหลัง → ฟังก์ชันรอผล(ไฟล์คลิป) · None = ไม่ต้องหา
+    หาครั้งเดียวต่องาน: บอสลบออก/แก้เองแล้ว ไม่ใส่กลับมาอีก"""
+    import autosnd as AS
+    j = jobs[jid]
     r, o, plan = j.get("render_opts") or {}, j.get("opts") or {}, j.get("plan") or {}
     sc = plan.get("scenes") or []
     if not r.get("real_auto") or o.get("longform") or plan.get("product") or j.get("real") is not None or j.get("real_try") or len(sc) < 4 or not os.environ.get("GEMINI_API_KEY"):
         return None
     save(jid, real_try=True)
     t0, stop = time.time(), [False]
-    lines = [str(s.get("narration") or "") for s in sc]
-    title = plan.get("title") or j.get("name") or ""
     ex = ThreadPoolExecutor(1)
-    f = ex.submit(AS.run, title, lines, d / "footage", _work(d, "work_autosnd"), lambda u: _real_get(d, u), lambda q, c: AF._ai(q, c), lambda q, p, c: EP._gem(q, p, c, each=40), AF._yt,
-                  brk=lambda: stop[0])
+    f = ex.submit(_real_hunt, jid, brk=lambda: stop[0])
     ex.shutdown(wait=False)
 
     def result(out: Path) -> tuple[list, list]:
@@ -4845,7 +4868,7 @@ def do_real_find(jid: str, src: str, url: str, want: str) -> None:
 
 
 async def real_api(req: Request):
-    """🔊 เสียงจริงจากลิงก์ (คลิปสั้น): GET = รายการ+คลิปที่มี · POST {op: find, src|url, want} | {op: apply, items}"""
+    """🔊 เสียงจริงจากลิงก์ (คลิปสั้น): GET = รายการ+คลิปที่มี · POST {op: find, src|url, want} | {op: apply, items} | {op: auto}"""
     import realsnd as RS
     jid = req.path_params["jid"]
     j, err = _get(jid)
@@ -4868,6 +4891,12 @@ async def real_api(req: Request):
             return JSONResponse({"error": "วางลิงก์คลิปก่อน"}, status_code=400)
         save(jid, realst={"status": "working", "message": "เริ่มหาเสียง"})
         threading.Thread(target=do_real_find, args=(jid, src, url, str(b.get("want") or "").strip()[:80]), daemon=True).start()
+    elif b.get("op") == "auto":
+        if j.get("real"):
+            return JSONResponse({"error": "คลิปนี้มีเสียงจริงอยู่แล้ว ลบออกก่อนถ้าจะให้หาใหม่"}, status_code=409)
+        shutil.rmtree(d / "real_prev", ignore_errors=True)
+        save(jid, realst={"status": "working", "message": "AI อ่านบทหาจังหวะที่ควรมีเสียงจริง"})
+        threading.Thread(target=do_real_auto, args=(jid,), daemon=True).start()
     elif b.get("op") == "apply":
         items = RS.clean(b.get("items"), len(j["plan"]["scenes"]))
         shutil.rmtree(d / "real_prev", ignore_errors=True)
