@@ -232,6 +232,25 @@ def brief(title: str, texts: list[str], cap: float = 45) -> dict:
     return d
 
 
+def _shape(d) -> dict:
+    """AI บางรุ่นห่อคำตอบซ้อน ({"plan": {...}}) · ส่งเป็นลิสต์ · ใช้ชื่อช่องเพี้ยน → จัดให้เป็น {topic, queries, lines}"""
+    for _ in range(3):
+        if isinstance(d, list):
+            d = next((x for x in d if isinstance(x, dict) and ("queries" in x or "lines" in x)), {"lines": d} if d and isinstance(d[0], dict) else {})
+        if not isinstance(d, dict) or d.get("queries") or d.get("lines"):
+            break
+        d = next((v for v in d.values() if isinstance(v, dict) and ("queries" in v or "lines" in v) or isinstance(v, list) and v and isinstance(v[0], dict)), {k: v for k, v in d.items()} | {"_": 1})
+        if isinstance(d, dict) and "_" in d:
+            break
+    if not isinstance(d, dict):
+        return {}
+    ln, qs = d.get("lines") or [], d.get("queries") or d.get("search") or d.get("search_queries") or []
+    if isinstance(ln, dict):  # {"12": "ภาพ..."} แทนลิสต์
+        ln = [{"id": k, "see": v.get("see") if isinstance(v, dict) else v} for k, v in ln.items()]
+    ln = [{**x, "id": re.sub(r"\D", "", str(x.get("id") or x.get("line") or x.get("n") or "")), "see": x.get("see") or x.get("picture") or x.get("visual") or ""} for x in ln if isinstance(x, dict)]
+    return {**d, "lines": ln, "queries": [qs] if isinstance(qs, str) else [q.get("query") or q.get("q") or "" if isinstance(q, dict) else q for q in qs]}
+
+
 def plan(b: dict, blocks: list[list[int]], sh: list[dict], cap: float = 150) -> list[dict]:
     t0 = time.time()
 
@@ -239,12 +258,12 @@ def plan(b: dict, blocks: list[list[int]], sh: list[dict], cap: float = 150) -> 
         ids, part = blocks[k], None
         pr = PLAN.format(about=b["about"], when=b["when"], beware=b["beware"], lang=b["lang"], k=k + 1, n=len(blocks), more=C_PLAN if b.get("comic") else "",
                          lines="\n".join(f"{i}. {sh[i]['text'][:220]}" for i in ids))
-        for _ in range(2):
+        for _ in range(3):
             left = cap - (time.time() - t0)
-            if left < 8:
+            if left < 8 or _ == 2 and left < cap * .5:
                 break
             try:
-                d = _ai(pr, min(left, 50))
+                d = _shape(_ai(pr, min(left, 50)))
                 see = {int(x["id"]): str(x.get("see") or "")[:160] for x in d.get("lines") or [] if str(x.get("id")).isdigit()}
                 if len(set(see) & set(ids)) < .6 * len(ids) and len(see) == len(ids):  # AI นับเลขประโยคใหม่จาก 1 → เรียงตามลำดับเดิม
                     see = dict(zip(ids, (see[q] for q in sorted(see))))
@@ -756,7 +775,7 @@ def _sec(v) -> float:
     return m[-1] + 60 * (m[-2] if len(m) > 1 else 0) + 3600 * (m[-3] if len(m) > 2 else 0) if m else -1.0
 
 
-def events(b: dict, num: dict[int, dict], cap: float = 95) -> dict[int, list[tuple[float, float, str]]]:
+def events(b: dict, num: dict[int, dict], cap: float = 95, keep: Path | None = None) -> dict[int, list[tuple[float, float, str]]]:
     """Gemini เปิดดูคลิปจากลิงก์ YouTube โดยตรง (ไม่ต้องอัปโหลด) → สารบัญว่านาทีไหนเกิดอะไร · รู้ว่าลูกไหนประตูที่เท่าไร ซึ่งดูภาพนิ่งอย่างเดียวไม่รู้"""
     t0 = time.time()
     use = [n for n, v in num.items() if 40 <= v["dur"] <= 1500][:18]
@@ -765,7 +784,13 @@ def events(b: dict, num: dict[int, dict], cap: float = 95) -> dict[int, list[tup
         if cap - (time.time() - t0) < 12:
             return n, []
         try:
-            d = EP._gem(EVENTS.format(about=b["about"] + (f" The narration also covers: {num[n]['topics'][:300]}. Footage of any of those subjects counts as the same story, answer same: yes." if num[n].get("topics") and b["genre"] not in WORLD else "") + (f" When: {b['when']}." if b["when"] != "-" else "") + (f" Not to be confused with: {b['beware']}." if b["beware"] != "-" else "")), [{"file_data": {"file_uri": f"https://www.youtube.com/watch?v={num[n]['id']}"}}], min(60, cap - (time.time() - t0)), 45, gen={"mediaResolution": "MEDIA_RESOLUTION_LOW"})
+            mem = keep / f"{num[n].get('id')}.json" if keep and num[n].get("id") else None  # หาภาพใหม่ในงานเดิม: ไม่ต้องให้ AI ดูคลิปเดิมซ้ำ (เร็วขึ้น · ไม่เปลืองโควตา)
+            d = json.loads(mem.read_text(encoding="utf-8")) if mem and mem.is_file() else None
+            if not d:
+                d = EP._gem(EVENTS.format(about=b["about"] + (f" The narration also covers: {num[n]['topics'][:300]}. Footage of any of those subjects counts as the same story, answer same: yes." if num[n].get("topics") and b["genre"] not in WORLD else "") + (f" When: {b['when']}." if b["when"] != "-" else "") + (f" Not to be confused with: {b['beware']}." if b["beware"] != "-" else "")), [{"file_data": {"file_uri": f"https://www.youtube.com/watch?v={num[n]['id']}"}}], min(60, cap - (time.time() - t0)), 45, gen={"mediaResolution": "MEDIA_RESOLUTION_LOW"})
+                if mem and d.get("events"):
+                    keep.mkdir(parents=True, exist_ok=True)
+                    mem.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
             num[n]["same"], num[n]["talk"] = str(d.get("same") or "").lower(), d.get("talk") is True
             num[n]["made"] = d.get("made") is True
             num[n]["ads"] = 2 if d.get("ads") is True or d.get("vertical") is True or num[n]["made"] and b["genre"] not in ("anime", "game") else 1 if d.get("subs") is True else 0
@@ -905,7 +930,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         import narr as NR
         heard = NR.Heard({n: v for n, v in num.items() if v.get("mine") or not re.search(r"[\u0e00-\u0e7f]{4}", v["title"])}, store, wk / "wav")  # คลิปเล่าเรื่องของช่องไทยด้วยกัน: ไม่ตามภาพเขาทีละประโยค
     evx = ThreadPoolExecutor(1)  # ดูสารบัญเหตุการณ์คู่ไปกับการโหลด
-    evf = evx.submit(events, b, num)
+    evf = evx.submit(events, b, num, 95, d / "any_ev")
     evx.shutdown(wait=False)
     vids = EP.download([(n, v["id"]) for n, v in num.items()], store, wk / "dl", lambda p, m: say(14 + p * .2, "🌍 " + m.replace("ตอน", "คลิป")), min(260, left() * .4), look)
     lap("load", t)
