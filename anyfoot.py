@@ -39,6 +39,7 @@ Answer JSON only, in English:
 "about": "one sentence: exactly what this video is about, with the full names, teams, competition, title, year",
 "entities": ["the main people / teams / places / works, official English spelling (add the original-language name when not English)"],
 "result": "only for a sports match: the final score exactly as the script says, written like 'Arsenal 3-2 Manchester United' (score order must match the team order), '' otherwise",
+"art": "comic when the story comes from printed comics, manga, manhwa or webtoons so its real pictures are comic pages; none for an anime, film, series, game or real events",
 "when": "exact date, season or era the events belong to ('' if timeless)",
 "beware": "what could be confused with it (another match of the same teams, a namesake, a remake, a video game version), '' if nothing",
 "lang": "language in which original footage of this is mostly uploaded"}}"""
@@ -49,7 +50,7 @@ When: {when} · Do not confuse with: {beware}
 Below is part {k} of {n} of the narration.
 {lines}
 
-Reply JSON only:
+{more}Reply JSON only:
 {{"topic": "what this part shows, English, max 12 words, with names",
 "queries": ["3 different YouTube searches that would find videos SHOWING what this part talks about: real footage, official highlights, archive film, documentary b-roll, official scenes/trailer. Name the exact people, event, place and year. Make the three really different: 1) the exact event of this part, 2) the person, thing or place this part is about (same season/era), 3) atmosphere of the place or a wider event. Mostly English; one in {lang} when that is not English. Never 'reaction', 'explained', 'review'."],
 "lines": [{{"id": <line number>, "see": "the ideal picture for that line, plain English, max 16 words: who (clothes, team kit, hair), doing what, where. Something a camera can really film: never a chart, table, scoreboard, split screen, logo or text. For numbers, opinions and facts: the real moment of the same story that would run behind the words."}}]}}
@@ -63,7 +64,7 @@ Parts of the script and their search results (code | title | channel | length | 
 For each part pick the 2-4 results that will really SHOW the subject of that part on screen (match footage, archive film, event footage, official scenes, real places).
 Reject: people talking to a camera, podcasts, reactions, video-game recreations, fan edits with big text, slideshows, a different match/year/person, unrelated topics.
 Prefer official channels, news agencies, museums, broadcasters, and clean uploads. The same code may serve several parts.
-If nothing fits a part, give []. Reply JSON only: {{"parts": [{{"part": 1, "pick": ["V3", "V7"]}}]}}"""
+{more}If nothing fits a part, give []. Reply JSON only: {{"parts": [{{"part": 1, "pick": ["V3", "V7"]}}]}}"""
 
 CHOOSE = """You are the picture editor of a Thai YouTube video: {title}
 {refs}
@@ -74,7 +75,7 @@ The sheets hold scene tiles, each with a yellow code. For every line you get can
 For each line list the candidate codes that honestly show what the line talks about, best first, max 4:
 - a line that names a person, team, place, object or animal needs THAT one (right kit, right era, right species), clearly visible;
 - a line about feelings, opinions or facts: a real moment of the same story in a fitting mood is fine;
-- never list: a person talking to the camera or in a studio, a video-game picture, credits, subtitles, big text, a title card, a channel logo screen, a tiny or blurred subject;
+{more}- never list: a person talking to the camera or in a studio, a video-game picture, credits, subtitles, big text, a title card, a channel logo screen, a tiny or blurred subject;
 - no candidate fits = [].
 Reply JSON only: {{{{"lines": [{{{{"id": 1, "pick": ["S12", "S7"]}}}}]}}}}"""
 
@@ -85,7 +86,7 @@ At most 60 moments, each 2-15 seconds. "same": "no" if this video is about a DIF
 "talk": true if it is mostly people talking to a camera, an interview or a press conference.
 "ads": true if sponsor boxes, price banners or adverts sit on top of the picture during the footage, or a watermark / burned-in text such as "PREVIEW ONLY" or a running timecode lies across it (a small score bug or one small corner logo is fine).
 "vertical": true if the picture is a phone-shaped (vertical) video in the middle with blurred or black sides.
-"subs": true if subtitles or big captions are burned into most of the footage.
+"subs": true if subtitles or big captions are burned into most of the footage (speech balloons and caption boxes that belong to comic pages do not count).
 Reply JSON only: {{"same": "yes|part|no", "talk": false, "ads": false, "vertical": false, "subs": false, "events": [["m:ss", "m:ss", "what is seen, English, max 14 words"]]}}"""
 
 LINK = """Video: {about}
@@ -98,6 +99,16 @@ Moments available in the source videos (code | what is seen):
 For every line give the 1-3 moments that show exactly what the line tells (the same goal, the same person, the same step of the story), best first. A line about feelings, facts or opinions: a moment of the same subject in a fitting mood. Nothing fits, or the line needs a table, chart or number on screen: [].
 Do not give the same moment to more than 2 lines. Reply JSON only: {{"lines": [{{"id": <line number>, "m": ["M4"]}}]}}"""
 
+
+COMIC = re.compile(r"\bcomics?\b|\bmanga\b|\bmanhwa\b|\bmanhua\b|graphic novel|webtoon|คอมมิ[กค]|มังงะ|มังฮวา|เว็บตูน", re.I)
+C_PLAN = """This story comes from printed comics. The pictures we need are the comic panels and covers themselves. Best sources: channels that tell this exact issue or event with the real pages on screen, official recaps and motion comics, so here words like "explained", "recap", "full story" ARE allowed in queries; name the issue or event and the year. In "see" describe the comic panel.
+"""
+C_RANK = """This story comes from printed comics: prefer videos that tell the same issue or event with the real comic pages on screen (comic recap and explainer channels are right here), and official recaps. Avoid live-action film clips unless the part is about the film.
+"""
+C_PICK = """- the pictures are comic panels: speech balloons and caption boxes inside the art are fine; prefer panels where the art is large and the action is readable; the right character in the right moment beats a prettier picture;
+"""
+C_BAD = ["a channel intro with a big logo", "an end screen with video thumbnails", "a page full of printed text without pictures", "a social media post screenshot"]
+C_REAL = ["a comic book panel", "a comic book page with speech balloons", "a comic book cover", "a drawing of a superhero", "a drawing of a villain fighting", "a cartoon scene"]
 
 TALK = ["a person talking to the camera in a studio", "a news anchor at a desk", "a youtuber with a microphone in a room", "a podcast interview with microphones", "a face cam reaction video"]
 REAL = ["people doing something outdoors", "a football match on the pitch", "a scene from a film", "archive footage of an event", "a landscape or a building", "an animal in nature", "an object close-up", "a crowd in a stadium"]
@@ -189,7 +200,8 @@ def brief(title: str, texts: list[str], cap: float = 45) -> dict:
     d["result"] = str(d.get("result") or "")[:120]
     for k in ("when", "beware", "lang"):
         d[k] = str(d.get(k) or ("English" if k == "lang" else "-"))[:200]
-    print(f"🌍 แนว {d.get('genre')}: {d['about'][:160]}")
+    d["comic"] = str(d.get("art") or "").lower().startswith("comic") and d.get("genre") not in ("sports", "news", "game", "anime") and bool(COMIC.search(f"{title} {d['about']} {s}"))
+    print(f"🌍 แนว {d.get('genre')}{' (ภาพจากคอมมิก)' if d['comic'] else ''}: {d['about'][:160]}")
     return d
 
 
@@ -198,7 +210,7 @@ def plan(b: dict, blocks: list[list[int]], sh: list[dict], cap: float = 150) -> 
 
     def one(k: int) -> dict:
         ids, part = blocks[k], None
-        pr = PLAN.format(about=b["about"], when=b["when"], beware=b["beware"], lang=b["lang"], k=k + 1, n=len(blocks),
+        pr = PLAN.format(about=b["about"], when=b["when"], beware=b["beware"], lang=b["lang"], k=k + 1, n=len(blocks), more=C_PLAN if b.get("comic") else "",
                          lines="\n".join(f"{i}. {sh[i]['text'][:220]}" for i in ids))
         for _ in range(2):
             left = cap - (time.time() - t0)
@@ -272,7 +284,7 @@ def find(b: dict, pl: list[dict], solo: list[str], cap: float = 80) -> dict[str,
     if seen:
         txt = "\n".join(f"PART {k + 1}: {p['topic']}\n" + "\n".join(f"{code[v]} | {seen[v]['title'][:90]} | {seen[v]['ch'][:30]} | {seen[v]['dur'] / 60:.1f} min | {seen[v]['views']}" for v in by[k][:14]) for k, p in enumerate(pl))
         try:
-            d = _ai(RANK.format(about=b["about"], when=b["when"], beware=b["beware"], cands=txt[:26000]), max(12, cap - (time.time() - t0)))
+            d = _ai(RANK.format(about=b["about"], when=b["when"], beware=b["beware"], cands=txt[:26000], more=C_RANK if b.get("comic") else ""), max(12, cap - (time.time() - t0)))
             for x in d.get("parts") or []:
                 k = int(x.get("part") or 0) - 1
                 if 0 <= k < len(pl):
@@ -695,11 +707,19 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     def look(n: int, f: Path) -> None:
         def go():
             try:
-                return scenes(n, f, wk / "keys" / f"e{n:04}", b["genre"] not in ("sports", "game"))
+                fr_ = scenes(n, f, wk / "keys" / f"e{n:04}", b["genre"] not in ("sports", "game"))
+                if b.get("comic"):  # 💬 กรอบคำพูดในหน้าคอมมิก ≠ ซับฝัง (เดิมทิ้งหน้าคอมมิก 76-93% ของทุกคลิป)
+                    for x in fr_:
+                        x["text"] = False
+                return fr_
             except Exception as e:
                 print(f"🌍 ดูคลิป {n} ไม่ได้:", str(e)[:100])
                 return []
         pre[n] = kx.submit(go)
+    heard = None
+    if b["genre"] not in ("sports", "game", "music"):  # 🗣 คลิปเล่าเรื่อง: ภาพตรงกับที่กำลังพูด
+        import narr as NR
+        heard = NR.Heard(num, store, wk / "wav")
     evx = ThreadPoolExecutor(1)  # ดูสารบัญเหตุการณ์คู่ไปกับการโหลด
     evf = evx.submit(events, b, num)
     evx.shutdown(wait=False)
@@ -735,8 +755,18 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         at = link(b, ev_, num, pl, {i: sh[i]["text"] for q in pl for i in q["ids"]})
     except Exception as e:
         print("🌍 ไม่มีสารบัญเหตุการณ์ ใช้ภาพอย่างเดียว:", str(e)[:80] or type(e).__name__)
+    said: dict[int, list] = {}
+    if heard:
+        t = time.time()
+        try:
+            wd_ = heard.get(vids)
+            if wd_:
+                said = NR.match(b["about"], {i: sh[i]["text"] for q in pl for i in q["ids"]}, wd_, num, pl, min(70, left() * .15))
+        except Exception as e:
+            print("🗣 ใช้คำพูดของคลิปต้นทางไม่ได้:", str(e)[:100])
+        lap("words", t)
     t = time.time()
-    fr = EP.pool(vids, wk / "keys", lambda p, m: say(34 + p * .12, "🌍 " + m.replace("ตอน", "คลิป")), min(200, left() * .35), per=260, pre=pre, clips=True)
+    fr = EP.pool(vids, wk / "keys", lambda p, m: say(34 + p * .12, "🌍 " + m.replace("ตอน", "คลิป")), min(200, left() * .35), per=420 if b.get("comic") else 260, pre=pre, clips=True)
     kx.shutdown(wait=False, cancel_futures=True)
     fr = [f for f in fr if f["ep"] in vids]
     if at:
@@ -751,7 +781,9 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     say(46, f"🌍 การ์ดจอดู {len(fr)} ฉาก")
     I = SM.eye_image([f["img"] for f in fr], lambda p, m: say(46 + p * .12, "🌍 " + m), fast=True)
     gm = GAMEY if b["genre"] in WORLD else GAMEY + ["a silent film title card, white words on a black background", "a page of printed text"]
-    T = SM.eye_text(TALK + gm + REAL)
+    if b.get("comic"):
+        gm = C_BAD
+    T = SM.eye_text(TALK + gm + REAL + (C_REAL if b.get("comic") else []))
     z = I @ T.T
     a, c = len(TALK), len(TALK) + len(gm)
     bad = np.maximum(z[:, :a].max(1), z[:, a:c].max(1)) - z[:, c:].max(1)
@@ -794,6 +826,8 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     vp = [([n for n, v in num.items() if of[i] in v["parts"] and not v.get("mine") and n in vids] + mine)[:4] for i in ids]
     if b["genre"] in WORLD:
         vp = [v + [n for n in vids if n not in v] for v in vp]
+    if said:  # คลิปที่เล่าประโยคนี้อยู่ = ต้นทางหลักของประโยคนี้
+        vp = [list(dict.fromkeys([x_[0] for x_ in said.get(i) or [] if x_[3] > 1] + v)) for i, v in zip(ids, vp)]
     w = CC.work_of(series) if series else None
     nm = CC.named(lines, w, 20) if w else [[] for _ in lines]
     names = [[w["chars"][k]["name"] for k in g] for g in nm]
@@ -805,14 +839,19 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
             for j, f in enumerate(fr):
                 if f["ep"] == n and (f["t"] == a_ if f.get("sure") else a_ - 1.5 <= f["t"] <= max(z_, a_ + 3)):
                     S[r_, j] += (.10, .07, .05)[q] + (.05 if f.get("sure") else 0)
+    if said:
+        for r_, i in enumerate(ids):
+            if said.get(i):
+                S[r_] += np.array([NR.inside(f, said[i]) for f in fr], np.float32)
     cand = EP.shortlist(S, fr, 9)
     lap("gpu", t)
     t = time.time()
     rf = CC.refs(w, [k for k, _ in Counter(k for q in nm for k in q).most_common()], wk / "refs") if w and any(nm) else []
     refs = [{"name": w["chars"][x["k"]]["name"], "img": x["img"]} for x in rf]
     tpl = CHOOSE.format(title=(b["about"] + (f" When: {b['when']}." if b["when"] != "-" else "") + (f" Do not confuse with: {b['beware']}." if b["beware"] != "-" else "")).replace("{", "(").replace("}", ")"),
+                        more=C_PICK if b.get("comic") else "",
                         refs="The first sheets hold R tiles: official portraits, proof of who is who: {refs}" if refs else "")
-    ai = EP.ai_pick(lines, [s + (" (the exact moment is among the candidates)" if at.get(i) else "") for s, i in zip(see, ids)], cand, fr, title, refs, names, min(200, left() * .45), lambda p, m: say(58 + p * .17, "🌍 " + m), extra=min(120, max(0, left() * .2)), tpl=tpl)
+    ai = EP.ai_pick(lines, [s + (" (the exact moment is among the candidates)" if at.get(i) or said.get(i) else "") for s, i in zip(see, ids)], cand, fr, title, refs, names, min(200, left() * .45), lambda p, m: say(58 + p * .17, "🌍 " + m), extra=min(120, max(0, left() * .2)), tpl=tpl)
     lap("pick", t)
     t, ban, memo = time.time(), set(), {}
     for i, k in enumerate(ids):  # สารบัญเห็นทั้งคลิป (รู้ว่าลูกไหนประตูที่เท่าไร) · ภาพนิ่งบอกไม่ได้ → จังหวะที่ชี้ตรงนำหน้า
@@ -821,6 +860,13 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
             x_ = sorted((j for j in cand[i] if fr[j].get("sure") and (fr[j]["ep"], fr[j]["t"]) in pos), key=lambda j: pos[(fr[j]["ep"], fr[j]["t"])])
             yes = ai.get(i) or []
             ai[i] = list(dict.fromkeys([j for j in x_ if j in yes] + x_[:1] + yes + x_))[:5]
+    for i, k in enumerate(ids):  # 🗣 ฉากในจังหวะที่คลิปต้นทางเล่าประโยคนี้พอดี: AI เห็นด้วย = มาก่อน · AI ไม่ได้ดู/ว่าไม่มี = ใช้ฉากที่ตรงจังหวะสุด
+        if sum(x_[3] > 1 for x_ in said.get(k) or []):
+            in_ = {j: NR.inside(fr[j], said[k]) for j in cand[i]}
+            top = sorted((j for j in in_ if in_[j] >= .10), key=lambda j: -float(S[i, j]))
+            yes = ai.get(i) or []
+            if top and (yes or i not in ai or b.get("comic") and said[k][0][3] == 3):
+                ai[i] = list(dict.fromkeys([j for j in yes if in_.get(j, 0) >= .10] + (yes[:1] if yes else []) + top[:2] + yes))[:5]
     memo.update({j: f["len"] for j, f in enumerate(fr) if f.get("sure")})
     none = {i for i in range(len(ids)) if i in ai and not ai[i]}  # AI ดูแล้วไม่มีฉากไหนตรง → เว้นให้ภาพนิ่ง/กราฟิก
     live = [i for i in range(len(ids)) if i not in none]
@@ -836,7 +882,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
             break
         js = [(i, j, a_) for i, g in enumerate(seg) for j, a_ in g if "clean" not in fr[j]]
         with ThreadPoolExecutor(6) as ex:
-            for (i, j, a_), dirty in zip(js, ex.map(lambda q: EP._texty(fr[q[1]], q[2]), js)):
+            for (i, j, a_), dirty in zip(js, ex.map(lambda q: EP._texty(fr[q[1]], q[2], not b.get("comic")), js)):
                 fr[j]["clean"] = not dirty
         dirt = {j for g in seg for j, _ in g if fr[j].get("clean") is False}
         if not dirt:
@@ -863,7 +909,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         for k, g in enumerate(s2):
             if g and float(S[lv[k], ok_[g[0][0]]]) >= lim and left() > 60:
                 g = [(ok_[j], a_) for j, a_ in g]
-                if any(EP._texty(fr[j], a_) for j, a_ in g):
+                if any(EP._texty(fr[j], a_, not b.get("comic")) for j, a_ in g):
                     continue
                 if lv[k] in none:
                     none.discard(lv[k])
@@ -875,7 +921,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         print(f"🌍 เติมประโยคที่ว่างด้วยฉากจริงของเรื่องเดียวกัน {add}/{len(gap)}")
     if b["genre"] not in WORLD and ev_:  # คลิปที่ได้ไม่มีคน/สิ่งที่ประโยคพูดถึง → ใช้รูปจริงของสิ่งนั้น ดีกว่าภาพอื่นที่ไม่เกี่ยว
         seen = " ".join([b["about"] if len(b.get("entities") or []) < 3 else "", *(num[n]["title"] for n in vids), *(s_ for e in ev_.values() for *_, s_ in e)]).lower()
-        odd = sorted((i for i in range(len(ids)) if i in live and seg[live.index(i)] and not at.get(ids[i]) and pl[of[ids[i]]]["see"].get(ids[i]) and alone(see[i], seen)), key=lambda i: float(S[i, seg[live.index(i)][0][0]]))[:max(2, len(ids) // 7)]
+        odd = sorted((i for i in range(len(ids)) if i in live and seg[live.index(i)] and not at.get(ids[i]) and not said.get(ids[i]) and pl[of[ids[i]]]["see"].get(ids[i]) and alone(see[i], seen)), key=lambda i: float(S[i, seg[live.index(i)][0][0]]))[:max(2, len(ids) // 7)]
         for i in odd:
             seg[live.index(i)] = []
         doubt = {i for i in doubt if seg[i]}
@@ -927,7 +973,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         pass
     lap("cut", t)
     use = [j for g in seg for j, _ in g]
-    st = {"genre": b.get("genre"), "about": b["about"], "shots": len(ids), "matched": n, "videos": len({fr[j]["ep"] for j in use}), "distinct": len(set(use)), "empty": len(ids) - n, "exact": sum(bool(at.get(i)) for i in ids),
+    st = {"genre": b.get("genre"), "about": b["about"], "shots": len(ids), "matched": n, "videos": len({fr[j]["ep"] for j in use}), "distinct": len(set(use)), "empty": len(ids) - n, "exact": sum(bool(at.get(i)) for i in ids), "said": sum(any(x_[3] > 1 for x_ in said.get(i) or []) for i in ids), "comic": bool(b.get("comic")),
           "doubt": len(doubt), "sec": sec, "total": round(time.time() - t0)}
     try:
         import picks as PK
@@ -938,7 +984,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         EP.sheet(seg, fr, doubt, d / "any_sheet.jpg")
         (d / "any_report.json").write_text(json.dumps({**st, "brief": b, "videos_": [{"n": k, **{q: v[q] for q in ("id", "title", "ch", "parts") if q in v}} for k, v in num.items()],
                                                        "blocks": [{"topic": q["topic"], "queries": q["queries"], "ids": q["ids"]} for q in pl],
-                                                       "lines": [{"id": ids[i], "text": lines[i], "see": see[i], "ai": ai.get(i) is not None, "none": i in none, "at": [[n_, round(x_), round(y_)] for n_, x_, y_ in at.get(ids[i]) or []],
+                                                       "lines": [{"id": ids[i], "text": lines[i], "see": see[i], "ai": ai.get(i) is not None, "none": i in none, "at": [[n_, round(x_), round(y_)] for n_, x_, y_ in at.get(ids[i]) or []], "said": [[n_, round(x_), round(y_), s_] for n_, x_, y_, s_ in said.get(ids[i]) or []],
                                                                   "seg": [[fr[j]["ep"], round(fr[j]["t"], 1), round(a_, 1)] for j, a_ in (seg[live.index(i)] if i in live else [])]} for i in range(len(ids))]}, ensure_ascii=False, indent=1), encoding="utf-8")
     except Exception as e:
         print("🌍 เขียนรายงานไม่ได้:", str(e)[:100])

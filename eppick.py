@@ -834,7 +834,7 @@ def assign(S: np.ndarray, cand: list[list[int]], ai: dict[int, list[int]], fr: l
     return out, doubt
 
 
-def _texty(f: dict, d: float) -> bool:
+def _texty(f: dict, d: float, words: bool = True) -> bool:
     """กลางฉาก/ท้ายฉากมีตัวหนังสือฝัง หรือกลายเป็นจอดำไหม"""
     from io import BytesIO
     from PIL import Image
@@ -846,7 +846,7 @@ def _texty(f: dict, d: float) -> bool:
                 im = im.convert("RGB")
                 if not 14 <= float(np.asarray(im.convert("L")).mean()) <= 249:  # จอดำ/ขาวล้วนกลางฉาก
                     return True
-                if _has_text(im.convert("L")) or _has_text(np.asarray(im).max(2)):
+                if words and (_has_text(im.convert("L")) or _has_text(np.asarray(im).max(2))):
                     return True
         except Exception:
             pass
