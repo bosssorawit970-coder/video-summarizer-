@@ -869,6 +869,10 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     of = {i: k for k, q in enumerate(pl) for i in q["ids"]}
     lines = [sh[i]["text"] for i in ids]
     see = [pl[of[i]]["see"].get(i) or f"{sh[i].get('search') or ''} {sh[i].get('show') or ''}".strip() or pl[of[i]]["topic"] or sh[i]["text"] for i in ids]
+    hero = [str(v).split("(")[0].strip() for v in b.get("entities") or [] if str(v).strip()][:1]
+    for q, i in enumerate(ids):  # 👋 ทักทาย/ชวนติดตาม → ภาพเด่นของตัวเรื่อง ไม่ใช่โทรศัพท์/ปุ่มกด/คนนั่งหน้าคอม
+        if hero and (EP.BYE.search(sh[i]["text"]) or re.search(r"\b(?:smartphone|phone|button|subscribe|laptop|computer|headphones|youtube|screen)\b", see[q], re.I) and not re.search(r"phone|computer|laptop|youtube|software|app\b", b["about"], re.I)):
+            see[q] = f"{hero[0]}, striking iconic {'comic cover or splash page' if b.get('comic') else 'close-up shot'}, instantly recognisable, looking at the viewer"
     lens = []
     allv = [k for k, x in enumerate(sh) if not x.get("head") and (x.get("text") or "").strip()]
     nxt = {a_: b_ for a_, b_ in zip(allv, allv[1:])}

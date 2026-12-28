@@ -29,6 +29,8 @@ TOPK = 7            # ให้ AI ดูกี่ฉากต่อประโ
 PHOTO, EXTRA = 0, 9000  # ep พิเศษ: รูปของบอส · คลิปเดี่ยวที่บอสส่งลิงก์มา
 SEG_MIN = 1.3       # ฉากสั้นกว่านี้ไม่ใช้ (วิ)
 
+BYE = re.compile(r"กด(?:ติดตาม|ไลก์|ไลค์|แชร์|กระดิ่ง|ซับ)|ฝากติดตาม|คอมเมนต์|เจอกัน(?:อีก)?(?:ใหม่)?(?:ใน)?(?:คลิป|ตอน|เรื่อง)(?:หน้า|ต่อไป|ใหม่|ถัดไป)|(?:แล้ว|ไว้)(?:กลับมา)?เจอกันใหม่|ดูทีหลัง|ขอบคุณที่(?:รับชม|ดู|ติดตาม)|^\s*สวัสดีครับ")  # ประโยคคุยกับคนดู → ภาพตัวเอกชัดๆ ไม่ใช่ภาพสุ่ม/ปุ่มกด
+
 PLAN = """You are the footage researcher of a Thai YouTube video essay about the series "{title}". You know the series well.
 EPISODES (code | title | synopsis):
 {eps}
@@ -1079,6 +1081,12 @@ def run(d: Path, sh: list[dict], urls: list[str], title: str, series: dict | Non
     I = SM.eye_image([f["img"] for f in fr], lambda p, m: say(46 + p * .12, "📺 " + m), fast=True)
     X = I[:, :-1] / np.maximum(1e-6, np.linalg.norm(I[:, :-1], axis=1, keepdims=True))
     ev = CC.eye([f["img"] for f in fr], w, wk / "refs") if w else {}
+    top_ = [k for k, _ in Counter(k for q in nm for k in q).most_common(3)] if w else []
+    bye = [i for i, x in enumerate(lines) if BYE.search(x) and not nm[i]]
+    for q, i in enumerate(bye if top_ else []):  # 👋 ทักทาย/ชวนติดตาม → ตัวเอกหน้าชัดๆ สลับตัวไป
+        k = top_[q % len(top_)]
+        must[i], names[i] = [k], [w["chars"][k]["name"]]
+        pl["see"][i] = f"close-up portrait of {w['chars'][k]['name']}, clear face, looking at the viewer, smiling or confident"
     S = scores(fr, pl["see"], lines, pl["eps"], must, ev, I)
     cand = shortlist(S, fr)
     lap("gpu", t)
