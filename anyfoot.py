@@ -637,6 +637,7 @@ FAKE = """Every numbered tile is one frame from YouTube videos that retell the s
 List the codes of the tiles that do NOT show the real published art (or a real film / series scene):
 - cartoon characters drawn by the YouTuber: simple flat shapes, big round heads, dot or ball eyes, clean vector backgrounds without ink lines;
 - motion graphics, icons, maps, charts, typed text cards, channel intros, end screens;
+- a panel shown small or tilted on a dark or coloured backdrop next to big typed words of the YouTuber ("THE VILLAINS.", "INTRIGUING.", chapter titles);
 - AI-generated pictures.
 Real comic panels, pages and covers of any age and style, with or without speech balloons, are fine: do not list them.
 Reply JSON only: {"bad": ["T3", "T18"]}"""
@@ -711,7 +712,8 @@ def popups(fr: list[dict], js: list[int], cap: float = 40) -> set[int]:
             return set()
     with ThreadPoolExecutor(5) as ex:
         out = set().union(*ex.map(one, [tiles[k:k + 60] for k in range(0, len(tiles), 60)]))
-    if len(out) > .4 * len(set(js)):  # ตอบว่าเสียเกือบครึ่ง = AI เข้าใจผิด
+    by = Counter(fr[j]["ep"] for j in out)
+    if len(out) > .4 * len(set(js)) and max(by.values()) < .5 * len(out):  # เสียเกือบครึ่งและกระจายทุกคลิป = AI เข้าใจผิด (กองอยู่คลิปเดียว = คลิปนั้นมีปัญหาจริง)
         print(f"🚫 AI บอกว่ามีของช่องอื่นทับ {len(out)} ฉาก มากผิดปกติ ไม่เชื่อ")
         return set()
     if out:
@@ -1213,12 +1215,18 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
             for (i, j, a_), dirty in zip(js, ex.map(lambda q: EP._texty(fr[q[1]], q[2], not b.get("comic")), js)):
                 fr[j]["clean"] = not dirty
         if left() > 120 and b["genre"] not in ("sports", "game"):
-            for j in popups(fr, [j for _, j, _ in js if fr[j].get("clean")]):
+            look_ = {j for _, j, _ in js if fr[j].get("clean")}
+            pop_ = popups(fr, sorted(look_))
+            for ep, k in Counter(fr[j]["ep"] for j in pop_).items():  # คลิปที่โดนเกินครึ่งของที่หยิบมา → เลิกใช้ทั้งคลิป ไม่ใช่ไล่เปลี่ยนทีละฉาก
+                if k >= 4 and k >= .5 * sum(fr[j]["ep"] == ep for j in look_) and sum(f["ep"] != ep and f.get("clean") is not False for f in fr) >= 1.5 * len(live):
+                    pop_ |= {j for j, f in enumerate(fr) if f["ep"] == ep}
+                    print(f"🚫 คลิป {ep} มีตัวหนังสือ/ป้ายของช่องอื่นทับเกือบทั้งคลิป → ไม่ใช้")
+            for j in pop_:
                 fr[j]["clean"] = False
         for f in fr:
             f.pop("peek", None)
-        dirt = {j for g in seg for j, _ in g if fr[j].get("clean") is False}
-        if not dirt:
+        dirt = {j for j, f in enumerate(fr) if f.get("clean") is False}
+        if not any(j in dirt for g in seg for j, _ in g):
             break
         ban |= {(q, j) for j in dirt for q in range(len(live))}
         seg, doubt = go()
