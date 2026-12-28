@@ -45,9 +45,10 @@ The sheet shows tiles from candidate videos (K1A = start, K1B = middle of candid
 {heard}
 For each candidate:
 "shows": do the tiles show the thing that makes this sound, or the subject it belongs to? A logo, title card, wall of text, waveform, black screen or a person talking to the camera = false.
+"words": true if big words, a title or captions lie across the middle of the picture (a small corner logo is fine).
 "fits": false only when the description is clearly a different kind of sound (speech, a song, an animal instead of a machine or the other way round). Listeners describe unusual sounds loosely, so a rough likeness is fine = true.
 "look": 1-10, how good the picture is for the video.
-Reply JSON only: {{"clips": [{{"code": "K1", "shows": true, "fits": true, "look": 7}}]}}"""
+Reply JSON only: {{"clips": [{{"code": "K1", "shows": true, "words": false, "fits": true, "look": 7}}]}}"""
 
 BAN = re.compile(r"\b(?:reaction|remix|song|lyrics|beatbox|asmr|10 hours|1 hour|hour loop|ringtone|how to (?:make|draw)|tutorial|prank|cover|karaoke|gameplay|minecraft|roblox|gta|ai generated|text to speech|soundboard)\b", re.I)
 
@@ -210,11 +211,11 @@ def judge(m: dict, cs: list[dict], wd: Path, gem, cap: float) -> dict | None:
         # การ์ดจอเทียบเสียงกับคำบรรยาย = ตัวตัดสินว่าใช่เสียงนั้นไหม (ตัวเลขจริง: ตรง .4-.7 · คนพูด .05) · Gemini = จับคนพูด/เพลง และดูว่าภาพใช่ไหม
         f, clear = cs[k]["fit"], _num(h.get("clear"))
         same = f >= SURE or f >= NEAR and x.get("fits") is True and clear >= 5 if f is not None else x.get("fits") is True and clear >= 8
-        ok = same and h.get("speech") is not True and (h.get("music") is not True or f is not None and f >= SURE + .05) and x.get("shows") is True
+        ok = same and h.get("speech") is not True and (h.get("music") is not True or f is not None and f >= SURE + .05) and x.get("shows") is True and x.get("words") is not True
         st = ok and still(cs[k]["f"], cs[k]["s"], cs[k]["len"])
         v = 6 * (f or .4) + clear / 10 + _num(x.get("look")) / 8 - (.9 if st else 0)
         print(f"   🔊 {'✓' if ok else '✗'} {cs[k]['title'][:34]} {cs[k]['s']:.1f} วิ · ได้ยิน: {str(h.get('heard') or '')[:52]} · ตรง {f if f is not None else '-'}" + (" · มีคนพูด" if h.get("speech") is True else "")
-              + (" · มีเพลง" if h.get("music") is True else "") + ("" if x.get("shows") is True else " · ภาพไม่ใช่") + (" · ภาพนิ่ง" if st else ""))
+              + (" · มีเพลง" if h.get("music") is True else "") + ("" if x.get("shows") is True else " · ภาพไม่ใช่") + (" · มีตัวหนังสือกลางภาพ" if x.get("words") is True else "") + (" · ภาพนิ่ง" if st else ""))
         if ok and (best is None or v > best[0]):
             best = (v, {**cs[k], "pic": True})
     return best and best[1]
