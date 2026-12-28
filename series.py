@@ -121,7 +121,8 @@ def _version(best: dict, others: list[dict], text: str, ask=None) -> tuple[dict 
     if not best.get("year") or not (any(abs(v["year"] - best["year"]) >= 3 or v["anim"] != best["anim"] for v in c[1:]) or live and best.get("anim") or late):
         return best, ""  # มีเวอร์ชันเดียว
     pick = None
-    if ask:
+    clear = best["year"] in ys and not any(v["year"] in ys for v in c[1:]) and not (live and best["anim"])  # ปีในบทตรงตัวเดียว = ชัดแล้ว ไม่ต้องถาม AI
+    if ask and not clear:
         try:
             n = int((ask(AI_VER.format(vers="\n".join(f"{i + 1}. {_label(v)}" for i, v in enumerate(c)), text=text[:2500])) or {}).get("pick"))
             if 0 <= n <= len(c):
@@ -344,7 +345,8 @@ def _film_search(names: list[str], text: str, ask=None) -> list[str]:
             y = str(m.get("first_air_date") or m.get("release_date") or "")[:4]
             old = info.get(ref) or {}  # ชื่ออังกฤษใช้แสดง · ชื่อทุกภาษาใช้เทียบว่าเป็นเรื่องชื่อเดียวกัน
             nm_ = old.get("nm", set()) | {_sq(m.get(x)) for x in ("title", "name", "original_title", "original_name") if len(_sq(m.get(x))) >= 3}
-            info[ref] = {"ref": ref, "nm": nm_, "title": (m.get("title") or m.get("name") or "") if la == "en-US" or not old else old["title"], "year": int(y) if y.isdigit() else None, "anim": 16 in (m.get("genre_ids") or []),
+            info[ref] = {"ref": ref, "nm": nm_, "title": (m.get("title") or m.get("name") or "") if la == "en-US" else old.get("title") or next(
+                (x for x in (m.get("original_title"), m.get("original_name"), m.get("title"), m.get("name")) if x and x.isascii()), m.get("title") or m.get("name") or ""), "year": int(y) if y.isdigit() else None, "anim": 16 in (m.get("genre_ids") or []),
                          "kind": "film" if m["media_type"] == "movie" else "TV series", "pop": m.get("vote_count") or 0, "h": max(h, old.get("h", 0))}
             if k_ < 8 and (m.get("vote_count") or 0) >= 150:
                 c.append((h, m.get("vote_count") or 0, ref))

@@ -263,14 +263,15 @@ def plan(b: dict, blocks: list[list[int]], sh: list[dict], cap: float = 150) -> 
             if left < 8 or _ == 2 and left < cap * .5:
                 break
             try:
-                d = _shape(_ai(pr, min(left, 50)))
+                raw = _ai(pr, min(left, 50))
+                d = _shape(raw)
                 see = {int(x["id"]): str(x.get("see") or "")[:160] for x in d.get("lines") or [] if str(x.get("id")).isdigit()}
                 if len(set(see) & set(ids)) < .6 * len(ids) and len(see) == len(ids):  # AI นับเลขประโยคใหม่จาก 1 → เรียงตามลำดับเดิม
                     see = dict(zip(ids, (see[q] for q in sorted(see))))
                 qs = [re.sub(r"\s+", " ", str(q)).strip()[:90] for q in d.get("queries") or [] if str(q).strip()][:3]
                 if qs and len(set(see) & set(ids)) >= .6 * len(ids):
                     return {"ids": ids, "topic": str(d.get("topic") or "")[:120], "queries": qs, "see": see}
-                print(f"🌍 แผนช่วง {k + 1} ไม่ครบ: คำค้น {len(qs)} · ประโยค {len(set(see) & set(ids))}/{len(ids)}")
+                print(f"🌍 แผนช่วง {k + 1} ไม่ครบ: คำค้น {len(qs)} · ประโยค {len(set(see) & set(ids))}/{len(ids)} · ได้มา: {str(raw)[:140]}")
                 if qs:
                     part = {"ids": ids, "topic": str(d.get("topic") or "")[:120], "queries": qs, "see": {i: v for i, v in see.items() if i in ids}}
             except Exception as e:
@@ -616,6 +617,9 @@ def fakes(fr: list[dict], I: np.ndarray, cap: float = 40) -> np.ndarray:
     out = (y[ok][top] == 1).mean(1) >= .6
     for k in ok:
         out[pick[k]] = y[k] == 1
+    for g in by.values():  # ทั้งคลิปเป็นของทำเองเกินครึ่ง (เช่น วิดีโอ AI) → ไม่ใช้ทั้งคลิป เศษที่เหลือมักหลุดมาผิดเรื่อง
+        if out[g].mean() > .55:
+            out[g] = True
     print(f"🌍 การ์ตูนวาดเอง/กราฟิกที่ไม่ใช่ภาพคอมมิกจริง {int(out.sum())}/{len(fr)} ฉาก (คลิป {', '.join(f'{n}:{int(out[g].sum())}/{len(g)}' for n, g in by.items() if out[g].any())}) · {time.time() - t0:.0f} วิ")
     return out
 
