@@ -209,7 +209,7 @@ def find(text: str, ask=None) -> dict:
             continue
         try:
             refs = look(names(text), text, ask)
-            if not refs and ask and "" not in _vers:
+            if not refs and ask:  # รวมกรณีชื่อไทยพาไปเจอแต่เวอร์ชันผิด → ค้นอีกทีด้วยชื่ออังกฤษทางการ
                 try:
                     ts = [str(x).strip()[:60] for x in (ask(q.format(text=text[:1500])) or {}).get("titles") or [] if str(x).strip()]
                     refs = look(ts[:3], text + " " + " ".join(ts), ask)
@@ -332,7 +332,7 @@ def _film_search(names: list[str], text: str, ask=None) -> list[str]:
     with ThreadPoolExecutor(6) as ex:
         rs = list(ex.map(lambda a: _tm("/search/multi", query=a[0], language=a[1], include_adult="false").get("results") or [], ask_))
     sqt, best, info = _sq(text), {}, {}
-    for (n, _), r in zip(ask_, rs):
+    for (n, la), r in zip(ask_, rs):
         c = []
         for k_, m in enumerate(r[:20]):
             if m.get("media_type") not in ("movie", "tv") or (m.get("vote_count") or 0) < 5:
@@ -342,8 +342,10 @@ def _film_search(names: list[str], text: str, ask=None) -> list[str]:
                 continue
             ref = f"tm:{m['media_type']}:{m['id']}"
             y = str(m.get("first_air_date") or m.get("release_date") or "")[:4]
-            info[ref] = {"ref": ref, "title": m.get("title") or m.get("name") or "", "year": int(y) if y.isdigit() else None, "anim": 16 in (m.get("genre_ids") or []),
-                         "kind": "film" if m["media_type"] == "movie" else "TV series", "pop": m.get("vote_count") or 0, "h": h}
+            old = info.get(ref) or {}  # ชื่ออังกฤษใช้แสดง · ชื่อทุกภาษาใช้เทียบว่าเป็นเรื่องชื่อเดียวกัน
+            nm_ = old.get("nm", set()) | {_sq(m.get(x)) for x in ("title", "name", "original_title", "original_name") if len(_sq(m.get(x))) >= 3}
+            info[ref] = {"ref": ref, "nm": nm_, "title": (m.get("title") or m.get("name") or "") if la == "en-US" or not old else old["title"], "year": int(y) if y.isdigit() else None, "anim": 16 in (m.get("genre_ids") or []),
+                         "kind": "film" if m["media_type"] == "movie" else "TV series", "pop": m.get("vote_count") or 0, "h": max(h, old.get("h", 0))}
             if k_ < 8 and (m.get("vote_count") or 0) >= 150:
                 c.append((h, m.get("vote_count") or 0, ref))
         if c:
@@ -351,13 +353,13 @@ def _film_search(names: list[str], text: str, ask=None) -> list[str]:
             best[n] = max(best.get(n, b), b)
     out, ver, off = [], {}, set()
     for n, (h, v, r) in list(best.items()):  # ชื่อเดียวกันหลายเวอร์ชัน → ตัวที่บทพูดถึง (ปี · คนแสดง/อนิเมะ)
-        k = _sq(info[r]["title"])
+        k, me = _sq(info[r]["title"]), info[r]["nm"]
         if h >= .9 and k not in ver:
-            x, note = _version(info[r], [q for q in info.values() if _sq(q["title"]) == k and q["h"] >= .95], text, ask)
+            x, note = _version(info[r], [q for q in info.values() if q["nm"] & me and q["h"] >= .95], text, ask)
             ver[k] = x
             if note:
                 _vers[x["ref"] if x else ""] = note
-                off |= {q["ref"] for q in info.values() if _sq(q["title"]) == k and q is not x}
+                off |= {q["ref"] for q in info.values() if q["nm"] & me and q is not x}
                 if x:
                     best[n] = (h, max(v, x["pop"]), x["ref"])
     for h, v, r in sorted(best.values(), reverse=True):
