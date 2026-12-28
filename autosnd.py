@@ -179,7 +179,7 @@ def judge(m: dict, cs: list[dict], wd: Path, gem, cap: float) -> dict | None:
         ok = str(k + 1) in cs_ and x.get("real") is True and x.get("voice") is not True and x.get("music") is not True and _num(x.get("good")) >= 7
         st = ok and still(cs[k]["f"], cs[k]["s"], cs[k]["len"])
         v = _num(x.get("good")) + (1.5 if x.get("shows") is True else 0) + 2 * (cs[k]["fit"] or 0) - (1.6 if st else 0)
-        print(f"   🔊 {'✓' if ok else '✗'} {cs[k]['title'][:34]} {cs[k]['s']:.1f} วิ · ได้ยิน: {str(h_.get('heard') or x.get('heard') or '')[:56]} · {_num(x.get('good')):.0f}/10" + ("" if x.get("shows") is True else " · ภาพไม่ตรง") + (" · ภาพนิ่ง" if st else ""))
+        print(f"   🔊 {'✓' if ok else '✗'} {cs[k]['title'][:34]} {cs[k]['s']:.1f} วิ · ได้ยิน: {str(h_.get('heard') or x.get('heard') or '')[:56]} · {_num(x.get('good')):.0f}/10 · การ์ดจอ {cs[k]['fit'] if cs[k]['fit'] is not None else '-'}" + ("" if x.get("shows") is True else " · ภาพไม่ตรง") + (" · ภาพนิ่ง" if st else ""))
         if ok and (best is None or v > best[0]):
             best = (v, {**cs[k], "pic": x.get("shows") is True})
     return best and best[1]
