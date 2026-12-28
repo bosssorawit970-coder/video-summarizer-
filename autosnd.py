@@ -1,7 +1,7 @@
 """🔊 คลิปสั้น: ใส่เสียงจริงให้เอง (เสียงคำราม หวูดเรือ เสียงสัตว์ เครื่องยนต์ กองเชียร์ ...) ต่อยอดจาก realsnd
 1. sense()  AI อ่านบท → เรื่องนี้มี "เสียงจริง" ที่คนดูอยากได้ยินไหม ตรงประโยคไหน (ไม่มี = ไม่ใส่ ไม่ฝืน)
 2. hunt()   ค้น YouTube → เลือกคลิปที่น่าจะมีเสียงนั้นจริง → โหลด → หาช่วงที่ตรง (การ์ดจอฟังเทียบ)
-3. judge()  Gemini ฟังเสียง + ดูภาพของแต่ละช่วง → เอาเฉพาะที่ใช่จริง ไม่มีคนพูดทับ/เพลง · ไม่แน่ใจ = ไม่ใส่
+3. judge()  การ์ดจอเทียบเสียง + Gemini จับคนพูด/เพลงและดูภาพ → เอาเฉพาะที่ใช่จริง · ไม่แน่ใจ = ไม่ใส่
 ⏱ เพดาน CAP วิ ทำคู่ไปกับการตัดคลิป · พลาดขั้นไหน = คลิปแบบเดิม ไม่ทำให้งานล้ม"""
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from pathlib import Path
 import numpy as np
 
 CAP, MOST = 170.0, 2
+SURE, NEAR = .52, .36   # คะแนนการ์ดจอ: ใช่แน่ / พอใช่ (ต้องมี AI ยืนยันด้วย)
 
 SENSE = """You are the sound designer of a Thai YouTube Short: {title}
 Numbered narration lines:
@@ -37,13 +38,16 @@ Prefer: raw footage, official or archive clips, close recordings, short videos. 
 Reply JSON only: {{"picks": [{{"moment": 1, "codes": ["V2", "V5", "V1"]}}]}} best first, max 6 per moment, [] if none looks right."""
 
 BLIND = """Listen to each short audio clip on its own. You are not told what it should be, so report only what you really hear.
-Reply JSON only: {"clips": [{"code": "K1", "heard": "what makes this sound, max 12 words", "speech": false, "music": false, "synthetic": <true if it is a plain electronic tone, drone, hum or added sound effect>, "clear": <1-10>}]}"""
+Reply JSON only: {"clips": [{"code": "K1", "heard": "what makes this sound, max 12 words", "speech": <true if a person talks or sings in it>, "music": <true if music with a melody or beat plays in it>, "clear": <1-10, how clean and strong the main sound is>}]}"""
 
-JUDGE = """You check short sound clips for a YouTube Short. Wanted sound: {sound}. Wanted picture: {picture}.
-For each candidate you get its code, what a listener heard who did NOT know what was wanted, then the audio, and one sheet of picture tiles (code A = start, B = middle).
-Compare with the listener's report: if that report describes something else (music, a hum, wind, speech, another animal or machine), "real" is false, unless the wanted sound naturally sounds like that. "real": is this clearly the wanted sound, a genuine recording of it, loud enough and recognisable within one second? "voice": is a person talking or singing over it? "music": is music playing over it? "shows": do the tiles show the wanted thing (not a logo, title card, talking host, wall of text)? "good": 1-10 for the sound alone, ignoring the picture: how clear, clean and strong it is.
-Be strict: a wrong or weak sound is worse than none.
-Reply JSON only: {{"clips": [{{"code": "K1", "heard": "max 8 words", "real": true, "voice": false, "music": false, "shows": true, "good": 8}}]}}"""
+JUDGE = """Pictures for a YouTube Short. While the picture is on screen the viewer hears: {sound}. Wanted picture: {picture}.
+The sheet shows tiles from candidate videos (K1A = start, K1B = middle of candidate K1). A listener who did not know what was wanted described each clip's sound:
+{heard}
+For each candidate:
+"shows": do the tiles show the thing that makes this sound, or the subject it belongs to? A logo, title card, wall of text, waveform, black screen or a person talking to the camera = false.
+"fits": false only when the description is clearly a different kind of sound (speech, a song, an animal instead of a machine or the other way round). Listeners describe unusual sounds loosely, so a rough likeness is fine = true.
+"look": 1-10, how good the picture is for the video.
+Reply JSON only: {{"clips": [{{"code": "K1", "shows": true, "fits": true, "look": 7}}]}}"""
 
 BAN = re.compile(r"\b(?:reaction|remix|song|lyrics|beatbox|asmr|10 hours|1 hour|hour loop|ringtone|how to (?:make|draw)|tutorial|prank|cover|karaoke|gameplay|minecraft|roblox|gta|ai generated|text to speech|soundboard)\b", re.I)
 
@@ -129,6 +133,20 @@ def tight(c: dict) -> dict:
     return {**c, "s": round(c["s"] + a * .05, 2), "len": round(float(min(3.4, max(1.6, (e - a) * .05 + .25))), 2)}
 
 
+def refit(cs: list[dict], sound: str, wd: Path) -> None:
+    """ให้คะแนนใหม่จากช่วงที่จะใช้จริง (หลังขยับหัวท้ายแล้ว)"""
+    import live as LV
+    import realsnd as RS
+    import smart as SM
+    if not cs or not SM.ready():
+        return
+    wd.mkdir(parents=True, exist_ok=True)
+    fs = [RS._wav(wd / f"t{k:02}.wav", LV._pcm(c["f"], c["s"], c["len"])) for k, c in enumerate(cs)]
+    z = SM.audio_emb(fs) @ SM.audio_text_emb([sound, "the sound of " + sound, "a person talking, narration", "background music"]).T
+    for c, v in zip(cs, z):
+        c["fit"] = round(float(max(v[0], v[1]) - .35 * max(0.0, v[2]) - .15 * max(0.0, v[3])), 3)
+
+
 def still(f: Path, s: float, n: float) -> bool:
     """ภาพนิ่งแปะเสียง (ไม่ใช่คลิปที่เห็นของจริงขยับ) → ให้คลิปที่ภาพขยับมาก่อน"""
     import subprocess
@@ -154,34 +172,30 @@ def judge(m: dict, cs: list[dict], wd: Path, gem, cap: float) -> dict | None:
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{c['s'] + c['len'] * t:.2f}", "-i", str(c["f"]), "-frames:v", "1", "-vf", "scale=480:-2", str(p)], capture_output=True, timeout=30)
             if p.is_file():
                 tiles.append({"code": f"K{k + 1}{q}", "img": p})
-    if not parts:
+    if not parts or not tiles:
         return None
     t0 = time.time()
     said = {}
-    for x in gem(BLIND, parts, cap * .5).get("clips") or []:  # ฟังแบบไม่บอกโจทย์ก่อน (บอกโจทย์แล้ว AI มักตอบว่าใช่ตามใจ)
-        said[re.sub(r"\D", "", str(x.get("code")))] = x
-    cs_ = {str(k + 1) for k in range(len(cs)) if (q := said.get(str(k + 1))) and q.get("speech") is not True and not (q.get("music") is True and _num(q.get("clear")) < 8)}
-    for p in parts:
-        if "text" in p:
-            q = said.get(p["text"][1:-1]) or {}
-            p["text"] += f" listener heard: {str(q.get('heard') or 'nothing clear')[:90]}{' (electronic tone or added effect)' if q.get('synthetic') is True else ''}{' (music)' if q.get('music') is True else ''}{' (speech)' if q.get('speech') is True else ''}"
-    if not cs_:
-        print("🔊 ทุกช่วงมีคนพูด/เพลง → ไม่ใช้")
-        return None
-    cap = max(12, cap - (time.time() - t0))
-    d = gem(JUDGE.format(sound=m["sound"], picture=m["picture"]), parts + (FT._sheets(tiles) if tiles else []), cap)
+    for x in gem(BLIND, parts, cap * .55).get("clips") or []:  # ฟังแบบไม่บอกโจทย์ (บอกโจทย์แล้ว AI ตอบว่าใช่ตามใจ)
+        said[int(re.sub(r"\D", "", str(x.get("code"))) or 0) - 1] = x
+    d = gem(JUDGE.format(sound=m["sound"], picture=m["picture"], heard="\n".join(f"K{k + 1}: {str((said.get(k) or {}).get('heard') or 'nothing clear')[:90]}" for k in range(len(cs)))),
+            FT._sheets(tiles), max(12, cap - (time.time() - t0)))
     best = None
     for x in d.get("clips") or []:
         k = int(re.sub(r"\D", "", str(x.get("code"))) or 0) - 1
-        if not 0 <= k < len(cs):
+        h = said.get(k)
+        if not 0 <= k < len(cs) or h is None:
             continue
-        h_ = said.get(str(k + 1)) or {}
-        ok = str(k + 1) in cs_ and x.get("real") is True and x.get("voice") is not True and x.get("music") is not True and _num(x.get("good")) >= 7
+        # การ์ดจอเทียบเสียงกับคำบรรยาย = ตัวตัดสินว่าใช่เสียงนั้นไหม (ตัวเลขจริง: ตรง .4-.7 · คนพูด .05) · Gemini = จับคนพูด/เพลง และดูว่าภาพใช่ไหม
+        f, clear = cs[k]["fit"], _num(h.get("clear"))
+        same = f >= SURE or f >= NEAR and x.get("fits") is True and clear >= 5 if f is not None else x.get("fits") is True and clear >= 8
+        ok = same and h.get("speech") is not True and (h.get("music") is not True or f is not None and f >= SURE + .05) and x.get("shows") is True
         st = ok and still(cs[k]["f"], cs[k]["s"], cs[k]["len"])
-        v = _num(x.get("good")) + (1.5 if x.get("shows") is True else 0) + 2 * (cs[k]["fit"] or 0) - (1.6 if st else 0)
-        print(f"   🔊 {'✓' if ok else '✗'} {cs[k]['title'][:34]} {cs[k]['s']:.1f} วิ · ได้ยิน: {str(h_.get('heard') or x.get('heard') or '')[:56]} · {_num(x.get('good')):.0f}/10 · การ์ดจอ {cs[k]['fit'] if cs[k]['fit'] is not None else '-'}" + ("" if x.get("shows") is True else " · ภาพไม่ตรง") + (" · ภาพนิ่ง" if st else ""))
+        v = 6 * (f or .4) + clear / 10 + _num(x.get("look")) / 8 - (.9 if st else 0)
+        print(f"   🔊 {'✓' if ok else '✗'} {cs[k]['title'][:34]} {cs[k]['s']:.1f} วิ · ได้ยิน: {str(h.get('heard') or '')[:52]} · ตรง {f if f is not None else '-'}" + (" · มีคนพูด" if h.get("speech") is True else "")
+              + (" · มีเพลง" if h.get("music") is True else "") + ("" if x.get("shows") is True else " · ภาพไม่ใช่") + (" · ภาพนิ่ง" if st else ""))
         if ok and (best is None or v > best[0]):
-            best = (v, {**cs[k], "pic": x.get("shows") is True})
+            best = (v, {**cs[k], "pic": True})
     return best and best[1]
 
 
@@ -229,6 +243,11 @@ def run(title: str, lines: list[str], folder: Path, wd: Path, get, ask, gem, yt,
                 same.append(c)
         if not same or left() < 12:
             return None
+        try:
+            refit(same, m["sound"], wd / f"f{k}")
+        except Exception as e:
+            print("🔊 การ์ดจอฟังซ้ำไม่ได้ ใช้คะแนนเดิม:", str(e)[:80])
+        same.sort(key=lambda c: -(c["fit"] if c["fit"] is not None else -1))
         try:
             return judge(m, same[:7], wd, gem, min(70, left()))
         except Exception as e:

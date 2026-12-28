@@ -4772,25 +4772,15 @@ def _real_insert(jid: str, plan: dict, out: Path, say=lambda m: None) -> None:
     save(jid, plan=plan, real=items, real_got=got, **({"overlays": ov} if ov else {}))
 
 
-def _ear(q: str, parts: list, cap: float) -> dict:
-    """ให้ Gemini ฟังเสียง: รุ่นใหญ่ก่อน (รุ่นเล็กฟังเสียงประกอบไม่ค่อยออก) → ไม่ว่างค่อยใช้รุ่นเล็ก"""
-    import eppick as EP
-    t0 = time.time()
-    try:
-        return EP._gem(q, parts, max(10, cap * .65), each=30, big=True)
-    except Exception as e:
-        print("🔊 Gemini รุ่นใหญ่ไม่ว่าง ใช้รุ่นเล็กฟังแทน:", str(e)[:80])
-        return EP._gem(q, parts, max(8, cap - (time.time() - t0)), each=25)
-
-
 def _real_hunt(jid: str, **kw) -> tuple[list, list]:
     """AI อ่านบทของงานนี้ → หาเสียงจริงที่ตรง (autosnd) → (รายการ, ที่มา)"""
     import anyfoot as AF
     import autosnd as AS
+    import eppick as EP
     d, j = job_dir(jid), jobs[jid]
     plan = j.get("plan") or {}
     return AS.run(plan.get("title") or j.get("name") or "", [str(s.get("narration") or "") for s in plan.get("scenes") or []], d / "footage", _work(d, "work_autosnd"),
-                  lambda u: _real_get(d, u), lambda q, c: AF._ai(q, c), lambda q, p, c: _ear(q, p, c), AF._yt, **kw)
+                  lambda u: _real_get(d, u), lambda q, c: AF._ai(q, c), lambda q, p, c: EP._gem(q, p, c, each=30), AF._yt, **kw)
 
 
 def do_real_auto(jid: str) -> None:
