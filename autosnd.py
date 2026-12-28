@@ -27,6 +27,7 @@ Decide whether this story has such a sound: the actual sound of the very thing t
 Answer with an empty list when the sound would only be decoration: skin, food facts, money, medicine, old bones, documents, opinions, biographies, a silent object, anything where the viewer would ask "why did I hear that?".
 Never: real people dying, being hurt, crying or screaming, gunshots or crashes with real victims, songs or music, sounds nobody could have recorded (say so by leaving it out), anybody just talking.
 "after": the number of the line after which it plays; that line must have just named the thing, be a complete sentence, and not be one of the last two lines. Use 0 (before line 1) only when the first line itself is about that sound.
+Name the exact thing when it is a known one ("the steam whistle of RMS Olympic", "a humpback whale song"), never vague effects ("distorted alarm", "tense rumble").
 Two moments must be different lines at least 2 apart; the second only when it adds something. Most stories deserve 0 or 1.
 Reply JSON only: {{"moments": [{{"after": 2, "sound": "ONE natural sound from ONE source, plain English, max 8 words, e.g. 'a cat meowing loudly'", "picture": "what must be visible, max 12 words", "queries": ["3 YouTube searches for real video in which the thing is SEEN making this sound (e.g. 'cat meowing loudly close up', 'ship horn blast harbour'), English or original language, never the words 'sound effect'"], "sure": <1-10 how much viewers would want to hear it>}}]}}"""
 
@@ -56,7 +57,7 @@ def sense(title: str, lines: list[str], ask) -> list[dict]:
         except (TypeError, ValueError):
             continue
         qs = [re.sub(r"\s+", " ", str(q)).strip()[:90] for q in m.get("queries") or [] if len(str(q).strip()) > 3][:3]
-        if not 0 <= at <= n - 2 or not qs or _num(m.get("sure")) < 7 or any(abs(o["at"] - at) < 2 for o in out):
+        if not 0 <= at <= n - 2 or not qs or _num(m.get("sure")) < (9 if out else 7) or any(abs(o["at"] - at) < 2 for o in out):
             continue
         out.append({"at": at, "sound": str(m.get("sound") or "")[:90], "picture": str(m.get("picture") or "")[:110], "q": qs, "sure": _num(m.get("sure"))})
         if len(out) >= MOST:
