@@ -45,7 +45,7 @@ def _merge(ws: list[tuple[float, str]], span: float = 7.0) -> list[list]:
 def _online(vid: str) -> list[list]:
     """ซับที่ YouTube มีอยู่แล้ว (คนทำก่อน แล้วค่อยซับอัตโนมัติภาษาเดิมของคลิป)"""
     import yt_dlp
-    o = {"quiet": True, "no_warnings": True, "skip_download": True, "socket_timeout": 10, "retries": 1, "js_runtimes": {"deno": {}, "node": {}}, "ignore_no_formats_error": True}
+    o = {"quiet": True, "no_warnings": True, "skip_download": True, "socket_timeout": 15, "retries": 2, "js_runtimes": {"deno": {}, "node": {}}, "ignore_no_formats_error": True}
     with yt_dlp.YoutubeDL(o) as y:
         d = y.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False) or {}
         la = str(d.get("language") or "").split("-")[0]
@@ -187,14 +187,17 @@ def match(about: str, lines: dict[int, str], words: dict[int, list[list]], num: 
         near = {n: sum(any(y[0] == n for y in out.get(k) or []) for k in range(i - 3, i + 4) if k != i and k in lines) for n in {x[0] for x in out[i]}}
         out[i] = sorted(out[i], key=lambda x: (-x[3], -near[x[0]], -hit[x[0]]))[:4]
     sure = len(out)
-    pos = {i: k for k, i in enumerate(ids)}
+    pos, fill = {i: k for k, i in enumerate(ids)}, {}
     for i in ids:  # ประโยคที่คั่นกลางระหว่างสองจังหวะของคลิปเดียวกัน → ภาพระหว่างนั้น
         if i in out:
             continue
-        a_ = next((x for k in (1, 2) if pos[i] - k >= 0 for x in out.get(ids[pos[i] - k]) or [] if x[3] > 1), None)
-        z_ = a_ and next((x for k in (1, 2) if pos[i] + k < len(ids) for x in out.get(ids[pos[i] + k]) or [] if x[3] > 1 and x[0] == a_[0]), None)
-        if z_ and 3 < z_[1] - a_[2] < 45:
-            out[i] = [(a_[0], a_[2], z_[1], 1)]
+        a_ = next((x for k in (1, 2, 3) if pos[i] - k >= 0 for x in out.get(ids[pos[i] - k]) or [] if x[3] > 1), None)
+        z_ = a_ and next((x for k in (1, 2, 3) if pos[i] + k < len(ids) for x in out.get(ids[pos[i] + k]) or [] if x[3] > 1 and x[0] == a_[0]), None)
+        if z_ and -2 < z_[1] - a_[2] < 60:  # ติดกันพอดี = ภาพรอบรอยต่อ
+            fill[i] = [(a_[0], a_[2], z_[1], 1)] if z_[1] - a_[2] > 6 else [(a_[0], a_[1], z_[2], 1)]
+        elif a_ and a_[3] == 3 and pos[i] and a_ in (out.get(ids[pos[i] - 1]) or []):  # ประโยคต่อท้าย (ความเห็น/ขยายความ) → ภาพถัดจากจังหวะเดิม
+            fill[i] = [(a_[0], a_[2], a_[2] + 15, 1)]
+    out.update(fill)
     print(f"⏱ 🗣 ประโยคที่คลิปต้นทางเล่าตรงกัน {sure}/{len(ids)} (+{len(out) - sure} จากช่วงคั่น) · {time.time() - t0:.0f} วิ")
     return out
 

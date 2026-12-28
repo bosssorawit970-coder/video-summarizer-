@@ -87,7 +87,8 @@ At most 60 moments, each 2-15 seconds. "same": "no" if this video is about a DIF
 "ads": true if sponsor boxes, price banners or adverts sit on top of the picture during the footage, or a watermark / burned-in text such as "PREVIEW ONLY" or a running timecode lies across it (a small score bug or one small corner logo is fine).
 "vertical": true if the picture is a phone-shaped (vertical) video in the middle with blurred or black sides.
 "subs": true if subtitles or big captions are burned into most of the footage (speech balloons and caption boxes that belong to comic pages do not count).
-Reply JSON only: {{"same": "yes|part|no", "talk": false, "ads": false, "vertical": false, "subs": false, "events": [["m:ss", "m:ss", "what is seen, English, max 14 words"]]}}"""
+"made": true if most pictures are home-made: simple animated cartoon characters, stick figures, motion-graphic icons, or AI-generated pictures, instead of real footage, real photos or the real published artwork.
+Reply JSON only: {{"same": "yes|part|no", "talk": false, "made": false, "ads": false, "vertical": false, "subs": false, "events": [["m:ss", "m:ss", "what is seen, English, max 14 words"]]}}"""
 
 LINK = """Video: {about}
 Numbered narration lines (in story order):
@@ -107,8 +108,8 @@ C_RANK = """This story comes from printed comics: prefer videos that tell the sa
 """
 C_PICK = """- the pictures are comic panels: speech balloons and caption boxes inside the art are fine; prefer panels where the art is large and the action is readable; the right character in the right moment beats a prettier picture;
 """
-C_BAD = ["a channel intro with a big logo", "an end screen with video thumbnails", "a page full of printed text without pictures", "a social media post screenshot"]
-C_REAL = ["a comic book panel", "a comic book page with speech balloons", "a comic book cover", "a drawing of a superhero", "a drawing of a villain fighting", "a cartoon scene"]
+C_BAD = ["a flat vector cartoon explainer animation with simple characters", "a simple motion graphic with icons on a plain background", "a channel intro with a big logo", "an end screen with video thumbnails", "a page full of printed text without pictures", "a social media post screenshot"]
+C_REAL = ["a comic book panel", "a comic book page with speech balloons", "a comic book cover", "a drawing of a superhero", "a drawing of a villain fighting", "a scene from an animated superhero series"]
 
 TALK = ["a person talking to the camera in a studio", "a news anchor at a desk", "a youtuber with a microphone in a room", "a podcast interview with microphones", "a face cam reaction video"]
 REAL = ["people doing something outdoors", "a football match on the pitch", "a scene from a film", "archive footage of an event", "a landscape or a building", "an animal in nature", "an object close-up", "a crowd in a stadium"]
@@ -515,7 +516,7 @@ def upright(fs: list) -> bool:
     return float(np.median(v)) < .33
 
 
-def scenes(ep: int, v: Path, out: Path, logo: bool = True) -> list[dict]:
+def scenes(ep: int, v: Path, out: Path, logo: bool = True, tall: bool = False) -> list[dict]:
     """คลิปทั่วไป → ฉาก: ตัดตรงรอยต่อจริง ฉากยาวแบ่งท่อนละ ~5 วิ ภาพตัวแทนไม่ใช่ช่วงภาพซ้อน (eppick ดูแค่คีย์เฟรม → ไฮไลต์บอล 10 นาทีได้ไม่ถึง 60 ฉาก)"""
     import subprocess
     from PIL import Image, ImageFilter
@@ -526,7 +527,7 @@ def scenes(ep: int, v: Path, out: Path, logo: bool = True) -> list[dict]:
     fs = sorted(out.glob("e*.jpg"))
     if len(fs) < 12:
         return []
-    if upright(fs[:: max(1, len(fs) // 40)]):
+    if not tall and upright(fs[:: max(1, len(fs) // 40)]):
         print(f"🌍 คลิป {ep} เป็นแนวตั้งขอบเบลอ ไม่ใช้")
         return []
     if stamped(fs):
@@ -587,7 +588,8 @@ def events(b: dict, num: dict[int, dict], cap: float = 95) -> dict[int, list[tup
         try:
             d = EP._gem(EVENTS.format(about=b["about"] + (f" The narration also covers: {num[n]['topics'][:300]}. Footage of any of those subjects counts as the same story, answer same: yes." if num[n].get("topics") and b["genre"] not in WORLD else "") + (f" When: {b['when']}." if b["when"] != "-" else "") + (f" Not to be confused with: {b['beware']}." if b["beware"] != "-" else "")), [{"file_data": {"file_uri": f"https://www.youtube.com/watch?v={num[n]['id']}"}}], min(60, cap - (time.time() - t0)), 45, gen={"mediaResolution": "MEDIA_RESOLUTION_LOW"})
             num[n]["same"], num[n]["talk"] = str(d.get("same") or "").lower(), d.get("talk") is True
-            num[n]["ads"] = 2 if d.get("ads") is True or d.get("vertical") is True else 1 if d.get("subs") is True else 0
+            num[n]["made"] = d.get("made") is True
+            num[n]["ads"] = 2 if d.get("ads") is True or d.get("vertical") is True or num[n]["made"] and b["genre"] not in ("anime", "game") else 1 if d.get("subs") is True else 0
             ev = []
             for e in d.get("events") or []:
                 a, z = _sec(e[0]), _sec(e[1])
@@ -707,7 +709,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     def look(n: int, f: Path) -> None:
         def go():
             try:
-                fr_ = scenes(n, f, wk / "keys" / f"e{n:04}", b["genre"] not in ("sports", "game"))
+                fr_ = scenes(n, f, wk / "keys" / f"e{n:04}", b["genre"] not in ("sports", "game"), bool(b.get("comic")))  # หน้าคอมมิกเป็นแนวตั้งอยู่แล้ว
                 if b.get("comic"):  # 💬 กรอบคำพูดในหน้าคอมมิก ≠ ซับฝัง (เดิมทิ้งหน้าคอมมิก 76-93% ของทุกคลิป)
                     for x in fr_:
                         x["text"] = False
@@ -731,7 +733,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     at, ev_ = {}, {}
     try:
         got_ = evf.result(timeout=max(5, min(45, left() * .15)))
-        off = {n for n in vids if not num[n].get("mine") and (num[n].get("same") == "no" or num[n].get("talk"))}
+        off = {n for n in vids if not num[n].get("mine") and (num[n].get("same") == "no" or num[n].get("talk") or b.get("comic") and num[n].get("made"))}
         m_ = re.search(r"\b(\d{1,2})\s*[-–]\s*(\d{1,2})\b(?!\s*[-–]\s*\d)", b["about"]) if b["genre"] == "sports" else None
         if m_:  # Gemini ไม่ได้เปิดดูให้ (โควตาหมด) → เอาเฉพาะคลิปที่ชื่อบอกสกอร์เดียวกัน กันแมตช์อื่นของสองทีมนี้
             ok_ = {n for n in vids if any({x, y} == {m_[1], m_[2]} for x, y in re.findall(r"\b(\d{1,2})\s*[-–]\s*(\d{1,2})\b", num[n]["title"]))}
@@ -741,7 +743,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
                     num[n]["same"] = "no"
                 off |= blind
         for n in off:
-            print(f"🌍 ไม่ใช้คลิป {n}: {'คนละเหตุการณ์' if num[n].get('same') == 'no' else 'คนพูด/สัมภาษณ์'} | {num[n]['title'][:60]}")
+            print(f"🌍 ไม่ใช้คลิป {n}: {'คนละเหตุการณ์' if num[n].get('same') == 'no' else 'การ์ตูน/ภาพ AI ที่ช่องทำเอง' if num[n].get('made') else 'คนพูด/สัมภาษณ์'} | {num[n]['title'][:60]}")
         if len(vids) - len(off) >= 2:
             vids = {n: f for n, f in vids.items() if n not in off}
         need, out_ = 1.6 * (float(sh[-1].get("end") or 0) or 600), []
@@ -755,16 +757,6 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         at = link(b, ev_, num, pl, {i: sh[i]["text"] for q in pl for i in q["ids"]})
     except Exception as e:
         print("🌍 ไม่มีสารบัญเหตุการณ์ ใช้ภาพอย่างเดียว:", str(e)[:80] or type(e).__name__)
-    said: dict[int, list] = {}
-    if heard:
-        t = time.time()
-        try:
-            wd_ = heard.get(vids)
-            if wd_:
-                said = NR.match(b["about"], {i: sh[i]["text"] for q in pl for i in q["ids"]}, wd_, num, pl, min(70, left() * .15))
-        except Exception as e:
-            print("🗣 ใช้คำพูดของคลิปต้นทางไม่ได้:", str(e)[:100])
-        lap("words", t)
     t = time.time()
     fr = EP.pool(vids, wk / "keys", lambda p, m: say(34 + p * .12, "🌍 " + m.replace("ตอน", "คลิป")), min(200, left() * .35), per=420 if b.get("comic") else 260, pre=pre, clips=True)
     kx.shutdown(wait=False, cancel_futures=True)
@@ -777,6 +769,16 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     lap("look", t)
     if len(fr) < 20:
         return None
+    said: dict[int, list] = {}
+    if heard:
+        t = time.time()
+        try:
+            wd_ = heard.get({n: f for n, f in vids.items() if sum(x['ep'] == n for x in fr) >= 8})
+            if wd_:
+                said = NR.match(b["about"], {i: sh[i]["text"] for q in pl for i in q["ids"]}, wd_, num, pl, min(70, left() * .15))
+        except Exception as e:
+            print("🗣 ใช้คำพูดของคลิปต้นทางไม่ได้:", str(e)[:100])
+        lap("words", t)
     t = time.time()
     say(46, f"🌍 การ์ดจอดู {len(fr)} ฉาก")
     I = SM.eye_image([f["img"] for f in fr], lambda p, m: say(46 + p * .12, "🌍 " + m), fast=True)
@@ -866,7 +868,8 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
             top = sorted((j for j in in_ if in_[j] >= .10), key=lambda j: -float(S[i, j]))
             yes = ai.get(i) or []
             if top and (yes or i not in ai or b.get("comic") and said[k][0][3] == 3):
-                ai[i] = list(dict.fromkeys([j for j in yes if in_.get(j, 0) >= .10] + (yes[:1] if yes else []) + top[:2] + yes))[:5]
+                ok_ = [j for j in yes if in_.get(j, 0) >= .10]
+                ai[i] = list(dict.fromkeys(ok_ + (top[:1] + yes[:1] if b.get("comic") and said[k][0][3] == 3 else yes[:1] + top[:1]) + top[1:2] + yes))[:5]
     memo.update({j: f["len"] for j, f in enumerate(fr) if f.get("sure")})
     none = {i for i in range(len(ids)) if i in ai and not ai[i]}  # AI ดูแล้วไม่มีฉากไหนตรง → เว้นให้ภาพนิ่ง/กราฟิก
     live = [i for i in range(len(ids)) if i not in none]
