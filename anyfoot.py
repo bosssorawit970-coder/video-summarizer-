@@ -189,6 +189,8 @@ def _ai(pr: str, cap: float) -> dict:
             print("🌍 Gemini ไม่ตอบ ใช้ AI ในคอมแทน:", str(e)[:80])
     import eyes as EY
     with _ONE:
+        if time.time() - t0 > cap:  # รอคิว AI ในคอมจนหมดเวลาแล้ว (โควตา Gemini เต็ม เคยรอ 226 วิ)
+            raise RuntimeError("รอคิว AI ในคอมเกินเวลา")
         if not EY.ready():
             raise RuntimeError("ไม่มี AI ให้ถาม")
         d = P._parse_json(EY.ask(pr, None, timeout=max(30, cap - (time.time() - t0) + 20)))
