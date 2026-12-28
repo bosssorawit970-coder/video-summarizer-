@@ -1207,7 +1207,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         sg, db = EP.assign(S[live], [cand[i] for i in live], {k: ai[i] for k, i in enumerate(live) if i in ai}, fr, [lens[i] for i in live], None if b["genre"] in ("sports", "game") else I, ban=ban, memo=memo, wide=b["genre"] in ("sports", "game"), soft=.9 if b.get("comic") else 0.0 if b["genre"] in WORLD else .885)
         return sg, db
     seg, doubt = go()
-    for _ in range(2):
+    for _ in range(3):
         if left() < 90:
             break
         js = [(i, j, a_) for i, g in enumerate(seg) for j, a_ in g if "clean" not in fr[j]]
