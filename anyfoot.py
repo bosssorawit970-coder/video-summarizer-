@@ -115,6 +115,17 @@ C_LIVE = ["a still from a live-action movie", "a photorealistic 3d render of an 
 FILM = re.compile(r"\bfilm|movie|actor|actress|cinema|trailer|premiere|box office|live[- ]action|red carpet", re.I)
 
 
+def captioned(fs: list) -> float:
+    """สัดส่วนภาพที่มีซับอยู่แถบล่างจอ (คอมมิก: กรอบคำพูดอยู่ทั่วภาพ แต่ซับฝังอยู่แถวเดิมแทบทุกภาพ) · วัดจริง: ช่องที่ฝังซับ .80 · ไม่ฝัง ≤ .33"""
+    from PIL import Image
+    fs, n = fs[:: max(1, len(fs) // 60)], 0
+    for f in fs:
+        with Image.open(f) as im:
+            a = np.asarray(im.convert("RGB")).min(2)
+        n += EP._has_text(a[int(len(a) * .83):int(len(a) * .98)])
+    return n / max(1, len(fs))
+
+
 def spread(img) -> float:
     """ภาพจริงกินความกว้างจอเท่าไร (หน้าคอมมิกเล็กๆ แปะบนพื้นเบลอ = น้อย)"""
     from PIL import Image
@@ -322,7 +333,7 @@ def find(b: dict, pl: list[dict], solo: list[str], cap: float = 80) -> dict[str,
                     if k not in order[v]["parts"]:
                         order[v]["parts"].append(k)
                     continue
-                if len(order) >= MAX_VID or mins + seen[v]["dur"] / 60 > MAX_MIN:
+                if len(order) >= MAX_VID or mins + seen[v]["dur"] / 60 > (250 if b.get("comic") else MAX_MIN):
                     continue
                 mins += seen[v]["dur"] / 60
                 order[v] = {**seen[v], "parts": [k]}
@@ -724,8 +735,11 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
             try:
                 fr_ = scenes(n, f, wk / "keys" / f"e{n:04}", b["genre"] not in ("sports", "game"), bool(b.get("comic")))  # หน้าคอมมิกเป็นแนวตั้งอยู่แล้ว
                 if b.get("comic"):  # 💬 กรอบคำพูดในหน้าคอมมิก ≠ ซับฝัง (เดิมทิ้งหน้าคอมมิก 76-93% ของทุกคลิป)
+                    sub_ = captioned([x["img"] for x in fr_])
+                    if sub_ > .6:
+                        print(f"🌍 คลิป {n} มีซับฝังแถบล่าง ({sub_:.0%} ของภาพ) ใช้เมื่อไม่มีคลิปอื่นเท่านั้น")
                     for x in fr_:
-                        x["text"] = False
+                        x["text"], x["sub"] = False, sub_ > .6
                 return fr_
             except Exception as e:
                 print(f"🌍 ดูคลิป {n} ไม่ได้:", str(e)[:100])
@@ -782,6 +796,10 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     lap("look", t)
     if len(fr) < 20:
         return None
+    if b.get("comic"):
+        ok_ = [f for f in fr if f["ep"] not in {x["ep"] for x in fr if x.get("sub")}]
+        if len(ok_) >= max(120, 1.5 * len(want)) and len({f["ep"] for f in ok_}) >= 2:
+            fr = ok_
     said: dict[int, list] = {}
     if heard:
         t = time.time()
@@ -863,7 +881,9 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         g_ = I @ q_.T
         live_ = np.clip((g_[:, len(C_REAL):].max(1) - g_[:, :len(C_REAL)].max(1)) * 2 + .02, 0, .12)
         with ThreadPoolExecutor(6) as ex:
-            thin_ = np.array([.05 if v < .5 else 0 for v in ex.map(lambda f: spread(f["img"]), fr)], np.float32)
+            thin_ = np.array([.08 if v < .5 else 0 for v in ex.map(lambda f: spread(f["img"]), fr)], np.float32)
+        for f, v in zip(fr, thin_):
+            f["small"] = bool(v)
         S -= thin_[None, :] + live_[None, :] * np.array([0 if FILM.search(x) else 1 for x in see], np.float32)[:, None]
         print(f"🌍 คอมมิก: ภาพเหมือนจริง {int((live_ > .04).sum())} · หน้าเล็กพื้นเบลอ {int((thin_ > 0).sum())} จาก {len(fr)} ฉาก (ใช้เมื่อไม่มีตัวอื่น)")
     cand = EP.shortlist(S, fr, 9)
@@ -888,8 +908,10 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
             in_ = {j: NR.inside(fr[j], said[k]) for j in cand[i]}
             top = sorted((j for j in in_ if in_[j] >= .10), key=lambda j: -float(S[i, j]))
             yes = ai.get(i) or []
+            if any(not fr[j].get("small") for j in top + yes):  # หน้าเล็กบนพื้นเบลอ: ใช้เมื่อไม่มีฉากเต็มจอ
+                top, yes = [j for j in top if not fr[j].get("small")], sorted(yes, key=lambda j: bool(fr[j].get("small")))
             if top and (yes or i not in ai or b.get("comic") and said[k][0][3] == 3):
-                ok_ = [j for j in yes if in_.get(j, 0) >= .10]
+                ok_ = [j for j in yes if in_.get(j, 0) >= .10 and not fr[j].get("small")]
                 ai[i] = list(dict.fromkeys(ok_ + (top[:1] + yes[:1] if b.get("comic") and said[k][0][3] == 3 else yes[:1] + top[:1]) + top[1:2] + yes))[:5]
     memo.update({j: f["len"] for j, f in enumerate(fr) if f.get("sure")})
     none = {i for i in range(len(ids)) if i in ai and not ai[i]}  # AI ดูแล้วไม่มีฉากไหนตรง → เว้นให้ภาพนิ่ง/กราฟิก
