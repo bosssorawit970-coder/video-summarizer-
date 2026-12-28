@@ -107,6 +107,8 @@ def search(ms: list[dict], yt, ask, left) -> None:
     except Exception as e:
         print("🔊 AI เลือกคลิปเสียงไม่ได้ ใช้อันดับค้นหา:", str(e)[:90])
         got = {k: by[k][:4] for k in by}
+    for k in by:  # AI คัดทิ้งหมด → ยังลองอันดับต้นของการค้น (การ์ดจอเป็นด่านกันเสียงผิดอยู่แล้ว)
+        got[k] = got.get(k) or by[k][:4]
     for k, m in enumerate(ms):
         m["urls"] = [(f"https://www.youtube.com/watch?v={v}", seen[v]["t"]) for v in got.get(k) or []]
 
@@ -134,17 +136,36 @@ def tight(c: dict) -> dict:
 
 
 def refit(cs: list[dict], sound: str, wd: Path) -> None:
-    """ให้คะแนนใหม่จากช่วงที่จะใช้จริง (หลังขยับหัวท้ายแล้ว)"""
+    """ให้คะแนนใหม่จากช่วงที่จะใช้จริง + ลองเลื่อนหน้าต่างไปมาให้ตรงเสียงที่อยากได้ที่สุด (เสียงรถ/ลมดังกว่าเสียงแมวที่มาทีหลัง = เคยได้แต่เสียงรถ)"""
     import live as LV
     import realsnd as RS
     import smart as SM
     if not cs or not SM.ready():
         return
     wd.mkdir(parents=True, exist_ok=True)
-    fs = [RS._wav(wd / f"t{k:02}.wav", LV._pcm(c["f"], c["s"], c["len"])) for k, c in enumerate(cs)]
-    z = SM.audio_emb(fs) @ SM.audio_text_emb([sound, "the sound of " + sound, "a person talking, narration", "background music"]).T
-    for c, v in zip(cs, z):
-        c["fit"] = round(float(max(v[0], v[1]) - .35 * max(0.0, v[2]) - .15 * max(0.0, v[3])), 3)
+    fs, of = [], []
+    for k, c in enumerate(cs):
+        a = LV._pcm(c["f"], max(0.0, c["s"] - .8), 7.0)
+        lead = min(.8, c["s"])
+        n = min(c["len"], 2.4)
+        for q, (o, m) in enumerate([(0.0, c["len"]), (-.8, n), (.7, n), (1.4, n), (2.2, n), (3.0, n)]):
+            i = int((lead + o) * 16000)
+            b = a[max(0, i):i + int(m * 16000)]
+            if (q and i < 0) or len(b) < 16000 * 1.2 or float(np.percentile(LV._db(b, 16000), 85)) < -42:
+                continue
+            fs.append(RS._wav(wd / f"t{k:02}{q}.wav", b))
+            of.append((k, round(c["s"] + max(o, -lead), 2), round(m, 2)))
+    if not fs:
+        return
+    z = SM.audio_emb(fs) @ SM.audio_text_emb([sound, "the sound of " + sound, "a person talking, narration", "background music", "wind noise, traffic noise, room hum, static"]).T
+    best: dict[int, tuple] = {}
+    for (k, s_, n), v in zip(of, z):
+        w = float(max(v[0], v[1]))
+        f = w - .35 * max(0.0, float(v[2])) - .15 * max(0.0, float(v[3])) - .6 * max(0.0, float(v[4]) - w + .08)
+        if k not in best or f > best[k][0] + (.03 if best[k][1] == cs[k]["s"] else 0):
+            best[k] = (f, s_, n)
+    for k, (f, s_, n) in best.items():
+        cs[k].update(fit=round(f, 3), s=s_, len=n)
 
 
 def still(f: Path, s: float, n: float) -> bool:
@@ -248,6 +269,7 @@ def run(title: str, lines: list[str], folder: Path, wd: Path, get, ask, gem, yt,
         except Exception as e:
             print("🔊 การ์ดจอฟังซ้ำไม่ได้ ใช้คะแนนเดิม:", str(e)[:80])
         same.sort(key=lambda c: -(c["fit"] if c["fit"] is not None else -1))
+        same = [c for q, c in enumerate(same) if not any(c["src"] == p["src"] and abs(c["s"] - p["s"]) < .8 for p in same[:q])]
         try:
             return judge(m, same[:7], wd, gem, min(70, left()))
         except Exception as e:
