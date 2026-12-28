@@ -321,7 +321,7 @@ function filesPaint() {
 
 // ── ค่าที่ใช้ครั้งก่อน (จำไว้ที่คอม) ──
 const KEEP = {v: ["voice0", "rate0", "sfx0", "music0", "mvol0", "mascot0", "mascotPos0", "channel0", "logo0", "gstyle0", "whisper", "shVoice", "nxCutMusic", "nxCutFill", "nxCutSfx", "nxCutLive", "nxLay"],
-  c: ["cover0", "end0", "graphics", "videos", "verify", "refOnly"], r: ["image_source", "clip_style", "style"]};
+  c: ["cover0", "real0", "end0", "graphics", "videos", "verify", "refOnly"], r: ["image_source", "clip_style", "style"]};
 const extra = {nxCutMusic: "__auto__", nxCutFill: "web", nxCutSfx: "1", nxCutLive: "1", nxLay: ""};
 const val = id => id in extra ? extra[id] : q("#" + id)?.value;
 function setRadio(n, v) { const e = q(`:is(#s-upload,#modeSeg) input[name="${n}"][value="${v}"]`); if (e && !e.checked) { e.checked = true; e.dispatchEvent(new Event("change", {bubbles: true})); } }
@@ -430,7 +430,7 @@ function openSettings() {
     if (k === "story") { rad("ภาพประกอบ", "image_source"); rad("แบบคลิป", "clip_style"); }
     else ex("ขนาดจอ", "nxLay", [["", "ตามความยาวที่เลือก"], ...Object.entries(cfg.layouts || {})]);
     sel("เพลง", "music0", [["", "ไม่ใส่เพลง"], [null, musOpts(q("#music0").value)]]); rows.push(musBtns("music0", !!q("#music0").value)); sel("เสียงเอฟเฟกต์", "sfx0", copySel("sfx0")); chk("ใส่ภาพปกต้นคลิป", "cover0");
-    if (k === "story") { chk("รูปไม่พอ ใช้รูปของฉันซ้ำ", "refOnly"); chk("แทรกคลิปวิดีโอฟรี", "videos"); }
+    if (k === "story") { chk("หาเสียงจริงมาแทรกให้", "real0"); chk("รูปไม่พอ ใช้รูปของฉันซ้ำ", "refOnly"); chk("แทรกคลิปวิดีโอฟรี", "videos"); }
     sel("มาสคอต", "mascot0", copySel("mascot0"));
   }
   const s = sheet(`<h2>ตั้งค่าคลิปนี้</h2><div class="nxHint" style="margin-bottom:6px">จำไว้ใช้ครั้งต่อไปด้วย</div><div class="nxRows">${rows.join("")}</div>

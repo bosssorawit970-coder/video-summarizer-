@@ -1222,6 +1222,7 @@ def do_render_story(jid: str) -> None:
             # โมเดลโคลนเสียงห้ามใช้เชิงพาณิชย์ (CC BY-NC-SA) — งานขายของ/affiliate ใช้ไม่ได้
             r = {**r, "voice": "gemini:Leda" if V.gemini_ready() else P.THAI_VOICES[0]["id"]}
             P.TTS_NOTES.append("งานขายสินค้าใช้เสียงโคลนไม่ได้ (สัญญาอนุญาตห้ามใช้เชิงพาณิชย์) จึงใช้เสียงอื่นแทน")
+        ra = _auto_real(jid)  # 🔊 หาเสียงจริงคู่ไปกับการตัดคลิป
         work = _work(d)
         shutil.rmtree(work, ignore_errors=True)
         out = d / "output.mp4"
@@ -1304,6 +1305,12 @@ def do_render_story(jid: str) -> None:
         (d / "noreal.mp4").unlink(missing_ok=True)
         for s_ in plan["scenes"]:
             s_.pop("t_raw", None)
+        if ra:
+            save(jid, progress=97, message="หาเสียงจริงของเรื่องนี้")
+            its, nt = ra(out)
+            if its:
+                save(jid, real=its)
+                P.TTS_NOTES.append("🔊 ใส่เสียงจริงให้ " + str(len(its)) + " จุด (" + " · ".join(x["title"][:40] for x in nt) + ") แก้/ลบได้ที่ปุ่ม ใส่เสียงจริงจากลิงก์")
         if j.get("real"):  # 🔊 เสียงจริงจากลิงก์ที่บอสวางไว้ → แทรกให้เหมือนเดิม
             save(jid, progress=97, message="แทรกเสียงจริงจากลิงก์")
             try:
@@ -4765,6 +4772,39 @@ def _real_insert(jid: str, plan: dict, out: Path, say=lambda m: None) -> None:
     save(jid, plan=plan, real=items, real_got=got, **({"overlays": ov} if ov else {}))
 
 
+def _auto_real(jid: str):
+    """🔊 คลิปสั้น: เริ่มหาเสียงจริงของเรื่องนี้เบื้องหลัง → ฟังก์ชันรอผล(ไฟล์คลิป) · None = ไม่ต้องหา
+    หาครั้งเดียวต่องาน: บอสลบออก/แก้เองแล้ว ไม่ใส่กลับมาอีก"""
+    import anyfoot as AF
+    import autosnd as AS
+    import eppick as EP
+    d, j = job_dir(jid), jobs[jid]
+    r, o, plan = j.get("render_opts") or {}, j.get("opts") or {}, j.get("plan") or {}
+    sc = plan.get("scenes") or []
+    if not r.get("real_auto") or o.get("longform") or plan.get("product") or j.get("real") is not None or j.get("real_try") or len(sc) < 4 or not os.environ.get("GEMINI_API_KEY"):
+        return None
+    save(jid, real_try=True)
+    t0, stop = time.time(), [False]
+    lines = [str(s.get("narration") or "") for s in sc]
+    title = plan.get("title") or j.get("name") or ""
+    ex = ThreadPoolExecutor(1)
+    f = ex.submit(AS.run, title, lines, d / "footage", _work(d, "work_autosnd"), lambda u: _real_get(d, u), lambda q, c: AF._ai(q, c), lambda q, p, c: EP._gem(q, p, c, each=40), AF._yt,
+                  brk=lambda: stop[0])
+    ex.shutdown(wait=False)
+
+    def result(out: Path) -> tuple[list, list]:
+        try:
+            its, nt = f.result(timeout=max(1.0, AS.CAP + 10 - (time.time() - t0)))
+            if its and P.probe(out)["duration"] + sum(x["len"] for x in its) > 179:  # Shorts เกิน 3 นาที = ไม่ใช่ Shorts
+                return [], []
+            return its, nt
+        except Exception as e:
+            stop[0] = True
+            print("🔊 หาเสียงจริงไม่ทัน/ไม่ได้ ใช้คลิปแบบเดิม:", str(e)[:120] or type(e).__name__)
+            return [], []
+    return result
+
+
 def do_real(jid: str) -> None:
     t0 = time.time()
     say = lambda m: save(jid, realst={"status": "working", "message": m})
@@ -5987,6 +6027,7 @@ def _render_opts(body, mode: str = "talk") -> dict:
         "gfx_sfx": _bool(body.get("gfx_sfx"), True),
         "ambience": _bool(body.get("ambience"), True),
         "amb_bed": _bool(body.get("amb_bed"), False),
+        "real_auto": mode == "story" and _bool(body.get("real_auto"), True) and _bool(body.get("ambience"), True),  # 🔊 หาเสียงจริงของเรื่องมาแทรกให้เอง (คลิปสั้น)
         "scene_fx": _bool(body.get("scene_fx"), True),  # 🔊 เสียงฉากจริงใต้เสียงพากย์ (โหมดสรุปคลิป)
         "sfx_lib": _bool(body.get("sfx_lib"), True),
         "sfx_calm": _bool(body.get("sfx_calm"), True),
@@ -6009,7 +6050,7 @@ def _render_opts(body, mode: str = "talk") -> dict:
     }
 
 
-RENDER_KEYS = ("voice", "tone", "rate", "orig_volume", "orig_mode", "layout", "subtitles", "sub_style", "gfx_sfx", "ambience", "amb_bed", "scene_fx", "ai_motion", "frame", "less_text", "fx", "cover", "music",
+RENDER_KEYS = ("voice", "tone", "rate", "orig_volume", "orig_mode", "layout", "subtitles", "sub_style", "gfx_sfx", "ambience", "amb_bed", "real_auto", "scene_fx", "ai_motion", "frame", "less_text", "fx", "cover", "music",
                "music_volume", "channel", "logo", "toptext", "cover_text", "mascot", "mascot_pos", "mascot_end", "endscreen", "gfx_style", "punchy")
 
 
@@ -6143,7 +6184,7 @@ async def render_job(req: Request):
         plan = {**(j.get("plan") or {}), "scenes": scenes,
                 "title": body.get("title", ""), "summary": body.get("summary", "")}
         prev = j.get("render_opts") or j.get("opts", {}).get("render") or {}
-        r = _render_opts({**prev, **{k: body[k] for k in RENDER_KEYS if k in body}}, "story")
+        r = _render_opts({"real_auto": False, **prev, **{k: body[k] for k in RENDER_KEYS if k in body}}, "story")
         (job_dir(jid) / "output.mp4").unlink(missing_ok=True)
         shutil.rmtree(job_dir(jid) / "capcut", ignore_errors=True)
         (job_dir(jid) / "capcut.zip").unlink(missing_ok=True)

@@ -54,6 +54,8 @@ Below is part {k} of {n} of the narration.
 {{"topic": "what this part shows, English, max 12 words, with names",
 "queries": ["3 different YouTube searches that would find videos SHOWING what this part talks about: real footage, official highlights, archive film, documentary b-roll, official scenes/trailer. Name the exact people, event, place and year. Make the three really different: 1) the exact event of this part, 2) the person, thing or place this part is about (same season/era), 3) atmosphere of the place or a wider event. Mostly English; one in {lang} when that is not English. Never 'reaction', 'explained', 'review'."],
 "lines": [{{"id": <line number>, "see": "the ideal picture for that line, plain English, max 16 words: who (clothes, team kit, hair), doing what, where. Something a camera can really film: never a chart, table, scoreboard, split screen, logo or text. For numbers, opinions and facts: the real moment of the same story that would run behind the words."}}]}}
+For greetings, "subscribe", "comment", "save this video" and questions to the viewer: the main subject of the whole video in a strong, instantly recognisable picture (a different one each time); never phones, buttons, screens or people using computers.
+For the narrator's own opinion: the person or thing he is judging, in a fitting mood.
 Every line number must appear once in "lines"."""
 
 RANK = """Choose source videos for a Thai YouTube video. Video: {about}
@@ -479,6 +481,24 @@ def stamped(fs: list) -> bool:
     if float(np.median(s)) < 6 and count((s > 28).mean(0) > .4) > 70:  # หนังขาวดำ แต่มีสีอยู่ที่เดิมตลอด = ลายน้ำแน่
         return True
     return count((e > 30).mean(0) > .8) > 150
+
+
+def framed(clip: Path) -> tuple[float, float, float] | None:
+    """แถบดำบนล่าง/ซ้ายขวาที่อยู่ตลอดฉาก (ภาพจากหนังจอกว้าง) → กรอบที่ตัดออก · ต้องเห็นตรงกันทั้ง 3 จังหวะ (ฉากมืดเฉยๆ ไม่นับ)"""
+    import subprocess
+    d, got = float(P.probe(clip)["duration"] or 0), []
+    f = clip.with_name(clip.stem + "_fr.jpg")
+    try:
+        for t in (.12, .45, .8):
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{d * t:.2f}", "-i", str(clip), "-frames:v", "1", "-vf", "scale=480:-2", str(f)], capture_output=True, timeout=30)
+            q = bars(f, None) if f.is_file() else None
+            if not q:
+                return None
+            got.append(q)
+    finally:
+        f.unlink(missing_ok=True)
+    z = [q[2] for q in got]
+    return ((1 - min(z)) / 2, (1 - min(z)) / 2, min(z)) if max(z) - min(z) < .06 and min(z) >= .6 else None
 
 
 def bars(img, box) -> tuple[float, float, float] | None:
@@ -983,8 +1003,8 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         out = own / f"foot_{ids[live[i]]:03}.mp4"
         try:
             EP.cut(seg[i], fr, out)
-            if b["genre"] not in WORLD and len(seg[i]) == 1:  # ตรวจคลิปที่ตัดแล้วอีกที: ขอบดำที่โผล่กลางฉาก
-                q = bars(out.with_suffix(".png"), None)
+            if b["genre"] not in ("sports", "game") and len(seg[i]) == 1:  # ตรวจคลิปที่ตัดแล้วอีกที: ขอบดำที่โผล่กลางฉาก
+                q = bars(out.with_suffix(".png"), None) if b["genre"] not in WORLD else framed(out)
                 if q and q[2] < .6:
                     return ""
                 if q:

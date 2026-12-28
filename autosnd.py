@@ -1,0 +1,223 @@
+"""🔊 คลิปสั้น: ใส่เสียงจริงให้เอง (เสียงคำราม หวูดเรือ เสียงสัตว์ เครื่องยนต์ กองเชียร์ ...) ต่อยอดจาก realsnd
+1. sense()  AI อ่านบท → เรื่องนี้มี "เสียงจริง" ที่คนดูอยากได้ยินไหม ตรงประโยคไหน (ไม่มี = ไม่ใส่ ไม่ฝืน)
+2. hunt()   ค้น YouTube → เลือกคลิปที่น่าจะมีเสียงนั้นจริง → โหลด → หาช่วงที่ตรง (การ์ดจอฟังเทียบ)
+3. judge()  Gemini ฟังเสียง + ดูภาพของแต่ละช่วง → เอาเฉพาะที่ใช่จริง ไม่มีคนพูดทับ/เพลง · ไม่แน่ใจ = ไม่ใส่
+⏱ เพดาน CAP วิ ทำคู่ไปกับการตัดคลิป · พลาดขั้นไหน = คลิปแบบเดิม ไม่ทำให้งานล้ม"""
+from __future__ import annotations
+
+import base64
+import io
+import re
+import shutil
+import time
+import wave
+from concurrent.futures import ThreadPoolExecutor, wait
+from pathlib import Path
+
+import numpy as np
+
+CAP, MOST = 170.0, 2
+
+SENSE = """You are the sound designer of a Thai YouTube Short: {title}
+Numbered narration lines:
+{lines}
+
+At one or two moments the narrator can stop for about 2-3 seconds while a REAL recording plays with its own picture (example: a video about Godzilla's roar lets us hear the roar itself).
+Decide whether this story has such a sound: the actual sound of the very thing the video is about. Good: an animal's call, a famous machine, engine, horn or alarm, a volcano, a movie monster's roar, an instrument, a rocket launch, a crowd at the event, a historic recording that is itself the subject.
+Answer with an empty list when the sound would only be decoration: skin, food facts, money, medicine, old bones, documents, opinions, biographies, a silent object, anything where the viewer would ask "why did I hear that?".
+Never: real people dying, being hurt, crying or screaming, gunshots or crashes with real victims, songs or music, sounds nobody could have recorded (say so by leaving it out), anybody just talking.
+"after": the number of the line after which it plays; that line must have just named the thing, be a complete sentence, and not be one of the last two lines. Use 0 (before line 1) only when the first line itself is about that sound.
+Two moments must be different lines at least 2 apart; the second only when it adds something. Most stories deserve 0 or 1.
+Reply JSON only: {{"moments": [{{"after": 2, "sound": "what we hear, plain English, max 10 words", "picture": "what must be visible, max 12 words", "queries": ["2 YouTube searches for a real recording of exactly this, English or original language"], "sure": <1-10 how much viewers would want to hear it>}}]}}"""
+
+RANK = """Pick source videos that contain the REAL sound, heard clearly with its picture, for a YouTube Short.
+{wants}
+Prefer: raw footage, official or archive clips, close recordings, short videos. Reject: reactions, tutorials, songs, remixes, AI-made, memes with music on top, compilations with a talking host, "10 hours", slideshows.
+Reply JSON only: {{"picks": [{{"moment": 1, "codes": ["V2", "V5", "V1"]}}]}} best first, max 3 per moment, [] if none looks right."""
+
+JUDGE = """You check short sound clips for a YouTube Short. Wanted sound: {sound}. Wanted picture: {picture}.
+For each candidate you get its code, then its audio, and one sheet of picture tiles (code A = start, B = middle).
+Listen to each. "real": is this clearly the wanted sound, a genuine recording of it, loud enough and recognisable within one second? "voice": is a person talking or singing over it? "music": is music playing over it? "shows": do the tiles show the wanted thing (not a logo, title card, talking host, wall of text)? "good": 1-10, how strong it would feel in the video.
+Be strict: a wrong or weak sound is worse than none.
+Reply JSON only: {{"clips": [{{"code": "K1", "heard": "max 8 words", "real": true, "voice": false, "music": false, "shows": true, "good": 8}}]}}"""
+
+BAN = re.compile(r"\b(?:reaction|remix|song|lyrics|beatbox|asmr|10 hours|1 hour|hour loop|ringtone|how to (?:make|draw)|tutorial|prank|cover|karaoke|gameplay|minecraft|roblox|gta|ai generated|text to speech|soundboard)\b", re.I)
+
+
+def sense(title: str, lines: list[str], ask) -> list[dict]:
+    n = len(lines)
+    if n < 4:
+        return []
+    d = ask(SENSE.format(title=title[:160], lines="\n".join(f"{k + 1}. {x[:260]}" for k, x in enumerate(lines))), 40)
+    out: list[dict] = []
+    for m in sorted((m for m in d.get("moments") or [] if isinstance(m, dict)), key=lambda m: -_num(m.get("sure"))):
+        try:
+            at = int(m.get("after"))
+        except (TypeError, ValueError):
+            continue
+        qs = [re.sub(r"\s+", " ", str(q)).strip()[:90] for q in m.get("queries") or [] if len(str(q).strip()) > 3][:2]
+        if not 0 <= at <= n - 2 or not qs or _num(m.get("sure")) < 7 or any(abs(o["at"] - at) < 2 for o in out):
+            continue
+        out.append({"at": at, "sound": str(m.get("sound") or "")[:90], "picture": str(m.get("picture") or "")[:110], "q": qs, "sure": _num(m.get("sure"))})
+        if len(out) >= MOST:
+            break
+    return out
+
+
+def _num(v) -> float:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def search(ms: list[dict], yt, ask, left) -> None:
+    """เติม m["urls"] = [(url, ชื่อ)] เรียงดีสุดก่อน"""
+    ex = ThreadPoolExecutor(4)
+    fs = [(k, ex.submit(yt, q, 8)) for k, m in enumerate(ms) for q in m["q"]]
+    wait([f for _, f in fs], timeout=min(25, max(5, left())))
+    ex.shutdown(wait=False, cancel_futures=True)
+    seen: dict[str, dict] = {}
+    by: dict[int, list[str]] = {k: [] for k in range(len(ms))}
+    for k, f in fs:
+        if not f.done() or f.cancelled() or f.exception():
+            continue
+        for e in f.result():
+            t, d = str(e.get("title") or ""), float(e.get("duration") or 0)
+            if not 3 <= d <= 720 or BAN.search(t):
+                continue
+            seen.setdefault(e["id"], {"id": e["id"], "t": t, "d": d, "ch": str(e.get("channel") or e.get("uploader") or ""), "v": int(e.get("view_count") or 0)})
+            if e["id"] not in by[k]:
+                by[k].append(e["id"])
+    code = {v: f"V{i + 1}" for i, v in enumerate(seen)}
+    back = {c: v for v, c in code.items()}
+    got = {}
+    try:
+        txt = "\n".join(f"MOMENT {k + 1}: sound: {m['sound']} | picture: {m['picture']}\n" + "\n".join(f"{code[v]} | {seen[v]['t'][:90]} | {seen[v]['ch'][:28]} | {seen[v]['d']:.0f}s | {seen[v]['v']} views" for v in by[k][:12]) for k, m in enumerate(ms))
+        for x in ask(RANK.format(wants=txt), min(30, max(12, left()))).get("picks") or []:
+            got[int(_num(x.get("moment"))) - 1] = [back[c] for c in dict.fromkeys(str(c).strip().upper() for c in x.get("codes") or []) if c in back][:3]
+    except Exception as e:
+        print("🔊 AI เลือกคลิปเสียงไม่ได้ ใช้อันดับค้นหา:", str(e)[:90])
+        got = {k: by[k][:2] for k in by}
+    for k, m in enumerate(ms):
+        m["urls"] = [(f"https://www.youtube.com/watch?v={v}", seen[v]["t"]) for v in got.get(k) or []]
+
+
+def _b64wav(a: np.ndarray) -> dict:
+    b = io.BytesIO()
+    with wave.open(b, "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(16000)
+        w.writeframes(a.astype(np.int16).tobytes())
+    return {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(b.getvalue()).decode()}}
+
+
+def tight(c: dict) -> dict:
+    """เริ่มตรงที่เสียงดังขึ้นจริง จบตอนเสียงจาง · ยาว 1.6-3.4 วิ"""
+    import live as LV
+    db = LV._db(LV._pcm(c["f"], c["s"], 7.0), 16000)
+    if len(db) < 20:
+        return c
+    top = float(np.percentile(db[:int(4.5 / .05)], 90))
+    on = [bool(v) for v in db > top - 11]
+    a = next((k for k in range(len(on) - 3) if all(on[k:k + 3])), 0)
+    a = 0 if a <= 3 else a - 2
+    e = next((k for k in range(a + 12, len(on) - 6) if not any(on[k:k + 6])), len(on))
+    return {**c, "s": round(c["s"] + a * .05, 2), "len": round(float(min(3.4, max(1.6, (e - a) * .05 + .25))), 2)}
+
+
+def judge(m: dict, cs: list[dict], wd: Path, gem, cap: float) -> dict | None:
+    """ฟังจริง+ดูภาพจริงของแต่ละช่วง → ช่วงที่ดีที่สุด หรือ None"""
+    import subprocess
+    import footage as FT
+    import live as LV
+    parts, tiles = [], []
+    for k, c in enumerate(cs):
+        a = LV._pcm(c["f"], c["s"], c["len"] + .3)
+        if len(a) < 8000:
+            continue
+        parts += [{"text": f"K{k + 1}:"}, _b64wav(a)]
+        for t, q in ((.15, "A"), (.5, "B")):
+            p = wd / f"k{k}{q}.jpg"
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{c['s'] + c['len'] * t:.2f}", "-i", str(c["f"]), "-frames:v", "1", "-vf", "scale=480:-2", str(p)], capture_output=True, timeout=30)
+            if p.is_file():
+                tiles.append({"code": f"K{k + 1}{q}", "img": p})
+    if not parts:
+        return None
+    d = gem(JUDGE.format(sound=m["sound"], picture=m["picture"]), parts + (FT._sheets(tiles) if tiles else []), cap)
+    best = None
+    for x in d.get("clips") or []:
+        k = int(re.sub(r"\D", "", str(x.get("code"))) or 0) - 1
+        if not 0 <= k < len(cs):
+            continue
+        ok = x.get("real") is True and x.get("voice") is not True and x.get("music") is not True and _num(x.get("good")) >= 7
+        v = _num(x.get("good")) + (1.5 if x.get("shows") is True else 0) + 2 * (cs[k]["fit"] or 0)
+        print(f"   🔊 {'✓' if ok else '✗'} {cs[k]['title'][:34]} {cs[k]['s']:.1f} วิ · {str(x.get('heard') or '')[:50]} · {_num(x.get('good')):.0f}/10" + ("" if x.get("shows") is True else " · ภาพไม่ตรง"))
+        if ok and (best is None or v > best[0]):
+            best = (v, {**cs[k], "pic": x.get("shows") is True})
+    return best and best[1]
+
+
+def run(title: str, lines: list[str], folder: Path, wd: Path, get, ask, gem, yt, cap: float = CAP, say=lambda m: None, brk=lambda: False) -> tuple[list[dict], list[dict]]:
+    """→ (รายการแบบ realsnd.clean, [{sound, title}]) · get(url) = โหลดคลิป คืนชื่อไฟล์ใน folder"""
+    import realsnd as RS
+    t0 = time.time()
+    left = lambda: 0 if brk() else cap - (time.time() - t0)
+    ms = sense(title, lines, ask)
+    if not ms:
+        print(f"⏱ 🔊 เสียงจริง: เรื่องนี้ไม่มีเสียงที่ควรใส่ · {time.time() - t0:.0f} วิ")
+        return [], []
+    for m in ms:
+        print(f"🔊 อยากได้เสียง “{m['sound']}” หลังประโยคที่ {m['at']}")
+    say("🔊 หาเสียงจริงของเรื่องนี้")
+    search(ms, yt, ask, left)
+    wd.mkdir(parents=True, exist_ok=True)
+    got: dict[str, str] = {}
+    want = list(dict.fromkeys(u for r in range(3) for m in ms for u, _ in m["urls"][r:r + 1]))[:5]
+    ex = ThreadPoolExecutor(3)
+
+    def load(u):
+        got[u] = get(u)
+    fs = [ex.submit(load, u) for u in want if left() > 40]
+    wait(fs, timeout=max(1, min(70, left() - 55)))
+    ex.shutdown(wait=False, cancel_futures=True)
+    for u, f in zip(want, fs):
+        if f.done() and not f.cancelled() and f.exception():
+            print("🔊 โหลดคลิปเสียงไม่ได้:", str(f.exception())[:80])
+    items, notes, used = [], [], set()
+    for k, m in enumerate(ms):
+        cs = []
+        for u, t in m["urls"]:
+            if u not in got or left() < 25:
+                continue
+            try:
+                for c in RS.find(folder / got[u], m["sound"], wd / f"f{k}", most=4)[:3]:
+                    if (got[u], c["s"]) not in used:
+                        cs.append({**c, "f": folder / got[u], "src": got[u], "url": u, "title": t})
+            except Exception as e:
+                print("🔊 ฟังคลิปนี้ไม่ได้:", str(e)[:80])
+        cs = sorted(cs, key=lambda c: -(c["fit"] if c["fit"] is not None else -1))[:8]
+        same: list[dict] = []
+        for c in map(tight, cs):
+            if not any(c["src"] == q["src"] and abs(c["s"] - q["s"]) < .8 for q in same) and (c["src"], c["s"]) not in used:
+                same.append(c)
+        cs = same[:7]
+        if not cs or left() < 12:
+            print(f"🔊 ไม่เจอเสียง “{m['sound']}”")
+            continue
+        try:
+            b = judge(m, cs, wd, gem, min(50, left()))
+        except Exception as e:
+            print("🔊 ให้ AI ฟังตรวจไม่ได้ → ไม่ใส่ (กันเสียงผิด):", str(e)[:90])
+            continue
+        if b:
+            used.add((b["src"], b["s"]))
+            items.append({"at": m["at"], "src": b["src"], "url": b["url"], "s": b["s"], "len": b["len"], "gain": 0, "pic": b["pic"], "title": b["title"][:80]})
+            notes.append({"sound": m["sound"], "title": b["title"]})
+    keep = {o["src"] for o in items}
+    for u, n in got.items():  # คลิปที่โหลดมาแต่ไม่ได้ใช้ → ลบ ไม่ให้รกในหน้าเลือกเสียง
+        if n not in keep and n.startswith("real_"):
+            for e in (".mp4", ".url", ".txt"):
+                (folder / n).with_suffix(e).unlink(missing_ok=True)
+    shutil.rmtree(wd, ignore_errors=True)
+    print(f"⏱ 🔊 เสียงจริงอัตโนมัติ: ใส่ {len(items)}/{len(ms)} จุด · {time.time() - t0:.0f} วิ")
+    return items, notes

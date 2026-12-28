@@ -1310,7 +1310,7 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
       <div class="tabPane" data-tab="cover"><div class="opts">
         <div>
           <label class="f">ภาพปก</label>
-          <div class="seg"><label><input type="checkbox" id="cover0" checked> ใส่ภาพปกไว้ต้นคลิป (กดเลือกเป็นปก TikTok ได้ง่าย)</label></div>
+          <div class="seg"><label><input type="checkbox" id="cover0" checked> ใส่ภาพปกไว้ต้นคลิป (กดเลือกเป็นปก TikTok ได้ง่าย)</label><label id="real0L"><input type="checkbox" id="real0" checked> ใส่เสียงจริงให้เอง เมื่อเรื่องมีเสียงให้ใช้ (คลิปสั้น)</label></div>
           <label class="f" style="margin-top:12px">🎨 สไตล์กราฟิก <span class="hint">(ตัวเลข/กราฟ/หัวข้อในคลิป)</span></label>
           <select id="gstyle0"><option value="neon">🌈 นีออนเกมมิ่ง</option><option value="classic">🌙 การ์ดเข้มแบบเดิม</option><option value="white_gold">🤍 ขาวล้วน + ทอง (หรู)</option><option value="ivory">📰 งาช้าง + ดำ (นิตยสาร)</option><option value="glass">🪟 กระจกขาวฝ้า</option></select>
           <label class="f" style="margin-top:12px">ฉากจบ</label>
@@ -2584,7 +2584,7 @@ function commonFields(fd) {
   fd.append("endscreen", $("#end0").checked ? "1" : "0"); store.set("end0", $("#end0").checked ? "1" : "0");
   fd.append("gfx_style", $("#gstyle0").value); store.set("gstyle", $("#gstyle0").value);
   fd.append("sfx_lib", $("#sfxLib0").checked ? "1" : "0");
-  fd.append("cover", $("#cover0").checked ? "1" : "");
+  fd.append("cover", $("#cover0").checked ? "1" : ""); fd.append("real_auto", $("#real0").checked ? "1" : "0");
   return fd;
 }
 $("#refImgs").onchange = () => {
@@ -3179,7 +3179,7 @@ $("#renderBtn").onclick = async () => {
     await api(`/api/jobs/${job.id}/render`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
       clips, scenes: clips, title: $("#title").value, summary: $("#summary").value, voice: $("#voice").value, tone: $("#tone").value,
       rate: +$("#rate").value, orig_volume: $("#vol").value / 100, orig_mode: $("#origMode").value, subtitles: $("#subs").checked, sub_style: document.querySelector("input[name=sub_style]:checked")?.value || "pop", layout: $("#layout").value,
-      music: $("#music").value, music_volume: $("#mvol").value / 100, endscreen: $("#endScreen").checked, gfx_style: $("#gstyle").value, mascot_end: !!job?.render_opts?.mascot_end, channel: $("#channel").value.trim(), mascot: $("#mascot").value, toptext: $("#toptext").value.trim(), cover_text: $("#coverText").value.trim(), fx: $("#fx").checked, cover: $("#cover").checked, gfx_sfx: $("#gfxSfx").checked, ambience: $("#ambience").checked, amb_bed: $("#ambBed").checked, sfx_calm: $("#sfxCalm").checked, ai_motion: $("#aiMotion").checked && !!cfg.motion_ai, frame: $("#frameSel").value, less_text: $("#lessText").checked})});
+      music: $("#music").value, music_volume: $("#mvol").value / 100, endscreen: $("#endScreen").checked, gfx_style: $("#gstyle").value, mascot_end: !!job?.render_opts?.mascot_end, channel: $("#channel").value.trim(), mascot: $("#mascot").value, toptext: $("#toptext").value.trim(), cover_text: $("#coverText").value.trim(), fx: $("#fx").checked, cover: $("#cover").checked, gfx_sfx: $("#gfxSfx").checked, ambience: $("#ambience").checked, amb_bed: $("#ambBed").checked, real_auto: (job?.render_opts || job?.opts?.render)?.real_auto === true, sfx_calm: $("#sfxCalm").checked, ai_motion: $("#aiMotion").checked && !!cfg.motion_ai, frame: $("#frameSel").value, less_text: $("#lessText").checked})});
     $("#srcVid").pause(); openJob(job.id);
   } catch (e) { alert(e.message); }
 };
