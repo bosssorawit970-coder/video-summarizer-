@@ -560,6 +560,35 @@ def merge_segments(segs: list[dict], limit: int) -> list[dict]:
     return out
 
 
+def _mend_json(t: str) -> str:
+    """ซ่อม JSON ที่ AI ตอบพลาดเล็กน้อย: ลืมปิดวงเล็บ/ปิดผิดชนิด · ลืมคอมมาระหว่างรายการ · คอมมาเกิน · ตอบขาดท้าย"""
+    out, st, q, esc = [], [], False, False
+    for k, ch in enumerate(t):
+        if q:
+            out.append(ch)
+            q, esc = (True, False) if esc else (ch != '"', ch == "\\")
+            continue
+        if ch == '"':
+            q = True
+        elif ch in "{[":
+            st.append("}" if ch == "{" else "]")
+        elif ch in "}]":
+            if ch not in st:
+                continue
+            if st[-1] != ch and len(st) == 2 and re.match(r'\s*,\s*"[^"]{1,30}"\s*:', t[k + 1:k + 60]):
+                ch = st[-1]  # ยังมีช่องถัดไปในก้อนเดิม = แค่ปิดผิดชนิด
+            while st and st[-1] != ch:
+                out.append(st.pop())
+            st.pop()
+        out.append(ch)
+        if ch in "}]" and not st:
+            break
+    s = "".join(out) + ('"' if q else "")
+    s = re.sub(r"[,:]\s*$", "", s) + "".join(reversed(st))
+    s = re.sub(r"([}\]])(\s*)(?=[{\[])", r"\1,\2", s)
+    return re.sub(r",(\s*[}\]])", r"\1", s)
+
+
 def _parse_json(text: str) -> dict:
     a, b = text.find("{"), text.rfind("}")
     if a < 0 or b < 0:
@@ -579,6 +608,12 @@ def _parse_json(text: str) -> dict:
             continue
         if isinstance(obj, dict) and (best is None or end - i > best[0]):
             best = (end - i, obj)
+    try:  # วงเล็บตกหล่นนิดเดียว → ซ่อมทั้งก้อน (เดิมหยิบได้แค่ชิ้นย่อย: แผนภาพ 16 ประโยคเหลือประโยคเดียว)
+        d = json.loads(_mend_json(text[a:]), strict=False)
+        if isinstance(d, dict) and d and (best is None or len(json.dumps(d, ensure_ascii=False)) > len(json.dumps(best[1], ensure_ascii=False)) * 1.05) and "reasoning" not in d:
+            return d
+    except ValueError:
+        pass
     if best is None:
         raise ValueError("AI ตอบ JSON ไม่สมบูรณ์")
     return best[1]
