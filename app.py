@@ -554,8 +554,9 @@ def _analyze_story(jid: str) -> dict:
         with P.gemini_deadline(20):
             return ST._ask(o["provider"], p)
     srs = {} if o.get("cartoon") else SR.find(text, None if o["provider"] == "none" else _ask_title)  # 🎌 บทพูดถึงอนิเมะ/มังงะเรื่องไหน (~1 วิ)
-    ST.FACTS.t = SR.facts(srs)
-    if srs:
+    ver_ = SR.ver_note(srs.get("ver") or SR.vetoed(text))  # 🎌 ชื่อซ้ำหลายเวอร์ชัน → บอก AI ว่าภาพต้องเป็นของเวอร์ชันไหน
+    ST.FACTS.t = (SR.facts(srs) + "\n" + ver_).strip()
+    if srs or ver_:
         extra = (extra + "\n" + ST.FACTS.t).strip()
     with P.gemini_deadline(cap):
         plan = ST.make_story_plan(text, o["provider"], o["target_seconds"],
@@ -616,7 +617,7 @@ def _analyze_story(jid: str) -> dict:
         nre = ST.fill_with_refs(plan, d / "scenes")
         if nre:
             plan["note"] = ((plan.get("note") or "") + f" · 🔁 ใช้รูปของบอสซ้ำใน {nre} ฉาก (สลับมุมกล้องไม่ให้ดูซ้ำ)").strip(" ·")
-    if not srs and not o.get("cartoon"):
+    if not srs and not o.get("cartoon") and not SR.vetoed(text):
         srs = SR.find("\n".join(str(x.get("narration") or "") for x in plan["scenes"]))
     if srs and o.get("image_source", "ai") != "ai":  # 🎌 ภาพของเรื่องนั้นจริงๆ ก่อนคลังภาพฟรี (เคยได้ตุ๊กตาเด็กในคลิปรีบอร์น)
         try:

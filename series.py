@@ -19,7 +19,7 @@ KEY = re.compile(r"อนิเม|มังงะ|มังฮวา|การ�
 _TONE = re.compile(r"[่้๊๋]")
 _memo: dict = {}
 
-_LIST = """{id type format status popularity siteUrl title{romaji english} synonyms}"""
+_LIST = """{id type format status popularity siteUrl startDate{year} title{romaji english} synonyms}"""
 _FULL = """{id type format status popularity siteUrl title{romaji english native} synonyms coverImage{extraLarge} bannerImage
  streamingEpisodes{title thumbnail}
  characters(perPage:25,sort:[ROLE,FAVOURITES_DESC]){nodes{name{full alternative} image{large}}}
@@ -82,7 +82,80 @@ def _hit(m: dict, q: str, sq_text: str) -> float:
     return best
 
 
-def _search(names: list[str], text: str) -> list[str]:
+# ───────── เรื่องชื่อซ้ำหลายเวอร์ชัน (Ultraman 1966 ≠ ULTRAMAN 2019) ─────────
+LIVE = re.compile(r"โทคุ[ซส]ั?[ตท]?ั?สึ|คนแสดง|ไลฟ์\s*แอ็?คชั่?น|ไลฟ์\s*แอ็?กชั่?น|ชุดยาง|live[- ]?action|tokusatsu", re.I)
+ANIM = re.compile(r"อนิเม|แอนิเมชั่?น|การ์ตูน|\banim", re.I)
+_veto: dict = {}
+
+
+def _years(text: str) -> set[int]:
+    """ปี ค.ศ./พ.ศ. ที่บทเอ่ยถึง (ไม่นับจำนวนเงิน/คน)"""
+    out = set()
+    for m in re.finditer(r"(?<![\d,.])(\d{4})(?![\d,]|\.\d|\s*(?:บาท|คน|ล้าน|ตัว|เมตร|กิโล|ครั้ง|ปี(?!\s*ที่)|วัน|ดอลลาร์))", text):
+        y = int(m[1])
+        y -= 543 if 2440 <= y <= 2600 else 0
+        if 1900 <= y <= 2050:
+            out.add(y)
+    return out
+
+
+def _label(v: dict) -> str:
+    return f"{v['title']} ({v.get('year') or '?'}, {'animation' if v.get('anim') else 'live-action'} {v.get('kind') or ''})".replace(" )", ")")
+
+
+AI_VER = """The Thai script below talks about a title that exists in several versions:
+{vers}
+Which version is the script about? Use the years, the makers and the medium (people in suits = live-action) it mentions. If it speaks about the franchise in general, choose the version whose story or production it describes.
+Answer 0 if it is about another version that is not in the list.
+Reply JSON only: {{"pick": <number>}}
+
+{text}"""
+
+
+def _version(best: dict, others: list[dict], text: str, ask=None) -> tuple[dict | None, str]:
+    """best = ตัวที่ดังสุด · others = เรื่องชื่อเดียวกันทั้งหมด → (เวอร์ชันที่บทพูดถึง หรือ None = ไม่มีให้ใช้, หมายเหตุเวอร์ชัน)"""
+    c = [best] + [v for v in others if v["ref"] != best["ref"] and v.get("year")]
+    c = [best] + sorted(c[1:], key=lambda v: -v["pop"])[:7]
+    ys, live = _years(text), bool(LIVE.search(text) and not ANIM.search(text))
+    late = bool(ys and best.get("year") and best["year"] > max(ys) + 10)  # สร้างหลังทุกปีที่บทเอ่ยถึงเป็นสิบปี = คนละเวอร์ชัน/บทเล่าเรื่องจริง
+    if not best.get("year") or not (any(abs(v["year"] - best["year"]) >= 3 or v["anim"] != best["anim"] for v in c[1:]) or live and best.get("anim") or late):
+        return best, ""  # มีเวอร์ชันเดียว
+    pick = None
+    if ask:
+        try:
+            n = int((ask(AI_VER.format(vers="\n".join(f"{i + 1}. {_label(v)}" for i, v in enumerate(c)), text=text[:2500])) or {}).get("pick"))
+            if 0 <= n <= len(c):
+                pick = (c[n - 1] if n else None,)
+        except Exception as e:
+            print("🎌 AI เลือกเวอร์ชันไม่ได้ (ดูจากปีในบทแทน):", str(e)[-100:])
+    if pick and pick[0] and live and pick[0]["anim"]:  # AI ตอบอนิเมะ ทั้งที่บทบอกว่าคนแสดง
+        pick = None
+    if not pick:
+        ok = [v for v in c if not (live and v["anim"])]
+        hit = [v for v in ok if v["year"] in ys]
+        if best in ok and (not hit or best in hit):
+            pick = (None if late else best,)
+        else:
+            pick = (max(hit or [v for v in ok if v["pop"] >= 50 and not (ys and v["year"] > max(ys) + 10)], key=lambda v: v["pop"], default=None),)
+    v = pick[0]
+    bad = ", ".join(_label(x) for x in c if x is not v)[:300]
+    if v:
+        return v, f"{_label(v)}|{bad}"
+    return None, f"{best['title']} {min(ys) if ys else ''} {'live-action' if live else ''}".strip() + f"|{bad}"
+
+
+def vetoed(text: str) -> str:
+    """บทนี้พูดถึงเวอร์ชันที่ไม่มีภาพในฐานข้อมูล → คำสั่งให้ AI ค้นภาพเวอร์ชันที่ถูก (ว่าง = ไม่มีปัญหานี้)"""
+    return _veto.get(hash(str(text or "")), "")
+
+
+def ver_note(v: str) -> str:
+    a, _, b = v.partition("|")
+    return (f"VERSION: the story is about {a}. Every picture search must target exactly this version (put its year or 'original series' in the query)"
+            + (f"; never show these other versions: {b}." if b else ".")) if v else ""
+
+
+def _search(names: list[str], text: str, ask=None) -> list[str]:
     """ค้นทุกชื่อในคำขอเดียว → เลขเรื่องที่ใช่ (ไม่เกิน 3)"""
     if not names:
         return []
@@ -93,9 +166,15 @@ def _search(names: list[str], text: str) -> list[str]:
     sqt, got = _sq(text), []
     for i, n in enumerate(names):
         c = [(h, m) for m in (d.get(f"r{i}") or {}).get("media") or [] if (h := _hit(m, n, sqt)) and (m.get("popularity") or 0) >= 2000]
+        A_ = lambda m: {"ref": f'al:{m["id"]}', "title": (m["title"].get("english") or m["title"].get("romaji") or ""), "year": (m.get("startDate") or {}).get("year"), "anim": True, "kind": str(m.get("format") or "").replace("_", " "), "pop": m.get("popularity") or 0, "m": m}
         if c:  # ชื่อเหมือนกันหลายรายการ (อนิเมะ/มังงะ/ภาคพิเศษ) → เรื่องที่คนรู้จักที่สุด อนิเมะก่อน
             h, m = max(c, key=lambda x: (round(x[0], 1), x[1].get("type") == "ANIME" and x[1].get("format") in ("TV", "MOVIE", "ONA"), x[1].get("popularity") or 0))
-            got.append((h, m))
+            sm = {_sq(t) for t in _titles(m)}  # ชื่อเดียวกันแต่คนละยุค (Hunter x Hunter 1999/2011) → เลือกตามบท
+            v, note = _version(A_(m), [A_(x) for g, x in c if x.get("type") == "ANIME" and x.get("format") in ("TV", "ONA", "MOVIE") and sm & {_sq(t) for t in _titles(x)}], text, ask) if m.get("type") == "ANIME" else (A_(m), "")
+            if note:
+                _vers[v["ref"] if v else ""] = note
+            if v:
+                got.append((h, v["m"]))
     out: list[str] = []
     for h, m in sorted(got, key=lambda x: (-x[0], -(x[1].get("popularity") or 0))):
         if f'al:{m["id"]}' not in out:
@@ -110,6 +189,9 @@ Reply JSON only: {{"titles": ["..."]}}
 {text}"""
 
 
+_vers: dict = {}  # ref → หมายเหตุเวอร์ชัน ("" = เวอร์ชันที่ไม่มีภาพ)
+
+
 def find(text: str, ask=None) -> dict:
     """→ {"works": [เรื่อง...], "refs": [...]} หรือ {} · อนิเมะ/มังงะ = AniList · หนัง/ซีรีส์ = TMDB (ต้องใส่คีย์)
     ask(prompt) = ถาม AI เมื่ออ่านชื่อจากบทตรงๆ ไม่ได้"""
@@ -121,15 +203,16 @@ def find(text: str, ask=None) -> dict:
     if _memo.get(k) or (k in _memo and not ask):
         return _memo[k]
     t0, res, bad = time.time(), {}, False
+    _vers.clear()
     for on_, names, look, q in ((a, _names, _search, AI_Q), (f, _film_names, _film_search, AI_FILM)):
         if not on_ or res:
             continue
         try:
-            refs = look(names(text), text)
-            if not refs and ask:
+            refs = look(names(text), text, ask)
+            if not refs and ask and "" not in _vers:
                 try:
                     ts = [str(x).strip()[:60] for x in (ask(q.format(text=text[:1500])) or {}).get("titles") or [] if str(x).strip()]
-                    refs = look(ts[:3], text + " " + " ".join(ts))
+                    refs = look(ts[:3], text + " " + " ".join(ts), ask)
                 except Exception as e:
                     print("🎌 AI บอกชื่อเรื่องไม่ได้:", str(e)[-100:])
             res = by_refs(refs)
@@ -140,6 +223,13 @@ def find(text: str, ask=None) -> dict:
         print(f"⏱ 🎌 บทนี้พูดถึง {', '.join(w['title'] for w in res['works'])} ({time.time() - t0:.1f} วิ)")
     if bad and not res:
         return {}
+    if res:
+        res = {**res, "ver": next((_vers[r_] for r_ in res["refs"] if r_ in _vers), "")}
+        if res["ver"]:
+            print("🎌 เวอร์ชันที่บทพูดถึง:", res["ver"].split("|")[0])
+    elif _vers:
+        _veto[hash(text)] = next((v for v in _vers.values() if v), "")
+        print("🎌 ไม่มีภาพของเวอร์ชันที่บทพูดถึง → ค้นจากเน็ตแทน:", _veto[hash(text)].split("|")[0])
     if len(_memo) > 30:
         _memo.clear()
     _memo[k] = res
@@ -233,7 +323,7 @@ def _film_hit(titles: list[str], q: str, sqt: str) -> float:
     return best
 
 
-def _film_search(names: list[str], text: str) -> list[str]:
+def _film_search(names: list[str], text: str, ask=None) -> list[str]:
     """→ ["tm:movie:ID", ...] ไม่เกิน 3 · ชื่อหนังมักเป็นคำธรรมดา จึงรับเฉพาะเรื่องที่คนรู้จักพอควร (โหวต ≥ 150)"""
     names = names[:9]
     if not names:
@@ -241,20 +331,38 @@ def _film_search(names: list[str], text: str) -> list[str]:
     ask_ = [(n, la) for n in names for la in ("en-US", "th-TH")]
     with ThreadPoolExecutor(6) as ex:
         rs = list(ex.map(lambda a: _tm("/search/multi", query=a[0], language=a[1], include_adult="false").get("results") or [], ask_))
-    sqt, best = _sq(text), {}
+    sqt, best, info = _sq(text), {}, {}
     for (n, _), r in zip(ask_, rs):
         c = []
-        for m in r[:8]:
-            if m.get("media_type") not in ("movie", "tv") or (m.get("vote_count") or 0) < 150:
+        for k_, m in enumerate(r[:20]):
+            if m.get("media_type") not in ("movie", "tv") or (m.get("vote_count") or 0) < 5:
                 continue
             h = _film_hit([m.get(x) or "" for x in ("title", "name", "original_title", "original_name")], n, sqt)
-            if h:
-                c.append((h, m.get("vote_count") or 0, f"tm:{m['media_type']}:{m['id']}"))
+            if not h:
+                continue
+            ref = f"tm:{m['media_type']}:{m['id']}"
+            y = str(m.get("first_air_date") or m.get("release_date") or "")[:4]
+            info[ref] = {"ref": ref, "title": m.get("title") or m.get("name") or "", "year": int(y) if y.isdigit() else None, "anim": 16 in (m.get("genre_ids") or []),
+                         "kind": "film" if m["media_type"] == "movie" else "TV series", "pop": m.get("vote_count") or 0, "h": h}
+            if k_ < 8 and (m.get("vote_count") or 0) >= 150:
+                c.append((h, m.get("vote_count") or 0, ref))
         if c:
             b = max(c)
             best[n] = max(best.get(n, b), b)
-    out = []
+    out, ver, off = [], {}, set()
+    for n, (h, v, r) in list(best.items()):  # ชื่อเดียวกันหลายเวอร์ชัน → ตัวที่บทพูดถึง (ปี · คนแสดง/อนิเมะ)
+        k = _sq(info[r]["title"])
+        if h >= .9 and k not in ver:
+            x, note = _version(info[r], [q for q in info.values() if _sq(q["title"]) == k and q["h"] >= .95], text, ask)
+            ver[k] = x
+            if note:
+                _vers[x["ref"] if x else ""] = note
+                off |= {q["ref"] for q in info.values() if _sq(q["title"]) == k and q is not x}
+                if x:
+                    best[n] = (h, max(v, x["pop"]), x["ref"])
     for h, v, r in sorted(best.values(), reverse=True):
+        if r in off:
+            continue
         if r not in out:
             out.append(r)
     return out[:3]
