@@ -111,6 +111,19 @@ C_PICK = """- the pictures are comic panels: speech balloons and caption boxes i
 C_BAD = ["a flat vector cartoon explainer animation with simple characters", "a simple motion graphic with icons on a plain background", "a channel intro with a big logo", "an end screen with video thumbnails", "a page full of printed text without pictures", "a social media post screenshot"]
 C_REAL = ["a comic book panel", "a comic book page with speech balloons", "a comic book cover", "a drawing of a superhero", "a drawing of a villain fighting", "a scene from an animated superhero series"]
 
+C_LIVE = ["a still from a live-action movie", "a photorealistic 3d render of an armored man", "a photo of a real person", "a photo of toys or action figures", "a photo of a room or a building"]
+FILM = re.compile(r"\bfilm|movie|actor|actress|cinema|trailer|premiere|box office|live[- ]action|red carpet", re.I)
+
+
+def spread(img) -> float:
+    """ภาพจริงกินความกว้างจอเท่าไร (หน้าคอมมิกเล็กๆ แปะบนพื้นเบลอ = น้อย)"""
+    from PIL import Image
+    with Image.open(img) as im:
+        g = np.asarray(im.convert("L").resize((240, 136)), np.float32)
+    e = np.abs(np.diff(g, axis=1)).mean(0)
+    return float((e > .3 * np.percentile(e, 85)).mean())
+
+
 TALK = ["a person talking to the camera in a studio", "a news anchor at a desk", "a youtuber with a microphone in a room", "a podcast interview with microphones", "a face cam reaction video"]
 REAL = ["people doing something outdoors", "a football match on the pitch", "a scene from a film", "archive footage of an event", "a landscape or a building", "an animal in nature", "an object close-up", "a crowd in a stadium"]
 GAMEY = ["a screenshot of a video game", "a channel intro with a big logo", "a slide with large text", "a chart or a table of statistics"]
@@ -845,6 +858,14 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         for r_, i in enumerate(ids):
             if said.get(i):
                 S[r_] += np.array([NR.inside(f, said[i]) for f in fr], np.float32)
+    if b.get("comic"):  # เรื่องจากคอมมิก: หน้าคอมมิกจริงมาก่อนภาพหนัง/ภาพเหมือนจริง (ยกเว้นประโยคที่พูดถึงหนัง) · หน้าเล็กบนพื้นเบลอไว้หลังสุด
+        q_ = SM.eye_text(C_REAL + C_LIVE)
+        g_ = I @ q_.T
+        live_ = np.clip((g_[:, len(C_REAL):].max(1) - g_[:, :len(C_REAL)].max(1)) * 2 + .02, 0, .12)
+        with ThreadPoolExecutor(6) as ex:
+            thin_ = np.array([.05 if v < .5 else 0 for v in ex.map(lambda f: spread(f["img"]), fr)], np.float32)
+        S -= thin_[None, :] + live_[None, :] * np.array([0 if FILM.search(x) else 1 for x in see], np.float32)[:, None]
+        print(f"🌍 คอมมิก: ภาพเหมือนจริง {int((live_ > .04).sum())} · หน้าเล็กพื้นเบลอ {int((thin_ > 0).sum())} จาก {len(fr)} ฉาก (ใช้เมื่อไม่มีตัวอื่น)")
     cand = EP.shortlist(S, fr, 9)
     lap("gpu", t)
     t = time.time()
@@ -877,7 +898,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         return None
 
     def go():
-        sg, db = EP.assign(S[live], [cand[i] for i in live], {k: ai[i] for k, i in enumerate(live) if i in ai}, fr, [lens[i] for i in live], None if b["genre"] in ("sports", "game") else I, ban=ban, memo=memo, wide=b["genre"] in ("sports", "game"), soft=0.0 if b["genre"] in WORLD else .885)
+        sg, db = EP.assign(S[live], [cand[i] for i in live], {k: ai[i] for k, i in enumerate(live) if i in ai}, fr, [lens[i] for i in live], None if b["genre"] in ("sports", "game") else I, ban=ban, memo=memo, wide=b["genre"] in ("sports", "game"), soft=.9 if b.get("comic") else 0.0 if b["genre"] in WORLD else .885)
         return sg, db
     seg, doubt = go()
     for _ in range(2):
@@ -907,7 +928,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         busy_ = [(fr[j]["ep"], fr[j]["t"], fr[j]["t"] + a_) for g in seg for j, a_ in g]
         ok_ = [j for j in range(len(fr)) if j not in took and not any(e == fr[j]["ep"] and x_ - 2 < fr[j]["t"] < z_ + 1 for e, x_, z_ in busy_) and num[fr[j]["ep"]].get("same", "yes") != "no"]
         lv = {k: i for k, i in enumerate(gap)}
-        s2, _ = EP.assign(S[np.ix_(gap, ok_)], [[int(q) for q in np.argsort(-S[i][ok_])[:9]] for i in gap], {}, [fr[j] for j in ok_], [lens[i] for i in gap], None if b["genre"] in ("sports", "game") else I[ok_], wide=b["genre"] in ("sports", "game"), soft=0.0 if b["genre"] in WORLD else .885) if len(ok_) > 3 else ([[] for _ in gap], set())
+        s2, _ = EP.assign(S[np.ix_(gap, ok_)], [[int(q) for q in np.argsort(-S[i][ok_])[:9]] for i in gap], {}, [fr[j] for j in ok_], [lens[i] for i in gap], None if b["genre"] in ("sports", "game") else I[ok_], wide=b["genre"] in ("sports", "game"), soft=.9 if b.get("comic") else 0.0 if b["genre"] in WORLD else .885) if len(ok_) > 3 else ([[] for _ in gap], set())
         add = 0
         for k, g in enumerate(s2):
             if g and float(S[lv[k], ok_[g[0][0]]]) >= lim and left() > 60:
