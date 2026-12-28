@@ -537,6 +537,37 @@ def _edges(a: np.ndarray) -> tuple[float, float, float, float]:
     return tuple(out)
 
 
+def _sides(got: list) -> tuple[float, float, float, float] | None:
+    """ขอบดำของหลายจังหวะ → ขอบที่ต้องเอาออก (ต้องเห็นเกินครึ่งของจังหวะ)"""
+    if len(got) < 3:
+        return None
+    v = tuple(max(x) + .004 if sum(y > 0 for y in x) * 2 > len(x) else 0.0 for x in zip(*got))
+    w, h = 1 - v[0] - v[1], 1 - v[2] - v[3]
+    return v if min(w, h) <= .985 and min(w, h) >= .3 else None
+
+
+def _crop(v: tuple) -> tuple[float, float, float] | None:
+    """ขอบ (ซ้าย ขวา บน ล่าง) → กรอบ 16:9 ที่ตัดขอบออก · None = ตัดแล้วภาพแตก"""
+    l, r, t, b = v
+    w, h = 1 - l - r, 1 - t - b
+    s = min(w, h)
+    return (l + (w - s) / 2, t + (h - s) * .4, s) if s >= .66 else None
+
+
+def _fill(clip: Path, v: tuple) -> None:
+    """เติมพื้นเบลอแทนขอบดำในไฟล์เดิม"""
+    l, r, t, b = v
+    w, h, d, tmp = 1 - l - r, 1 - t - b, float(P.probe(clip)["duration"] or 0), clip.with_name(clip.stem + "_ub.mp4")
+    try:
+        P.run(["ffmpeg", "-y", "-v", "error", "-i", str(clip), "-filter_complex",
+               f"[0:v]crop=iw*{w:.4f}:ih*{h:.4f}:iw*{l:.4f}:ih*{t:.4f},split[a][b];[a]scale=320:180:force_original_aspect_ratio=increase,crop=320:180,boxblur=12:2,eq=brightness=-.12,scale=1280:720[g];"
+               "[b]scale=1280:720:force_original_aspect_ratio=decrease[f];[g][f]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[v]", "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", str(tmp)], timeout=60)
+        tmp.replace(clip)
+        P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{d * .4:.2f}", "-i", str(clip), "-frames:v", "1", "-vf", "scale=640:-2", str(clip.with_suffix(".png"))])
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def unbar(clip: Path) -> tuple[float, float, float] | None:
     """ช็อตที่ตัดแล้วยังมีขอบดำข้างใดข้างหนึ่ง (ช่องคอมมิก/ภาพนิ่งที่คลิปต้นทางวางเยื้อง)
     → กรอบที่ตัดออก · ตัดแล้วภาพแตก = เติมพื้นเบลอแทนสีดำในไฟล์เดิมเลย (คืน None)"""
@@ -549,25 +580,46 @@ def unbar(clip: Path) -> tuple[float, float, float] | None:
         if b:
             with Image.open(BytesIO(b)) as im:
                 got.append(_edges(np.asarray(im.convert("L"), np.float32)))
-    if len(got) < 3:
+    v = _sides(got)
+    if v and not _crop(v):
+        _fill(clip, v)
         return None
-    l, r, t, b = (max(v) + .004 if sum(x > 0 for x in v) * 2 > len(v) else 0.0 for v in zip(*got))
-    w, h = 1 - l - r, 1 - t - b
-    s = min(w, h)
-    if s > .985 or min(w, h) < .3:
+    return v and _crop(v)
+
+
+def prebox(f: dict, ln: float, world: bool) -> tuple[tuple | None, tuple | None, bool] | None:
+    """ดูขอบดำจากภาพย่อย "ก่อน" ตัดคลิป (เดิมตัดก่อนแล้วเปิดดูซ้ำ 8 ครั้ง ค่อยตัดใหม่) → (กรอบใหม่, ขอบที่ต้องเติมเบลอ, แคบเกินใช้ไม่ได้) · None = ไม่มีภาพย่อย"""
+    from io import BytesIO
+    from PIL import Image
+    ims = []
+    for q in (.04, .27, .5, .73, .95):
+        b = EP.kframe(f, f["t"] + ln * q)
+        if b:
+            with Image.open(BytesIO(b)) as im:
+                ims.append(im.convert("L"))
+    if len(ims) < 4:
         return None
-    if s >= .66:
-        return l + (w - s) / 2, t + (h - s) * .4, s
-    tmp = clip.with_name(clip.stem + "_ub.mp4")
-    try:
-        P.run(["ffmpeg", "-y", "-v", "error", "-i", str(clip), "-filter_complex",
-               f"[0:v]crop=iw*{w:.4f}:ih*{h:.4f}:iw*{l:.4f}:ih*{t:.4f},split[a][b];[a]scale=320:180:force_original_aspect_ratio=increase,crop=320:180,boxblur=12:2,eq=brightness=-.12,scale=1280:720[g];"
-               "[b]scale=1280:720:force_original_aspect_ratio=decrease[f];[g][f]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[v]", "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", str(tmp)], timeout=60)
-        tmp.replace(clip)
-        P.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{d * .4:.2f}", "-i", str(clip), "-frames:v", "1", "-vf", "scale=640:-2", str(clip.with_suffix(".png"))])
-    finally:
-        tmp.unlink(missing_ok=True)
-    return None
+    box = o = f.get("box") or (0.0, 0.0, 1.0)
+
+    def view(im, k):
+        return im.crop((int(im.width * k[0]), int(im.height * k[1]), int(im.width * (k[0] + k[2])), int(im.height * (k[1] + k[2])))).resize((320, 180))
+    got = [bars(view(im, box), None) for im in (ims[1:4] if world else ims[1:2])]
+    if world:
+        z = [q[2] for q in got if q]
+        q = ((1 - min(z)) / 2, (1 - min(z)) / 2, min(z)) if len(z) == len(got) and max(z) - min(z) < .06 and min(z) >= .6 else None
+    else:
+        q = got[0]
+        if q and q[2] < .6:
+            return None, None, True
+    if q and box[2] * q[2] >= .5:
+        box = (box[0] + box[2] * q[0], box[1] + box[2] * q[1], box[2] * q[2])
+    v = _sides([_edges(np.asarray(view(im, box), np.float32)) for im in ims])
+    c = v and _crop(v)
+    if c and c[2] > .97 and box != o:
+        v = None  # เศษขอบจากการย่อภาพ ตัดไปแล้ว
+    elif c and box[2] * c[2] >= .5:
+        box, v = (box[0] + box[2] * c[0], box[1] + box[2] * c[1], box[2] * c[2]), None
+    return (box if box != o else f.get("box")), v, False
 
 
 POPUP = """Every numbered tile is one frame cut from somebody's YouTube video. The frames will be reused as plain footage, so nothing the uploader added on top may remain.
@@ -590,39 +642,45 @@ Real comic panels, pages and covers of any age and style, with or without speech
 Reply JSON only: {"bad": ["T3", "T18"]}"""
 
 
-def fakes(fr: list[dict], I: np.ndarray, cap: float = 40) -> np.ndarray:
-    """คลิปเล่าคอมมิกที่ปนการ์ตูนวาดเอง: ให้ AI ดูตัวอย่างคลิปละ 20 ฉาก แล้วเทียบฉากที่เหลือด้วยหน้าตาภาพ (การ์ดจอ) → ฉากที่ไม่ใช่ภาพคอมมิกจริง"""
+def fake_ask(fr: list[dict], cap: float = 40) -> None:
+    """คลิปเล่าคอมมิกที่ปนการ์ตูนวาดเอง: ให้ AI ดูตัวอย่างคลิปละ 20 ฉาก → จดไว้ที่ฉาก (f["fk"]) · ทำคู่ไปกับการ์ดจอดูภาพ"""
     import footage as FT
-    t0, out, by = time.time(), np.zeros(len(fr), bool), {}
+    t0, by = time.time(), {}
     for i, f in enumerate(fr):
         by.setdefault(f["ep"], []).append(i)
     pick = [g[int(k)] for g in by.values() for k in np.linspace(0, len(g) - 1, min(20, len(g)))]
     tiles = [{"code": f"T{k + 1}", "img": fr[i]["img"]} for k, i in enumerate(pick)]
-    y = np.full(len(pick), -1)
 
     def one(a: int) -> None:
         g = tiles[a:a + 48]
         try:
             d = EP._gem(FAKE, FT._sheets(g), max(8, cap - (time.time() - t0)), each=20)
             bad = {str(v).strip().upper() for v in d.get("bad") or []}
-            y[a:a + len(g)] = [x["code"] in bad for x in g]
+            for q, x in enumerate(g):
+                fr[pick[a + q]]["fk"] = x["code"] in bad
         except Exception as e:
             print("🌍 แยกการ์ตูนวาดเองไม่ได้หนึ่งชุด:", str(e)[:100])
     with ThreadPoolExecutor(5) as ex:
         list(ex.map(one, range(0, len(tiles), 48)))
-    ok = np.flatnonzero(y >= 0)
-    if len(ok) < 20 or not (y[ok] == 1).any():
+
+
+def fakes(fr: list[dict], I: np.ndarray) -> np.ndarray:
+    """เทียบฉากที่เหลือกับตัวอย่างที่ AI ตัดสินแล้ว ด้วยหน้าตาภาพ (การ์ดจอ) → ฉากที่ไม่ใช่ภาพคอมมิกจริง"""
+    out, by = np.zeros(len(fr), bool), {}
+    for i, f in enumerate(fr):
+        by.setdefault(f["ep"], []).append(i)
+    ok = np.array([i for i, f in enumerate(fr) if "fk" in f], int)
+    y = np.array([bool(fr[i]["fk"]) for i in ok])
+    if len(ok) < 20 or not y.any():
         return out
     X = I[:, :-1] / np.maximum(1e-6, np.linalg.norm(I[:, :-1], axis=1, keepdims=True))
-    sim = X @ X[np.array(pick)[ok]].T
-    top = np.argsort(-sim, axis=1)[:, :5]
-    out = (y[ok][top] == 1).mean(1) >= .6
-    for k in ok:
-        out[pick[k]] = y[k] == 1
+    top = np.argsort(-(X @ X[ok].T), axis=1)[:, :5]
+    out = y[top].mean(1) >= .6
+    out[ok] = y
     for g in by.values():  # ทั้งคลิปเป็นของทำเองเกินครึ่ง (เช่น วิดีโอ AI) → ไม่ใช้ทั้งคลิป เศษที่เหลือมักหลุดมาผิดเรื่อง
         if out[g].mean() > .55:
             out[g] = True
-    print(f"🌍 การ์ตูนวาดเอง/กราฟิกที่ไม่ใช่ภาพคอมมิกจริง {int(out.sum())}/{len(fr)} ฉาก (คลิป {', '.join(f'{n}:{int(out[g].sum())}/{len(g)}' for n, g in by.items() if out[g].any())}) · {time.time() - t0:.0f} วิ")
+    print(f"🌍 การ์ตูนวาดเอง/กราฟิกที่ไม่ใช่ภาพคอมมิกจริง {int(out.sum())}/{len(fr)} ฉาก (คลิป {', '.join(f'{n}:{int(out[g].sum())}/{len(g)}' for n, g in by.items() if out[g].any())})")
     return out
 
 
@@ -664,7 +722,7 @@ def popups(fr: list[dict], js: list[int], cap: float = 40) -> set[int]:
 def bars(img, box) -> tuple[float, float, float] | None:
     """ฉากเก่า 4:3 / ภาพเล็กกลางจอ ที่ปนอยู่ในคลิปจอกว้าง → กรอบที่ตัดขอบดำออก (ตรวจทีละฉาก) · ไม่มีขอบ = กรอบเดิม"""
     from PIL import Image
-    with Image.open(img) as im:
+    with (img if isinstance(img, Image.Image) else Image.open(img)) as im:
         g = im.convert("L")
         if box:
             g = g.crop((int(g.width * box[0]), int(g.height * box[1]), int(g.width * (box[0] + box[2])), int(g.height * (box[1] + box[2]))))
@@ -772,7 +830,7 @@ def scenes(ep: int, v: Path, out: Path, logo: bool = True, tall: bool = False) -
                 h = EP._dhash(np.asarray(g.resize((17, 16)), np.float32))
             lo, hi = np.percentile(x, (3, 97))
             res.append({"ep": ep, "video": v, "t": t, "nx": nx, "img": fs[k], "h": h, "mean": float(x.mean()), "range": float(hi - lo), "sharp": sharp, "text": tx,
-                        "flat": float((np.abs(x - np.median(x)) < 6).mean()), "box": box})
+                        "flat": float((np.abs(x - np.median(x)) < 6).mean()), "box": box, "kdir": str(out / f"e{ep:04}_"), "kfps": fps})
     return res
 
 
@@ -944,6 +1002,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         kx.shutdown(wait=False, cancel_futures=True)
         return None
     at, ev_ = {}, {}
+    px, lf, wf = ThreadPoolExecutor(3), None, None  # ⚡ จับคู่เหตุการณ์ · จับคู่คำพูด · แตกฉาก ทำพร้อมกัน (เดิมต่อคิวกัน ~1-2 นาที)
     try:
         got_ = evf.result(timeout=max(5, min(45, left() * .15)))
         off = {n for n in vids if not num[n].get("mine") and (num[n].get("same") == "no" or num[n].get("talk") or b.get("comic") and num[n].get("made"))}
@@ -967,18 +1026,31 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         if out_:
             print(f"🌍 ไม่ใช้คลิปที่มีโฆษณา/ซับทับ หรือเป็นแนวตั้ง {out_}")
         ev_ = {n: e for n, e in got_.items() if n in vids}
-        at = link(b, ev_, num, pl, {i: sh[i]["text"] for q in pl for i in q["ids"]})
+        lf = px.submit(link, b, ev_, num, pl, {i: sh[i]["text"] for q in pl for i in q["ids"]})
     except Exception as e:
         print("🌍 ไม่มีสารบัญเหตุการณ์ ใช้ภาพอย่างเดียว:", str(e)[:80] or type(e).__name__)
+    if heard:
+        def words_(vs_=dict(vids)):
+            hd = {n: f for n, f in vs_.items() if n in heard.num}
+            ok_ = {n: pre[n].result() for n in hd if n in pre and pre[n].done() and not pre[n].cancelled()}
+            weak = {n for n, q in ok_.items() if len(q) < 8 or q[0].get("sub")}  # คลิปที่ไม่มีฉากให้ใช้/ซับฝัง: ไม่เปลืองโควตาฟัง
+            hd = {n: f for n, f in hd.items() if n not in weak} if len(hd) - len(weak) >= 2 else hd
+            wd_ = heard.get(hd) if hd else {}
+            return NR.match(b["about"], {i: sh[i]["text"] for q in pl for i in q["ids"]}, wd_, num, pl, min(70, left() * .15), keep=d / "any_ev") if wd_ else {}
+        wf = px.submit(words_)
     t = time.time()
     fr = EP.pool(vids, wk / "keys", lambda p, m: say(34 + p * .12, "🌍 " + m.replace("ตอน", "คลิป")), min(200, left() * .35), per=420 if b.get("comic") else 260, pre=pre, clips=True)
     kx.shutdown(wait=False, cancel_futures=True)
     fr = [f for f in fr if f["ep"] in vids]
+    try:
+        at = lf.result(timeout=max(5, min(75, left() * .15))) if lf else {}
+    except Exception as e:
+        print("🌍 จับคู่เหตุการณ์ไม่ทัน ใช้ภาพอย่างเดียว:", str(e)[:80] or type(e).__name__)
     if at:
-        box_ = {f["ep"]: f["box"] for f in fr}
+        box_, kd_ = {f["ep"]: f["box"] for f in fr}, {f["ep"]: {"kdir": f["kdir"], "kfps": f["kfps"]} for f in fr if f.get("kdir")}
         have = {f["ep"] for f in fr}
         at = {i: [x for x in g if x[0] in have] for i, g in at.items()}
-        fr += [{**f, "box": box_.get(f["ep"]), **({"clean": True} if b["genre"] == "sports" else {})} for f in exact(at, vids, wk / "keys" / "exact")]  # กีฬา: ป้ายสกอร์/ชื่อคนยิงของการถ่ายทอด = ปกติ
+        fr += [{**f, **kd_.get(f["ep"], {}), "box": box_.get(f["ep"]), **({"clean": True} if b["genre"] == "sports" else {})} for f in exact(at, vids, wk / "keys" / "exact")]  # กีฬา: ป้ายสกอร์/ชื่อคนยิงของการถ่ายทอด = ปกติ
     lap("look", t)
     if len(fr) < 20:
         return None
@@ -986,19 +1058,20 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         ok_ = [f for f in fr if f["ep"] not in {x["ep"] for x in fr if x.get("sub")}]
         if len(ok_) >= max(120, 1.5 * len(want)) and len({f["ep"] for f in ok_}) >= 2:
             fr = ok_
-    said: dict[int, list] = {}
-    if heard:
-        t = time.time()
-        try:
-            wd_ = heard.get({n: f for n, f in vids.items() if n in heard.num and sum(x['ep'] == n for x in fr) >= 8})
-            if wd_:
-                said = NR.match(b["about"], {i: sh[i]["text"] for q in pl for i in q["ids"]}, wd_, num, pl, min(70, left() * .15))
-        except Exception as e:
-            print("🗣 ใช้คำพูดของคลิปต้นทางไม่ได้:", str(e)[:100])
-        lap("words", t)
+    fkf = px.submit(fake_ask, fr) if b.get("comic") and left() > 150 else None
     t = time.time()
     say(46, f"🌍 การ์ดจอดู {len(fr)} ฉาก")
     I = SM.eye_image([f["img"] for f in fr], lambda p, m: say(46 + p * .12, "🌍 " + m), fast=True)
+    said: dict[int, list] = {}
+    if wf:
+        t_ = time.time()
+        try:
+            said = wf.result(timeout=max(5, min(80, left() * .2)))
+            have_ = {f["ep"] for f in fr}
+            said = {i: g for i, q in said.items() if (g := [x for x in q if x[0] in have_])}
+        except Exception as e:
+            print("🗣 ใช้คำพูดของคลิปต้นทางไม่ได้:", str(e)[:100] or type(e).__name__)
+        lap("words", t_)
     gm = GAMEY if b["genre"] in WORLD else GAMEY + ["a silent film title card, white words on a black background", "a page of printed text"]
     if b.get("comic"):
         gm = C_BAD
@@ -1012,7 +1085,12 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     print(f"🌍 ตัดคนพูดหน้ากล้อง/การ์ดตัวหนังสือ {len(fr) - len(keep)}/{len(fr)} ฉาก")
     if len(keep) >= max(20, .25 * len(fr)):
         fr, I, bad = [fr[i] for i in keep], I[keep], bad[keep]
-    if b.get("comic") and left() > 150:
+    px.shutdown(wait=False)
+    if fkf:
+        try:
+            fkf.result(timeout=45)
+        except Exception as e:
+            print("🌍 แยกการ์ตูนวาดเองไม่ทัน:", str(e)[:80] or type(e).__name__)
         fk = fakes(fr, I)
         keep = [i for i in range(len(fr)) if not fk[i]]
         if len(fr) > len(keep) >= max(80, 1.2 * len(want)):
@@ -1058,6 +1136,11 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         vp = [v + [n for n in vids if n not in v] for v in vp]
     if said:  # คลิปที่เล่าประโยคนี้อยู่ = ต้นทางหลักของประโยคนี้
         vp = [list(dict.fromkeys([x_[0] for x_ in said.get(i) or [] if x_[3] > 1] + v)) for i, v in zip(ids, vp)]
+    if hasattr(series, "result"):  # ค้นข้อมูลเรื่องคู่ไปกับการอ่านบท
+        try:
+            series = series.result(timeout=30) or None
+        except Exception:
+            series = None
     w = CC.work_of(series) if series else None
     nm = CC.named(lines, w, 20) if w else [[] for _ in lines]
     names = [[w["chars"][k]["name"] for k in g] for g in nm]
@@ -1184,8 +1267,17 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
             return ""
         out = own / f"foot_{ids[live[i]]:03}.mp4"
         try:
+            k_ = prebox(fr[seg[i][0][0]], seg[i][0][1], b["genre"] in WORLD) if b["genre"] not in ("sports", "game") and len(seg[i]) == 1 else None
+            if k_:
+                if k_[2]:
+                    return ""
+                j = seg[i][0][0]
+                fr[j] = {**fr[j], "box": k_[0]}
             EP.cut(seg[i], fr, out)
-            if b["genre"] not in ("sports", "game") and len(seg[i]) == 1:  # ตรวจคลิปที่ตัดแล้วอีกที: ขอบดำที่โผล่กลางฉาก
+            if k_:
+                if k_[1]:
+                    _fill(out, k_[1])
+            elif b["genre"] not in ("sports", "game") and len(seg[i]) == 1:  # ตรวจคลิปที่ตัดแล้วอีกที: ขอบดำที่โผล่กลางฉาก
                 q = bars(out.with_suffix(".png"), None) if b["genre"] not in WORLD else framed(out)
                 if q and q[2] < .6:
                     return ""
@@ -1206,7 +1298,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
         finally:
             done[0] += 1
             say(82 + 15 * done[0] / len(live), f"🌍 ตัดฉาก {done[0]}/{len(live)}")
-    with ThreadPoolExecutor(3) as ex:
+    with ThreadPoolExecutor(6 if P._has_nvenc() else 3) as ex:
         nms = list(ex.map(make, range(len(live))))
     n = 0
     for i, f in enumerate(nms):

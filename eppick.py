@@ -836,13 +836,23 @@ def assign(S: np.ndarray, cand: list[list[int]], ai: dict[int, list[int]], fr: l
     return out, doubt
 
 
+def kframe(f: dict, t: float) -> bytes:
+    """ภาพ ณ วินาที t จากภาพย่อยที่แตกไว้แล้วตอนดูคลิป (เร็วกว่าเปิดวิดีโอใหม่ทุกครั้งเป็นสิบเท่า) · ไม่มี = ว่าง"""
+    if not f.get("kdir"):
+        return b""
+    try:
+        return Path(f"{f['kdir']}{int(round(t * f['kfps'])) + 1:05}.jpg").read_bytes()
+    except OSError:
+        return b""
+
+
 def _texty(f: dict, d: float, words: bool = True) -> bool:
     """กลางฉาก/ท้ายฉากมีตัวหนังสือฝัง หรือกลายเป็นจอดำไหม"""
     from io import BytesIO
     from PIL import Image
     for q in (.35, .7, .95):
         try:
-            b = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{f['t'] + d * q:.2f}", "-i", str(f["video"]), "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", "-f", "image2pipe", "-c:v", "mjpeg", "-"],
+            b = kframe(f, f["t"] + d * q) or subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{f['t'] + d * q:.2f}", "-i", str(f["video"]), "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", "-f", "image2pipe", "-c:v", "mjpeg", "-"],
                                capture_output=True, timeout=20).stdout
             with Image.open(BytesIO(b)) as im:
                 im = im.convert("RGB")

@@ -4,6 +4,7 @@
 ⏱ เพดาน: อ่านคำพูด 75 วิ (ทำคู่กับการโหลดคลิป) · จับคู่ 70 วิ · อ่านแล้วจำไว้ ใช้ซ้ำได้"""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -144,7 +145,7 @@ def _sec(v) -> float:
     return m[-1] + 60 * (m[-2] if len(m) > 1 else 0) + 3600 * (m[-3] if len(m) > 2 else 0) if m else -1.0
 
 
-def match(about: str, lines: dict[int, str], words: dict[int, list[list]], num: dict[int, dict], pl: list[dict], cap: float = 70, ask=None) -> dict[int, list[tuple[int, float, float, int]]]:
+def match(about: str, lines: dict[int, str], words: dict[int, list[list]], num: dict[int, dict], pl: list[dict], cap: float = 70, ask=None, keep: Path | None = None) -> dict[int, list[tuple[int, float, float, int]]]:
     """→ {ประโยค: [(คลิป, เริ่ม, จบ, ความแน่ 3/2/1)]} ดีสุดก่อน"""
     import eppick as EP
     t0, out = time.time(), {}
@@ -159,6 +160,12 @@ def match(about: str, lines: dict[int, str], words: dict[int, list[list]], num: 
         w = words[n]
         pr = SAID.format(about=about, title=str(num[n].get("title") or "")[:90], lines="\n".join(f"{i}. {lines[i][:200]}" for i in use),
                          words="\n".join(f"{int(t // 60)}:{int(t % 60):02} | {x[:260]}" for t, x in w)[:60000])
+        mem = keep / f"{num[n].get('id')}_{hashlib.sha1(json.dumps([[i, lines[i]] for i in use], ensure_ascii=False).encode()).hexdigest()[:10]}.said.json" if keep and num[n].get("id") else None
+        if mem and mem.is_file():  # หาภาพใหม่ในงานเดิม บทเดิม คลิปเดิม → ใช้ผลเดิม
+            try:
+                return n, [tuple(x) for x in json.loads(mem.read_text(encoding="utf-8"))]
+            except (OSError, ValueError):
+                pass
         for _ in range(2):
             left = cap - (time.time() - t0)
             if left < 10:
@@ -173,6 +180,9 @@ def match(about: str, lines: dict[int, str], words: dict[int, list[list]], num: 
                         continue
                     if i in lines and 0 <= a <= w[-1][0] + 20 and s >= 2:
                         r.append((i, a, min(max(z, a + 3), a + 22), min(s, 3)))
+                if mem and r:
+                    keep.mkdir(parents=True, exist_ok=True)
+                    mem.write_text(json.dumps(r), encoding="utf-8")
                 return n, r
             except Exception as e:
                 print(f"🗣 จับคู่คำพูดคลิป {n} พลาด:", str(e)[:90])

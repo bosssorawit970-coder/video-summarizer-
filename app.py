@@ -3236,7 +3236,10 @@ def _any_footage(jid: str, urls: list[str], prog) -> bool:
                 sh[k]["own"] = ""
         save(jid, anyfoot=None)
         title = str((jobs[jid].get("opts") or {}).get("title") or jobs[jid].get("name") or "")
-        st = AF.run(d, sh, _foot_slots(sh, body), urls, title, SR.of_shots(jobs[jid].get("name") or "", sh) or None, JOBS_DIR / "_eps", wk, prog)
+        sx = ThreadPoolExecutor(1)
+        sf = sx.submit(SR.of_shots, jobs[jid].get("name") or "", [dict(x) for x in sh])  # ⚡ ค้นข้อมูลเรื่องคู่ไปกับการอ่านบท (เดิมรอก่อน ~15 วิ)
+        sx.shutdown(wait=False)
+        st = AF.run(d, sh, _foot_slots(sh, body), urls, title, sf, JOBS_DIR / "_eps", wk, prog)
         if not st:
             return False
         (d / "shots.json").write_text(json.dumps(sh, ensure_ascii=False), encoding="utf-8")
