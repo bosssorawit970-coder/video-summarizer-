@@ -72,7 +72,7 @@ def clean(g, narration: str = "", strict: bool = True) -> dict | None:
         return None
     t = str(g.get("type") or "").lower()
     nums = _digits(narration)
-    txt = lambda v, n=24: P.clean_text(str(v or ""))[:n]  # noqa: E731
+    txt = lambda v, n=24: P.cut_words(P.clean_text(str(v or "")), n)  # noqa: E731
     if t == "stat":
         value = str(g.get("value") or "").strip()
         if not value or (strict and _num(value) is not None and re.sub(r"[,\s]", "", value) not in nums):

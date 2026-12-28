@@ -1714,6 +1714,25 @@ def script_heading(line: str) -> tuple[str | None, str]:
     return None, line
 
 
+def cut_words(text: str, n: int) -> str:
+    """ย่อข้อความให้ไม่เกิน n ตัวที่กินความกว้างจริง (ไม่นับสระบน-ล่าง/วรรณยุกต์) โดยไม่ตัดกลางคำ (เคยขึ้น "แก้ปัญหาได้จริ")"""
+    wide = lambda s: len(re.sub(r"[ัิ-ฺ็-๎]", "", s))
+    text = str(text or "").strip()
+    if wide(text) <= n:
+        return text
+    try:
+        from pythainlp.tokenize import word_tokenize
+        toks = word_tokenize(text, engine="newmm", keep_whitespace=True)
+    except Exception:
+        toks = re.findall(r"\s+|\S+", text)
+    out = ""
+    for t in toks:
+        if wide(out + t) > n:
+            break
+        out += t
+    return out.strip() or text[:n]
+
+
 def clean_text(t: str) -> str:
     t = re.sub(r"[\U0001F000-\U0001FAFF☀-➿*#_`~]", "", t)
     return thai_fix(re.sub(r"\s+", " ", t).strip())
