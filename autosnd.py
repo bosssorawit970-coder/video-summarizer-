@@ -33,12 +33,15 @@ Reply JSON only: {{"moments": [{{"after": 2, "sound": "ONE natural sound from ON
 
 RANK = """Pick source videos that contain the REAL sound, heard clearly with its picture, for a YouTube Short.
 {wants}
-Prefer: raw footage, official or archive clips, close recordings, short videos. Reject: reactions, tutorials, songs, remixes, AI-made, memes with music on top, compilations with a talking host, "10 hours", slideshows.
+Prefer: raw footage, official or archive clips, close recordings, short videos. Reject: narrated documentaries, "true story", explainers and news reports (their sound is mixed with music and effects), reactions, tutorials, songs, remixes, AI-made, memes with music on top, compilations with a talking host, "10 hours", slideshows.
 Reply JSON only: {{"picks": [{{"moment": 1, "codes": ["V2", "V5", "V1"]}}]}} best first, max 6 per moment, [] if none looks right."""
 
+BLIND = """Listen to each short audio clip on its own. You are not told what it should be, so report only what you really hear.
+Reply JSON only: {"clips": [{"code": "K1", "heard": "what makes this sound, max 12 words", "speech": false, "music": false, "synthetic": <true if it is a plain electronic tone, drone, hum or added sound effect>, "clear": <1-10>}]}"""
+
 JUDGE = """You check short sound clips for a YouTube Short. Wanted sound: {sound}. Wanted picture: {picture}.
-For each candidate you get its code, then its audio, and one sheet of picture tiles (code A = start, B = middle).
-Listen to each. "real": is this clearly the wanted sound, a genuine recording of it, loud enough and recognisable within one second? "voice": is a person talking or singing over it? "music": is music playing over it? "shows": do the tiles show the wanted thing (not a logo, title card, talking host, wall of text)? "good": 1-10 for the sound alone, ignoring the picture: how clear, clean and strong it is.
+For each candidate you get its code, what a listener heard who did NOT know what was wanted, then the audio, and one sheet of picture tiles (code A = start, B = middle).
+Compare with the listener's report: if that report describes something else (music, a hum, wind, speech, another animal or machine), "real" is false, unless the wanted sound naturally sounds like that. "real": is this clearly the wanted sound, a genuine recording of it, loud enough and recognisable within one second? "voice": is a person talking or singing over it? "music": is music playing over it? "shows": do the tiles show the wanted thing (not a logo, title card, talking host, wall of text)? "good": 1-10 for the sound alone, ignoring the picture: how clear, clean and strong it is.
 Be strict: a wrong or weak sound is worse than none.
 Reply JSON only: {{"clips": [{{"code": "K1", "heard": "max 8 words", "real": true, "voice": false, "music": false, "shows": true, "good": 8}}]}}"""
 
@@ -153,16 +156,30 @@ def judge(m: dict, cs: list[dict], wd: Path, gem, cap: float) -> dict | None:
                 tiles.append({"code": f"K{k + 1}{q}", "img": p})
     if not parts:
         return None
+    t0 = time.time()
+    said = {}
+    for x in gem(BLIND, parts, cap * .5).get("clips") or []:  # ฟังแบบไม่บอกโจทย์ก่อน (บอกโจทย์แล้ว AI มักตอบว่าใช่ตามใจ)
+        said[re.sub(r"\D", "", str(x.get("code")))] = x
+    cs_ = {str(k + 1) for k in range(len(cs)) if (q := said.get(str(k + 1))) and q.get("speech") is not True and not (q.get("music") is True and _num(q.get("clear")) < 8)}
+    for p in parts:
+        if "text" in p:
+            q = said.get(p["text"][1:-1]) or {}
+            p["text"] += f" listener heard: {str(q.get('heard') or 'nothing clear')[:90]}{' (electronic tone or added effect)' if q.get('synthetic') is True else ''}{' (music)' if q.get('music') is True else ''}{' (speech)' if q.get('speech') is True else ''}"
+    if not cs_:
+        print("🔊 ทุกช่วงมีคนพูด/เพลง → ไม่ใช้")
+        return None
+    cap = max(12, cap - (time.time() - t0))
     d = gem(JUDGE.format(sound=m["sound"], picture=m["picture"]), parts + (FT._sheets(tiles) if tiles else []), cap)
     best = None
     for x in d.get("clips") or []:
         k = int(re.sub(r"\D", "", str(x.get("code"))) or 0) - 1
         if not 0 <= k < len(cs):
             continue
-        ok = x.get("real") is True and x.get("voice") is not True and x.get("music") is not True and _num(x.get("good")) >= 7
+        h_ = said.get(str(k + 1)) or {}
+        ok = str(k + 1) in cs_ and x.get("real") is True and x.get("voice") is not True and x.get("music") is not True and _num(x.get("good")) >= 7
         st = ok and still(cs[k]["f"], cs[k]["s"], cs[k]["len"])
         v = _num(x.get("good")) + (1.5 if x.get("shows") is True else 0) + 2 * (cs[k]["fit"] or 0) - (1.6 if st else 0)
-        print(f"   🔊 {'✓' if ok else '✗'} {cs[k]['title'][:34]} {cs[k]['s']:.1f} วิ · {str(x.get('heard') or '')[:50]} · {_num(x.get('good')):.0f}/10" + ("" if x.get("shows") is True else " · ภาพไม่ตรง") + (" · ภาพนิ่ง" if st else ""))
+        print(f"   🔊 {'✓' if ok else '✗'} {cs[k]['title'][:34]} {cs[k]['s']:.1f} วิ · ได้ยิน: {str(h_.get('heard') or x.get('heard') or '')[:56]} · {_num(x.get('good')):.0f}/10" + ("" if x.get("shows") is True else " · ภาพไม่ตรง") + (" · ภาพนิ่ง" if st else ""))
         if ok and (best is None or v > best[0]):
             best = (v, {**cs[k], "pic": x.get("shows") is True})
     return best and best[1]
@@ -213,7 +230,7 @@ def run(title: str, lines: list[str], folder: Path, wd: Path, get, ask, gem, yt,
         if not same or left() < 12:
             return None
         try:
-            return judge(m, same[:7], wd, gem, min(50, left()))
+            return judge(m, same[:7], wd, gem, min(70, left()))
         except Exception as e:
             print("🔊 ให้ AI ฟังตรวจไม่ได้ → ไม่ใส่ (กันเสียงผิด):", str(e)[:90])
             return None
