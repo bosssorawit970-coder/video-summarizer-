@@ -734,7 +734,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     heard = None
     if b["genre"] not in ("sports", "game", "music"):  # 🗣 คลิปเล่าเรื่อง: ภาพตรงกับที่กำลังพูด
         import narr as NR
-        heard = NR.Heard(num, store, wk / "wav")
+        heard = NR.Heard({n: v for n, v in num.items() if v.get("mine") or not re.search(r"[\u0e00-\u0e7f]{4}", v["title"])}, store, wk / "wav")  # คลิปเล่าเรื่องของช่องไทยด้วยกัน: ไม่ตามภาพเขาทีละประโยค
     evx = ThreadPoolExecutor(1)  # ดูสารบัญเหตุการณ์คู่ไปกับการโหลด
     evf = evx.submit(events, b, num)
     evx.shutdown(wait=False)
@@ -786,7 +786,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     if heard:
         t = time.time()
         try:
-            wd_ = heard.get({n: f for n, f in vids.items() if sum(x['ep'] == n for x in fr) >= 8})
+            wd_ = heard.get({n: f for n, f in vids.items() if n in heard.num and sum(x['ep'] == n for x in fr) >= 8})
             if wd_:
                 said = NR.match(b["about"], {i: sh[i]["text"] for q in pl for i in q["ids"]}, wd_, num, pl, min(70, left() * .15))
         except Exception as e:
