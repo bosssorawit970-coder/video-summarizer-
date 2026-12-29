@@ -320,7 +320,7 @@ function filesPaint() {
 }
 
 // ── ค่าที่ใช้ครั้งก่อน (จำไว้ที่คอม) ──
-const KEEP = {v: ["voice0", "rate0", "sfx0", "music0", "mvol0", "mascot0", "mascotPos0", "channel0", "logo0", "gstyle0", "whisper", "shVoice", "nxCutMusic", "nxCutFill", "nxCutSfx", "nxCutLive", "nxLay"],
+const KEEP = {v: ["voice0", "rate0", "sfx0", "music0", "mvol0", "mascot0", "mascotPos0", "mascotShow0", "channel0", "logo0", "gstyle0", "whisper", "shVoice", "nxCutMusic", "nxCutFill", "nxCutSfx", "nxCutLive", "nxLay"],
   c: ["cover0", "real0", "end0", "graphics", "videos", "verify", "refOnly"], r: ["image_source", "clip_style", "style"]};
 const extra = {nxCutMusic: "__auto__", nxCutFill: "web", nxCutSfx: "1", nxCutLive: "1", nxLay: ""};
 const val = id => id in extra ? extra[id] : q("#" + id)?.value;
@@ -365,7 +365,7 @@ const musOpts = cur => musGroups(assets.music || []).map(([t, l]) => `<optgroup 
 // ── เพลง: จาก YouTube / ไฟล์ในมือถือ / ฟัง (ใช้ทั้งแผ่นตั้งค่าและหน้าแก้คลิป) ──
 const musBtns = (to, can) => `<div class="nxMus"><button type="button" class="nxLine ytmOpen" data-to="${to}">เพลงจาก YouTube</button><button type="button" class="nxLine" id="nxMusU">+ ไฟล์เพลง</button><button type="button" class="nxLine" id="nxMusH"${can ? "" : " disabled"}>ฟัง</button><button type="button" class="nxLine" id="nxMusD"${(assets.music || []).length ? "" : " disabled"}>ลบ</button></div>`;
 const hearStop = () => { if (NX.au) { NX.au.pause(); NX.au = null; } const b = q("#nxMusH"); if (b) b.textContent = "ฟัง"; };
-const SNAP = ["music0", "logo0", "mascot0", "mascotPos0", "gstyle0", "end0", "mascotEnd", "sfxLib0"];  // โหลดรายชื่อเพลงใหม่แล้วช่องพวกนี้เด้งกลับค่าเก่า → จำไว้คืนให้
+const SNAP = ["music0", "logo0", "mascot0", "mascotPos0", "mascotShow0", "gstyle0", "end0", "sfxLib0"];  // โหลดรายชื่อเพลงใหม่แล้วช่องพวกนี้เด้งกลับค่าเก่า → จำไว้คืนให้
 let snap = [];
 function musWire(cur) {
   const keep = () => { hearStop(); snap = SNAP.map(id => q("#" + id)).filter(Boolean).map(e => [e, e.type === "checkbox" ? e.checked : e.value]); };
@@ -431,15 +431,17 @@ function openSettings() {
     else ex("ขนาดจอ", "nxLay", [["", "ตามความยาวที่เลือก"], ...Object.entries(cfg.layouts || {})]);
     sel("เพลง", "music0", [["", "ไม่ใส่เพลง"], [null, musOpts(q("#music0").value)]]); rows.push(musBtns("music0", !!q("#music0").value)); sel("เสียงเอฟเฟกต์", "sfx0", copySel("sfx0")); chk("ใส่ภาพปกต้นคลิป", "cover0");
     if (k === "story") { chk("หาเสียงจริงมาแทรกให้", "real0"); chk("รูปไม่พอ ใช้รูปของฉันซ้ำ", "refOnly"); chk("แทรกคลิปวิดีโอฟรี", "videos"); }
-    sel("มาสคอต", "mascot0", copySel("mascot0")); if (q("#mascot0").options.length > 1) sel("ตำแหน่งมาสคอต", "mascotPos0", copySel("mascotPos0").map(([v, x, s]) => [v, x.replace("ในคลิป: ", ""), s]));
+    sel("มาสคอต", "mascot0", copySel("mascot0")); if (q("#mascot0").options.length > 1) { const t = id => copySel(id).map(([v, x, s]) => [v, x.replace(/^[^:]+: /, ""), s]); sel("มาสคอตโผล่", "mascotShow0", t("mascotShow0")); sel("ตำแหน่งมาสคอต", "mascotPos0", t("mascotPos0")); }
   }
   const s = sheet(`<h2>ตั้งค่าคลิปนี้</h2><div class="nxHint" style="margin-bottom:6px">จำไว้ใช้ครั้งต่อไปด้วย</div><div class="nxRows">${rows.join("")}</div>
     <div class="nx2" style="margin-top:12px"><button type="button" class="nxLine" id="nxHear">ฟังเสียงพากย์</button><button type="button" class="nxLine" id="nxFull">ตัวเลือกทั้งหมด</button></div>
     <button type="button" class="nxMain" id="nxOk" style="margin-top:10px">ใช้แบบนี้</button>`);
+  const mcRows = () => ["mascotShow0", "mascotPos0"].forEach(i => { const e = q(`#nxSheet [data-id=${i}]`); if (e) { e.value = q("#" + i).value; e.closest(".nxRow").hidden = !q("#mascot0").value; } });  // ไม่ใส่มาสคอต = ไม่ต้องเห็นสองช่องนี้
+  mcRows();
   s.onchange = e => { const id = e.target.dataset.id; if (!id) return;
     if (id in extra) extra[id] = e.target.value; else if (id.startsWith("r:")) setRadio(id.slice(2), e.target.value);
     else { const o = q("#" + id); if (o.type === "checkbox") o.checked = e.target.checked; else o.value = e.target.value; o.dispatchEvent(new Event("change", {bubbles: true})); }
-    if (id === "mascot0") q("#nxSheet [data-id=mascotPos0]").value = q("#mascotPos0").value;
+    if (id === "mascot0") mcRows();
     if (id === "music0" || id === "nxCutMusic") { hearStop(); q("#nxMusH").disabled = !e.target.value || e.target.value === "__auto__"; }
     lastPaint(); };
   musWire(() => val(k === "shots" ? "nxCutMusic" : "music0"));

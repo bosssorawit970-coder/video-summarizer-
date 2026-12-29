@@ -862,6 +862,7 @@ def _brand(r: dict) -> dict:
             "top": r.get("toptext") or "", "sfx_lib": r.get("sfx_lib", True),
             "amb_bed": r.get("amb_bed", False), "sfx_calm": r.get("sfx_calm", True), "mascot_end": bool(r.get("mascot_end")),
             **({"depth": 1} if r.get("depth") else {}),
+            **({"mascot_show": "view"} if r.get("mascot") and r.get("mascot_show") == "view" else {}),
             "gfx_style": r.get("gfx_style") or "neon"}  # เสียงบรรยากาศคลอทั้งฉาก: ปิดเป็นค่าเริ่มต้น (บอสบอกว่ารำคาญ)
 
 
@@ -956,6 +957,8 @@ def do_render(jid: str) -> None:
         if (j.get("plan") or {}).get("check"):
             P.TTS_NOTES.append(j["plan"]["check"])
         brand = _brand(r)
+        if brand.get("mascot_show") == "view" and str(j["opts"].get("note") or "").strip():  # ความเห็นที่บอสพิมพ์มากับลิงก์
+            brand["want"] = str(j["opts"]["note"])[:300]
         src = _resolve(j["source"]) if j.get("multi") else d / j["source"]
         src = _nosub(jid, src, clips)
         # ภาพปก: เฟรมจังหวะเด็ดที่สุด + ชื่อคลิป
@@ -6073,7 +6076,8 @@ def _render_opts(body, mode: str = "talk") -> dict:
         "logo": str(body.get("logo") or "") if asset_path("logo", str(body.get("logo") or "")) else "",
         "mascot": str(body.get("mascot") or "") if asset_path("mascot", str(body.get("mascot") or "")) else "",
         "mascot_pos": body.get("mascot_pos") if body.get("mascot_pos") in MS.POSITIONS else "top_right",
-        "mascot_end": _bool(body.get("mascot_end"), False),
+        "mascot_end": (body.get("mascot_show") == "end") if body.get("mascot_show") in ("all", "view", "end") else _bool(body.get("mascot_end"), False),
+        "mascot_show": body.get("mascot_show") if body.get("mascot_show") in ("all", "view", "end") else "end" if _bool(body.get("mascot_end"), False) else "all",
         "endscreen": _bool(body.get("endscreen"), False),
         "punchy": mode == "story" and _bool(body.get("punchy"), False),  # ⚡ คลิปสั้นจังหวะเร็ว (งานเก่าที่ไม่มีค่านี้ = หน้าตาเดิม)
         "gfx_style": str(body.get("gfx_style") or "neon") if str(body.get("gfx_style") or "neon") in G2.STYLES else "neon",
@@ -6081,7 +6085,7 @@ def _render_opts(body, mode: str = "talk") -> dict:
 
 
 RENDER_KEYS = ("voice", "tone", "rate", "orig_volume", "orig_mode", "layout", "subtitles", "sub_style", "gfx_sfx", "ambience", "amb_bed", "real_auto", "scene_fx", "ai_motion", "frame", "less_text", "fx", "cover", "music",
-               "music_volume", "channel", "logo", "toptext", "cover_text", "mascot", "mascot_pos", "mascot_end", "endscreen", "gfx_style", "punchy")
+               "music_volume", "channel", "logo", "toptext", "cover_text", "mascot", "mascot_pos", "mascot_end", "mascot_show", "endscreen", "gfx_style", "punchy")
 
 
 def _subs(r: dict):
@@ -6251,6 +6255,7 @@ async def render_job(req: Request):
                           **({"lead": {"t": _num((c.get("lead") or {}).get("t"), 0), "d": max(0.5, min(6.0, _num((c.get("lead") or {}).get("d"), 3)))}} if isinstance(c.get("lead"), dict) else {}),
                           **({"fade_out": max(0.0, min(3.0, _num(c.get("fade_out"), 0)))} if c.get("fade_out") else {}),
                           **({"see": str(c.get("see"))[:120]} if c.get("see") else {}),
+                          **({"role": str(c.get("role"))[:12]} if c.get("role") else {}),
                           **({"show": sw} if (sw := SH.valid(c.get("show"), dur) if c.get("show") else None) else {}),  # 🎬 ภาพจากจุดอื่นของต้นฉบับ
                           **({"src": src} if src else {})})
     if not clips:

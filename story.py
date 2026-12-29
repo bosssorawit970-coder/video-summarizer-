@@ -2442,6 +2442,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     if hyb and (brand or {}).get("mascot_pos") == "big" and H > W:  # 🐷 เลือกตัวใหญ่ครึ่งล่าง → ไม่วาดตัวเล็กซ้ำ
         import puppet as PU
         hyb = not PU.is_puppet(brand.get("mascot"))
+    hyb_msc = (brand or {}).get("mascot_show") != "view" or bool(scene.get("_mc"))
     if frame == "hybrid":
         frame = "full"
     if frame == "cartoon" and not img.name.startswith("anim_") and not scene.get("need_own"):
@@ -2451,7 +2452,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
             import mascot as MS
             pack = (brand or {}).get("mascot_pack") or {}
             sty0 = scene_style(scene, i)
-            msc = MS.pick(pack, sty0["mood"], i) if extras and pack else None
+            msc = MS.pick(pack, sty0["mood"], i) if extras and pack and (MS.show(brand) != "view" or scene.get("_mc")) else None
             img = CT.build(img, scene, i, W, H, D, workdir, narr_start=lead, narr_dur=nd, mood=sty0["mood"],
                            mascot=msc, subtitles=bool(subtitles and extras), plan_title=scene.get("_title", ""), narr=narr,
                            n_scenes=int(scene.get("_n") or 0))
@@ -2560,8 +2561,9 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         ass.styles = [re.sub(r"^(Style: Sub,[^,]*,)([\d.]+)", lambda m_: m_.group(1) + f"{float(m_.group(2)) * k_:.1f}", st)
                       for st in ass.styles]
     # 🐾 มาสคอตโผล่เฉพาะฉากสุดท้าย (ตัวเลือก) — ฉากอื่นไม่มีมาสคอต และซับอยู่ตำแหน่งปกติ
-    m_end = bool((brand or {}).get("mascot_end"))
-    m_here = not m_end or bool(scene.get("_last"))
+    import mascot as MS
+    m_here = MS.here(brand, scene)
+    m_end = MS.show(brand) != "all"  # โผล่เป็นช่วง → เด้งขึ้นจากขอบล่าง
     stand = bool(extras and m_here and vertical and (brand or {}).get("mascot_pos") == "stand"
                  and (brand or {}).get("mascot_pack") and not toon and not hyb)
     if stand:  # 🧍 มาสคอตยืนซ้ายล่าง → ซับขยับไปอยู่กลางพื้นที่ฝั่งขวาของมาสคอต
@@ -2570,8 +2572,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
                       for st in ass.styles]
     big = False
     if extras and vertical and (brand or {}).get("mascot_pos") == "big" and not toon and not hyb:  # 🐷 มาสคอตตัวใหญ่ครึ่งล่าง → ซับอยู่เหนือหัว
-        import mascot as MS
-        big = MS.big(brand, vertical, bool(scene.get("_last")))
+        big = MS.big(brand, vertical, scene)
         if big:
             MS.lift_subs(ass, H)
     head = (scene.get("headline") or "").strip() if extras else ""
@@ -2683,7 +2684,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         if not scene.get("_fast") and (i == 0 or (n_ > 2 and i == n_ - 1)):  # ป้ายหัวข้อ (WAIT WHAT!/STORY/NO WAY!) เฉพาะฉากเปิด+ฉากจบ — เดิมขึ้นทุกฉาก บอสว่าดูเก่า/รก (จุดสำคัญใช้ "หัวข้อเด้ง" แทน)
             CT.draw_label(dr_, scene, i, W, H, D, sty["mood"], scene.get("_title", ""), n_)
         pack = brand.get("mascot_pack") or {}
-        mp = MS.pick(pack, sty["mood"], i) if pack else None
+        mp = MS.pick(pack, sty["mood"], i) if pack and hyb_msc else None
         if mp is not None:
             try:
                 hyb_m = CT.hybrid_mascot(mp, W, H, D, narr, lead, workdir, i)
@@ -3311,6 +3312,10 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
     edit = _edit_pass(scenes, texts, narrs, workdir, scene_dir, music=music, sfx=sfx and not clean,
                       cover=bool(cover and not clean and Path(cover).exists()), hook=not keep or ids[0] == 0, plan=plan)
     narrs = edit["narrs"]
+    mcv: list = []
+    if (brand or {}).get("mascot_show") == "view" and not clean:
+        import mascot as MS
+        mcv = MS.views(texts, brand)
     P.set_sub_names([])
     if punchy and not clean and not keep and layout != "original" and frame in ("full", "hybrid") and not moving:
         try:
@@ -3345,6 +3350,8 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
             sc["quote"] = ""  # ⚡ คำคมลอยกลางจอบังตัวเอก/ชนตัวเลขเด้ง
         if not heavy[k]:
             sc["_noheavy"] = True
+        if mcv and mcv[k]:
+            sc["_mc"] = True  # 🐷 มาสคอตโผล่ตอนให้ความเห็น
         if k == len(scenes) - 1:
             sc["_last"] = True  # มาสคอตแบบ "โผล่ตอนท้าย"
         if k == 0:  # ฉากแรก: มีภาพปกขึ้นก่อน → แฟลชขาวจากปกเข้าฉาก (แบบเดิม) · ไม่มีปก → เห็นภาพตั้งแต่เฟรมแรก
@@ -3468,7 +3475,7 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
             if narrs[k]:
                 vt.append((t_ + float({**scenes[k], **edit["over"][k]}.get("_lead", LEAD)), narrs[k]))
             t1_ = t_ + durs[k] - (XF if k < len(scenes) - 1 else 0)
-            sc_.append([round(t_, 2), round(t1_, 2), scene_style(scenes[k], ids[k])["mood"], texts[k]])
+            sc_.append([round(t_, 2), round(t1_, 2), scene_style(scenes[k], ids[k])["mood"], texts[k], int(k < len(mcv) and mcv[k])])
             t_ = t1_
         MS.save_voice(brand, out, vt, sc_)
     return files

@@ -86,6 +86,7 @@ body.nx .nxTool:active{background:#ecedf1}
 body.nx .nxRows{background:#fff;border-radius:16px;padding:0 16px;margin:0 0 14px}
 body.nx .nxRow{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:56px;width:100%;border:0;border-radius:0;border-bottom:1px solid #ecedf1;background:none;color:var(--ink);font:500 16px/1.4 "IBM Plex Sans Thai",sans-serif;text-align:left;padding:8px 0;box-shadow:none;box-sizing:border-box}
 .nxRows .nxRow:last-child{border-bottom:0}
+body.nx .nxRow[hidden]{display:none}
 .nxRow small{font-size:14px;color:var(--muted);font-weight:400;text-align:right;min-width:0}
 .nxRow input[type=checkbox]{width:24px;height:24px;accent-color:#d92d37;flex:none}
 .nxRow select{max-width:58%;min-width:0;background:#f4f4f6;border:0;border-radius:10px;padding:10px;font-size:16px}

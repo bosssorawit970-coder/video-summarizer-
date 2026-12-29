@@ -22,6 +22,7 @@ NEED = ("BACK", "HEAD", "FRONT", "STR0", "STR1", "ARM", "HAND", "RA", "LA", "TA"
 FIG = (0.100, 0.0696, 0.900, 0.913)  # กรอบตัวมาสคอตในผืนภาพ (ซ้าย บน ขวา ล่าง) ท่าปล่อยแขน
 SAD = re.compile(r"ตาย|เสียชีวิต|ศพ|ฆ่า|ฆาตกรรม|เหยื่อ|สังหาร|ร้องไห้|เศร้า|สูญเสีย|โศก|ระเบิดปรมาณู|ข่มขืน|ทรมาน|ป่วยหนัก|อุบัติเหตุ|จมน้ำ")
 GOOD = re.compile(r"ติดตาม|กดไลก์|กดไลค์|กดใจ|สุดยอด|เยี่ยม|เจ๋ง|เก่ง|เทพ|ชนะ|สำเร็จ|ดีที่สุด|ประทับใจ|ตื่นเต้น|ฉลาด|คุ้ม|แนะนำ|ชอบ")
+NEG = re.compile(r"ไม่(?:ค่อย)?(?:ชอบ|เห็นด้วย|เก่ง|คุ้ม|ชนะ|สำเร็จ|ตื่นเต้น|ฉลาด|แนะนำ|โอเค|น่า)|แย่|ห่วย|ผิดหวัง|น่ากลัว|เกินจริง|หลอก|เสียดาย|น่าเบื่อ|อันตราย")
 _cv = None
 
 
@@ -371,14 +372,14 @@ def plan(scenes, lev, dur, fps, seed=7):
     """เลือกท่าเองจากอารมณ์ฉาก + คำในบท (ไม่ใช้ AI ไม่เสียโควตา)
     scenes = [(เริ่ม, จบ, อารมณ์, บท)] · เรื่องเศร้า/คนตาย ไม่ชูนิ้วโป้ง ไม่กระโดด ไม่ยิ้ม"""
     rnd = random.Random(seed)
-    scenes = scenes or [(0., dur, "info", "")]
+    scenes = [x[:4] for x in scenes] or [(0., dur, "info", "")]
     grim = sum(bool(SAD.search(x[3] or "")) for x in scenes) >= 2
     sm, L, R, up, sq, happy, last_g, last_hop, which = [(0, .3)], [(0, "rest")], [(0, "rest")], [(0, 0)], [(0, 0)], [], -9., -20., 0
     for i, (a, b, mood, text) in enumerate(scenes):
         text = text or ""
         sad = bool(SAD.search(text)) or mood == "sad"
         cta = "ติดตาม" in text
-        good = bool(GOOD.search(text)) or mood in ("happy", "exciting") or (mood == "hook" and i == 0)
+        good = (bool(GOOD.search(text)) or mood in ("happy", "exciting") or (mood == "hook" and i == 0)) and (cta or not NEG.search(text))
         s_ = MOOD_SMILE.get(mood, .35)
         sm.append((a, 0. if sad else min(s_, .25) if grim and not cta else s_))
         if sad or (grim and not cta) or not good or b - a < 1.2:
@@ -489,18 +490,20 @@ def _render(pup: Pup, frames: list[dict], cap: float, progress=None):
     w = max(1, min(8, (os.cpu_count() or 2) - 1))
     c.setNumThreads(1)
     t0, n, step, i, last = time.time(), len(frames), 1, 0, None
+    todo = np.cumsum([f is not None for f in frames])  # None = ช่วงที่มาสคอตไม่ได้อยู่บนจอ (ไม่ต้องวาด)
+    blank = np.zeros((pup.O, pup.O, 4), np.uint8)
     try:
         with ThreadPoolExecutor(w) as ex:
             while i < n:
                 idx = list(range(i, min(n, i + w * 4 * step), step))
-                for j, im in zip(idx, ex.map(lambda k: pup.frame(frames[k]), idx)):
+                for j, im in zip(idx, ex.map(lambda k: blank if frames[k] is None else pup.frame(frames[k]), idx)):
                     last = im
                     for _ in range(min(step, n - j)):
                         yield im
                 i = min(n, idx[-1] + step)
                 el = time.time() - t0
                 if i < n and el > 4:
-                    need = el / i * (n - i)
+                    need = el / max(1, todo[i - 1]) * (todo[-1] - todo[i - 1])
                     if el + need > cap and step < 3:
                         step += 1
                         print(f"🐷 มาสคอตขยับ: เครื่องช้ากว่าเพดาน {cap:.0f} วิ → ลดเหลือ {30 // step} ภาพ/วิ")
@@ -530,21 +533,37 @@ def place(W: int, H: int, pos: str) -> tuple[int, int, int]:
     return O, int(x), int(y)
 
 
-def overlay(video: Path, out: Path, folder: Path, pos: str, voice: list, scenes: list, end_only: bool = False, cap: float = CAP, progress=None) -> dict:
-    """วางมาสคอตขยับได้ทั้งคลิป (เสียงเดิมไม่แปลงใหม่) · end_only = เด้งขึ้นมาเฉพาะฉากสุดท้าย"""
+def windows(scenes: list, D: float) -> list[tuple[float, float]]:
+    """ฉากที่ให้มาสคอตโผล่ (ช่องที่ 5 = 1) → ช่วงเวลา · ฉากติดกันรวมเป็นช่วงเดียว ไม่ผลุบๆ โผล่ๆ"""
+    out: list[list[float]] = []
+    for x in scenes:
+        if len(x) > 4 and x[4]:
+            if out and x[0] - out[-1][1] < .6:
+                out[-1][1] = x[1]
+            else:
+                out.append([float(x[0]), float(x[1])])
+    return [(max(0., a), D + 9 if b > D - .8 else b) for a, b in out]
+
+
+def overlay(video: Path, out: Path, folder: Path, pos: str, voice: list, scenes: list, show: str = "all", cap: float = CAP, progress=None) -> dict:
+    """วางมาสคอตขยับได้ (เสียงเดิมไม่แปลงใหม่) · show = all อยู่ทั้งคลิป · view โผล่เฉพาะฉากที่ให้ความเห็น · end เฉพาะฉากสุดท้าย"""
     import pipeline as P
     info = P.probe(video)
     W, H, D = int(info["width"]), int(info["height"]), float(info["duration"])
     O, x, y = place(W, H, pos)
     t0 = time.time()
     fr = track(D, 30, voice, scenes, seed=int(D * 100) % 9973)
-    a = 0.
-    if end_only:
-        a = max(0., min(D - 2.0, scenes[-1][0] if scenes else D - 4.0))
-        fr = fr[int(a * 30):]
+    win = [] if show == "all" else windows(scenes, D) if show == "view" else []
+    if show != "all" and not win:
+        win = [(max(0., min(D - 2.0, scenes[-1][0] if scenes else D - 4.0)), D + 9)]
+    if win:
+        fr = [f if any(a - .05 <= i / 30 <= b + .05 for a, b in win) else None for i, f in enumerate(fr)]
     pup = Pup(folder, O)
-    pop = "'if(lt(t,{a}),{H},{y}+({H}-{y})*pow(max(0,1-(t-{a})/0.4),3))'".format(a=f"{a:.3f}", H=H, y=y) if end_only else str(y)
-    fc = f"[1:v]setpts=PTS+{a:.3f}/TB,format=rgba[m];[0:v][m]overlay=x={x}:y={pop}:eof_action=repeat:format=auto,format=yuv420p[v]"
+    # เด้งขึ้นจากขอบล่างตอนเริ่มช่วง · หลบลงตอนจบช่วง (มุมบน = เลื่อนมาจากขอบบน)
+    far = -O if y < H * .3 else H
+    seen = "+".join(f"between(t,{a:.3f},{b:.3f})*(1-pow(max(0,1-(t-{a:.3f})/0.40),3)-pow(max(0,1-({b:.3f}-t)/0.30),2))" for a, b in win)
+    pop = f"'{far}+({y}-{far})*clip({seen},0,1)'" if win else str(y)
+    fc = f"[1:v]format=rgba[m];[0:v][m]overlay=x={x}:y={pop}:eof_action=repeat:format=auto,format=yuv420p[v]"
     ff = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-i", str(video), "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{O}x{O}", "-r", "30",
                            "-thread_queue_size", "64", "-i", "-", "-filter_complex", fc, "-map", "[v]", "-map", "0:a?", *P._final_video_args(P._has_nvenc()),
                            "-r", str(round(float(info.get("fps") or 30)) if float(info.get("fps") or 30) > 31 else 30), "-c:a", "copy", "-movflags", "+faststart",
@@ -562,8 +581,8 @@ def overlay(video: Path, out: Path, folder: Path, pos: str, voice: list, scenes:
     err = ff.stderr.read().decode("utf-8", "ignore")
     if ff.wait() or not out.exists() or abs(P.probe(out)["duration"] - D) > .5:
         raise RuntimeError("วางมาสคอตขยับได้ไม่สำเร็จ: " + err[-200:])
-    r = {"sec": round(time.time() - t0, 1), "frames": len(fr)}
-    print(f"⏱ 🐷 มาสคอตขยับ {r['sec']} วิ ({len(fr)} ภาพ ขนาด {O})")
+    r = {"sec": round(time.time() - t0, 1), "frames": sum(f is not None for f in fr)}
+    print(f"⏱ 🐷 มาสคอตขยับ {r['sec']} วิ ({r['frames']} ภาพ ขนาด {O}" + (f" · โผล่ {len(win)} ช่วง" if win else "") + ")")
     return r
 
 

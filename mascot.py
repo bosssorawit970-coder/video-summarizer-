@@ -136,10 +136,45 @@ def is_pack(path: Path | None) -> bool:
     return bool(path) and Path(path).is_dir() and not PU.is_puppet(path)
 
 
-def big(brand: dict | None, vertical: bool, last: bool = False) -> bool:
+# ประโยคที่เป็นความเห็นของเรา (ใช้ "โผล่เฉพาะตอนให้ความเห็น")
+VIEW = re.compile(
+    r"(?<!ที่)(?<!ให้)(?<!ทำ)(?:ผม|เรา|บอส|ฉัน)(?:แอบ|ก็|เอง|เลย|กลับ)?(?:คิด|มอง|รู้สึก|เชื่อ|เดา|ขอบอก)(?:ส่วนตัว)?ว่า"
+    r"|(?:^|[\s\"“,(])(?:ผม|เรา|บอส|ฉัน)ว่า(?![งย])"
+    r"|ส่วนตัว(?:แล้ว)?\s*(?:ผม|เรา|บอส|ฉัน|คิดว่า|มองว่า|ชอบ|รู้สึก)"
+    r"|(?:ความเห็น|มุมมอง|ความคิด|ความรู้สึก)(?:ส่วนตัว)?ของ(?:ผม|เรา|บอส|ช่อง)"
+    r"|(?:ถ้าเป็น|สำหรับ|ถ้าให้)(?:ผม|เรา|บอส|ฉัน)(?=\s|แล้ว|เลือก|เดา|นะ|คง|จะ|ก็|เอง|ไม่|พูด)"
+    r"|(?:^|\s)(?:ผม|เรา|บอส)(?:ไม่ค่อย|ไม่|โคตร)?(?:ชอบ|เห็นด้วย|ประทับใจ|เสียดาย)")
+
+
+def show(brand: dict | None) -> str:
+    """มาสคอตโผล่ช่วงไหน: all ทั้งคลิป · view เฉพาะตอนให้ความเห็น · end เฉพาะท้ายคลิป"""
+    b = brand or {}
+    return "end" if b.get("mascot_end") else b.get("mascot_show") or "all"
+
+
+def views(texts: list[str], brand: dict | None, roles: list | None = None) -> list[bool]:
+    """ฉากไหนเป็นความเห็นของเรา: ช่องที่ AI เขียนเป็นความเห็น · ความเห็นที่บอสพิมพ์มากับลิงก์ · ประโยคแบบ "ผมว่า/ส่วนตัวเรามองว่า/ถ้าเป็นเรา"
+    ไม่เจอเลย → ฉากสุดท้าย (ไม่ให้เลือกมาสคอตแล้วหายไปทั้งคลิป)"""
+    want = str((brand or {}).get("want") or "").strip()
+    r = [bool(t) and (bool(VIEW.search(t)) or (roles or [""] * len(texts))[i] == "opinion") for i, t in enumerate(texts)]
+    if want and VIEW.search(" " + want):  # ความเห็นที่พิมพ์มาเอง (คำสั่งอย่าง "ทำให้ตลก" ไม่นับ) → หาฉากที่พูดเรื่องนั้น
+        r = [a or (bool(t) and P.has_opinion([{"narration": t}], want)) for a, t in zip(r, texts)]
+    if texts and not any(r):
+        r[-1] = True
+        P.TTS_NOTES.append("🐷 บทนี้ไม่มีประโยคความเห็น มาสคอตเลยโผล่ฉากสุดท้ายแทน (เติมประโยคอย่าง \"ผมว่า…\" หรือ \"ถ้าเป็นเรา…\" แล้วจะโผล่ตรงนั้น)")
+    return r
+
+
+def big(brand: dict | None, vertical: bool, scene: dict | None = None) -> bool:
     """🐷 ฉากนี้มีมาสคอตตัวใหญ่ครึ่งล่างไหม (เฉพาะมาสคอตขยับได้ + คลิปแนวตั้ง · แบบโผล่ท้ายคลิป = ฉากสุดท้ายเท่านั้น) → ซับต้องขยับขึ้นไปอยู่เหนือหัว"""
     b = brand or {}
-    return bool(vertical and b.get("mascot_pos") == "big" and (last or not b.get("mascot_end")) and PU.is_puppet(b.get("mascot")))
+    return bool(vertical and b.get("mascot_pos") == "big" and here(b, scene) and PU.is_puppet(b.get("mascot")))
+
+
+def here(brand: dict | None, scene: dict | None) -> bool:
+    """ฉากนี้มีมาสคอตไหม"""
+    s, sc = show(brand), scene or {}
+    return s == "all" or bool(sc.get("_last") if s == "end" else sc.get("_mc"))
 
 
 def lift_subs(ass, H: int) -> None:
@@ -156,7 +191,7 @@ def floor(ass, W: int, H: int, D: float) -> None:
 
 def save_voice(brand: dict | None, out: Path, items: list, scenes: list) -> None:
     """จดเวลา+ไฟล์เสียงพากย์ล้วนของคลิป (มาสคอตขยับปากตามคำพูดจริง ไม่ใช่ตามเพลง/เอฟเฟกต์) + เวลา/อารมณ์/บทของแต่ละฉาก (เลือกท่า)"""
-    if PU.is_puppet((brand or {}).get("mascot")):
+    if (brand or {}).get("mascot") and (PU.is_puppet(brand["mascot"]) or show(brand) == "view"):
         import json
         Path(out).with_name("mc_voice.json").write_text(json.dumps({"voice": [[round(float(t), 3), str(f)] for t, f in items if f], "scenes": scenes}, ensure_ascii=False), encoding="utf-8")
 
@@ -171,9 +206,15 @@ def put(out: Path, tmp: Path, brand: dict, frame: str = "", progress=None) -> No
         m = json.loads(vf.read_text(encoding="utf-8")) if vf.exists() else {"voice": [[0.0, str(out)]], "scenes": []}
         vf.unlink(missing_ok=True)
         PU.overlay(out, tmp, Path(brand["mascot"]), brand.get("mascot_pos", "top_right"), m["voice"], m["scenes"],
-                   end_only=brand.get("mascot_end", False), progress=progress)
+                   show=show(brand), progress=progress)
     else:
-        overlay(out, pick(brand["mascot_pack"], "info"), tmp, brand.get("mascot_pos", "top_right"), end_only=brand.get("mascot_end", False))
+        win = []
+        if show(brand) == "view":
+            import json
+            vf = Path(out).with_name("mc_voice.json")
+            win = PU.windows(json.loads(vf.read_text(encoding="utf-8"))["scenes"], 1e9) if vf.exists() else []
+            vf.unlink(missing_ok=True)
+        overlay(out, pick(brand["mascot_pack"], "info"), tmp, brand.get("mascot_pos", "top_right"), end_only=brand.get("mascot_end", False), win=win)
     tmp.replace(out)
 
 
@@ -201,7 +242,7 @@ def _box(W: int, H: int, pos: str) -> tuple[int, int, int]:
     return mh, -1, int(H * (0.12 if vertical else 0.05))  # top_right
 
 
-def overlay(video: Path, mascot: Path, out: Path, pos: str = "top_right", end_only: bool = False) -> None:
+def overlay(video: Path, mascot: Path, out: Path, pos: str = "top_right", end_only: bool = False, win: list | None = None) -> None:
     """ใส่มาสคอตทั้งคลิป: เลื่อนเข้ามาตอน 0.5 วิ แล้วโยกเบาๆ (เสียงไม่แปลงใหม่)
     end_only = โผล่เฉพาะ 3 วิสุดท้ายของคลิป"""
     info = P.probe(video)
@@ -216,7 +257,7 @@ def overlay(video: Path, mascot: Path, out: Path, pos: str = "top_right", end_on
     xs = f"W-w-{m}+{slide}" if right else f"{x}-{slide}"
     ys = f"{y}+6*sin(t*2.4)"
     fc = (f"[1:v]scale=-2:{mh},format=rgba[mc];"
-          f"[0:v][mc]overlay=x='{xs}':y='{ys}':shortest=1:format=auto,format=yuv420p[v]")
+          f"[0:v][mc]overlay=x='{xs}':y='{ys}':shortest=1:format=auto" + (":enable='" + "+".join(f"between(t,{a:.2f},{b:.2f})" for a, b in win) + "'" if win else "") + ",format=yuv420p[v]")
     P.run(["ffmpeg", "-y", "-hide_banner", "-i", str(video), "-loop", "1", "-i", str(mascot),
            "-filter_complex", fc, "-map", "[v]", "-map", "0:a?", *P._final_video_args(P._has_nvenc()),
            "-r", "30", "-c:a", "copy", "-movflags", "+faststart", "-t", f"{info['duration']:.3f}", str(out)])

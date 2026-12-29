@@ -2735,7 +2735,7 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
             ass.toptext(top, length, W // 2, int(H * 0.04), align=8)
     if extras and H > W and brand.get("mascot_pos") == "big":  # 🐷 มาสคอตตัวใหญ่ครึ่งล่าง → ซับอยู่เหนือหัว + พื้นไล่เข้ม
         import mascot as MS
-        if MS.big(brand, True, bool(clip.get("_last"))):
+        if MS.big(brand, True, clip):
             MS.lift_subs(ass, H)
             MS.floor(ass, W, H, length)
             up_ = int(H * (0.06 if layout == "vertical_crop" or not vertical else 0.15)) // 2 * 2  # เลื่อนภาพขึ้นไปกลางส่วนที่มองเห็น
@@ -3287,6 +3287,10 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
         import funny as FN
         clips, narrs = FN.flow(clips, narrs, clips[0].get("th"))
         n, texts = len(clips), [clean_text(c.get("narration", "")) for c in clips]
+    mcv: list = []
+    if (brand or {}).get("mascot_show") == "view" and not clean:  # 🐷 มาสคอตโผล่เฉพาะช่วงที่ให้ความเห็น
+        import mascot as MS
+        mcv = MS.views(texts, brand, [c.get("role") or "" for c in clips])
     bed = _scene_beds(clips, narrs, src, workdir, src_resolver, progress) if scene_fx and orig_mode == "key" and not one_song and not fun else {}
     for i, c in enumerate(clips):
         s_path = Path(src_resolver(c["src"])).resolve() if c.get("src") and src_resolver else src
@@ -3317,7 +3321,7 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
                 c, s_path = {**c, "start": 0.0, "end": float(info_["duration"]), "mark": None}, sf
             except Exception as e:
                 print("🎬 ต่อภาพของช่วงไม่ได้ ใช้ช่วงเดิม:", str(e)[-160:])
-        render_clip(s_path, info_, {**c, "narration": text, "_fps": fps, "_bed": str(bed[i]) if bed.get(i) else "", "_first": i == 0 and not (cover and not clean), "_last": i == n - 1,
+        render_clip(s_path, info_, {**c, "narration": text, "_fps": fps, "_bed": str(bed[i]) if bed.get(i) else "", "_first": i == 0 and not (cover and not clean), "_last": i == n - 1, "_mc": bool(mcv and mcv[i]),
                                             **({"_lead_src": str(src)} if c.get("lead") and not one_song else {})}, narr, f,
                     vol, (subtitles if not clean else False), workdir, layout=layout,
                     extras=not clean, fades=not clean, fx=fx and not clean,
@@ -3345,7 +3349,7 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
             du = float(probe(f)["duration"])
             if narrs[k]:
                 vt.append((t_ + float(clips[k].get("_lead_in") or LEAD_IN), narrs[k]))
-            sc_.append([round(t_, 2), round(t_ + du, 2), clips[k].get("mood") or ("hook" if k == 0 else "info"), texts[k]])
+            sc_.append([round(t_, 2), round(t_ + du, 2), clips[k].get("mood") or ("hook" if k == 0 else "info"), texts[k], int(bool(mcv and mcv[k]))])
             t_ += du
         MS.save_voice(brand, out, vt, sc_)
     return files

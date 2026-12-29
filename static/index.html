@@ -1297,7 +1297,8 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
           <div class="urlrow" style="margin-top:6px"><select id="mascotPos0">
             <option value="top_right">ในคลิป: มุมขวาบน</option><option value="bottom_left">ในคลิป: มุมซ้ายล่าง</option>
             <option value="bottom_right">ในคลิป: มุมขวาล่าง</option><option value="stand">ในคลิป: ยืนบนเงาซับ (ไม่ลอย · แนะนำ)</option><option value="big">ในคลิป: ตัวใหญ่ครึ่งล่าง พูดตามเสียง (ตัวที่ขยับได้)</option></select></div>
-          <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mascotEnd"> 🐾 โผล่เฉพาะตอนท้ายคลิป (ฉากสุดท้าย เด้งขึ้นมา) — ระหว่างคลิปไม่มีมาสคอต ภาพเต็มตา</label>
+          <div class="urlrow" style="margin-top:6px"><select id="mascotShow0">
+            <option value="all">โผล่: อยู่ทั้งคลิป</option><option value="view">โผล่: เฉพาะตอนให้ความเห็น</option><option value="end">โผล่: เฉพาะท้ายคลิป</option></select></div>
           <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mascotClean" checked> ตอนอัป: ลบของประกอบรอบตัว (หลอดไฟ เครื่องหมาย ฯลฯ) เก็บเฉพาะตัวการ์ตูน</label>
           <div class="hint">ลอยมุมจอตลอดคลิป · รูปพื้นขาวได้ โปรแกรมลบพื้นหลังให้ · ไฟล์ .zip = ชุดหลายท่า เปลี่ยนท่าตามอารมณ์ฉาก (ชื่อไฟล์ขึ้นต้นด้วย hook_ calm_ info_ exciting_ shock_ sad_ happy_)</div>
         </div>
@@ -2352,7 +2353,7 @@ async function loadAssets() {
   $("#mascot0").value = (assets.mascot || []).includes(store.get("mascot", "")) ? store.get("mascot", "") : "";
   $("#mascotPos0").value = store.get("mascotPos", "top_right");
   $("#end0").checked = store.get("end0", "0") === "1"; $("#gstyle0").value = store.get("gstyle", "neon"); $("#cutGstyle").value = store.get("gstyle", "neon");
-  $("#mascotEnd").checked = store.get("mascotEnd", "0") === "1"; $("#mascotEnd").onchange = () => store.set("mascotEnd", $("#mascotEnd").checked ? "1" : "0");
+  $("#mascotShow0").value = store.get("mascotShow", store.get("mascotEnd", "0") === "1" ? "end" : (assets.puppet || []).includes($("#mascot0").value) ? "view" : "all");
   $("#sfxLib0").checked = store.get("sfxLib", "1") === "1"; $("#sfxLib0").onchange = () => store.set("sfxLib", $("#sfxLib0").checked ? "1" : "0");
   decorSummary();
 }
@@ -2367,7 +2368,7 @@ function decorSummary() {
   if ($("#cover0").checked) bits.push("ภาพปก");
   $("#decorSum").textContent = bits.length ? "· " + bits.join(", ") : "";
 }
-$("#mascot0").addEventListener("change", () => { if ((assets.puppet || []).includes($("#mascot0").value) && $("#mascotPos0").value === "top_right") $("#mascotPos0").value = "big"; });  // 🐷 ตัวที่พูดได้ → ตัวใหญ่ครึ่งล่างเป็นค่าเริ่มต้น
+$("#mascot0").addEventListener("change", () => { if ((assets.puppet || []).includes($("#mascot0").value) && $("#mascotPos0").value === "top_right") { $("#mascotPos0").value = "big"; if ($("#mascotShow0").value === "all") $("#mascotShow0").value = "view"; } });  // 🐷 ตัวที่พูดได้ → ตัวใหญ่ โผล่ตอนให้ความเห็น เป็นค่าเริ่มต้น
 $("#channel0").value = store.get("channel", "");
 $("#fx0").checked = store.get("fx", "1") === "1";
 $("#cover0").checked = store.get("cover", "1") === "1";
@@ -2377,7 +2378,7 @@ $("#mvol0").oninput();
 $("#decor").addEventListener("change", () => {
   store.set("channel", $("#channel0").value.trim()); store.set("fx", $("#fx0").checked ? "1" : "0");
   store.set("cover", $("#cover0").checked ? "1" : "0"); store.set("music", $("#music0").value); store.set("logo", $("#logo0").value);
-  store.set("mascot", $("#mascot0").value); store.set("mascotPos", $("#mascotPos0").value);
+  store.set("mascot", $("#mascot0").value); store.set("mascotPos", $("#mascotPos0").value); store.set("mascotShow", $("#mascotShow0").value);
   decorSummary();
 });
 let upKind = "", upBtn = null;
@@ -2581,7 +2582,7 @@ function commonFields(fd) {
   if (mode() === "talk" || mode() === "game") fd.append("toptext", $("#toptext0").value.trim());
   fd.append("logo", $("#logo0").value);
   fd.append("mascot", $("#mascot0").value); fd.append("mascot_pos", $("#mascotPos0").value);
-  fd.append("mascot_end", $("#mascotEnd").checked ? "1" : "0");
+  fd.append("mascot_show", $("#mascotShow0").value);
   fd.append("endscreen", $("#end0").checked ? "1" : "0"); store.set("end0", $("#end0").checked ? "1" : "0");
   fd.append("gfx_style", $("#gstyle0").value); store.set("gstyle", $("#gstyle0").value);
   fd.append("sfx_lib", $("#sfxLib0").checked ? "1" : "0");
@@ -3180,7 +3181,7 @@ $("#renderBtn").onclick = async () => {
     await api(`/api/jobs/${job.id}/render`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
       clips, scenes: clips, title: $("#title").value, summary: $("#summary").value, voice: $("#voice").value, tone: $("#tone").value,
       rate: +$("#rate").value, orig_volume: $("#vol").value / 100, orig_mode: $("#origMode").value, subtitles: $("#subs").checked, sub_style: document.querySelector("input[name=sub_style]:checked")?.value || "pop", layout: $("#layout").value,
-      music: $("#music").value, music_volume: $("#mvol").value / 100, endscreen: $("#endScreen").checked, gfx_style: $("#gstyle").value, mascot_end: !!job?.render_opts?.mascot_end, channel: $("#channel").value.trim(), mascot: $("#mascot").value, toptext: $("#toptext").value.trim(), cover_text: $("#coverText").value.trim(), fx: $("#fx").checked, cover: $("#cover").checked, gfx_sfx: $("#gfxSfx").checked, ambience: $("#ambience").checked, amb_bed: $("#ambBed").checked, real_auto: (job?.render_opts || job?.opts?.render)?.real_auto === true, sfx_calm: $("#sfxCalm").checked, ai_motion: $("#aiMotion").checked && !!cfg.motion_ai, frame: $("#frameSel").value, less_text: $("#lessText").checked})});
+      music: $("#music").value, music_volume: $("#mvol").value / 100, endscreen: $("#endScreen").checked, gfx_style: $("#gstyle").value, mascot_show: job?.render_opts?.mascot_show || (job?.render_opts?.mascot_end ? "end" : "all"), channel: $("#channel").value.trim(), mascot: $("#mascot").value, toptext: $("#toptext").value.trim(), cover_text: $("#coverText").value.trim(), fx: $("#fx").checked, cover: $("#cover").checked, gfx_sfx: $("#gfxSfx").checked, ambience: $("#ambience").checked, amb_bed: $("#ambBed").checked, real_auto: (job?.render_opts || job?.opts?.render)?.real_auto === true, sfx_calm: $("#sfxCalm").checked, ai_motion: $("#aiMotion").checked && !!cfg.motion_ai, frame: $("#frameSel").value, less_text: $("#lessText").checked})});
     $("#srcVid").pause(); openJob(job.id);
   } catch (e) { alert(e.message); }
 };
