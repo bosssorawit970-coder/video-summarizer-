@@ -2741,8 +2741,12 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
             g_.save(gp)
         inputs += ["-loop", "1", "-t", f"{D:.3f}", "-i", str(gp)]; ig = n_in; n_in += 1
         parts[parts.index(motion)] = motion.replace("[mv]", "[mv_]")
+        up_ = 0
+        if big and not anim and not ed:  # ครึ่งล่างโดนมาสคอตบัง → เลื่อนภาพขึ้นไปอยู่กลางส่วนที่มองเห็น (ภาพเต็มจอเลื่อนน้อย กันหัวคนหลุด)
+            up_ = int(H * (0.06 if frame == "full" and full_frame_ok(img, W, H) else 0.15)) // 2 * 2
         parts.insert(parts.index(motion.replace("[mv]", "[mv_]")) + 1,
-                     f"[{ig}:v]format=rgba[gr];[mv_][gr]overlay=0:{int(H * 0.635) if stand else H - gh}:format=auto[mv]")
+                     (f"[mv_]crop={W}:{H - up_}:0:{up_},pad={W}:{H}:0:0,setsar=1[mvu];" if up_ else "[mv_]null[mvu];")
+                     + f"[{ig}:v]format=rgba[gr];[mvu][gr]overlay=0:{int(H * 0.635) if stand else H - gh}:format=auto[mv]")
     gb = getattr(ass, "blur", None)
     if gb:  # 🪟 กระจกฝ้า: เบลอเฉพาะภาพหลังการ์ด (มุมมน) ตอนกราฟิกขึ้น
         bx, by, bw, bh, br, bt0, bt1 = [float(v) for v in gb]

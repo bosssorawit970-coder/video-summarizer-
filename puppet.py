@@ -66,31 +66,42 @@ class Pup:
         sc = float(m["scale"])
         s.S = min(sc, s.k * 1.12)
         n = int(round(N * sc))
-        s.L = {}
+        s.L, s.box = {}, {}
         for k, (f, x, y) in m["layers"].items():
             b = c.imdecode(np.fromfile(str(folder / Path(f).name), np.uint8), c.IMREAD_UNCHANGED)
             a = np.zeros((n, n, 4), np.uint8)
             a[y:y + b.shape[0], x:x + b.shape[1]] = b
             q = max(1, int(round(N * s.S)))
             s.L[k] = c.resize(a, (q, q), interpolation=c.INTER_AREA).astype(np.float32)
+            s.box[k] = (x / sc - 6, y / sc - 6, (x + b.shape[1]) / sc + 6, (y + b.shape[0]) / sc + 6)
         s.S = q / N
         s.g = 8
         q = np.arange(out // 8 + 2, dtype=np.float32) * 8
         X, Y = np.meshgrid(q, q)
         s.QX, s.QY = (X - out / 2) / s.k + s.ox, (Y - out / 2) / s.k + s.oy
 
-    def warp(s, L, fwd, it=6):
-        """ย้อนหาตำแหน่งต้นทางของทุกจุด (กริดหยาบ 8 พิกเซล) แล้วดึงพิกเซลจากรูปต้นฉบับ"""
+    def warp(s, L, fwd, box, it=6):
+        """ย้อนหาตำแหน่งต้นทางของทุกจุด (กริดหยาบ 8 พิกเซล) แล้วดึงพิกเซลจากรูปต้นฉบับ
+        ทำเฉพาะกรอบที่ชั้นนั้นอยู่ (แขน/เชือกเล็กนิดเดียว ไม่ต้องคำนวณทั้งผืน) คืน (ภาพ, y, x)"""
         c, px, py = s.cv, s.QX.copy(), s.QY.copy()
         for _ in range(it):
             fx, fy = fwd(px, py)
             px += (s.QX - fx) * .92
             py += (s.QY - fy) * .92
-        O, M = s.O, np.float32([[8, 0, 0], [0, 8, 0]])
+        m = (px > box[0]) & (px < box[2]) & (py > box[1]) & (py < box[3])
+        r, q = np.where(m.any(1))[0], np.where(m.any(0))[0]
+        if not len(r):
+            return None, 0, 0
+        r0, r1, q0, q1 = max(0, r[0] - 1), min(len(px) - 1, r[-1] + 1), max(0, q[0] - 1), min(len(px) - 1, q[-1] + 1)
+        y0, x0 = r0 * 8, q0 * 8
+        w, h = min(s.O, q1 * 8 + 1) - x0, min(s.O, r1 * 8 + 1) - y0
+        if w <= 0 or h <= 0:
+            return None, 0, 0
+        M = np.float32([[8, 0, 0], [0, 8, 0]])
 
         def up(a):
-            return c.warpAffine(a.astype(np.float32), M, (O, O), flags=c.INTER_LINEAR)
-        return c.remap(L, (up(px) + .5) * s.S - .5, (up(py) + .5) * s.S - .5, c.INTER_LINEAR, borderValue=(0, 0, 0, 0))
+            return c.warpAffine(np.ascontiguousarray(a[r0:r1 + 1, q0:q1 + 1], np.float32), M, (w, h), flags=c.INTER_LINEAR, borderMode=c.BORDER_REPLICATE)
+        return c.remap(L, (up(px) + .5) * s.S - .5, (up(py) + .5) * s.S - .5, c.INTER_LINEAR, borderValue=(0, 0, 0, 0)), y0, x0
 
     @staticmethod
     def _z(x, y):  # ความลึกของหัว: โดม + จมูกยื่น + แว่น
@@ -139,25 +150,28 @@ class Pup:
             return body(x + (yaw * 55 + hx * .35) * w, y + hy * .35 * w)
         R = np.zeros((s.O, s.O, 4), np.float32)
 
-        def put(L, f):
-            nonlocal R
-            t = s.warp(L, f)
-            R *= 1 - t[..., 3:] / 255
-            R += t
-        put(s.L["BACK"], lambda x, y: body(x + yaw * 60 * ss(1250, 950, y), y + hy * .4))
-        put(s._paint(p), head)
-        put(s.L["FRONT"], front)
+        def put(k, f, L=None):
+            t, y0, x0 = s.warp(s.L[k] if L is None else L, f, s.box[k])
+            if t is None:
+                return
+            q = R[y0:y0 + t.shape[0], x0:x0 + t.shape[1]]
+            if k != "BACK":
+                q *= 1 - t[..., 3:] / 255
+            q += t
+        put("BACK", lambda x, y: body(x + yaw * 60 * ss(1250, 950, y), y + hy * .4))
+        put("HEAD", head, s._paint(p))
+        put("FRONT", front)
         for n, cx, cy_ in (("STR0", 742, 1272), ("STR1", 1302, 1270)):
-            put(s.L[n], rot(front, cx, cy_, rad(G("str", 0))))
+            put(n, rot(front, cx, cy_, rad(G("str", 0))))
         for side, sgn in (("L", 1), ("R", -1)):
             a, k, dy = rad(G("a" + side, 0)), G("k" + side, 1), G("d" + side, 0)
             mx = (lambda x: x) if sgn > 0 else (lambda x: 2036 - x)
             if G("arm" + side, "rest") == "rest":
-                put(s.L["LA" if sgn > 0 else "RA"], rot(body, mx(400), 1300, a, k, dy))
+                put("LA" if sgn > 0 else "RA", rot(body, mx(400), 1300, a, k, dy))
             else:
                 f = rot(body, mx(420), 1440, a, k, dy)
-                put(s.L["ARM" if sgn > 0 else "TA"], f)
-                put(s.L["HAND" if sgn > 0 else "TH"], rot(f, mx(372), 1290, rad(G("h" + side, 0))))
+                put("ARM" if sgn > 0 else "TA", f)
+                put("HAND" if sgn > 0 else "TH", rot(f, mx(372), 1290, rad(G("h" + side, 0))))
         R = np.clip(R, 0, 255)
         A = R[..., 3]
         if s.ring:  # ขอบขาวแบบสติกเกอร์ (ตัวดำบนพื้นมืดยังเห็นชัด)

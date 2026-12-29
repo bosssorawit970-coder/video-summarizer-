@@ -2738,6 +2738,8 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
         if MS.big(brand, True, bool(clip.get("_last"))):
             MS.lift_subs(ass, H)
             MS.floor(ass, W, H, length)
+            up_ = int(H * (0.06 if layout == "vertical_crop" or not vertical else 0.15)) // 2 * 2  # เลื่อนภาพขึ้นไปกลางส่วนที่มองเห็น
+            vf.append(f"crop={W}:{H - up_}:0:{up_},pad={W}:{H}:0:0,setsar=1")
     if extras and subtitles and narr:
         ass.subs(clip["narration"], lead_in, narr_dur, 22 if vertical else 40, pop=subtitles == "pop")
     if extras and subtitles and clip.get("cues"):  # ซับคำพูดจริงในคลิป (เสียงไมค์ของบอส)
