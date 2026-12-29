@@ -494,22 +494,29 @@ def _render(pup: Pup, frames: list[dict], cap: float, progress=None):
     c.setNumThreads(1)
     t0, n, step, i, last = time.time(), len(frames), 1, 0, None
     todo = np.cumsum([f is not None for f in frames])  # None = ช่วงที่มาสคอตไม่ได้อยู่บนจอ (ไม่ต้องวาด)
+    first, made = None, 0  # จับเวลาเฉพาะตอนวาดจริง — เดิมนับช่วงรอวิดีโอก่อนมาสคอตโผล่ด้วย เลยนึกว่าเครื่องช้า ลดเหลือ 10 ภาพ/วิ (กระตุก)
     blank = np.zeros((pup.O, pup.O, 4), np.uint8)
     try:
         with ThreadPoolExecutor(w) as ex:
             while i < n:
                 idx = list(range(i, min(n, i + w * 4 * step), step))
+                k_ = sum(frames[k] is not None for k in idx)
+                if k_ and first is None:
+                    first = time.time()
                 for j, im in zip(idx, ex.map(lambda k: blank if frames[k] is None else pup.frame(frames[k]), idx)):
                     last = im
                     for _ in range(min(step, n - j)):
                         yield im
+                made += k_
                 i = min(n, idx[-1] + step)
-                el = time.time() - t0
-                if i < n and el > 4:
-                    need = el / max(1, todo[i - 1]) * (todo[-1] - todo[i - 1])
-                    if el + need > cap and step < 3:
-                        step += 1
-                        print(f"🐷 มาสคอตขยับ: เครื่องช้ากว่าเพดาน {cap:.0f} วิ → ลดเหลือ {30 // step} ภาพ/วิ")
+                if first is not None and i < n and made >= w * 4:
+                    el = time.time() - first
+                    if el > 4:
+                        need = el / made * (todo[-1] - todo[i - 1])  # วิที่ต้องใช้ต่อ ถ้าวาดครบทุกเฟรม
+                        new = next((q for q in (1, 2) if el + need / q <= cap), 3)  # เร็วพอ → กลับมาลื่นเต็ม 30 ได้
+                        if new != step:
+                            step = new
+                            print(f"🐷 มาสคอตขยับ: {30 // step} ภาพ/วิ (เพดาน {cap:.0f} วิ)")
                     if el > cap * 1.5:  # เกินเพดานมาก → ค้างท่าสุดท้าย
                         for _ in range(n - i):
                             yield last
