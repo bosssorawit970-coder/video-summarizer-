@@ -696,7 +696,7 @@ gotchard=กัตชาร์ด gavv=กัฟ zeztz=เซ็ตซ์ shocke
 nintendo=นินเทนโด sony=โซนี่ toyota=โตโยต้า honda=ฮอนด้า naruto=นารูโตะ sasuke=ซาสึเกะ sakura=ซากุระ goku=โกคู luffy=ลูฟี่ zoro=โซโร gojo=โกโจ
 batman=แบทแมน superman=ซูเปอร์แมน spider-man=สไปเดอร์แมน spiderman=สไปเดอร์แมน ironman=ไอรอนแมน aquaman=อควาแมน joker=โจ๊กเกอร์ robin=โรบิน
 gotham=ก๊อตแธม bruce=บรูซ wayne=เวย์น clark=คลาร์ก kent=เคนต์ kenny=เคนนี่ porter=พอร์เตอร์ legend=เลเจนด์ legends=เลเจนด์ unite=ยูไนต์
-avengers=อเวนเจอร์ส justice=จัสติซ league=ลีก crossover=ครอสโอเวอร์ x-men=เอ็กซ์เมน deadpool=เดดพูล wolverine=วูล์ฟเวอรีน thanos=ธานอส
+avengers=อเวนเจอร์ส downey=ดาวนี่ justice=จัสติซ league=ลีก crossover=ครอสโอเวอร์ x-men=เอ็กซ์เมน deadpool=เดดพูล wolverine=วูล์ฟเวอรีน thanos=ธานอส
 """.split())})
 _PRON_LOCK = threading.Lock()
 
@@ -868,6 +868,7 @@ TH_FIX = [
     # เว้น ซูเปอร์สตาร์คนนี้ / สตาร์คราฟต์ / มาร์เวลลัส
     (r"สตาร์(?:ค(?![ะ-ฺ็์รคฟ]|น(?![ัิ-ฺาำ])|ว(?!่า))|ก(?![ก-๎]))", " Stark "), (r"มา(?:ร์)?เวล(?:ส์|ล์)?(?!ลัส|[ะ-ฺ็์])", " Marvel "),
     (r"อ(?:ะ)?เวนเจอร์ส", " Avengers "), (r"อ(?:ะ)?เวนเจอร์(?!ส)", " Avenger "),  # เคยอ่าน "ออเวนเจอ" ไม่มีเสียง ส ท้าย
+    (r"ดาวนีย์", "ดาวนี่"),  # Downey: บอสให้อ่าน "ดาวนี่"
 ]
 
 
