@@ -125,12 +125,16 @@ def _face_only(base, var):
     return out
 
 
-def _mascot_clip(mascot: Path, mw: int, D: float, narr: Path | None, start: float, workdir: Path, i: int):
+def _mascot_clip(mascot: Path, mw: int, D: float, narr: Path | None, start: float, workdir: Path, i: int, mood: str = "info"):
     """มาสคอตขยับ (.mov มีพื้นใส): เด้งเข้า · ยืด-หดและกระดึ๊บตามเสียงพูด · โยกซ้ายขวา · หายใจตอนเงียบ"""
     import subprocess
     from PIL import Image
     sp = Image.open(mascot).convert("RGBA")
     sp = sp.resize((mw, int(sp.height * mw / sp.width)), Image.LANCZOS)
+    import puppet as PU
+    if PU.is_puppet(Path(mascot).parent):  # 🐷 มาสคอตขยับได้จากรูปจริง
+        out = workdir / f"ct{i}_mascot.mov"
+        return out, PU.scene_clip(Path(mascot).parent, mw // 2 * 2, sp.height // 2 * 2, D, narr, start, out, i, mood)
     # ภาพคู่ของท่านี้ (ถ้ามี): _talk = ปากเปิด · _blink = หลับตา · _talk_blink = ทั้งสองอย่าง
     # ปรับให้ขนาดเท่าภาพหลักเป๊ะ → สลับภาพแล้วไม่กระตุก
     var = {}
@@ -286,7 +290,7 @@ def build(img: Path, scene: dict, i: int, W: int, H: int, D: float, workdir: Pat
         mx = int(W * 0.02) if left else W - mw - int(W * 0.02)
         ICON_AT[i] = mx + (mw * 1.08 if left else -mw * 0.08), band_y - mw * 1.22  # เหนือหัว เยื้องออกด้านข้าง ไม่ทับหน้า
         try:
-            clip, pad = _mascot_clip(Path(mascot), mw, D, narr, narr_start, workdir, i)
+            clip, pad = _mascot_clip(Path(mascot), mw, D, narr, narr_start, workdir, i, mood)
             ins += ["-i", str(clip)]
             parts.append(f"[{n_in}:v]format=rgba[m]")
             parts.append(f"[{last}][m]overlay=x={mx - pad}:y={band_y + int(28 * u)}-h+{pad}:eof_action=repeat:format=auto[b2]")

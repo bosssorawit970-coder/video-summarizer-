@@ -2565,6 +2565,12 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         ml = int(W * 0.31)
         ass.styles = [re.sub(r"^(Style: (?:Pop|Sub),(?:[^,]*,){18})\d+,", lambda m_: m_.group(1) + f"{ml},", st)
                       for st in ass.styles]
+    big = False
+    if extras and vertical and (brand or {}).get("mascot_pos") == "big" and not toon and not hyb:  # 🐷 มาสคอตตัวใหญ่ครึ่งล่าง → ซับอยู่เหนือหัว
+        import mascot as MS
+        big = MS.big(brand, vertical, bool(scene.get("_last")))
+        if big:
+            MS.lift_subs(ass, H)
     head = (scene.get("headline") or "").strip() if extras else ""
     # ตัวหนังสือน้อย: มีซับแล้ว → ไม่ใส่ป้ายหัวข้อ/ป้ายคำเด่นซ้ำ (เหลือซับ + กราฟิกตัวเลข/รายการที่ให้ข้อมูลเพิ่ม)
     sub_on = bool(subtitles and narr and scene.get("narration"))
@@ -2613,7 +2619,7 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     if has_g:  # โมชันกราฟิกช่วยให้เข้าใจ
         # ฉากสตูดิโอ: กรอบกราฟิกอยู่เหนือสินค้า (สินค้าวางบนแท่นด้านล่าง)
         cues = G.render(gass, gfx, min(0.4, D / 4) + (0.5 if kin_cues else 0), D - 0.2,
-                        bottom=0.47 if studio and vertical else 0.70 if frame == "card" else 0.69,
+                        bottom=0.47 if studio and vertical or big else 0.70 if frame == "card" else 0.69,
                         style=(brand or {}).get("gfx_style") or "neon")
     else:
         cues = []
@@ -2719,21 +2725,21 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     else:
         parts.append(motion)
         parts.append(f"[mv]{','.join(vf)},format=yuv420p[v]")
-    if stand:  # เงาดำไล่จางใต้ซับ (ไม่ใช่กล่องทึบ) = พื้นให้มาสคอตยืน · ใส่ก่อนตัวหนังสือ
-        gh = int(H * 0.22)
+    if stand or big:  # เงาดำไล่จางใต้ซับ (ไม่ใช่กล่องทึบ) = พื้นให้มาสคอตยืน · ใส่ก่อนตัวหนังสือ
+        gh = int(H * (0.22 if stand else 0.542))
         gp = workdir / f"standgrad_{W}x{gh}.png"
         if not gp.exists():
             from PIL import Image
             col = Image.new("L", (1, gh))
             for y_ in range(gh):
-                col.putpixel((0, y_), int(min(1.0, y_ / (gh * 0.55)) ** 1.4 * 175))
-            g_ = Image.new("RGBA", (W, gh), (10, 10, 16, 0))
+                col.putpixel((0, y_), int(min(1.0, y_ / (gh * 0.55)) ** 1.4 * 175) if stand else int(min(1.0, y_ / (H * 0.177)) ** 1.3 * 255))
+            g_ = Image.new("RGBA", (W, gh), (10, 10, 16, 0) if stand else (10, 14, 40, 0))
             g_.putalpha(col.resize((W, gh)))
             g_.save(gp)
         inputs += ["-loop", "1", "-t", f"{D:.3f}", "-i", str(gp)]; ig = n_in; n_in += 1
         parts[parts.index(motion)] = motion.replace("[mv]", "[mv_]")
         parts.insert(parts.index(motion.replace("[mv]", "[mv_]")) + 1,
-                     f"[{ig}:v]format=rgba[gr];[mv_][gr]overlay=0:{int(H * 0.635)}:format=auto[mv]")
+                     f"[{ig}:v]format=rgba[gr];[mv_][gr]overlay=0:{int(H * 0.635) if stand else H - gh}:format=auto[mv]")
     gb = getattr(ass, "blur", None)
     if gb:  # 🪟 กระจกฝ้า: เบลอเฉพาะภาพหลังการ์ด (มุมมน) ตอนกราฟิกขึ้น
         bx, by, bw, bh, br, bt0, bt1 = [float(v) for v in gb]
@@ -3448,6 +3454,16 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
         except RuntimeError as e:
             print("ใส่ภาพปกต้นคลิปไม่ได้:", e)
     P.concat(seq, out, workdir)  # เข้ารหัสใหม่เป็นสเปกมาตรฐาน (มือถือเล่นได้แน่นอน)
+    if (brand or {}).get("mascot") and not clean:  # 🐷 มาสคอตขยับได้: เสียงพากย์แต่ละฉากเริ่มตรงไหนของคลิป
+        import mascot as MS
+        vt, sc_, t_ = [], [], plan["t0"]
+        for k in range(len(scenes)):
+            if narrs[k]:
+                vt.append((t_ + float({**scenes[k], **edit["over"][k]}.get("_lead", LEAD)), narrs[k]))
+            t1_ = t_ + durs[k] - (XF if k < len(scenes) - 1 else 0)
+            sc_.append([round(t_, 2), round(t1_, 2), scene_style(scenes[k], ids[k])["mood"], texts[k]])
+            t_ = t1_
+        MS.save_voice(brand, out, vt, sc_)
     return files
 
 

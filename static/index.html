@@ -1296,7 +1296,7 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
           <div class="urlrow"><select id="mascot0"></select><button data-up="mascot">+ เพิ่มมาสคอต</button></div>
           <div class="urlrow" style="margin-top:6px"><select id="mascotPos0">
             <option value="top_right">ในคลิป: มุมขวาบน</option><option value="bottom_left">ในคลิป: มุมซ้ายล่าง</option>
-            <option value="bottom_right">ในคลิป: มุมขวาล่าง</option><option value="stand">ในคลิป: ยืนบนเงาซับ (ไม่ลอย · แนะนำ)</option></select></div>
+            <option value="bottom_right">ในคลิป: มุมขวาล่าง</option><option value="stand">ในคลิป: ยืนบนเงาซับ (ไม่ลอย · แนะนำ)</option><option value="big">ในคลิป: ตัวใหญ่ครึ่งล่าง พูดตามเสียง (ตัวที่ขยับได้)</option></select></div>
           <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mascotEnd"> 🐾 โผล่เฉพาะตอนท้ายคลิป (ฉากสุดท้าย เด้งขึ้นมา) — ระหว่างคลิปไม่มีมาสคอต ภาพเต็มตา</label>
           <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mascotClean" checked> ตอนอัป: ลบของประกอบรอบตัว (หลอดไฟ เครื่องหมาย ฯลฯ) เก็บเฉพาะตัวการ์ตูน</label>
           <div class="hint">ลอยมุมจอตลอดคลิป · รูปพื้นขาวได้ โปรแกรมลบพื้นหลังให้ · ไฟล์ .zip = ชุดหลายท่า เปลี่ยนท่าตามอารมณ์ฉาก (ชื่อไฟล์ขึ้นต้นด้วย hook_ calm_ info_ exciting_ shock_ sad_ happy_)</div>
@@ -2343,7 +2343,7 @@ function fillAssets() {
   for (const id of ["music0", "music", "mixMusic"]) { const el = $("#" + id), v = el.value; el.innerHTML = opt(assets.music, "ไม่ใส่เพลง"); el.value = assets.music.includes(v) ? v : ""; }
   const l = $("#logo0"), lv = l.value; l.innerHTML = opt(assets.logo, "ไม่ใส่โลโก้"); l.value = assets.logo.includes(lv) ? lv : "";
   for (const id of ["mascot0", "mascot"]) { const m = $("#" + id), mv = m.value;
-    m.innerHTML = `<option value="">ไม่ใส่มาสคอต</option>` + (assets.mascot || []).map(n => `<option value="${esc(n)}">${/\.\w+$/.test(n) ? "🙂 " + esc(n) : "📦 ชุดหลายท่า: " + esc(n)}</option>`).join(""); m.value = (assets.mascot || []).includes(mv) ? mv : ""; }
+    m.innerHTML = `<option value="">ไม่ใส่มาสคอต</option>` + (assets.mascot || []).map(n => `<option value="${esc(n)}">${/\.\w+$/.test(n) ? "🙂 " + esc(n) : ((assets.puppet || []).includes(n) ? "🐷 พูดได้ ขยับได้: " : "📦 ชุดหลายท่า: ") + esc(n)}</option>`).join(""); m.value = (assets.mascot || []).includes(mv) ? mv : ""; }
 }
 async function loadAssets() {
   assets = await api("/api/assets").catch(() => assets); fillAssets();
@@ -2367,6 +2367,7 @@ function decorSummary() {
   if ($("#cover0").checked) bits.push("ภาพปก");
   $("#decorSum").textContent = bits.length ? "· " + bits.join(", ") : "";
 }
+$("#mascot0").addEventListener("change", () => { if ((assets.puppet || []).includes($("#mascot0").value) && $("#mascotPos0").value === "top_right") $("#mascotPos0").value = "big"; });  // 🐷 ตัวที่พูดได้ → ตัวใหญ่ครึ่งล่างเป็นค่าเริ่มต้น
 $("#channel0").value = store.get("channel", "");
 $("#fx0").checked = store.get("fx", "1") === "1";
 $("#cover0").checked = store.get("cover", "1") === "1";

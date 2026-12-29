@@ -2733,6 +2733,11 @@ def _render_clip(src, info, clip, narr, out, orig_volume, subtitles, workdir,
             ass.toptext(top, length, W // 2, int(H * 0.1), align=8, box=True)
         else:
             ass.toptext(top, length, W // 2, int(H * 0.04), align=8)
+    if extras and H > W and brand.get("mascot_pos") == "big":  # 🐷 มาสคอตตัวใหญ่ครึ่งล่าง → ซับอยู่เหนือหัว + พื้นไล่เข้ม
+        import mascot as MS
+        if MS.big(brand, True, bool(clip.get("_last"))):
+            MS.lift_subs(ass, H)
+            MS.floor(ass, W, H, length)
     if extras and subtitles and narr:
         ass.subs(clip["narration"], lead_in, narr_dur, 22 if vertical else 40, pop=subtitles == "pop")
     if extras and subtitles and clip.get("cues"):  # ซับคำพูดจริงในคลิป (เสียงไมค์ของบอส)
@@ -3310,7 +3315,7 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
                 c, s_path = {**c, "start": 0.0, "end": float(info_["duration"]), "mark": None}, sf
             except Exception as e:
                 print("🎬 ต่อภาพของช่วงไม่ได้ ใช้ช่วงเดิม:", str(e)[-160:])
-        render_clip(s_path, info_, {**c, "narration": text, "_fps": fps, "_bed": str(bed[i]) if bed.get(i) else "", "_first": i == 0 and not (cover and not clean),
+        render_clip(s_path, info_, {**c, "narration": text, "_fps": fps, "_bed": str(bed[i]) if bed.get(i) else "", "_first": i == 0 and not (cover and not clean), "_last": i == n - 1,
                                             **({"_lead_src": str(src)} if c.get("lead") and not one_song else {})}, narr, f,
                     vol, (subtitles if not clean else False), workdir, layout=layout,
                     extras=not clean, fades=not clean, fx=fx and not clean,
@@ -3331,6 +3336,16 @@ def render(src: Path, plan_clips: list[dict], workdir: Path, out: Path, *,
         cov = float(probe(seq[0])["duration"]) if len(seq) > len(files) else 0.0
         song_mix(out, src, sum(float(probe(x)["duration"]) for x in before), float(clips[hk]["start"]), workdir,
                  voice_at=cov + SONG_IN if clips[0].get("_lead_in") else 0.0)
+    if (brand or {}).get("mascot") and not clean:  # 🐷 มาสคอตขยับได้: เวลาเสียงพากย์ + ฉากในคลิปจริง
+        import mascot as MS
+        t_, vt, sc_ = sum(float(probe(x)["duration"]) for x in seq[:len(seq) - len(files)]), [], []
+        for k, f in enumerate(files):
+            du = float(probe(f)["duration"])
+            if narrs[k]:
+                vt.append((t_ + float(clips[k].get("_lead_in") or LEAD_IN), narrs[k]))
+            sc_.append([round(t_, 2), round(t_ + du, 2), clips[k].get("mood") or ("hook" if k == 0 else "info"), texts[k]])
+            t_ += du
+        MS.save_voice(brand, out, vt, sc_)
     return files
 
 

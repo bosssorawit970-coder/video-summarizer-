@@ -74,6 +74,7 @@ import product as PR  # noqa: E402
 import motion as MO  # noqa: E402
 import cover as CV  # noqa: E402
 import mascot as MS  # noqa: E402
+import puppet as PUP  # noqa: E402
 import showmatch as SH  # noqa: E402
 import aitools as AT  # noqa: E402
 import upscale as UP  # noqa: E402
@@ -997,9 +998,7 @@ def do_render(jid: str) -> None:
             save(jid, progress=97, message="ใส่มาสคอต")
             try:
                 tmp = d / "output_mascot.mp4"
-                MS.overlay(out, MS.pick(brand["mascot_pack"], "info"), tmp, brand.get("mascot_pos", "top_right"),
-                           end_only=brand.get("mascot_end", False))
-                tmp.replace(out)
+                MS.put(out, tmp, brand, progress=lambda p: save(jid, message=f"🐷 มาสคอตพูดตามเสียง {p * 100:.0f}%"))
             except Exception as e:
                 print("ใส่มาสคอตไม่ได้:", str(e)[-300:])
                 P.TTS_NOTES.append("ใส่มาสคอตในคลิปไม่สำเร็จ")
@@ -1288,9 +1287,7 @@ def do_render_story(jid: str) -> None:
             save(jid, progress=97, message="ใส่มาสคอต")
             try:
                 tmp = d / "output_mascot.mp4"
-                MS.overlay(out, MS.pick(brand["mascot_pack"], "info"), tmp, brand.get("mascot_pos", "top_right"),
-                           end_only=brand.get("mascot_end", False))
-                tmp.replace(out)
+                MS.put(out, tmp, brand, r.get("frame", "full"), progress=lambda p: save(jid, message=f"🐷 มาสคอตพูดตามเสียง {p * 100:.0f}%"))
             except Exception as e:
                 print("ใส่มาสคอตไม่ได้:", str(e)[-300:])
                 P.TTS_NOTES.append("ใส่มาสคอตในคลิปไม่สำเร็จ")
@@ -6452,7 +6449,8 @@ async def musiclib_api(req: Request):
 
 async def list_assets(_: Request):
     return JSONResponse({k: sorted(p.name for p in (ASSETS / k).glob("*") if (p.is_file() and p.suffix.lower() in ASSET_EXT[k]) or (k == "mascot" and p.is_dir()))
-                         if (ASSETS / k).exists() else [] for k in ASSET_EXT})
+                         if (ASSETS / k).exists() else [] for k in ASSET_EXT}
+                        | {"puppet": [p.name for p in (ASSETS / "mascot").glob("*") if PUP.is_puppet(p)]})
 
 
 async def upload_asset(req: Request):
@@ -6478,8 +6476,14 @@ async def upload_asset(req: Request):
         try:
             folder.mkdir(parents=True, exist_ok=False)
             with zipfile.ZipFile(orig) as zf:
+                pup = any(Path(x).name == "puppet.json" for x in zf.namelist())  # 🐷 ชุดมาสคอตขยับได้: เก็บไฟล์ตามเดิม ห้ามตัดขอบ
                 for zi in zf.infolist():
                     base = Path(zi.filename).name
+                    if pup:
+                        if not zi.is_dir() and re.fullmatch(r"[a-z0-9_]+\.(png|json)", base) and zi.file_size < 60 * 1024 ** 2:
+                            with zf.open(zi) as fsrc, open(folder / base, "wb") as fdst:
+                                shutil.copyfileobj(fsrc, fdst, 1024 * 1024)
+                        continue
                     if zi.is_dir() or not re.fullmatch(r"[\w\-ก-๙ ]+\.(png|jpe?g|webp)", base, re.I):
                         continue
                     tmp = folder / ("_" + base)
@@ -6487,6 +6491,9 @@ async def upload_asset(req: Request):
                         shutil.copyfileobj(fsrc, fdst, 1024 * 1024)
                     MS.prepare(tmp, folder / (Path(base).stem + ".png"))
                     tmp.unlink(missing_ok=True)
+                if pup:
+                    PUP.check(folder)
+                    await asyncio.to_thread(PUP.poster, folder)  # ลองเปิดจริง 1 ภาพ (ครั้งแรกติดตั้งตัวช่วยให้เอง)
         except Exception as e:
             shutil.rmtree(folder, ignore_errors=True)
             return JSONResponse({"error": f"เปิดไฟล์ชุดมาสคอตไม่ได้: {e}"}, status_code=400)

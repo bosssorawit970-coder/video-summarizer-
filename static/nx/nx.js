@@ -431,7 +431,7 @@ function openSettings() {
     else ex("ขนาดจอ", "nxLay", [["", "ตามความยาวที่เลือก"], ...Object.entries(cfg.layouts || {})]);
     sel("เพลง", "music0", [["", "ไม่ใส่เพลง"], [null, musOpts(q("#music0").value)]]); rows.push(musBtns("music0", !!q("#music0").value)); sel("เสียงเอฟเฟกต์", "sfx0", copySel("sfx0")); chk("ใส่ภาพปกต้นคลิป", "cover0");
     if (k === "story") { chk("หาเสียงจริงมาแทรกให้", "real0"); chk("รูปไม่พอ ใช้รูปของฉันซ้ำ", "refOnly"); chk("แทรกคลิปวิดีโอฟรี", "videos"); }
-    sel("มาสคอต", "mascot0", copySel("mascot0"));
+    sel("มาสคอต", "mascot0", copySel("mascot0")); if (q("#mascot0").options.length > 1) sel("ตำแหน่งมาสคอต", "mascotPos0", copySel("mascotPos0").map(([v, x, s]) => [v, x.replace("ในคลิป: ", ""), s]));
   }
   const s = sheet(`<h2>ตั้งค่าคลิปนี้</h2><div class="nxHint" style="margin-bottom:6px">จำไว้ใช้ครั้งต่อไปด้วย</div><div class="nxRows">${rows.join("")}</div>
     <div class="nx2" style="margin-top:12px"><button type="button" class="nxLine" id="nxHear">ฟังเสียงพากย์</button><button type="button" class="nxLine" id="nxFull">ตัวเลือกทั้งหมด</button></div>
@@ -439,6 +439,7 @@ function openSettings() {
   s.onchange = e => { const id = e.target.dataset.id; if (!id) return;
     if (id in extra) extra[id] = e.target.value; else if (id.startsWith("r:")) setRadio(id.slice(2), e.target.value);
     else { const o = q("#" + id); if (o.type === "checkbox") o.checked = e.target.checked; else o.value = e.target.value; o.dispatchEvent(new Event("change", {bubbles: true})); }
+    if (id === "mascot0") q("#nxSheet [data-id=mascotPos0]").value = q("#mascotPos0").value;
     if (id === "music0" || id === "nxCutMusic") { hearStop(); q("#nxMusH").disabled = !e.target.value || e.target.value === "__auto__"; }
     lastPaint(); };
   musWire(() => val(k === "shots" ? "nxCutMusic" : "music0"));

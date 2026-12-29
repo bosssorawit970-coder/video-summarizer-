@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 
 import pipeline as P
+import puppet as PU
 
 # ชุดมาสคอตหลายท่า (โฟลเดอร์/ไฟล์ .zip): ตั้งชื่อไฟล์ขึ้นต้นด้วยอารมณ์ เช่น shock_scared.png, happy_party.png
 # อารมณ์ตรงกับอารมณ์ฉาก: hook calm info exciting shock sad happy (อื่นๆ = other)
@@ -17,7 +18,7 @@ FALLBACK = {"hook": ["shock", "exciting", "happy"], "calm": ["info", "happy"], "
             "exciting": ["happy", "hook"], "shock": ["hook", "sad"], "sad": ["calm"], "happy": ["exciting", "calm"]}
 
 POSITIONS = {"top_right": "มุมขวาบน", "bottom_left": "มุมซ้ายล่าง", "bottom_right": "มุมขวาล่าง",
-             "stand": "ยืนบนเงาซับ (ซ้ายล่าง)"}
+             "stand": "ยืนบนเงาซับ (ซ้ายล่าง)", "big": "ตัวใหญ่ครึ่งล่าง"}
 
 
 def _main_only(im):
@@ -103,6 +104,12 @@ def load_pack(path: Path | None) -> dict[str, list[Path]]:
     path = Path(path)
     if path.is_file():
         return {"*": [path]}
+    if PU.is_puppet(path):  # 🐷 มาสคอตขยับได้ (หุ่นเชิด): วางทั้งคลิปทีเดียวตอนท้าย · จุดที่ต้องการรูปเดียวใช้ภาพนิ่ง
+        try:
+            return {"*": [PU.poster(path)]}
+        except Exception as e:
+            print("🐷 เปิดชุดมาสคอตขยับไม่ได้:", str(e)[-200:])
+            return {}
     pack: dict[str, list[Path]] = {}
     for f in sorted(path.glob("*.png")):
         if re.search(r"_(talk|blink|talk_blink)$", f.stem, re.I):  # ภาพปากเปิด/หลับตา = ส่วนของท่าหลัก ไม่ใช่ท่าใหม่
@@ -126,7 +133,48 @@ def pick(pack: dict, mood: str, i: int = 0) -> Path | None:
 
 
 def is_pack(path: Path | None) -> bool:
-    return bool(path) and Path(path).is_dir()
+    return bool(path) and Path(path).is_dir() and not PU.is_puppet(path)
+
+
+def big(brand: dict | None, vertical: bool, last: bool = False) -> bool:
+    """🐷 ฉากนี้มีมาสคอตตัวใหญ่ครึ่งล่างไหม (เฉพาะมาสคอตขยับได้ + คลิปแนวตั้ง · แบบโผล่ท้ายคลิป = ฉากสุดท้ายเท่านั้น) → ซับต้องขยับขึ้นไปอยู่เหนือหัว"""
+    b = brand or {}
+    return bool(vertical and b.get("mascot_pos") == "big" and (last or not b.get("mascot_end")) and PU.is_puppet(b.get("mascot")))
+
+
+def lift_subs(ass, H: int) -> None:
+    """ซับ (Pop/Sub) ขึ้นไปอยู่เหนือหัวมาสคอตตัวใหญ่"""
+    ass.styles = [re.sub(r"^(Style: (?:Pop|Sub),(?:[^,]*,){20})\d+,", lambda m: m.group(1) + f"{int(H * 0.442)},", s) for s in ass.styles]
+
+
+def floor(ass, W: int, H: int, D: float) -> None:
+    """พื้นกรมท่าไล่จางครึ่งล่างให้มาสคอตตัวใหญ่ยืน (อยู่ใต้ซับ)"""
+    y = int(H * 0.60)
+    ass.events.insert(0, f"Dialogue: 0,{P._ass_time(0)},{P._ass_time(D)},Sub,,0,0,0,,{{\\an7\\pos(0,{y})\\bord0\\shad0\\blur70\\1c&H280E0A&\\p1}}"
+                         f"m -300 0 l {W + 300} 0 l {W + 300} {H} l -300 {H}{{\\p0}}")
+
+
+def save_voice(brand: dict | None, out: Path, items: list, scenes: list) -> None:
+    """จดเวลา+ไฟล์เสียงพากย์ล้วนของคลิป (มาสคอตขยับปากตามคำพูดจริง ไม่ใช่ตามเพลง/เอฟเฟกต์) + เวลา/อารมณ์/บทของแต่ละฉาก (เลือกท่า)"""
+    if PU.is_puppet((brand or {}).get("mascot")):
+        import json
+        Path(out).with_name("mc_voice.json").write_text(json.dumps({"voice": [[round(float(t), 3), str(f)] for t, f in items if f], "scenes": scenes}, ensure_ascii=False), encoding="utf-8")
+
+
+def put(out: Path, tmp: Path, brand: dict, frame: str = "", progress=None) -> None:
+    """ใส่มาสคอตลงคลิปที่ตัดเสร็จ: ขยับได้ → หุ่นเชิดพูดตามเสียง · รูปเดียว → ลอยมุมจอแบบเดิม"""
+    if PU.is_puppet(brand["mascot"]):
+        if frame in ("hybrid", "cartoon"):  # สองแบบนี้วาดมาสคอตรายฉากไปแล้ว
+            return
+        import json
+        vf = Path(out).with_name("mc_voice.json")
+        m = json.loads(vf.read_text(encoding="utf-8")) if vf.exists() else {"voice": [[0.0, str(out)]], "scenes": []}
+        vf.unlink(missing_ok=True)
+        PU.overlay(out, tmp, Path(brand["mascot"]), brand.get("mascot_pos", "top_right"), m["voice"], m["scenes"],
+                   end_only=brand.get("mascot_end", False), progress=progress)
+    else:
+        overlay(out, pick(brand["mascot_pack"], "info"), tmp, brand.get("mascot_pos", "top_right"), end_only=brand.get("mascot_end", False))
+    tmp.replace(out)
 
 
 def scene_overlay(mascot: Path, W: int, H: int, pos: str, i: int) -> tuple[str, str]:
