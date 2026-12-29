@@ -79,6 +79,7 @@ import showmatch as SH  # noqa: E402
 import aitools as AT  # noqa: E402
 import upscale as UP  # noqa: E402
 import breath as BR  # noqa: E402
+import earcheck as EC  # noqa: E402
 import series as SR  # noqa: E402
 import sfxpro as SP  # noqa: E402
 import musiclib as ML  # noqa: E402
@@ -1029,7 +1030,7 @@ def do_render(jid: str) -> None:
                 print("ทำแพ็กลงคลิปไม่ได้:", e)
         shutil.rmtree(work, ignore_errors=True)
         _make_post(jid)
-        save(jid, qc=_run_qc(jid, out))
+        save(jid, qc=EC.add(_run_qc(jid, out), d, (j.get("plan") or {}).get("clips")))
         save(jid, status="done", step="done", progress=100, message="เสร็จแล้ว!",
              output_duration=P.probe(out)["duration"], warn=" • ".join(P.TTS_NOTES))
     except Exception as e:
@@ -1343,7 +1344,7 @@ def do_render_story(jid: str) -> None:
             P.TTS_NOTES.append(f"📌 ใส่ภาพเองใน CapCut {len(own)} ฉาก: " + " · ".join(own))
         fnotes = [x.strip() for x in (plan.get("note") or "").split("·") if x.strip().startswith(("🎬", "🤖"))]
         P.TTS_NOTES.extend(fnotes)  # ผลการใช้คลิปจากลิงก์ ให้เห็นในหน้าเสร็จด้วย (โหมดทำให้เสร็จอัตโนมัติไม่ผ่านหน้าตรวจบท)
-        save(jid, qc=_run_qc(jid, out, plan.get("scenes")))
+        save(jid, qc=EC.add(_run_qc(jid, out, plan.get("scenes")), d, plan.get("scenes")))
         save(jid, status="done", step="done", progress=100, message="เสร็จแล้ว!", quick=False,
              output_duration=P.probe(out)["duration"], warn=" • ".join(P.TTS_NOTES))
     except Exception as e:
@@ -1766,6 +1767,9 @@ def do_shots(jid: str) -> None:
             raise RuntimeError("บทว่าง")
         prog(2, f"แบ่งบทได้ {len([x for x in sh if not x.get('head')])} ช็อต — กำลังหาเวลาของแต่ละช็อต")
         total = SH.align(sh, audio, d, prog, hq=True)  # 🎯 โมเดลใหญ่ (การ์ดจอ) เวลาประโยคแม่นตั้งแต่แรก
+        if o.get("voice"):  # 👂 ฟังตรวจคำที่อ่านเพี้ยน (เพดาน 75 วิ · เฉพาะเสียงที่พากย์ในโปรแกรม)
+            prog(60, "👂 ฟังตรวจคำที่อ่านเพี้ยน")
+            EC.run_long(sh, audio, d)
         n = SH.suggest(sh, o.get("provider", "gemini"), o.get("title", ""), prog)
         if o.get("ref_dir") and Path(o["ref_dir"]).is_dir():
             try:
@@ -2347,6 +2351,7 @@ def do_autocut(jid: str, o: dict) -> None:
                 q["ok"] = False
         except Exception as e:
             print("สรุปช็อตที่ไม่มั่นใจไม่ได้:", str(e)[:100])
+        q = EC.add(q, d, fixed={x.get("i") for x in (jobs[jid].get("edl") or {}).get("rep") or [] if isinstance(x, dict)})  # 👂 ช็อตที่พากย์ใหม่แล้ว ไม่เตือนซ้ำ
         print(f"⏱ 🩺 ตรวจคลิป {time.time() - t_q:.1f} วิ")
         save(jid, cut={"status": "done", "progress": 100, "message": "เสร็จแล้ว", **r, "qc": q, "note": note,
                        "music": o.get("music") or "", "music_volume": o.get("music_volume", 0.2)})

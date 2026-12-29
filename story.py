@@ -3180,6 +3180,9 @@ def _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe=None):
         progress(30, f"ใช้เสียงพากย์เดิม {len(texts) - len(todo)} ท่อน (ไม่เปลี่ยน) · สร้างใหม่ {sum(1 for i in todo if texts[i])} ท่อน")
     if BR.on(Path(workdir).parent.name, voice):  # 🌬 แคชเก็บเสียงดิบไว้เสมอ ปิด/เปิดได้โดยไม่ต้องพากย์ใหม่
         outs = BR.clean_all(outs, skip=fake)
+    import earcheck as EC  # 👂 ฟังซ้ำด้วยการ์ดจอ หาคำที่อ่านเพี้ยน (เพดาน 25 วิ · จำผลต่อไฟล์ · ไม่พากย์ใหม่เอง)
+    progress(30, "👂 ฟังตรวจคำที่อ่านเพี้ยน")
+    EC.run(outs, texts, cache, skip=fake)
     return outs
 
 
