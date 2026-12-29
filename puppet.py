@@ -21,7 +21,7 @@ N = 2048  # พิกัดรูปต้นฉบับ
 NEED = ("BACK", "HEAD", "FRONT", "STR0", "STR1", "ARM", "HAND", "RA", "LA", "TA", "TH", "NOEYE")
 FIG = (0.100, 0.0696, 0.900, 0.913)  # กรอบตัวมาสคอตในผืนภาพ (ซ้าย บน ขวา ล่าง) ท่าปล่อยแขน
 SAD = re.compile(r"ตาย|เสียชีวิต|ศพ|ฆ่า|ฆาตกรรม|เหยื่อ|สังหาร|ร้องไห้|เศร้า|สูญเสีย|โศก|ระเบิดปรมาณู|ข่มขืน|ทรมาน|ป่วยหนัก|อุบัติเหตุ|จมน้ำ")
-GOOD = re.compile(r"ติดตาม|กดไลก์|กดไลค์|กดใจ|สุดยอด|เยี่ยม|เจ๋ง|เก่ง|เทพ|ชนะ|สำเร็จ|ดีที่สุด|ประทับใจ|ตื่นเต้น|ฉลาด|คุ้ม|แนะนำ|ชอบ")
+GOOD = re.compile(r"ติดตาม|กดไลก์|กดไลค์|กดใจ|สุดยอด|เยี่ยม|เจ๋ง|เก่ง|เทพ|ชนะ|สำเร็จ|ดีที่สุด|ประทับใจ|ตื่นเต้น|ฉลาด|คุ้ม|แนะนำ|(?:ถ้า|ใคร|ผม|เรา|โคตร|น่า)ชอบ")
 NEG = re.compile(r"ไม่(?:ค่อย)?(?:ชอบ|เห็นด้วย|เก่ง|คุ้ม|ชนะ|สำเร็จ|ตื่นเต้น|ฉลาด|แนะนำ|โอเค|น่า)|แย่|ห่วย|ผิดหวัง|น่ากลัว|เกินจริง|หลอก|เสียดาย|น่าเบื่อ|อันตราย")
 _cv = None
 
@@ -372,6 +372,7 @@ def plan(scenes, lev, dur, fps, seed=7):
     """เลือกท่าเองจากอารมณ์ฉาก + คำในบท (ไม่ใช้ AI ไม่เสียโควตา)
     scenes = [(เริ่ม, จบ, อารมณ์, บท)] · เรื่องเศร้า/คนตาย ไม่ชูนิ้วโป้ง ไม่กระโดด ไม่ยิ้ม"""
     rnd = random.Random(seed)
+    vis = [bool(x[4]) for x in scenes] if any(len(x) > 4 and x[4] for x in scenes) else None  # โผล่เป็นช่วง → ท่าใช้เฉพาะฉากที่เห็นตัว
     scenes = [x[:4] for x in scenes] or [(0., dur, "info", "")]
     grim = sum(bool(SAD.search(x[3] or "")) for x in scenes) >= 2
     sm, L, R, up, sq, happy, last_g, last_hop, which = [(0, .3)], [(0, "rest")], [(0, "rest")], [(0, 0)], [(0, 0)], [], -9., -20., 0
@@ -382,6 +383,8 @@ def plan(scenes, lev, dur, fps, seed=7):
         good = (bool(GOOD.search(text)) or mood in ("happy", "exciting") or (mood == "hook" and i == 0)) and (cta or not NEG.search(text))
         s_ = MOOD_SMILE.get(mood, .35)
         sm.append((a, 0. if sad else min(s_, .25) if grim and not cta else s_))
+        if vis and not vis[i]:
+            continue
         if sad or (grim and not cta) or not good or b - a < 1.2:
             continue
         m_ = GOOD.search(text)  # ยกนิ้วตอนพูดถึงคำนั้น
