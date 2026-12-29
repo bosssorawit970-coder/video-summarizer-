@@ -2439,6 +2439,9 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         frame = "full"
     toon = False
     hyb = frame == "hybrid" and extras  # 🧩 แบบผสม: ภาพเต็มจอ + ซับไล่คำ + มาสคอตตัวเล็กขยับปาก + ป้ายหัวข้อ
+    if hyb and (brand or {}).get("mascot_pos") == "big" and H > W:  # 🐷 เลือกตัวใหญ่ครึ่งล่าง → ไม่วาดตัวเล็กซ้ำ
+        import puppet as PU
+        hyb = not PU.is_puppet(brand.get("mascot"))
     if frame == "hybrid":
         frame = "full"
     if frame == "cartoon" and not img.name.startswith("anim_") and not scene.get("need_own"):

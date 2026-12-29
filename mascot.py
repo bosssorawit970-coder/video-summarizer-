@@ -164,8 +164,8 @@ def save_voice(brand: dict | None, out: Path, items: list, scenes: list) -> None
 def put(out: Path, tmp: Path, brand: dict, frame: str = "", progress=None) -> None:
     """ใส่มาสคอตลงคลิปที่ตัดเสร็จ: ขยับได้ → หุ่นเชิดพูดตามเสียง · รูปเดียว → ลอยมุมจอแบบเดิม"""
     if PU.is_puppet(brand["mascot"]):
-        if frame in ("hybrid", "cartoon"):  # สองแบบนี้วาดมาสคอตรายฉากไปแล้ว
-            return
+        if frame == "cartoon" or frame == "hybrid" and not (brand.get("mascot_pos") == "big" and P.probe(out)["height"] > P.probe(out)["width"]):
+            return  # สองแบบนี้วาดมาสคอตรายฉากไปแล้ว
         import json
         vf = Path(out).with_name("mc_voice.json")
         m = json.loads(vf.read_text(encoding="utf-8")) if vf.exists() else {"voice": [[0.0, str(out)]], "scenes": []}

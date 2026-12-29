@@ -3890,7 +3890,7 @@ async def ytmusic_api(req: Request):
 async def delete_asset(req: Request):
     """🗑 ลบเพลง/เสียงที่อัปไว้ (คลิปที่ทำเสร็จแล้วไม่กระทบ)"""
     kind, name = req.path_params["kind"], req.path_params["name"]
-    if kind not in ("music", "sfx", "logo") or "/" in name or "\\" in name or name.startswith("."):
+    if kind not in ("music", "sfx", "logo", "mascot") or "/" in name or "\\" in name or name.startswith("."):
         return JSONResponse({"error": "ลบไม่ได้"}, status_code=400)
     f = ASSETS / kind / name
     if not f.is_file():
