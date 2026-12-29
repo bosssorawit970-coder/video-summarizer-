@@ -686,6 +686,18 @@ PRON_BUILTIN = {
     "the": "เดอะ", "new": "นิว", "empire": "เอ็มไพร์", "king": "คิง", "titan": "ไททัน", "titans": "ไททัน",
     "flash": "แฟลช", "quicksilver": "ควิกซิลเวอร์", "warner": "วอร์เนอร์", "bros": "บราเธอร์ส", "legendary": "เลเจนดารี",
 }
+# 🇯🇵🦸 ชื่อที่ช่องใช้บ่อย (โทคุซัตสึ/อนิเมะ/คอมิก) — มีติดโปรแกรม ไม่ต้องรอ Gemini (โควตาฟรีเต็มบ่อย → เดิมส่งตัวอังกฤษดิบ เสียงพากย์อ่านเป็นภาษาอื่น)
+PRON_BUILTIN.update({k: v for k, v in (x.split("=") for x in """
+kamen=คาเมน rider=ไรเดอร์ riders=ไรเดอร์ zero-one=เซโร่วัน henshin=เฮนชิน toei=โตเอะ tokusatsu=โทคุซัตสึ sentai=เซนไต tokyo=โตเกียว comic=คอมิก comics=คอมิกส์
+con=คอน comic-con=คอมิกคอน manga=มังงะ anime=อนิเมะ kaiju=ไคจู ultraman=อุลตร้าแมน bandai=บันได tsuburaya=ซึบุรายะ ishinomori=อิชิโนโมริ shotaro=โชทาโร่
+hiden=ฮิเด็น aruto=อารุโตะ izu=อิซึ tokitokoro=โทคิโทโคโระ kuuga=คูกะ agito=อากิโตะ ryuki=ริวคิ faiz=ไฟซ์ blade=เบลด hibiki=ฮิบิกิ kabuto=คาบูโตะ
+den-o=เดนโอ kiva=คิบะ decade=ดีเคด fourze=โฟเซ่ gaim=ไกมุ ghost=โกสต์ ex-aid=เอ็กเซด build=บิลด์ zi-o=จีโอ saber=เซเบอร์ revice=รีไวซ์ geats=กีตส์
+gotchard=กัตชาร์ด gavv=กัฟ zeztz=เซ็ตซ์ shocker=ช็อกเกอร์ gozilla=ก๊อดซิลล่า osaka=โอซาก้า kyoto=เกียวโต hokkaido=ฮอกไกโด shibuya=ชิบูย่า akihabara=อากิฮาบาระ
+nintendo=นินเทนโด sony=โซนี่ toyota=โตโยต้า honda=ฮอนด้า naruto=นารูโตะ sasuke=ซาสึเกะ sakura=ซากุระ goku=โกคู luffy=ลูฟี่ zoro=โซโร gojo=โกโจ
+batman=แบทแมน superman=ซูเปอร์แมน spider-man=สไปเดอร์แมน spiderman=สไปเดอร์แมน ironman=ไอรอนแมน aquaman=อควาแมน joker=โจ๊กเกอร์ robin=โรบิน
+gotham=ก๊อตแธม bruce=บรูซ wayne=เวย์น clark=คลาร์ก kent=เคนต์ kenny=เคนนี่ porter=พอร์เตอร์ legend=เลเจนด์ legends=เลเจนด์ unite=ยูไนต์
+avengers=อเวนเจอร์ส justice=จัสติซ league=ลีก crossover=ครอสโอเวอร์ x-men=เอ็กซ์เมน deadpool=เดดพูล wolverine=วูล์ฟเวอรีน thanos=ธานอส
+""".split())})
 _PRON_LOCK = threading.Lock()
 
 
@@ -752,6 +764,20 @@ def learn_pron(words: list[str], context: str = "") -> dict:
                         known.update(got)
             except Exception as e:
                 print("หาคำอ่านคำอังกฤษไม่ได้:", str(e)[-200:])
+        try:  # 🇯🇵 ยังไม่รู้คำอ่าน แต่เป็นชื่อญี่ปุ่น → แปลงตามกฎเสียงญี่ปุ่น (จำไว้ คำอ่านจะได้คงที่ ไม่พากย์ซ้ำเปลืองเครดิต)
+            import romaji as RJ
+            jp = {w: v for w in want if w not in known and not w.isupper() and (v := RJ.thai(w)) and not _BAD_TH.search(v)}
+            if jp:
+                f = _pron_file()
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(json.dumps({**_pron_load(), **jp}, ensure_ascii=False, indent=0), encoding="utf-8")
+                known.update(jp)
+                print("🇯🇵 คำอ่านชื่อญี่ปุ่น:", ", ".join(f"{k}→{v}" for k, v in jp.items())[:300])
+            left = [w for w in want if w not in known and w.lower() not in known]
+            if left:
+                print("🗣 ยังไม่มีคำอ่าน (เสียงพากย์อ่านจากตัวอังกฤษ):", ", ".join(left)[:300])
+        except Exception as e:
+            print("แปลงชื่อญี่ปุ่นไม่ได้:", str(e)[-150:])
         return known
 
 

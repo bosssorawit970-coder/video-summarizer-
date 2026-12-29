@@ -40,6 +40,19 @@ def _feats(x: np.ndarray):
     return e, per, cen
 
 
+def _lead(e, per, ref: float) -> int:
+    """หอบ/หายใจก่อนคำแรก → เฟรมที่คำแรกเริ่ม (0 = ไม่มี) · หายใจช่วงนี้ดังได้เกือบเท่าเสียงพูด แต่ไม่มีเสียงก้องของคนพูด"""
+    v = np.convolve((per >= 0.45) & (e > ref - 12), np.ones(5), "valid") >= 4  # คำแรก = ก้องติดกัน ~50 มิลลิวิ
+    if not v.any():
+        return 0
+    k = j = int(np.argmax(v))
+    # เก็บหัวพยัญชนะ (ส ช ฟ ค พ ท) ที่ติดกับคำแรกไว้ ถอยไม่เกิน 0.12 วิ หยุดเมื่อเจอช่องเงียบ
+    while k > 0 and j - k < 12 and e[k - 1] > ref - 28:
+        k -= 1
+    # หัวไฟล์สั้นกว่า 0.2 วิ = ปกติ · มีเสียงดังเท่าคำพูดอยู่ข้างหน้า = อาจเป็นคำสั้น ไม่ตัด
+    return k if 20 <= k < 300 and float(e[:k].max()) < ref - 10 else 0
+
+
 def _find(x: np.ndarray) -> list[tuple[float, float, bool]]:
     """ช่วงหายใจ/เงียบระหว่างคำ [(เริ่ม, จบ, อยู่ขอบไฟล์)] — เบากว่าเสียงพูดชัดเจนและไม่มีเสียงก้องของคนพูด"""
     e, per, cen = _feats(x)
@@ -60,6 +73,10 @@ def _find(x: np.ndarray) -> list[tuple[float, float, bool]]:
         b = len(x) / SR if j >= n else k * 0.01 - 0.035
         if b - a >= 0.07:
             out.append((a, b, i == 0 or j >= n))
+    k = _lead(e, per, ref)
+    if k:  # รวมทุกช่วงก่อนคำแรกเป็นช่วงเดียว (หอบ 2 เฮือกติดกันก็ตัดหมด)
+        b = k * 0.01
+        out = [(0.0, b, True)] + [g for g in out if g[0] >= b]
     return out
 
 
