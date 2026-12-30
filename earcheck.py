@@ -236,7 +236,7 @@ def check(files: list, texts: list[str], store: Path | None = None, cap: float =
     t0, items, n, sr = time.time(), [], 0, 16000
     todo = [(k, Path(f), t) for k, (f, t) in enumerate(zip(files, texts)) if f and t and Path(f).exists()]
     for k, _, t in todo:
-        for w in dict.fromkeys(re.findall(r"[A-Za-z][A-Za-z'\-]{2,}", V.speakable(t))):
+        for w in V.raw_words(t):
             items.append({"scene": k, "word": w, "heard": "", "t": 0.0, "why": "raw"})
     model, back = None, None
     for k, f, t in todo:
@@ -307,7 +307,7 @@ def run_long(shots: list[dict], audio: Path, d: Path, cap: float = 75.0, progres
         body = [(k, x) for k, x in enumerate(shots) if not x.get("head") and not x.get("live") and (x.get("text") or "").strip() and x.get("end")]
         for k, x in body:
             items += [{"shot": k, "word": w, "heard": "", "t": float(x["start"]), "why": "raw"}
-                      for w in dict.fromkeys(re.findall(r"[A-Za-z][A-Za-z'\-]{2,}", V.speakable(x["text"])))]
+                      for w in V.raw_words(x["text"])]
         G, cur = [], []
         for k, x in body:
             if cur and x["end"] - cur[0][1]["start"] > 24:
