@@ -17,6 +17,7 @@ URL = re.compile(r"https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com")
 WAIT_URL = 45  # รอลิงก์นานสุด (วิ) เกินนี้ = ค้าง → ปิดแล้วลองใหม่
 WAITS = (5, 15, 30, 60, 120, 300)
 CHECK = 60
+READY = 240  # รอให้ลิงก์ใหม่เปิดได้จริงนานสุด (วิ) ก่อนส่งเข้ามือถือ — เคยใช้ ~3 นาที
 
 
 def load(state: Path) -> dict:
@@ -76,6 +77,33 @@ def works(url: str) -> bool:
     return code(url.rstrip("/") + "/login") == 200
 
 
+def dns_ok(url: str) -> bool | None:
+    """ชื่อลิงก์ขึ้นในระบบแล้วหรือยัง · ถามผ่านเว็บ ไม่ถาม DNS ของเครื่อง (ถามเร็วไป เครื่องจะจำว่า "ไม่มี" ไว้นาน) · None = ถามไม่ได้"""
+    host, asked = url.split("//", 1)[-1].split("/")[0], False
+    for api in ("https://cloudflare-dns.com/dns-query", "https://dns.google/resolve"):
+        try:
+            req = urllib.request.Request(f"{api}?name={host}&type=A", headers={"Accept": "application/dns-json", "User-Agent": "sarup-clip"})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                d = json.loads(r.read().decode("utf-8", "replace"))
+            asked = True
+            if d.get("Status") == 0 and d.get("Answer"):
+                return True
+        except Exception:
+            pass
+    return False if asked else None
+
+
+def ready(url: str, dead, stop, cap: float | None = None) -> bool:
+    """รอจนลิงก์ใหม่เปิดได้จริง แล้วค่อยส่งเข้ามือถือ (มือถือกดก่อนลิงก์พร้อม = เปิดไม่ได้ และจำผลนั้นไว้อีกพัก)"""
+    t0, cap = time.time(), READY if cap is None else cap
+    while time.time() - t0 < cap and not stop() and not dead():
+        d = dns_ok(url)
+        if (d or d is None and time.time() - t0 > min(60, cap / 2)) and works(url):
+            return True
+        _nap(4, stop)
+    return False
+
+
 def online() -> bool:
     return any(code(u, 8) for u in ("https://ntfy.sh/v1/health", "https://www.google.com/generate_204"))
 
@@ -112,7 +140,8 @@ def run(exe: Path, port: int, state: Path, keys: dict, on_url, on_status, stop=l
     pid = old.get("pid")
     if old.get("url") and old.get("port") == port and alive(pid) and _back(old["url"], port, stop):
         url = old["url"]
-        on_url(url, False)
+        on_url(url, old.get("sent") is False)  # ลิงก์ที่ยังไม่เคยส่งเข้ามือถือ → ส่งตอนนี้
+        save(state, {**old, "sent": True})
         on_status("พร้อม")
     elif pid:
         kill(pid)
@@ -144,8 +173,21 @@ def run(exe: Path, port: int, state: Path, keys: dict, on_url, on_status, stop=l
                 on_status(f"สร้างลิงก์มือถือไม่สำเร็จ ลองใหม่เองใน {w} วิ")
                 _nap(w, stop)
                 continue
+            st = {"pid": pid, "url": url, "port": port, **keys, "t": time.time()}
+            save(state, {**st, "sent": False})  # จดไว้ก่อน: โปรแกรมปิดระหว่างรอ รอบหน้าใช้ต่อ/ปิดทิ้งได้ ไม่ค้าง
+            on_status("ได้ลิงก์แล้ว รอให้เปิดได้จริงก่อนส่งเข้ามือถือ…")
+            if not ready(url, lambda: proc.poll() is not None, stop):
+                if stop():
+                    return
+                kill(pid)
+                url, w = "", WAITS[min(fails, len(WAITS) - 1)]
+                fails += 1
+                print(f"  📱 ลิงก์มือถือใหม่เปิดไม่ได้ ครั้งที่ {fails} · สร้างใหม่ใน {w} วิ")
+                on_status(f"ลิงก์มือถือยังเปิดไม่ได้ สร้างใหม่เองใน {w} วิ")
+                _nap(w, stop)
+                continue
             fails, bad = 0, 0
-            save(state, {"pid": pid, "url": url, "port": port, **keys, "t": time.time()})
+            save(state, {**st, "sent": True})
             on_url(url, True)
             on_status("พร้อม")
         _nap(CHECK, stop)
