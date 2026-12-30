@@ -173,7 +173,7 @@ def _frame(src: Path, s: float, n: float, wd: Path, r: float, cx: float | None) 
             return k if 2 <= k <= most else 0
         P0 = [lead(col, 45) / 160, lead(row, 22) / 90, 1 - lead(col[::-1], 45) / 160, 1 - lead(row[::-1], 22) / 90]
         P0 = [P0[0] + .006 * (P0[0] > 0), P0[1] + .008 * (P0[1] > 0), P0[2] - .006 * (P0[2] < 1), P0[3] - .008 * (P0[3] < 1)]
-        txt = _texts(fs)
+        txt = _texts(fs) if cx is None else []           # ระบุตำแหน่งกรอบเอง → ไม่หลบตัวหนังสือ (เลข 3 บนเข็มขัด V3 เคยดันภาพหลุดกรอบ)
         try:
             import story as ST
             im = Image.open(fs[len(fs) // 2])
