@@ -221,8 +221,8 @@ def judge(m: dict, cs: list[dict], wd: Path, gem, cap: float) -> dict | None:
     return best and best[1]
 
 
-def run(title: str, lines: list[str], folder: Path, wd: Path, get, ask, gem, yt, cap: float = CAP, say=lambda m: None, brk=lambda: False) -> tuple[list[dict], list[dict]]:
-    """→ (รายการแบบ realsnd.clean, [{sound, title}]) · get(url) = โหลดคลิป คืนชื่อไฟล์ใน folder"""
+def run(title: str, lines: list[str], folder: Path, wd: Path, get, ask, gem, yt, cap: float = CAP, say=lambda m: None, brk=lambda: False, mine: list[tuple[str, str]] = ()) -> tuple[list[dict], list[dict]]:
+    """mine = [(ลิงก์, ชื่อ)] คลิปที่บอสวางเอง (โหลดไว้แล้ว) ฟังก่อนไปหาที่อื่น · → (รายการแบบ realsnd.clean, [{sound, title}]) · get(url) = โหลดคลิป คืนชื่อไฟล์ใน folder"""
     import realsnd as RS
     t0 = time.time()
     left = lambda: 0 if brk() else cap - (time.time() - t0)
@@ -277,9 +277,14 @@ def run(title: str, lines: list[str], folder: Path, wd: Path, get, ask, gem, yt,
             print("🔊 ให้ AI ฟังตรวจไม่ได้ → ไม่ใส่ (กันเสียงผิด):", str(e)[:90])
             return None
     n1 = 3 if len(ms) == 1 else 2
+    for u, _ in mine:
+        try:
+            got[u] = get(u)
+        except Exception as e:
+            print("🔊 คลิปที่บอสวางใช้ไม่ได้:", str(e)[:80])
     load(list(dict.fromkeys(u for m in ms for u, _ in m["urls"][:n1])), min(70, left() - 60))
     for k, m in enumerate(ms):
-        b = pick(k, m, m["urls"][:n1])
+        b = (pick(k, m, list(mine)) if mine else None) or pick(k, m, m["urls"][:n1])
         if not b and len(m["urls"]) > n1 and left() > 70:  # รอบแรกไม่ใช่ → ลองคลิปถัดไปอีกรอบเดียว
             print(f"🔊 รอบแรกยังไม่ใช่ ลองคลิปอื่นของ “{m['sound']}”")
             load([u for u, _ in m["urls"][n1:n1 + 3]], min(45, left() - 50))

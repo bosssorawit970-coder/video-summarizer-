@@ -2659,6 +2659,25 @@ def _urls(text: str, n: int = 5) -> list[str]:
 
 
 def story_footage(plan: dict, d: Path, urls: list[str], auto: bool, prog, skip=lambda x: False) -> tuple[int, str]:
+    """ลิงก์ที่บอสวางเองต้องได้ใช้อย่างน้อย 1 ฉาก: รูปลงครบทุกฉากแล้ว หรือรอบแรกไม่ตรงสักฉาก → เทียบกับทุกฉาก เอาฉากที่ตรงสุด 1-2 ฉาก (รูปเดิมยังอยู่ในตัวเลือก)
+    (คลิป V3: รูปครบ 10 ฉาก เลยไม่ใช้คลิปแปลงร่างที่บอสวาง) · เพิ่มเวลา ~20-40 วิ เฉพาะงานที่วางลิงก์"""
+    import footage as FT
+    urls = list(urls or [])
+    full = all(skip(x) for x in plan["scenes"])
+    if full and not urls:
+        return 0, "🎬 ทุกฉากใช้รูป/คลิปของบอสอยู่แล้ว"
+    n, msg = (0, "") if full else _story_footage(plan, d, urls, auto, prog, skip)
+    if not urls or any(str(x.get("img") or "").startswith("foot_") and x.get("_mine") for x in plan["scenes"]):
+        return n, msg
+    was, FT.LOOSE[0] = FT.LOOSE[0], True  # บอสเลือกคลิปนี้เอง ไม่คัดทิ้งเพราะมีโลโก้/ซับ
+    try:
+        k, m2 = _story_footage(plan, d, urls, False, prog, lambda x: bool(x.get("footage")), most=1 if len(plan["scenes"]) < 8 else 2)
+    finally:
+        FT.LOOSE[0] = was
+    return n + k, (f"🎬 ใส่คลิปจากลิงก์ของบอส {k} ฉาก (รูปเดิมของฉากนั้นยังเลือกกลับได้)" + (f" · {msg}" if n else "")) if k else (msg or m2)
+
+
+def _story_footage(plan: dict, d: Path, urls: list[str], auto: bool, prog, skip=lambda x: False, most: int = 0) -> tuple[int, str]:
     """🎬 ฉาก (โหมด Shorts/เรื่องเล่า) ← ช่วงวิดีโอจริงจากลิงก์/YouTube ที่ตรงกับฉาก (เช่น ฉากยิงประตู → คลิปยิงประตู)
     🧠 การ์ดจอพร้อม → ดูทุกครึ่งวิ ตัดตรงรอยต่อซีน ไม่ซ้ำ · ไม่พร้อม → Gemini ดูภาพ · ไม่มีทั้งคู่ → บอกเหตุผล
     คืน (จำนวนฉากที่ใส่วิดีโอ, ข้อความสรุป)"""
@@ -2668,6 +2687,7 @@ def story_footage(plan: dict, d: Path, urls: list[str], auto: bool, prog, skip=l
     if not (smart or ST.vision_ready()):
         return 0, "🎬 แทรกวิดีโอไม่ได้: ต้องมีคีย์ Gemini หรือติดตั้ง 🧠 สมองการ์ดจอก่อน (ต้องมีตัว 'ดู' ภาพในคลิป)"
     urls = list(urls or [])
+    nm_ = len(urls[:6])  # ลิงก์ที่บอสวางเอง = src_1..src_nm_
     if auto:
         try:
             urls += FT.auto_urls([x.get("narration", "") for x in plan["scenes"]], plan.get("title", ""), "gemini",
@@ -2711,10 +2731,13 @@ def story_footage(plan: dict, d: Path, urls: list[str], auto: bool, prog, skip=l
                     except FT.NoCleanFootage:
                         m0 = {}
             how = "smart"
+            raw_ = dict(m0)
             if m0:
                 prog(88, "🤖 Gemini เช็กว่าวิดีโอที่เลือกตรงฉากจริง")
                 m0 = FT.verify_matches(m0, [plan["scenes"][i].get("narration", "") for i in free], work / "verify",
                                        topic=plan.get("title", ""))
+            if most:  # ลิงก์ของบอส: AI ไม่ยืนยันสักฉาก → ใช้ฉากที่คะแนนสูงสุดฉากเดียว
+                m0 = dict(sorted((m0 or raw_).items(), key=lambda q: -float(q[1].get("score") or 0))[:most if m0 else 1])
             if not m0:
                 return 0, "🎬 คลิปที่หาได้ติดซับ/โลโก้หรือไม่ตรงฉาก (ค้นแล้ว 2 รอบ) — ใช้ภาพแทน"
         except Exception as e:
@@ -2725,6 +2748,8 @@ def story_footage(plan: dict, d: Path, urls: list[str], auto: bool, prog, skip=l
             return 0, "🎬 การ์ดจอจับคู่วิดีโอไม่สำเร็จ และไม่มีคีย์ Gemini สำรอง"
         m0 = FT.match([plan["scenes"][i].get("narration", "") for i in free], vids, work, topic=plan.get("title", ""),
                       progress=lambda p, msg: prog(40 + p * 0.5, msg))
+        if most:
+            m0 = dict(sorted(m0.items(), key=lambda q: -float(q[1].get("score") or 0))[:most])
     n = 0
     for k, r in m0.items():
         i = free[k]
@@ -2740,7 +2765,7 @@ def story_footage(plan: dict, d: Path, urls: list[str], auto: bool, prog, skip=l
             print(f"ตัดวิดีโอฉาก {i + 1} ไม่ได้:", e)
             continue
         opts = [o_ for o_ in (x.get("options") or []) if o_ != out.name]
-        x.update(img=out.name, options=[out.name] + opts, img_locked=True, ref_direct=True, footage=True)
+        x.update(img=out.name, options=[out.name] + opts, img_locked=True, ref_direct=True, footage=True, _mine=Path(r["video"]).stem in {f"src_{q + 1}" for q in range(nm_)})
         n += 1
     shutil.rmtree(work, ignore_errors=True)
     tag = " (🧠 การ์ดจอเลือก)" if how == "smart" else ""
@@ -4790,7 +4815,8 @@ def _real_hunt(jid: str, **kw) -> tuple[list, list]:
     d, j = job_dir(jid), jobs[jid]
     plan = j.get("plan") or {}
     return AS.run(plan.get("title") or j.get("name") or "", [str(s.get("narration") or "") for s in plan.get("scenes") or []], d / "footage", _work(d, "work_autosnd"),
-                  lambda u: _real_get(d, u), lambda q, c: AF._ai(q, c), lambda q, p, c: EP._gem(q, p, c, each=30), AF._yt, **kw)
+                  lambda u: _real_get(d, u), lambda q, c: AF._ai(q, c), lambda q, p, c: EP._gem(q, p, c, each=30), AF._yt,
+                  mine=[(x["url"], x["title"]) for x in _real_srcs(d) if x["url"] in set((j.get("opts") or {}).get("foot_urls") or [])], **kw)
 
 
 def do_real_auto(jid: str) -> None:

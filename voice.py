@@ -878,6 +878,8 @@ TH_FIX = [
     (r"มัลติเวิร์ส", " Multiverse "),  # เคยอ่าน "มันติเวิร์ด" (ล สะกด = น)
     (r"ซีเคร็?[ตท]\s*วอร์ส?|[Ss]ecret\s*[Ww]ars", "ซีเคร็ตวอ"),  # Secret Wars: เคยอ่านสั้นเป็น "วอส" → บอสให้อ่าน "วอ"
 ]
+# V3 = "วีสาม" (บอสเลือก 30 ธ.ค.) · ติดกับ "ไรเดอร์" ไม่เว้นวรรค: เดิมส่ง "ไรเดอร์ วี 3" ท้ายคำ "เดอร์" เสียงดิ่งจนสั่นพร่า · ไม่ใช้กับคีย์แคชเก่า (ไม่พากย์ซ้ำเปลืองเครดิต)
+TH_FIX_NEW = [(r"(?:(?<=ไรเดอร์)\s*|(?<![ก-๎A-Za-z]))(?:วีทรี|(?:V|วี)\s?-?3(?![\d.]))", "วีสาม")]
 EN_OK = {w.lower() for _, v in TH_FIX for w in re.findall(r"[A-Za-z]+", v)}  # คำที่ตั้งใจส่งเป็นอังกฤษ (ฟังแล้วว่าอ่านถูก)
 
 
@@ -986,7 +988,7 @@ def speakable(text: str, known: dict | None = None, legacy: bool = False) -> str
     for n, v in enumerate(keep):
         out = out.replace(chr(0xE000 + n), v)
     out = out.replace(PAD, " ") if legacy else _unpad(out)  # legacy = แบบเดิม (คีย์แคชเสียงเก่า ไม่พากย์ซ้ำเปลืองเครดิต)
-    for pat, fix in TH_FIX:
+    for pat, fix in TH_FIX + ([] if legacy else TH_FIX_NEW):
         out = re.sub(pat, fix, out)
     out = re.sub(r"\s*:\s*", " ", out)          # Godzilla x Kong:Supernova → ไม่มีโคลอน (บางเสียงอ่าน "โคลอน")
     out = calm(out)
