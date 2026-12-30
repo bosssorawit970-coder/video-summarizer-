@@ -1751,6 +1751,7 @@ def _make_long_voice(jid: str, prog) -> str:
 def do_shots(jid: str) -> None:
     """📋 แบ่งช็อตตามเสียงจริง + AI แนะนำภาพ → ไฟล์ให้บอสไปตัดต่อเองใน CapCut"""
     import shots as SH
+    V.reset()  # เติมเครดิตเสียงแล้ว → ลองใหม่ทุกครั้งที่เริ่มงาน (เดิมจำว่า "หมด" ค้างจนกว่าจะเปิดโปรแกรมใหม่)
     d, j = job_dir(jid), jobs[jid]
     o = j["opts"]
 
@@ -6610,6 +6611,8 @@ async def preview_voice(req: Request):
         if time.time() - old.stat().st_mtime > 600:
             old.unlink(missing_ok=True)
     P.TTS_NOTES.clear()
+    if not any((x.get("status") not in ("done", "error")) for x in list(jobs.values())):
+        V.reset()  # ลองเสียงที่เคยหมดเครดิตใหม่ (ไม่ทำระหว่างมีงาน กันเสียงสลับกลางคลิป)
     try:
         await asyncio.to_thread(P.tts, text[:200], out, voice, int(_num(body.get("rate"), 0)), tone)
     except Exception as e:
