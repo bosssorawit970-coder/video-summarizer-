@@ -1214,7 +1214,7 @@ def clean_post(t: str) -> str:
 def _tags(tags) -> list[str]:
     out = []
     for t in tags if isinstance(tags, list) else str(tags).split():
-        t = "#" + re.sub(r"[\s#]+", "", str(t))
+        t = "#" + re.sub(r"[^0-9A-Za-z_\u00C0-\u024F\u0E00-\u0E7F\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]+", "", str(t))  # จุด/ขีดในแท็ก = แท็กขาด (#.Deadpool)
         if len(t) > 1 and t.lower() not in {x.lower() for x in out}:
             out.append(t[:40])
     return out[:10]
