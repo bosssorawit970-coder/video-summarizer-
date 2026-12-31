@@ -269,7 +269,7 @@ def insert(raw: Path, starts: list[float], items: list[dict], folder: Path, out:
         lead = round(t0 * 30) / 30 if o["at"] <= 0 and not segs and t0 < o["len"] - .5 else 0.0
         t = round(t0 * 30) / 30 if o["at"] <= 0 else dur if o["at"] >= len(starts) else _quiet(raw, starts[o["at"]], dur)
         vi, au, n = _segment(o, raw, folder / o["src"], t, W, H, ref, wd, k, lead)
-        segs.append((t, vi, au, n, lead))
+        segs.append((t, vi, au, n, lead, min(.8, max(0.0, starts[o["at"]] - t) + .35) if 0 < o["at"] < len(starts) else 0.0))
         got.append((o["at"], t, n))
     inp, fc, seq = ["-i", str(raw)], "", ""
     pic = bool(cover and Path(cover).is_file() and t0 > .1)   # ปกที่เลือกอยู่ตอนนี้ → ภาพปกต้นคลิป (เปลี่ยนปกทีหลังได้)
@@ -278,6 +278,7 @@ def insert(raw: Path, starts: list[float], items: list[dict], folder: Path, out:
     af = f"aresample={SR},aformat=sample_fmts=fltp:channel_layouts=stereo"
     cut = [0.0]
     m = 0
+    cov = None   # (วิดีโอที่เพิ่งแทรก, กี่วิ) → เฟรมสุดท้ายค้างบังรอยต่อ แล้วจางเข้าฉากถัดไป (เดิมรูปฉากก่อนหน้าโผล่กลับมาแวบหนึ่ง)
     vf = "fps=30,format=yuv420p,setsar=1,settb=1/30"
 
     def first(b: float, name: str) -> str:
@@ -288,15 +289,22 @@ def insert(raw: Path, starts: list[float], items: list[dict], folder: Path, out:
                 f"[{name}q][{name}c]overlay=enable='lt(n,{round(t0 * 30)})',{vf}[{name}];")
 
     def part(a: float, b: float) -> None:
-        nonlocal fc, seq, m
+        nonlocal fc, seq, m, cov, inp
         if b - a < .04:
             return
+        c = cov if cov and a > 0 and b - a > cov[1] + .1 else None
+        cov = None
         f1 = f",afade=t=in:st=0:d=0.03" if a > 0 else ""
         f2 = f",afade=t=out:st={b - a - .04:.3f}:d=0.04" if b < dur - .05 else ""
-        fc += (first(b, f"v{m}") if a == 0 else f"[0:v]trim={a:.3f}:{b:.3f},setpts=PTS-STARTPTS,{vf}[v{m}];") + f"[0:a]{af},atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS{f1}{f2}[a{m}];"
+        if c:
+            q, n = inp.count("-i"), c[1]
+            inp += ["-sseof", "-0.05", "-i", str(c[0])]
+            fc += (f"[{q}:v]setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop_duration={n:.3f},trim=duration={n:.3f},format=yuva420p,fade=t=out:st={n - .18:.3f}:d=0.18:alpha=1[o{m}];"
+                   f"[0:v]trim={a:.3f}:{b:.3f},setpts=PTS-STARTPTS,{vf}[b{m}];[b{m}][o{m}]overlay=eof_action=pass,{vf}[v{m}];")
+        fc += ("" if c else first(b, f"v{m}") if a == 0 else f"[0:v]trim={a:.3f}:{b:.3f},setpts=PTS-STARTPTS,{vf}[v{m}];") + f"[0:a]{af},atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS{f1}{f2}[a{m}];"
         seq += f"[v{m}][a{m}]"
         m += 1
-    for t, vi, au, n, lead in segs:
+    for t, vi, au, n, lead, hide in segs:
         if not lead:
             part(cut[0], t)
         cut[0] = t
@@ -309,6 +317,7 @@ def insert(raw: Path, starts: list[float], items: list[dict], folder: Path, out:
         fc += f"[{q + 1}:a]{af},asetpts=PTS-STARTPTS[a{m}];"
         seq += f"[v{m}][a{m}]"
         m += 1
+        cov = (vi, hide) if hide else None
     part(cut[0], dur)
     say("🔊 แทรกลงคลิป")
     cmd = ["ffmpeg", "-y", "-hide_banner", *inp, "-filter_complex", f"{fc}{seq}concat=n={m}:v=1:a=1[v][a]", "-map", "[v]", "-map", "[a]", "-r", "30"]
