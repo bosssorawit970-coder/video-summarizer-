@@ -16,7 +16,7 @@ CAP, FIX_CAP = 45.0, 40.0
 CHARS, CHARS_LONG = 500, 1000
 FIX_N, FIX_CHARS = 3, 300
 MOST_TH = 6             # ชื่อที่เขียนไทยในบท ลองไม่เกินกี่ชื่อต่อคลิป
-OK_EN, OK_TH = .24, .20  # เกณฑ์เสียงต่างจากที่ควรเป็น 0-1 (วัดจากไฟล์ Paxa จริง: ที่ถูก 0-.16 · ที่เพี้ยน .31-.54)
+OK_EN, OK_TH = .18, .18  # เกณฑ์เสียงต่างจากที่ควรเป็น 0-1 (วัดจากไฟล์ Paxa จริง: ที่ถูก 0-.16 · ที่เพี้ยน .20-.79)
 CARRY = "นั่นคือ "
 _LOCK = threading.Lock()
 _UNIT = r"(?:ขวบ|ปี|ตัว|คน|ครั้ง|ร่าง|นาที|วัน|เดือน|ชั่วโมง|องศา|บาท|ล้าน|แสน|หมื่น|พัน|ร้อย|เท่า|เรื่อง|ภาค|ตอน|%)"
@@ -88,6 +88,7 @@ def lat(t: str) -> str:
             continue
         w = re.sub(r"^gh", "g", re.sub(r"['’]", "", w))
         w = re.sub(r"(?<=[aeiou])h(?![aeiou])", "", w)
+        w = re.sub(r"(?<=[^aeiou])y(?![aeiou])", "i", w)
         w = re.sub(r"(?<=[aeiou])r(?=[^aeiour]|e?$)", "", w)  # ร ท้ายพยางค์ คนไทยไม่ออกเสียง
         out += EC._lat(w)
     return re.sub(r"(.)\1+", r"\1", out)
@@ -105,10 +106,15 @@ def dist(z: str, h: str) -> float:
     """เสียง z อยู่ในที่ได้ยิน h ใกล้แค่ไหน (0 = ตรง)"""
     if not z or not h:
         return 1.0
-    tot, best = sum(EC._gap(c) for c in z), 9.0
+    g = [EC._gap(c) for c in z]
+    tot, best, cs = sum(g), 9.0, []
     for n in range(max(1, len(z) - 3), len(z) + 4):
         for q in range(0, max(1, len(h) - n + 1)):
-            best = min(best, sum(v for v, _ in EC.diff(z, h[q:q + n])) / tot)
+            c = [v for v, _ in EC.diff(z, h[q:q + n])]
+            if sum(c) / tot < best:
+                best, cs = sum(c) / tot, c
+    if len(z) > 7:  # ชื่อยาว/หลายคำ เพี้ยนแค่คำเดียว → ดูช่วง 5 เสียงที่แย่สุด (ไม่ให้ความยาวกลบ)
+        best = max(best, max(sum(cs[q:q + 5]) / sum(g[q:q + 5]) for q in range(len(z) - 4)))
     return round(min(1.0, best), 3)
 
 
@@ -197,8 +203,10 @@ def _ask(new: list[dict], context: str) -> dict:
               "Use the official pronunciation for fictional names (Zs'Skayr = \"zuh scare\"). Thai accent, not foreign accent.\n"
               "Return JSON only: {\"names\":[{\"w\":\"exact name\",\"en\":\"plain English respelling of that same reading, numbers spelled out, e.g. ben ten\","
               "\"say\":[\"Thai spelling 1\",\"2\",\"3\"]}]}\n"
-              "say = 3 DIFFERENT Thai spellings that all sound the same, for a Thai text-to-speech that misreads clusters: best first; written as one joined word, no spaces, "
-              "avoid silent letters with การันต์ in the middle of a word (โกสฟรีค is safer than โกสต์ฟรีก); valid Thai spelling only. "
+              "say = 3 DIFFERENT Thai spellings of that same sound for a Thai text-to-speech, written joined without spaces. "
+              "1st = the normal spelling Thai media/fans use (บิ๊กฮีโร่ซิกซ์, เบย์แม็กซ์, โกสต์ฟรีค). "
+              "2nd and 3rd = easier spellings if the TTS misreads the 1st: drop silent การันต์ letters in the MIDDLE (โกสฟรีค), or write a lost final s/x as its own short syllable (เอ็กสะเม็น, แม็กสึ). "
+              "Every spelling must be readable Thai: keep tone marks and vowels, never end a syllable with two bare consonants (ซิกส, แมกส are wrong). "
               "For names already written in Thai, the first spelling must be exactly as given and \"en\" its romanization.\nNames:\n"
               + "\n".join(x["w"] for x in new[:40]))
     d = P._parse_json(P.run_cap(18.0, P._ask_gemini_core, prompt, None, True))
@@ -221,7 +229,9 @@ def numbered() -> list[str]:
 
 def good(s: str) -> bool:
     import voice as V
-    return bool(s) and len(s) <= 60 and bool(re.fullmatch(r"[ก-๎ ]+", s)) and not V._BAD_TH.search(s)
+    # ท้ายพยางค์มีพยัญชนะเปลือย 2 ตัว (ซิกส แมกส) = เสียงพากย์อ่านแตกเป็น "ซิ-กด"
+    bare = re.search(r"(?:[ัิ-ฺ็-๋][ก-ฮ]|[เแโ][ก-ฮ][่-๋]?[ก-ฮ])[สซศษ](?![ะ-ฺ็-์]|[ก-ฮ]์)(?=$|\s|[เแโใไก-ฮ])", s)
+    return bool(s) and len(s) <= 60 and bool(re.fullmatch(r"[ก-๎ ]+", s)) and not V._BAD_TH.search(s) and not bare
 
 
 def respell(s: str) -> list[str]:
