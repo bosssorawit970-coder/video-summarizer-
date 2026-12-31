@@ -74,6 +74,7 @@ import product as PR  # noqa: E402
 import motion as MO  # noqa: E402
 import cover as CV  # noqa: E402
 import mascot as MS  # noqa: E402
+import opinion as OPN  # noqa: E402
 import puppet as PUP  # noqa: E402
 import showmatch as SH  # noqa: E402
 import aitools as AT  # noqa: E402
@@ -2066,7 +2067,28 @@ def _soundscape(jid: str, o: dict, tl: dict, mu) -> str:
     return " · ".join(note)
 
 
-def _motions(jid: str, o: dict) -> str:
+def _boss(jid: str, o: dict, shots: list[dict], total: float) -> dict | None:
+    """🐷 คลิปยาว: หาช่วงความเห็นไว้ให้มาสคอตโผล่แบบจอแยก (ไม่ใช้ AI) · ไม่มีมาสคอตขยับได้/ปิดไว้ = ไม่ทำ"""
+    if not o.get("boss"):
+        return None
+    try:
+        f = OPN.folder(ASSETS / "mascot")
+        if not f:
+            return None
+        j = jobs[jid]
+        cuts = _edl_clean(j.get("edl_applied"))["cuts"]
+        keep_mg = (j.get("mg_done") and not o.get("fresh") or o.get("_editor")) and o.get("motion", True)
+        busy = [(_cut_unmap(cuts, float(x["t"])), _cut_unmap(cuts, float(x["t"]) + float(x.get("d") or 2))) for x in j.get("overlays") or []
+                if x.get("kind") in ("text", "sticker", "motion") and (not x.get("mg") or keep_mg)]
+        w = OPN.pick(shots, total, busy)
+        print(f"🐷 ช่วงความเห็นในบท {len(w)} ช่วง รวม {sum(x['b'] - x['a'] for x in w):.0f} วิ")
+        return {"folder": f, "wins": w, "cache": job_dir(jid) / "cut_boss"}
+    except Exception as e:
+        print("🐷 หาช่วงความเห็นไม่ได้ (ไม่ใส่มาสคอต):", str(e)[-200:])
+        return None
+
+
+def _motions(jid: str, o: dict, boss: dict | None = None) -> str:
     """✨ กราฟิกโมชั่น: เลือกครั้งแรกที่ตัด (หรือหาใหม่ทั้งหมด) → เป็นของบนไทม์ไลน์ · บอสแก้/ลบแล้วไม่เติมกลับ · ปิดได้"""
     import mograph as MG
     import overlays as OV
@@ -2102,6 +2124,7 @@ def _motions(jid: str, o: dict) -> str:
             elif x.get("type") == "number" or re.search(r"ตอนที่\s*\d|\d[\d,.]*\s*(%|ล้าน|พัน|หมื่น|แสน)", x["text"]):
                 busy.append((a, b, "stat"))  # ฉากนี้ตัวตัดต่อขึ้นการ์ดตัวเลขเองอยู่แล้ว (เคยซ้อนกันสองอัน)
         busy += [(float(x["t"]), float(x["t"]) + float(x["d"])) for x in ov if x["kind"] in ("text", "sticker")]
+        busy += [(w["a"] - .3, w["b"] + .3) for w in (boss or {}).get("wins") or []]  # 🐷 จอแยก: ไม่ให้ป้ายทับมาสคอต
         total = float(j.get("output_duration") or 0) or (lines[-1][1] if lines else 0)
         got = MG.pick(lines, total, str((j.get("opts") or {}).get("title") or ""), "gemini" if os.environ.get("GEMINI_API_KEY") else "", busy=busy)
         cuts = _edl_clean(j.get("edl_applied"))["cuts"]
@@ -2292,7 +2315,8 @@ def do_autocut(jid: str, o: dict) -> None:
         tmp = d / "final.part.mp4"
         from concurrent.futures import ThreadPoolExecutor
         mx = ThreadPoolExecutor(1)
-        mf = mx.submit(_motions, jid, o)  # ✨ เลือกกราฟิกโมชั่นไปพร้อมกับตัดฉาก (เดิมรอหลังตัดเสร็จ ~45 วิ)
+        bs = _boss(jid, o, shots, total)
+        mf = mx.submit(_motions, jid, o, bs)  # ✨ เลือกกราฟิกโมชั่นไปพร้อมกับตัดฉาก (เดิมรอหลังตัดเสร็จ ~45 วิ)
         mx.shutdown(wait=False)
         r = AC.build(shots, d / j["source"], total, d / "own", _work(d, "work_cut"), tmp,
                      fill=fill, subtitles=o.get("subtitles", True), sfx=o.get("sfx", True),
@@ -2303,7 +2327,7 @@ def do_autocut(jid: str, o: dict) -> None:
                      music=asset_path("music", o.get("music") or ""),
                      music_volume=o.get("music_volume", 0.2), progress=prog, endscreen=bool(o.get("endscreen")),
                      keep_dir=d / "cut_cc", topic=str(j.get("name") or ""),
-                     cache_dir=d / "cut_cache", fresh=fresh, keep_holds=bool(j.get("vis")), rel=bool((jobs[jid].get("live") or {}).get("src0")))
+                     cache_dir=d / "cut_cache", fresh=fresh, keep_holds=bool(j.get("vis")), rel=bool((jobs[jid].get("live") or {}).get("src0")), boss=bs)
         _save_auto(jid, r.pop("auto", None) or {}, fresh)
         try:  # ✂️ หน้าตัดต่อเทียบกับตอนนี้ → รู้ว่าช็อตไหนแก้หลังตัดครั้งล่าสุด
             r["sig"] = [[x.get(k) or "" for k in ("own", "auto", "focus", "cam", "tr", "trd", "a_off", "split", "hold", "gfx")]
@@ -2322,7 +2346,8 @@ def do_autocut(jid: str, o: dict) -> None:
         prog(96, "🎼 ใส่เพลงตามช่วง + เสียงในฉากวิดีโอ")
         note = _soundscape(jid, o, r["tl"], mu)
         mo = mf.result()
-        note = " · ".join(x for x in (note, mo) if x)
+        nb = (f"🐷 มาสคอตให้ความเห็น {r['boss']} ช่วง" if r.get("boss") else "🐷 บทนี้ไม่มีประโยคความเห็น (เช่น \"ผมว่า…\" \"ผมชอบ…\") มาสคอตเลยไม่โผล่" if not bs["wins"] else "") if bs else ""
+        note = " · ".join(x for x in (note, mo, nb) if x)
         save(jid, cut={**(j.get("cut") or {}), "music": o.get("music") or "", "music_volume": o.get("music_volume", 0.2)})
         if _edl_on(j):
             prog(97, "✂️ ตัดช่วงที่ลบ + ปรับเสียง + ใส่เพลงตามหน้าตัดต่อ")
@@ -4125,6 +4150,8 @@ async def autocut_export(req: Request):
          "music": str(body.get("music") or ""), "music_volume": max(0.0, min(1.0, _num(body.get("music_volume"), 0.2))),
          "motion": _bool(body.get("motion"), True), "endscreen": _bool(body.get("endscreen"), False), "fresh": _bool(body.get("fresh"), False), "live": "force" if body.get("live") == "force" else _bool(body.get("live"), False),
          "gfx_style": str(body.get("gfx_style") or "neon") if str(body.get("gfx_style") or "neon") in G2.STYLES else "neon"}
+    was = (j.get("cut_opts") or {}).get("boss")  # 🐷 มาสคอตช่วงความเห็น: งานเก่าก่อนมีฟีเจอร์นี้ไม่เติมให้เอง · แก้จากหน้าตัดต่อ = ตามที่เลือกไว้
+    o["boss"] = bool(was) if body.get("from_editor") else _bool(body.get("boss"), was if was is not None else float(j.get("created") or 0) > OPN.SINCE)
     if body.get("from_editor"):
         o["_editor"] = True
         if isinstance(body.get("live_edit"), dict) and (j.get("live") or {}).get("items"):
@@ -5605,6 +5632,7 @@ async def config(_: Request):
         "gpu": _safe("gpu", P.has_gpu, False),
         "vision": _safe("vision", ST.vision_ready, False),
         "videos": _safe("videos", imagegen.videos_available, False),
+        "boss_since": OPN.SINCE,
         "motion_effects": MO.EFFECTS,
         "motion_aspects": MO.ASPECTS,
         "motion_ai": _safe("motion_ai", MO.ai_available, False),
@@ -5868,7 +5896,7 @@ async def create_job(req: Request):
             fl = str(form.get("cut_fill") or "")
             opts["auto_cut"] = {"fill": fl if fl in ("photos", "mixed", "web") else "reuse", "subtitles": True, "sfx": _bool(form.get("cut_sfx"), True),
                                 "music": str(form.get("cut_music") or "__auto__")[:120] if form.get("cut_music") != "off" else "", "music_volume": 0.2,
-                                "motion": True, "endscreen": False, "fresh": False, "gfx_style": "neon", "live": _bool(form.get("cut_live"), True)}
+                                "motion": True, "endscreen": False, "fresh": False, "gfx_style": "neon", "live": _bool(form.get("cut_live"), True), "boss": _bool(form.get("cut_boss"), True)}
         rids = [u for u in str(form.get("ref_ids") or "").split(",") if u][:80]
         if rids:  # 🖼 รูป/คลิปประกอบของบอส → AI จับคู่กับประโยค (ไม่ตัดคลิป ใช้ทั้งไฟล์)
             ref_dir = UPLOADS / f"refs_{uuid.uuid4().hex}"

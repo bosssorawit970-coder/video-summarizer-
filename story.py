@@ -2560,6 +2560,9 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
         k_ = float(scene["_subscale"])
         ass.styles = [re.sub(r"^(Style: Sub,[^,]*,)([\d.]+)", lambda m_: m_.group(1) + f"{float(m_.group(2)) * k_:.1f}", st)
                       for st in ass.styles]
+    if scene.get("_boss"):  # 🐷 คลิปยาว ช่วงความเห็น (จอแยก): ซับอยู่ใต้ภาพที่ย่อ · วางเป็นชั้นบนสุดตอนรวมคลิป (ไม่ย่อตามภาพ)
+        import opinion as OP
+        OP.sub_style(gass, W, H, float(scene.get("_subscale") or 1) if gsep else 1)
     # 🐾 มาสคอตโผล่เฉพาะฉากสุดท้าย (ตัวเลือก) — ฉากอื่นไม่มีมาสคอต และซับอยู่ตำแหน่งปกติ
     import mascot as MS
     m_here = MS.here(brand, scene)
@@ -2627,6 +2630,16 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
                         style=(brand or {}).get("gfx_style") or "neon")
     else:
         cues = []
+
+    def put_subs(to) -> None:
+        mc_ = 22 if vertical else 32 if scene.get("_boss") else 40
+        if scene.get("_cues"):  # 🎬 ฉากที่รวมหลายประโยค (ภาพเดียวกัน) → ซับทีละประโยคตามเวลาจริง
+            for c0, cd, ctext in scene["_cues"]:
+                to.subs(ctext, float(c0), float(cd), mc_, pop=subtitles == "pop")
+        else:
+            to.subs(scene["narration"], lead, float(scene.get("_subdur") or nd), mc_, pop=subtitles == "pop")
+    if scene.get("_boss") and extras and subtitles and narr and scene.get("narration") and not toon:
+        put_subs(gass)
     if gsep:
         ass.blur = getattr(gass, "blur", None)  # กระจกฝ้า: เบลอภาพหลังการ์ดยังอยู่ในภาพหลัก
         scene.pop("_gfx_file", None)
@@ -2694,11 +2707,8 @@ def render_scene(img: Path, scene: dict, i: int, narr: Path | None, out: Path, w
     if text:
         ass.brand(text, D, x=(40 + 96 + 18) if logo else 40)
     if extras and subtitles and narr and scene.get("narration") and not toon:  # การ์ตูน: ซับอยู่ในแถบล่างแล้ว
-        if scene.get("_cues"):  # 🎬 ฉากที่รวมหลายประโยค (ภาพเดียวกัน) → ซับทีละประโยคตามเวลาจริง
-            for c0, cd, ctext in scene["_cues"]:
-                ass.subs(ctext, float(c0), float(cd), 22 if vertical else 40, pop=subtitles == "pop")
-        else:
-            ass.subs(scene["narration"], lead, float(scene.get("_subdur") or nd), 22 if vertical else 40, pop=subtitles == "pop")
+        if not scene.get("_boss"):
+            put_subs(ass)
     if extras and (scene.get("_hooktext") or scene.get("_nums")):  # ⚡ ประโยคฮุกช่วงเปิด · ตัวเลขเด้งตอนพูดถึง
         import shortfx as SX
         if scene.get("_hooktext"):

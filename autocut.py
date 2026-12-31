@@ -1049,8 +1049,10 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
           fill: str = "reuse", subtitles: bool = True, sfx: bool = True, brand: dict | None = None,
           music: Path | None = None, music_volume: float = 0.2, progress=lambda p, m: None,
           layout: str = "original", endscreen: bool = False, keep_dir: Path | None = None, topic: str = "",
-          cache_dir: Path | None = None, fresh: bool = False, prep_only: bool = False, keep_holds: bool = False, rel: bool = False) -> dict:
-    """cache_dir = แคชฉากที่ตัดแล้ว (ตัดใหม่หลังแก้บางช็อต → ทำใหม่เฉพาะฉากที่เปลี่ยน)
+          cache_dir: Path | None = None, fresh: bool = False, prep_only: bool = False, keep_holds: bool = False, rel: bool = False,
+          boss: dict | None = None) -> dict:
+    """boss = {"folder": มาสคอตขยับได้, "wins": ช่วงความเห็นจาก opinion.pick, "cache": โฟลเดอร์} → จอแยกช่วงความเห็น
+    cache_dir = แคชฉากที่ตัดแล้ว (ตัดใหม่หลังแก้บางช็อต → ทำใหม่เฉพาะฉากที่เปลี่ยน)
     fresh = ไม่ใช้ภาพที่โปรแกรมหาให้รอบก่อน (หา/วาดใหม่ทั้งหมด) · prep_only = หาภาพให้ครบแล้วหยุด (ไว้ตรวจภาพก่อนตัด)"""
     import imagegen as IG
     workdir = workdir.resolve()
@@ -1171,6 +1173,13 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         if s.get("live") or (g.get("type") == "stat" and _NAMED_NO.search(re.sub(r"\s+", " ", x.get("narration") or "")) and len(str(g.get("value") or "")) < 3):
             x["graphic"] = None
 
+    spans: list[tuple[int, int]] = []
+    if boss and boss.get("wins") and layout == "original":  # 🐷 ช่วงความเห็น: จอแยก ภาพย่อซ้าย มาสคอตพูดฝั่งขวา
+        import opinion as OP
+        spans = OP.mark(scenes, sc, boss["wins"])
+        for x in scenes:
+            if x.get("_boss"):
+                x["graphic"] = None  # การ์ดตัวเลขไม่ซ้อนกับจอแยก
     # ความยาวฉาก: ช่วงเวลาบนไทม์ไลน์เสียง + เผื่อทรานซิชันที่ซ้อนกับฉากถัดไป (ยกเว้นฉากสุดท้ายของแต่ละชุด 20 ฉาก)
     grouped = n > 24
     trans = _transitions(scenes, sc)
@@ -1344,6 +1353,13 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
         except Exception as e:
             print("เก็บฉากไว้ส่ง CapCut ไม่ได้:", str(e)[-200:])
 
+    segs: list[dict] = []
+    if spans:
+        try:
+            segs = OP.render(joined, voice, spans, scenes, sc, Path(boss["folder"]), workdir / "boss", cache=boss.get("cache"),
+                             keys=skeys if cache_dir else None, progress=lambda a_, b_: progress(92 + 3 * a_ / max(1, b_), f"🐷 มาสคอตให้ความเห็น {a_ + 1}/{b_}"))
+        except Exception as e:
+            print("🐷 ใส่มาสคอตช่วงความเห็นไม่ได้:", str(e)[-250:])
     progress(95, "ปูเสียงพากย์ของบอส + เสียงประกอบ")
     t_m = time.time()
     norm = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
@@ -1352,9 +1368,14 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     mixed = workdir / "mixed.mp4"
     # เข้ารหัสภาพใหม่เป็นสเปกมาตรฐาน (yuv420p) — ภาพจากรูป PNG ทำให้ได้ 4:4:4 ซึ่งมือถือเล่นไม่ได้
     gin, gchain, last = [], "", "[0:v]"
+    for n_, g in enumerate(segs):  # 🐷 จอแยกช่วงความเห็น (ทับทั้งเฟรม) → แล้วค่อยวางซับ/กราฟิก
+        gin += ["-i", str(g["src"])]
+        gchain += (f"[{n_ + 2}:v]setpts=PTS-STARTPTS+{g['pos']:.4f}/TB[bs{n_}];"
+                   f"{last}[bs{n_}]overlay=eof_action=pass[bo{n_}];")
+        last = f"[bo{n_}]"
     for n_, g in enumerate(gfx):  # 🎨 ใส่กราฟิกโปร่งใสกลับลงคลิป ตรงเวลาของฉาก
         gin += ["-i", str(g["src"])]
-        gchain += (f"[{n_ + 2}:v]setpts=PTS+{g['pos']:.3f}/TB[gs{n_}];"
+        gchain += (f"[{n_ + 2 + len(segs)}:v]setpts=PTS+{g['pos']:.3f}/TB[gs{n_}];"
                    f"{last}[gs{n_}]overlay=eof_action=pass:format=auto[go{n_}];")
         last = f"[go{n_}]"
     base = ["ffmpeg", "-y", "-hide_banner", "-i", str(joined), "-i", str(voice), *gin, "-filter_complex",
@@ -1395,7 +1416,7 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
           "subs": [[i, round(float(x["start"]), 2), round(float(x.get("_said") or x["end"]), 2)] for i, x in enumerate(shots)
                    if not x.get("head") and (x.get("text") or "").strip()]}
     return {"scenes": n, "mine": mine, "found": found, "reused": reused, "duration": vd, "drift": round(vd - total - extra, 2),
-            "auto": auto_map, "tl": tl}
+            "auto": auto_map, "tl": tl, **({"boss": len(segs)} if spans else {})}
 
 
 # ---------------- ✂️ ตัด Shorts จากคลิปยาว ----------------

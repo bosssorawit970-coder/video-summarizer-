@@ -1523,7 +1523,7 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
       <label class="hint"><input type="checkbox" id="cutSubs" checked> ซับตามเสียง</label>
       <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutSfx" checked> เสียงประกอบ/เอฟเฟกต์</label>
       <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutMotion" checked> ✨ กราฟิกโมชั่น (ป้ายชื่อ เปิดบท ไฮไลต์คำ)</label>
-      <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutEnd"> 🎬 ฉากจบ 20 วิ (ปุ่มติดตาม/คลิปถัดไป)</label><br>
+      <label class="hint" style="margin-left:10px"><input type="checkbox" id="cutEnd"> 🎬 ฉากจบ 20 วิ (ปุ่มติดตาม/คลิปถัดไป)</label><label class="hint hidden" id="cutBossL" style="margin-left:10px"><input type="checkbox" id="cutBoss"> 🐷 มาสคอตช่วงความเห็น (จอแยก)</label><br>
       <label class="hint">🎵 เพลงประกอบ <select id="cutMusic" style="max-width:220px"></select></label>
       <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="cutBtn">ตัดต่อเลย</button><button type="button" id="ckBtn">🖼 หาภาพ+ตรวจก่อนตัด</button><button type="button" id="visBtn">🎯 จับคู่ภาพใหม่ทั้งคลิป</button><button type="button" id="redoBtn">🔁 พากย์+จับคู่ใหม่ทั้งคลิป</button><span class="hint" id="cutMsg"></span></div>
       <div id="ckBox" class="hidden" style="margin-top:10px"></div>
@@ -3363,7 +3363,7 @@ $("#shGo").onclick = async () => {
     fd.append("mode", "shots"); fd.append("text", $("#shText").value.trim()); fd.append("title", $("#shTitle").value.trim());
     if (f) { fd.append("upload_id", uid); fd.append("filename", f.name || "voice.mp3"); } else fd.append("voice", $("#shVoice").value);
     fd.append("provider", $("#shAI").value);
-    if (window.NX?.autoCut) { const a = NX.autoCut; fd.append("auto_cut", "1"); fd.append("cut_fill", a.nxCutFill); fd.append("cut_music", a.nxCutMusic || "off"); fd.append("cut_sfx", a.nxCutSfx); fd.append("cut_live", a.nxCutLive ?? "1"); }
+    if (window.NX?.autoCut) { const a = NX.autoCut; fd.append("auto_cut", "1"); fd.append("cut_fill", a.nxCutFill); fd.append("cut_music", a.nxCutMusic || "off"); fd.append("cut_sfx", a.nxCutSfx); fd.append("cut_live", a.nxCutLive ?? "1"); fd.append("cut_boss", a.nxCutBoss ?? "1"); }
     const refs = [...$("#shRefs").files].slice(0, 80), rids = [], rnames = [];
     for (let k = 0; k < refs.length; k++) {
       rids.push(await uploadFile(refs[k], pct => { $("#msg").textContent = `อัปโหลดรูป/คลิปประกอบ ${k + 1}/${refs.length} — ${pct.toFixed(0)}%`; }));
@@ -3698,7 +3698,13 @@ function qcView(el, q, vid) {
     e.preventDefault(); const v = vid && $(vid); if (v) { v.currentTime = +a.dataset.t; v.scrollIntoView({behavior: "smooth", block: "center"}); v.play?.(); }
   });
 }
+let cutBossJob = "";
 function cutView(c) {
+  if (cutBossJob !== job.id) {  // 🐷 คลิปใหม่ = เปิดไว้ · งานเก่าก่อนมีฟีเจอร์นี้ = ปิดไว้
+    cutBossJob = job.id;
+    $("#cutBossL").classList.toggle("hidden", !(assets?.puppet || []).length);
+    $("#cutBoss").checked = job.cut_opts?.boss ?? (job.created || 0) > (cfg?.boss_since || 1e12);
+  }
   const st = c?.status, m = $("#cutMsg"), b = $("#cutBtn"), v = $("#cutVid");
   $("#ckBtn").disabled = st === "working";
   $("#muCred").classList.toggle("hidden", !(st === "done" && job.music_credit));
@@ -3831,7 +3837,7 @@ async function watchCut() {
 $("#cutBtn").onclick = async () => {
   try {
     await api(`/api/jobs/${job.id}/autocut`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
-      fill: document.querySelector("input[name=cutFill]:checked").value, subtitles: $("#cutSubs").checked, sfx: $("#cutSfx").checked, motion: $("#cutMotion").checked, endscreen: $("#cutEnd").checked, gfx_style: $("#cutGstyle").value,
+      fill: document.querySelector("input[name=cutFill]:checked").value, subtitles: $("#cutSubs").checked, sfx: $("#cutSfx").checked, motion: $("#cutMotion").checked, endscreen: $("#cutEnd").checked, ...($("#cutBossL").classList.contains("hidden") ? {} : {boss: $("#cutBoss").checked}), gfx_style: $("#cutGstyle").value,
       music: $("#cutMusic").value, fresh: $("#cutFresh").checked})});
     $("#cutFresh").checked = false;
     watchCut();
