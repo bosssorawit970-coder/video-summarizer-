@@ -1071,6 +1071,8 @@ def build(shots: list[dict], voice: Path, total: float, own_dir: Path, workdir: 
     own_copy: dict[str, Path] = {}
     for i, s in enumerate(sc):
         x = {"narration": s["text"] or s.get("cap") or "", "search": s.get("search") or ""}  # search = คำบรรยายอังกฤษ (การ์ดจอเลือกเสียงเอฟเฟกต์)
+        if s.get("pin") and s.get("own"):  # 📌 ภาพที่เลือกเองกับมือ → ไม่เอาการ์ด "สถิติ" ที่เดาจากเลขในบทไปบัง (เคยได้ "7 ยอด" ทับหนุมานพบ 7 ยอดมนุษย์)
+            x["graphic"] = None
         src = own_dir / s["own"] if s.get("own") else None
         if src and src.exists():
             # รูปเดียวกัน = ไฟล์เดียวกันในฉาก (ช็อตติดกันที่ใช้รูปเดิมจะรวมเป็นฉากต่อเนื่อง ไม่มีทรานซิชันซ้อนตัวเอง)
