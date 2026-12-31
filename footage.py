@@ -617,7 +617,7 @@ a person talking to the camera, a title card or an end screen are NOT OK.
 Reply JSON only: {{"bad": [numbers that are NOT OK]}}"""
 
 
-def verify_matches(m: dict[int, dict], texts: list[str], work: Path, topic: str = "") -> dict[int, dict]:
+def verify_matches(m: dict[int, dict], texts: list[str], work: Path, topic: str = "", cap: float = 60) -> dict[int, dict]:
     """🤖 ช่วงฟุตเทจที่การ์ดจอเลือก → ให้ Gemini ดูภาพกลางช่วงเทียบกับประโยค ไม่ตรงก็ไม่ใช้ (ไปใช้ภาพอื่นแทน)
     ⏱ ส่งรวมเป็นแผ่นละ 12 ภาพ · ไม่รอคิว Gemini (เพดาน 60 วิ) · Gemini ใช้ไม่ได้ → คืนผลเดิม"""
     if not m:
@@ -640,7 +640,7 @@ def verify_matches(m: dict[int, dict], texts: list[str], work: Path, topic: str 
     bad: set[int] = set()
     per = COLS * ROWS
     try:
-        with P.gemini_quick(), P.gemini_deadline(60):
+        with P.gemini_quick(), P.gemini_deadline(cap):
             for g in range(0, len(frames), per):
                 grp = keys[g:g + per]
                 lines = "\n".join(f"{g + k + 1}. {texts[li][:150]}" for k, li in enumerate(grp))

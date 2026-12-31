@@ -2773,7 +2773,7 @@ def _link_files(d: Path, urls: list[str]) -> dict[int, Path]:
 
 def _more_links(plan: dict, d: Path, urls: list[str], prog, cap: float = 60) -> int:
     """🔗 วางหลายลิงก์: ลิงก์ที่ยังไม่ได้ใช้ → หาฉากที่ตรงที่สุดให้ลิงก์ละ 1 ฉาก (AI ดูแล้วไม่ตรง = ไม่ใส่) · ทับรูปที่มีอยู่ไม่เกินครึ่งคลิป
-    ⏱ เฉพาะงานที่มีลิงก์เหลือ: ลิงก์ละ ~5-20 วิ เพดาน 60 วิ + ให้ Gemini ตรวจรอบเดียวไม่เกิน 60 วิ"""
+    ⏱ เฉพาะงานที่มีลิงก์เหลือ: ลิงก์ละ ~5-20 วิ เพดาน 60 วิ + ให้ Gemini ตรวจรอบเดียวไม่เกิน 30 วิ"""
     import footage as FT
     import smart as SM
     sc, sd = plan["scenes"], d / "scenes"
@@ -2803,7 +2803,7 @@ def _more_links(plan: dict, d: Path, urls: list[str], prog, cap: float = 60) -> 
                 got[fr[q]] = {**r, "_k": k, "_ln": ln[q]}
         if got:
             prog(95, "🤖 Gemini เช็กว่าวิดีโอที่เลือกตรงฉากจริง")
-            got = FT.verify_matches(got, [x.get("narration", "") for x in sc], work / "verify", topic=plan.get("title", ""))
+            got = FT.verify_matches(got, [x.get("narration", "") for x in sc], work / "verify", topic=plan.get("title", ""), cap=30)
         n = 0
         for i, r in got.items():
             out, x = sd / f"foot_{i:03}.mp4", sc[i]
