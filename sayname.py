@@ -18,6 +18,7 @@ FIX_N, FIX_CHARS = 3, 300
 MOST_TH = 6             # ชื่อที่เขียนไทยในบท ลองไม่เกินกี่ชื่อต่อคลิป
 OK_EN, OK_TH = .18, .18  # เกณฑ์เสียงต่างจากที่ควรเป็น 0-1 (วัดจากไฟล์ Paxa จริง: ที่ถูก 0-.16 · ที่เพี้ยน .20-.79)
 CARRY = "นั่นคือ "
+TAIL = re.compile(r"[กคปบตทดนมงลซ]์?[สซ][ึะุิ]")  # เติมพยางค์ให้ได้ยินเสียง ส (ซิกสึ แม็กสึ เอ็กสะ) = คนไทยไม่พูดแบบนั้น
 _LOCK = threading.Lock()
 _UNIT = r"(?:ขวบ|ปี|ตัว|คน|ครั้ง|ร่าง|นาที|วัน|เดือน|ชั่วโมง|องศา|บาท|ล้าน|แสน|หมื่น|พัน|ร้อย|เท่า|เรื่อง|ภาค|ตอน|%)"
 _CAPW = r"[a-z]?[A-Z][A-Za-z0-9'’.\-]*"
@@ -84,13 +85,14 @@ def lat(t: str) -> str:
     for w in re.findall(r"[a-z'’]+|\d+", (t or "").lower()):
         if w.isdigit():
             n = int(w)
-            out += EC._lat(_EN[n] if n < 20 else _TENS[n // 10] + (_EN[n % 10] if n % 10 else "")) if n < 100 else ""
+            out += re.sub(r"ks$", "k", EC._lat(_EN[n] if n < 20 else _TENS[n // 10] + (_EN[n % 10] if n % 10 else ""))) if n < 100 else ""
             continue
         w = re.sub(r"^gh", "g", re.sub(r"['’]", "", w))
         w = re.sub(r"(?<=[aeiou])h(?![aeiou])", "", w)
         w = re.sub(r"(?<=[^aeiou])y(?![aeiou])", "i", w)
         w = re.sub(r"(?<=[aeiou])r(?=[^aeiour]|e?$)", "", w)  # ร ท้ายพยางค์ คนไทยไม่ออกเสียง
-        out += EC._lat(w)
+        # คนไทยออกเสียงตัวสะกดตัวเดียว: six = ซิก · max = แม็ก · grant = แกรน (บอส 31 ธ.ค.: เอาแบบคนไทยพูดทุกอย่าง)
+        out += re.sub(r"(?<=[aeiouIkptnmG])([kptnmG])[stk]+$", r"\1", EC._lat(w))
     return re.sub(r"(.)\1+", r"\1", out)
 
 
@@ -205,7 +207,8 @@ def _ask(new: list[dict], context: str) -> dict:
               "\"say\":[\"Thai spelling 1\",\"2\",\"3\"]}]}\n"
               "say = 3 DIFFERENT Thai spellings of that same sound for a Thai text-to-speech, written joined without spaces. "
               "1st = the normal spelling Thai media/fans use (บิ๊กฮีโร่ซิกซ์, เบย์แม็กซ์, โกสต์ฟรีค). "
-              "2nd and 3rd = easier spellings if the TTS misreads the 1st: drop silent การันต์ letters in the MIDDLE (โกสฟรีค), or write a lost final s/x as its own short syllable (เอ็กสะเม็น, แม็กสึ). "
+              "2nd and 3rd = easier spellings if the TTS misreads the 1st: drop silent การันต์ letters in the MIDDLE (โกสฟรีค), or write the sound plainly (ซิก, แม็ก). "
+              "Always the way ordinary Thais say it: one final consonant only (six = ซิก, max = แม็ก). NEVER add an extra syllable to keep a final s/x (no ซิกสึ, แม็กสึ, เอ็กสะ). "
               "Every spelling must be readable Thai: keep tone marks and vowels, never end a syllable with two bare consonants (ซิกส, แมกส are wrong). "
               "For names already written in Thai, the first spelling must be exactly as given and \"en\" its romanization.\nNames:\n"
               + "\n".join(x["w"] for x in new[:40]))
@@ -218,6 +221,7 @@ def _ask(new: list[dict], context: str) -> dict:
         x = next((n for n in new if n["w"].lower() == w.lower()), None)
         says = [str(s).strip() for s in (it.get("say") or []) if isinstance(s, str)]
         if x:
+            says = [q for q in says if q == says[0] or not (TAIL.search(q) and not TAIL.search(says[0]))]
             out[x["w"]] = {"en": re.sub(r"[^A-Za-z' \-]", " ", str(it.get("en") or ""))[:60].strip(), "say": [s for s in says if good(s)][:3]}
     return out
 
