@@ -1236,6 +1236,8 @@ def _ask_ollama(prompt: str, timeout: float = 900) -> str:
     # keep_alive 0 = ตอบเสร็จคืนการ์ดจอทันที (ไม่แย่งกับงานวาดภาพ)
     import time as _t
     import urllib.error
+    import thname as TN
+    prompt += TN.glossary(prompt)  # 🔤 รุ่นเล็กชอบสะกดชื่ออังกฤษเป็นไทยมั่ว
     ctx = min(32768, max(4096, 1 << (len(prompt) + 3000).bit_length()))
     model = ollama_model() or DEFAULT_OLLAMA_MODEL
     t0 = _t.time()

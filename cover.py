@@ -32,19 +32,27 @@ YELLOW, RED, WHITE = "FFD400", "FF3B30", "FFFFFF"
 
 # ───────────────────────── ข้อความบนปก ─────────────────────────
 
-def cover_text(title: str, summary: str = "", provider: str = "gemini") -> tuple[str, str]:
-    """(ข้อความบนปก, คำเด่น) — AI ใช้ไม่ได้ → ตัดจากชื่อคลิป"""
+def cover_text(title: str, summary: str = "", provider: str = "gemini", script: str = "") -> tuple[str, str]:
+    """(ข้อความบนปก, คำเด่น) — AI ใช้ไม่ได้/เขียนคนละเรื่องกับบท → ประโยคแรกของบท หรือตัดจากชื่อคลิป"""
+    import thname as TN
     title = P.clean_text(title or "")
+    body = f"{title}\n{summary}\n{script}"
     if provider and provider != "none":
         try:
             d = P._parse_json(P.ask_ai(provider, COVER_PROMPT.format(title=title, summary=P.clean_text(summary or "")[:500])))
             t = P.clean_text(str(d.get("text") or ""))
-            if 2 <= len(t) <= 40:
+            t = TN.right(t, script or body)
+            if 2 <= len(t) <= 40 and (TN.copied(t, COVER_PROMPT, body) or not TN.related(t, body)):
+                print(f"ข้อความปก \"{t}\" ไม่เกี่ยวกับบท → ใช้ประโยคแรกของบทแทน")
+            elif 2 <= len(t) <= 40:
                 a = P.clean_text(str(d.get("accent") or ""))
                 return t, (a if a and a in t else "")
         except Exception as e:
             print("AI คิดข้อความปกไม่ได้ ใช้ชื่อคลิปแทน:", e)
     # ไม่มี AI: เอาท่อนแรกของชื่อ (ตัดที่เครื่องหมาย/เว้นวรรค) ไม่เกิน ~22 ตัว
+    first = P.clean_text(re.split(r"\n|(?<=[!?！？…])", (script or "").strip())[0]).strip(" .…")
+    if 6 <= len(first) <= 38:
+        return first, ""
     part = re.split(r"[!?！？:|—–\-,]| {2,}", title)[0].strip() or title
     if len(part) > 24:
         words, out = part.split(" "), ""

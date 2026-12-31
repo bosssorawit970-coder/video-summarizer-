@@ -674,6 +674,8 @@ def _analyze_story(jid: str) -> dict:
             plan["note"] = ((plan.get("note") or "") + f" · ⚠️ ฉาก {', '.join(str(k + 1) for k in still[:8])} ภาพอาจไม่ตรงบท และไม่มีภาพที่ดีกว่า — ใส่รูปเองในหน้าตัดต่อ").strip(" ·")
     except Exception as e:
         print("เปลี่ยนภาพที่ไม่ตรงไม่ได้:", str(e)[-150:])
+    import thname as TN
+    TN.plan(plan, str(o.get("text") or "")[:4000])  # 🔤 ชื่อเฉพาะที่ AI สะกดมั่ว → แบบที่บอสเขียน
     return plan
 
 
@@ -1139,7 +1141,8 @@ def _covers(jid: str, frames: list[Path], vertical: bool, title: str, summary: s
             text, accent = cached["text"], cached.get("accent", "")
         else:
             with P.gemini_deadline(45):  # ⏱ ข้อความบนปก: Gemini ยุ่ง → Ollama ในเครื่องเขียนแทน (เคยรอหลายนาทีก่อนเริ่มตัดต่อ)
-                text, accent = CV.cover_text(title, summary, j["opts"].get("provider", "gemini"))
+                text, accent = CV.cover_text(title, summary, j["opts"].get("provider", "gemini"),
+                                              "\n".join(str(s_.get("narration") or "") for s_ in (j.get("plan") or {}).get("scenes") or []))
             j["cover_auto"] = {"title": title, "text": text, "accent": accent}
     if not text or not frames:
         return False
@@ -6316,6 +6319,11 @@ def _make_post(jid: str, quiet: bool = False) -> None:
                 plan["longform"] = True  # คลิปยาวลง YouTube ไม่ใช่ Shorts
         with P.gemini_deadline(20):  # ⏱ แคปชันเป็นขั้นสุดท้าย: Gemini ยุ่งเกิน 20 วิ → ให้ Ollama ในเครื่องเขียนแทน ไม่ให้รอนานก่อนขึ้น "เสร็จ"
             post = P.make_post(plan, o.get("mode", "talk"), o.get("provider", "none"), note)
+        import thname as TN
+        body = "\n".join(str(x.get("narration") or "") for x in plan.get("scenes") or plan.get("clips") or [])
+        post["caption"] = TN.right(post.get("caption") or "", body)
+        for k in ("title", "description") if post.get("youtube") else ():
+            post["youtube"][k] = TN.right(post["youtube"].get(k) or "", body)
         save(jid, post=post)
     except Exception as e:
         print("ทำแคปชันไม่ได้:", e)
