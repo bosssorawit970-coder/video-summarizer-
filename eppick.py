@@ -942,7 +942,7 @@ def _store(folder: Path, keep_gb: float = 8.0) -> None:
         pass
 
 
-def download(want: list[tuple[int, str]], folder: Path, tmp: Path, say=lambda p, m: None, cap: float = 420, then=lambda n, f: None) -> dict[int, Path]:
+def download(want: list[tuple[int, str]], folder: Path, tmp: Path, say=lambda p, m: None, cap: float = 420, then=lambda n, f: None, urls: dict[str, str] | None = None) -> dict[int, Path]:
     """[(เลขตอน, รหัส YouTube)] เรียงตามความสำคัญ → {เลขตอน: ไฟล์} · โหลดพร้อมกัน 4 · หมดเวลา = เอาเท่าที่ได้"""
     import os
     import shutil
@@ -966,13 +966,17 @@ def download(want: list[tuple[int, str]], folder: Path, tmp: Path, say=lambda p,
         shutil.rmtree(t, ignore_errors=True)
         t.mkdir(parents=True)
         try:
-            f, _ = P.download_url(f"https://www.youtube.com/watch?v={vid}", t, lambda p, m: None)
+            own = (urls or {}).get(vid)  # ลิงก์ที่บอสวางเอง (TikTok/Facebook ฯลฯ รหัสขึ้นต้น x_)
+            f, _ = P.download_url(own if own and vid.startswith("x_") else f"https://www.youtube.com/watch?v={vid}", t, lambda p, m: None)
             shutil.move(str(f), dst)
             if not stop.is_set():
                 got[n] = dst
                 then(n, dst)
         except Exception as e:
             print(f"📺 โหลดตอน {n} ไม่ได้:", str(e)[:120])
+            if (urls or {}).get(vid):
+                import footage as FT
+                FT.FAILED[urls[vid]] = str(e)
         finally:
             shutil.rmtree(t, ignore_errors=True)
             say(100 * len(got) / len(want), f"โหลดตอนที่เลือก {len(got)}/{len(want)}")

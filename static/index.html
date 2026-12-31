@@ -702,7 +702,9 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
 .attRow{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}
 .attBtn{display:flex;align-items:center;min-height:44px;padding:0 14px;border:1px dashed #c9cdd9;border-radius:12px;background:var(--card);font-weight:600;cursor:pointer;white-space:nowrap}
 .attBtn.has{border-style:solid;border-color:#ff8a6b;background:#fff5f1}
-#footOne{flex:1 1 220px;min-width:0;min-height:44px}
+.lkBox{resize:none;overflow:hidden;line-height:1.5;min-height:48px;word-break:break-all}
+#footUrls{margin-top:8px}
+.lkN{font-size:13px;line-height:1.5;margin:5px 2px 0;color:var(--muted,#6b7183)}.lkN.ok{color:#14804a;font-weight:600}.lkN.no{color:#b3261e;font-weight:600}
 .attChk{display:flex;gap:6px;align-items:center;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);font-size:13px;white-space:nowrap;cursor:pointer}
 .ideaRow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
 .ideaRow select{width:auto;min-height:40px;padding:6px 32px 6px 10px;font-size:13.5px}
@@ -966,10 +968,9 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
       <div class="attRow">
         <label class="attBtn" for="refImgs" title="รูป/คลิปที่อยากได้ประมาณนี้ (รูปสูงสุด 10 · คลิปสูงสุด 5)">📁 รูป/คลิปของฉัน</label>
         <input type="file" id="refImgs" accept="image/*,video/*" multiple hidden>
-        <input type="text" id="footOne" autocomplete="off" placeholder="🔗 วางลิงก์คลิปประกอบ (ไม่บังคับ · หลายลิงก์คั่นด้วยเว้นวรรค)">
         <label class="attChk"><input type="checkbox" id="footAuto"> AI หาคลิป YouTube ให้</label>
       </div>
-      <textarea id="footUrls" hidden></textarea>
+      <textarea id="footUrls" class="lkBox" rows="1" inputmode="url" autocomplete="off" spellcheck="false" aria-label="ลิงก์คลิปประกอบ" placeholder="🔗 วางลิงก์คลิปประกอบ"></textarea>
       <div class="hint hidden" id="refHint" style="margin:6px 2px 0"></div>
       <div class="seg hidden" id="refSeg" style="margin-top:6px">
         <label><input type="radio" name="ref_use" value="direct" checked> 🖼 ใช้รูปที่ส่งในคลิปเลย</label>
@@ -1065,7 +1066,7 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
       <input type="file" id="shRefs" accept="image/*,video/*" multiple>
       <div class="hint" id="shRefsHint" style="margin-top:4px">AI จะดูรูปแล้วจับคู่กับประโยคที่ตรงให้ · ตั้งชื่อไฟล์เรียงตามเรื่อง (01, 02, 03…) จะยิ่งแม่น · ใส่/เปลี่ยนทีละช็อตทีหลังได้</div>
       <label class="f">🎬 ลิงก์วิดีโอประกอบ <span class="hint">(ไม่บังคับ · สูงสุด 5 ลิงก์ · ต้องมีคีย์ Gemini)</span></label>
-      <textarea id="shFootUrls" rows="2" placeholder="วางลิงก์ YouTube/TikTok ฯลฯ บรรทัดละลิงก์ เช่น คลิปแข่ง ตัวอย่างหนัง คลิปเกม — AI ดูคลิปแล้วตัดช่วงที่ตรงกับแต่ละประโยคมาใส่ให้"></textarea>
+      <textarea id="shFootUrls" class="lkBox" rows="2" inputmode="url" autocomplete="off" spellcheck="false" placeholder="วางลิงก์ YouTube/TikTok ฯลฯ เช่น คลิปแข่ง ตัวอย่างหนัง คลิปเกม"></textarea>
       <label class="hint" style="display:flex;gap:6px;align-items:center;margin:6px 2px 0"><input type="checkbox" id="shFootAuto"> 🤖 ให้ AI ค้นคลิปจาก YouTube ให้เอง (ช้าขึ้น 2-5 นาที)</label>
       <div class="hint" style="margin:4px 2px 0">📺 อนิเมะ/ซีรีส์: วางลิงก์เพลย์ลิสต์รวมทุกตอน → โปรแกรมเลือกตอนตามเนื้อหาให้เอง ฉากไม่ซ้ำ (~10-15 นาที เพดาน 20)</div>
       <div class="hint" style="margin:4px 2px 0">ช็อตที่มีรูป/คลิปของบอสแล้วจะไม่ถูกแทน · ช็อตที่ AI หาช่วงที่ตรงไม่เจอจะปล่อยไว้ตามเดิม · คลิปที่มีลิขสิทธิ์อาจโดนเคลม</div>
@@ -1386,7 +1387,7 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
           <div id="sfootBox" class="hidden" style="background:#eef7ff;border-radius:12px;padding:10px 12px;margin-top:10px">
             <b>🎬 แทรกวิดีโอจริงลงฉาก</b>
             <div class="hint" style="margin:4px 0 6px">เช่น ฉากที่พูดถึงยิงประตูสวย → ใส่คลิปยิงประตูจริง · วางลิงก์ไฮไลต์ YouTube/TikTok หรือให้ AI หาเอง · AI ใส่เฉพาะฉากที่เจอช่วงตรงจริง ฉากอื่นใช้ภาพเดิม · รูปของบอสไม่ถูกแทนที่</div>
-            <textarea id="sfootUrls" rows="2" placeholder="ลิงก์คลิปไฮไลต์ บรรทัดละลิงก์ (สูงสุด 5)"></textarea>
+            <textarea id="sfootUrls" class="lkBox" rows="2" inputmode="url" autocomplete="off" spellcheck="false" placeholder="วางลิงก์คลิปไฮไลต์"></textarea>
             <div class="row" style="gap:8px;margin-top:6px;flex-wrap:wrap;align-items:center">
               <button class="primary" type="button" id="sfootGo">🎬 แทรกจากลิงก์</button>
               <button type="button" id="sfootAuto">🤖 ให้ AI หาคลิปจาก YouTube</button>
@@ -1503,7 +1504,7 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
     <div id="footBox" style="padding:8px 0 0;margin:0">
       <b class="hidden">🎬 ใช้คลิปจากลิงก์ประกอบช็อต</b>
       <div class="hint" style="margin:4px 0 8px">วางลิงก์คลิปต้นฉบับ (ตัวอย่างหนัง คลิปเกม ฯลฯ) → AI ดูคลิปแล้วหาช่วงที่ตรงกับแต่ละประโยค ตัดมาใส่ช็อตให้ (ไม่มีเสียงต้นฉบับ) · ตรวจ/เปลี่ยนในตารางช็อตได้ แล้วค่อยกด "ตัดต่อเลย" · ⚠️ คลิปที่มีลิขสิทธิ์อาจโดนเคลม</div>
-      <textarea id="footUrls2" rows="2" placeholder="ลิงก์ YouTube/TikTok ฯลฯ บรรทัดละลิงก์ (สูงสุด 5)"></textarea>
+      <textarea id="footUrls2" class="lkBox" rows="2" inputmode="url" autocomplete="off" spellcheck="false" placeholder="วางลิงก์ YouTube/TikTok ฯลฯ"></textarea>
       <label class="hint" style="display:block;margin-top:6px"><input type="checkbox" id="footReplace"> แทนที่รูป/คลิปที่ใส่ไว้แล้วด้วย (ปกติใส่เฉพาะช็อตที่ยังว่าง)</label>
       <label class="hint" style="display:block;margin-top:6px"><input type="checkbox" id="footLoose"> ไม่ซีเรียสโลโก้/ซับ — ใช้คลิปที่มีโลโก้ช่องอื่นหรือซับฝังได้ (ยังเลือกช่วงที่สะอาดก่อน)</label>
       <div class="row" style="margin-top:8px;gap:8px;align-items:center"><button class="primary" id="footBtn">หาช่วงจากคลิป</button><button id="footAutoBtn">🤖 ให้ AI หาคลิปให้</button><span class="hint" id="footMsg"></span></div>
@@ -2155,7 +2156,29 @@ function attSum() {
   $("#refHint").classList.toggle("hidden", !n);
   $("#footLooseRow").classList.toggle("hidden", !($("#footUrls").value.trim() || $("#footAuto").checked));
 }
-$("#footOne").oninput = () => { $("#footUrls").value = $("#footOne").value.trim().split(/\s+/).filter(Boolean).join("\n"); attSum(); };
+// 🔗 ช่องลิงก์ประกอบทุกหน้า: วางติดกันกี่ลิงก์ก็แยกบรรทัดให้เอง + บอกว่าได้กี่ลิงก์ (เดิมบนมือถือวางต่อกันแล้วกลายเป็นลิงก์เดียว)
+const LK_HOST = "(?:youtube\\.com|youtu\\.be|tiktok\\.com|facebook\\.com|fb\\.watch|instagram\\.com|vimeo\\.com|dailymotion\\.com|bilibili\\.com|x\\.com|twitter\\.com|twitch\\.tv)";
+function unglue(t) {
+  t = String(t || "").replace(/[\u200b-\u200f\u2060\ufeff]/g, "").replace(new RegExp(`(^|[^\\w/.:@=&?%-])((?:www\\.|m\\.|vt\\.|vm\\.)?${LK_HOST}/[\\w@?-])`, "gi"), "$1https://$2");
+  return t.replace(/https?:\/\//gi, (m, i) => i && /\S/.test(t[i - 1]) && t[i - 1] !== "=" && !/https?:\/\/web\.archive\.org\/\S*$/i.test(t.slice(0, i)) ? "\n" + m : m);
+}
+function linkList(t) {
+  const isV = new RegExp(`^https?://(?:[\\w-]+\\.)*${LK_HOST}/`, "i");
+  return [...new Set((unglue(t).match(/https?:\/\/[^\s<>"']+/gi) || []).map(u => u.replace(/[).,;\]]+$/, "")).map(u => isV.test(u) ? u.replace(/[\u0e00-\u0e7f].*$/, "") : u))].filter(u => u.length > 10);
+}
+function lkFit(e) { if (!e.offsetParent) return; e.style.height = "auto"; e.style.height = e.scrollHeight + 2 + "px"; }
+function lkPaint(e) {
+  const L = linkList(e.value), n = L.length, h = e.nextElementSibling?.classList.contains("lkN") ? e.nextElementSibling : e.insertAdjacentElement("afterend", Object.assign(document.createElement("div"), {className: "lkN"}));
+  h.setAttribute("aria-live", "polite");
+  h.className = "lkN" + (n ? " ok" : e.value.trim() ? " no" : "");
+  h.textContent = n > 5 ? `ได้ 5 จาก 5 ลิงก์ (เกินมา ${n - 5} ลิงก์ ใช้ 5 ลิงก์แรก)` : n ? `ได้ ${n} จาก 5 ลิงก์` : e.value.trim() ? "ยังไม่เจอลิงก์ในช่องนี้" : "ใส่ได้ 5 ลิงก์ วางต่อกันได้เลย";
+  lkFit(e);
+}
+document.querySelectorAll("textarea.lkBox").forEach(e => {
+  e.addEventListener("input", () => { const v = unglue(e.value), end = e.selectionStart >= e.value.length; if (v !== e.value) { const p = e.selectionStart + v.length - e.value.length; e.value = v; if (document.activeElement === e) e.setSelectionRange(end ? v.length : p, end ? v.length : p); } lkPaint(e); if (e.id === "footUrls") attSum(); });
+  e.addEventListener("focus", () => lkFit(e));
+  lkPaint(e);
+});
 $("#qsMore").onclick = () => { const on = !document.body.classList.contains("detOpen"); document.body.classList.toggle("detOpen", on);
   $("#qsMore").textContent = on ? "ตัวเลือกละเอียด ▴ (ซ่อน)" : "ตัวเลือกละเอียด ▾"; if (on) { refreshTabs(); $("#upSide").scrollIntoView({behavior: "smooth", block: "start"}); } };
 $("#s-upload").addEventListener("change", e => { if (!e.target.closest("#quickSet")) setTimeout(setSummary); });
@@ -2237,9 +2260,8 @@ $("#file").onchange = e => pick(e.target.files);
 let files = [];
 $("#drop").classList.add("slim");
 const URL_RE = /https?:\/\/\S+/;
-const URLS_RE = /https?:\/\/\S+/g;
 const DROP_TXT = () => matchMedia("(pointer:coarse)").matches ? "แตะเพื่อเลือกคลิปจากเครื่อง" : "ลากไฟล์มาวาง หรือคลิกเพื่อเลือก";
-const links = () => [...new Set($("#url").value.match(URLS_RE) || [])];
+const links = () => linkList($("#url").value);
 function refreshItems() {
   if (mode() === "product") {
     const ok = $("#pName").value.trim() || $("#pPoints").value.trim() || $("#pShots").files.length;
@@ -2277,7 +2299,8 @@ function refreshItems() {
   const u = $("#url"); u.style.height = "auto"; u.style.height = u.scrollHeight + 2 + "px";
 }
 function urlChanged() {
-  const v = $("#url").value, m = v.match(URL_RE);
+  const g = unglue($("#url").value); if (g !== $("#url").value) $("#url").value = g;  // วางลิงก์ติดกัน → แยกบรรทัดให้
+  const v = g, m = v.match(URL_RE);
   $("#urlHint").textContent = v.trim() && !m ? "ลิงก์ต้องขึ้นต้นด้วย https://" : "รองรับคลิปสาธารณะจาก YouTube, TikTok, Facebook, Instagram, X และเว็บอื่นอีกกว่าพันเว็บ";
   refreshItems();
 }
@@ -5483,7 +5506,7 @@ document.addEventListener("click", async e => {
 });
 // ── ⭐ ชุดค่าของฉัน (พรีเซ็ต): จำทุกตัวเลือกในหน้าแรก กดเลือกครั้งเดียวตั้งค่าครบ ──
 let presets = {};
-const PRE_SKIP = new Set(["url", "footUrls", "footOne", "shFootUrls", "ep", "presetSel", "ytmUrl", "ytmName"]);
+const PRE_SKIP = new Set(["url", "footUrls", "shFootUrls", "ep", "presetSel", "ytmUrl", "ytmName"]);
 function presetSnap() {
   const root = $("#s-upload"), data = {r: {}, v: {}, c: {}};
   root.querySelectorAll("input[type=radio]:checked").forEach(el => { if (el.name && el.name !== "prov") data.r[el.name] = el.value; });

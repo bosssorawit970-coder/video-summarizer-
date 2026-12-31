@@ -118,5 +118,5 @@ def ask(prompt: str, parts: list | None = None, timeout: float = 60, name: str =
     req = urllib.request.Request(f"{P.OLLAMA_URL}/api/chat", data=json.dumps(d).encode(), headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=max(5, timeout)) as r:
         out = json.loads(r.read())["message"]["content"]
-    print(f"⏱ 👀 ตาสำรอง {name} ดู {n_img} ภาพ {time.time() - t0:.0f} วิ")
+    print(f"⏱ 👀 ตาสำรอง {name} {f'ดู {n_img} ภาพ' if n_img else 'ตอบคำถาม'} {time.time() - t0:.0f} วิ")
     return P._ollama_clean(out)

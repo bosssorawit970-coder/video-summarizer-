@@ -186,7 +186,7 @@ let pics = [], aud = null, len = "short", force = "", kindNow = "";
 const VID = /(youtu\.?be|tiktok\.|facebook\.|fb\.watch|instagram\.|twitter\.|\/\/(www\.)?x\.com|bilibili|vimeo|twitch\.|dailymotion)/i;
 const isVidF = f => (f.type || "").startsWith("video/") || isV(f.name);
 function read() {
-  const raw = q("#nxText").value.trim(), urls = [...new Set(raw.match(/https?:\/\/\S+/g) || [])];
+  const raw = unglue(q("#nxText").value).trim(), urls = linkList(raw);
   const rest = raw.replace(/https?:\/\/\S+/g, " ").replace(/[ \t]+/g, " ").trim(), n = rest.replace(/\s+/g, "").length;
   const vids = pics.filter(isVidF), ims = pics.filter(f => !isVidF(f)), vu = urls.filter(u => VID.test(u)), lines = rest.split("\n").map(s => s.trim()).filter(s => s.length > 1);
   const script = n >= 160;
@@ -200,10 +200,11 @@ function read() {
   }
   if (!script && urls.length) return {...o, k: "story", sub: "link", say: "อ่านเนื้อหาจากลิงก์ แปล แล้วเล่าเป็นคลิป"};
   const mode = force || (script ? "script" : "topic");
-  const p = ims.length || vids.length ? ` ใช้${ims.length ? `รูปของบอส ${ims.length} ใบ` : ""}${vids.length ? ` คลิป ${vids.length} ไฟล์` : ""}` : " หาภาพจริงจากเน็ตให้";
+  const nl = urls.length ? ` ใช้ภาพจาก${urls.length > 1 ? ` ${Math.min(urls.length, 5)} ลิงก์${urls.length > 5 ? "แรก" : ""}` : "ลิงก์"}` : "";
+  const p = nl || ims.length || vids.length ? nl + (ims.length || vids.length ? ` ใช้${ims.length ? `รูปของบอส ${ims.length} ใบ` : ""}${vids.length ? ` คลิป ${vids.length} ไฟล์` : ""}` : "") : " หาภาพจริงจากเน็ตให้";
   if (mode === "topic") {
     const t = lines.length;
-    return {...o, k: "story", sub: "topic", say: `หัวข้อ ${t > 1 ? `${Math.min(t, 10)} เรื่อง ได้ ${Math.min(t, 10)} คลิป` : "1 เรื่อง"} AI ค้นข้อมูลแล้วเขียนบทให้${ims.length ? p : ""}`, alt: n >= 40 ? ["script", "พากย์ตามที่พิมพ์เลย"] : null};
+    return {...o, k: "story", sub: "topic", say: `หัวข้อ ${t > 1 ? `${Math.min(t, 10)} เรื่อง ได้ ${Math.min(t, 10)} คลิป` : "1 เรื่อง"} AI ค้นข้อมูลแล้วเขียนบทให้${ims.length || nl ? p : ""}`, alt: n >= 40 ? ["script", "พากย์ตามที่พิมพ์เลย"] : null};
   }
   if (len === "long") return {...o, k: "shots", say: `บทคลิปยาว ${long(n)}${p}${credit(n, "shVoice")}`, alt: null};
   return {...o, k: "story", sub: mode, say: `${mode === "rewrite" ? "ให้ AI เรียบเรียงใหม่ให้กระชับ" : `บทเล่าเรื่อง ${long(n)} พากย์ตามทุกคำ`}${p}${mode === "script" ? credit(n, "voice0") : ""}`,
@@ -216,7 +217,7 @@ function homePaint() {
   if (k !== kindNow) { kindNow = k; useMode(k); r = read(); }  // เสียงของโหมดนี้มาก่อน แล้วค่อยบอกเครดิต
   t.style.height = "auto"; t.style.height = Math.min(document.activeElement === t ? innerHeight * .4 : 118, Math.max(118, t.scrollHeight)) + "px";
   s.hidden = !r.say; s.classList.toggle("ask", !!r.ask);
-  s.innerHTML = r.say ? `<b>${r.ask ? "อีกนิดเดียว:" : "เข้าใจแล้ว:"}</b> ${h(r.say)}${r.alt ? ` <button type="button" data-alt="${r.alt[0]}">${r.alt[1]}</button>` : ""}${k === "talk" ? styleSel() : ""}${k === "story" && r.urls.length && r.sub !== "link" ? `<br>ใช้เฉพาะภาพจากลิงก์ ถ้าอยากได้เสียงด้วย พอคลิปเสร็จกด "ใส่เสียงจริงจากลิงก์"` : ""}` : "";
+  s.innerHTML = r.say ? `<b>${r.ask ? "อีกนิดเดียว:" : "เข้าใจแล้ว:"}</b> ${h(r.say)}${r.alt ? ` <button type="button" data-alt="${r.alt[0]}">${r.alt[1]}</button>` : ""}${k === "talk" ? styleSel() : ""}${k === "story" && r.urls.length && r.sub !== "link" ? `<br>ถ้าอยากได้เสียงจากลิงก์ด้วย พอคลิปเสร็จกด "ใส่เสียงจริง"` : ""}` : "";
   if (q("#nxSty")) q("#nxSty").onchange = e => { q("#talkStyle0").value = e.target.value; q("#talkStyle0").dispatchEvent(new Event("change", {bubbles: true})); };
   q("#nxGo").disabled = !r.ok; chkPaint(r);
   const nf = pics.length; q("#nxAddPic span").textContent = nf ? `รูป / คลิป (${nf})` : "+ รูป / คลิป"; q("#nxAddAud span").textContent = aud ? "เปลี่ยนเสียง" : "+ ไฟล์เสียง";
@@ -484,6 +485,7 @@ async function start() {
 }
 function startDone() {  // งานเข้าแล้ว → ล้างช่อง
   q("#nxText").value = ""; pics = []; aud = null; force = ""; NX.autoCut = null; q("#note").value = ""; if (q("#talkStyle0")) q("#talkStyle0").value = ""; filesPaint();
+  ["refImgs", "shRefs", "shAudio"].forEach(k => put(k, [])); ["footUrls", "shFootUrls", "url"].forEach(k => fire(k, ""));  // ของคลิปที่แล้วต้องไม่ค้างในหน้าแบบละเอียด (เดิมลิงก์เก่าติดไปกับคลิปถัดไปโดยมองไม่เห็น)
 }
 
 // ───────── รายการงาน ─────────
@@ -645,10 +647,11 @@ function rlPaint(keep) {
     ${rl.items.length || JSON.parse(rl.was).length ? "" : `<button type="button" class="nxMain" data-k="auto"${w ? " disabled" : ""}>${w && rl.go ? h(rl.st.message || "กำลังทำ") : "หาเสียงจริงให้เอง"}</button><div class="nxHint" role="status" style="margin-top:8px">${rl.st?.op === "auto" && rl.st.status === "done" ? h(rl.st.message) : "AI อ่านบท หาคลิปที่มีเสียงนั้นจริง แล้วแทรกให้ ราว 1 ถึง 3 นาที"}</div>`}
     <div class="rlLb">${rl.items.length ? "เพิ่มเสียงอีกจุด" : "หรือเลือกคลิปเอง"}</div>
     ${rl.srcs.map(x => `<button type="button" class="rlSrc" data-src="${x.src}" aria-pressed="${!rl.url && x.src === rl.src}">${h(x.title)}</button>`).join("")}
-    <input type="url" id="rlUrl" inputmode="url" autocomplete="off" placeholder="${rl.srcs.length ? "หรือวางลิงก์อื่น" : "วางลิงก์คลิป"}" value="${h(rl.url)}">
+    <input type="text" id="rlUrl" inputmode="url" autocomplete="off" placeholder="${rl.srcs.length ? "หรือวางลิงก์อื่น" : "วางลิงก์คลิป"}" value="${h(rl.url)}">
     <input type="text" id="rlWant" maxlength="80" placeholder="อยากได้เสียงอะไร เช่น เสียงคำราม" value="${h(rl.want)}">
     <button type="button" class="nxLine" data-k="find"${w ? " disabled" : ""}>หาเสียงในคลิปนี้</button>
     ${w && !(rl.go && !rl.items.length) ? `<div class="nxHint" role="status">${h(rl.st.message || "กำลังทำ")}</div>` : F ? F.items.length ? `<div class="rlLb">ช่วงที่น่าจะใช่ แตะเพื่อฟัง</div><div class="rlFx">${F.items.map((x, i) => `<button type="button" data-f="${i}"><b>${rlFmt(x.s)}</b><small>${x.len.toFixed(1)} วิ</small></button>`).join("")}</div>` : `<div class="nxHint">ไม่เจอช่วงเสียงที่ใช้ได้ในคลิปนี้</div>` : ""}
+    ${!w && rl.more?.length ? `<button type="button" class="nxLine" data-k="next" style="margin-top:8px">หาในลิงก์ถัดไป (เหลือ ${rl.more.length})</button>` : ""}
     </div>${dirty || w && rl.go && rl.items.length ? `<div class="rlBot"><button type="button" class="nxMain" data-k="go"${w ? " disabled" : ""}>${w ? h(rl.st.message || "กำลังทำ") : "ใส่ลงคลิป"}</button><div class="nxHint">ราว 1 นาที เสียงพากย์เดิม ไม่เสียเครดิต</div></div>` : ""}`;
   q(".rlMid", R).scrollTop = y;
 }
@@ -677,6 +680,8 @@ async function rlTap(e) {
   if (D.n) { const v = +D.v; o[D.n] = +(D.n === "s" ? Math.max(0, o.s + v) : Math.min(8, Math.max(.8, o.len + v))).toFixed(2); return rlPaint(true); }
   if (D.g) { if (D.g === "cx") { if (D.v === "") delete o.cx; else o.cx = +D.v; } else if (D.g === "pic") o.pic = D.v === "1"; else o[D.g] = +D.v; return rlPaint(true); }
   const post = async (body, go) => { try { await jpost(`/api/jobs/${rl.id}/real`, body); rl.st = {status: "working", message: go && rl.items.length ? "เริ่มแทรกเสียง" : "กำลังหาเสียง"}; rl.go = go; rlPaint(); rlWatch(); } catch (er) { alert(er.message); } };
+  if (D.k === "next") { rl.url = rl.more.shift(); return post({op: "find", url: rl.url, want: rl.want}, false); }
+  if (D.k === "find" && rl.url.trim()) { const L = linkList(rl.url); if (!L.length) return alert("ยังไม่เจอลิงก์ในช่องนี้ ลองวางใหม่อีกครั้ง"); rl.url = L[0]; rl.more = L.slice(1); }  // วางมาหลายลิงก์ → หาทีละลิงก์ ลิงก์ถัดไปรอในช่องให้เลย
   if (D.k === "find") return post(rl.url.trim() ? {op: "find", url: rl.url.trim(), want: rl.want} : {op: "find", src: rl.src, want: rl.want}, false);
   if (D.k === "go") return post({op: "apply", items: rl.items}, true);
   if (D.k === "auto") return post({op: "auto"}, true);
@@ -904,7 +909,7 @@ function wire() {
   document.addEventListener("click", e => { if (e.target.closest("[data-back]")) back(); const j = e.target.closest(".nxJob"); if (j) { location.hash = j.dataset.id; openJob(j.dataset.id); } });
   q("#nxShade").onclick = e => { if (e.target.id === "nxShade") { NX.shut ? NX.shut() : sheetClose(); NX.shut = null; if (view === "nxHome") homePaint(); } };
   addEventListener("keydown", e => { if (e.key === "Escape" && q("#nxShade").classList.contains("on")) q("#nxShade").click(); });
-  q("#nxText").oninput = () => { force = ""; if (!chk.busy) { chk.note = ""; chk.was = null; } homePaint(); }; q("#nxText").onfocus = homePaint; q("#nxText").onblur = () => setTimeout(homePaint, 180);
+  q("#nxText").oninput = e => { const t = e.target, v = t.value; if (/https?:/i.test(v) && /[^\s=]https?:\/\//i.test(v)) { const g = unglue(v); if (g !== v) { const p = t.selectionStart + g.length - v.length; t.value = g; t.setSelectionRange(p, p); } } force = ""; if (!chk.busy) { chk.note = ""; chk.was = null; } homePaint(); }; q("#nxText").onfocus = homePaint; q("#nxText").onblur = () => setTimeout(homePaint, 180);
   q("#nxChk").onclick = chkGo;
   document.addEventListener("click", e => { const b = on && e.target.closest?.(".thOpen"); if (b) { e.stopPropagation(); e.preventDefault(); coverSheet(job?.id || ""); } }, true);
   q("#nxSay").onclick = e => { const a = e.target.dataset.alt; if (a) { force = a; homePaint(); } };

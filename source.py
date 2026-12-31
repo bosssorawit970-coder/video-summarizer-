@@ -18,9 +18,38 @@ REDDIT_UA = "sarupclip/1.0 (personal short-video maker; reads public posts)"
 MAX_TEXT = 7000
 
 
+_HOSTS = r"(?:youtube\.com|youtu\.be|tiktok\.com|facebook\.com|fb\.watch|instagram\.com|vimeo\.com|dailymotion\.com|bilibili\.com|x\.com|twitter\.com|twitch\.tv)"
+
+
+def unglue(text: str) -> str:
+    """🔗 ลิงก์ที่วางติดกัน (มือถือวางลิงก์ที่ 2 ต่อท้ายลิงก์แรกเลย) → คนละบรรทัด · ลิงก์คลิปที่ไม่มี https:// นำหน้า → เติมให้
+    ลิงก์ที่มีลิงก์อื่นอยู่ข้างในจริงๆ (…?url=https://… · web.archive.org/…/https://…) ไม่ตัด"""
+    t = re.sub(r"[\u200b-\u200f\u2060\ufeff]", "", str(text or ""))
+    t = re.sub(r"(?<![\w/.:@=&?%-])((?:www\.|m\.|vt\.|vm\.)?" + _HOSTS + r"/[\w@?-])", r"https://\1", t, flags=re.I)
+    out, last = [], 0
+    for m in re.finditer(r"(?<=\S)https?://", t, re.I):
+        w = re.search(r"\S*$", t[last:m.start()])[0]
+        if t[m.start() - 1] == "=" or re.search(r"https?://web\.archive\.org/", w, re.I):
+            continue
+        out.append(t[last:m.start()])
+        last = m.start()
+    return "\n".join(out + [t[last:]])
+
+
+def links(text: str, n: int = 5) -> list[str]:
+    """ลิงก์ทั้งหมดในข้อความ (ตัดวงเล็บ/จุลภาคท้ายลิงก์ · ลิงก์คลิปตัดคำไทยที่ติดท้าย · ไม่เอาซ้ำ)"""
+    got = []
+    for u in re.findall(r"https?://[^\s<>\"']+", unglue(text), re.I):
+        u = u.rstrip(").,];")
+        if re.match(r"https?://(?:[\w-]+\.)*" + _HOSTS + "/", u, re.I):
+            u = re.sub(r"[\u0e00-\u0e7f].*$", "", u)
+        if len(u) > 10 and u not in got:
+            got.append(u)
+    return got[:n]
+
+
 def find_url(text: str) -> str:
-    m = re.search(r"https?://[^\s<>\"']+", text or "")
-    return m.group(0).rstrip(").,]") if m else ""
+    return (links(text, 1) or [""])[0]
 
 
 def _get(url: str, ua: str = BROWSER_UA, accept: str = "text/html,application/json;q=0.9,*/*;q=0.8",

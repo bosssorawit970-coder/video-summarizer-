@@ -181,7 +181,8 @@ body.nx #s-upload{background:none;padding:4px 0 0}
 body.nx #s-upload #modeHint{margin:0 0 14px!important;font-size:14px;line-height:1.55}
 body.nx #s-upload .upMain>*,body.nx #s-upload #quickSet,body.nx #s-upload #postPanel,body.nx #s-upload #statsPanel{background:#fff;border:0;border-radius:18px;padding:14px 16px;margin:0 0 12px;box-shadow:none}
 body.nx #s-upload .upMain>*>h2:first-child{margin-top:0}
-body.nx #s-upload .urlrow{flex-wrap:nowrap!important;align-items:stretch}body.nx #s-upload .urlrow>button{width:auto;flex:none}
+body.nx #s-upload .urlrow:not(.mrow){flex-wrap:nowrap!important;align-items:stretch}body.nx #s-upload .urlrow:not(.mrow)>button{width:auto;flex:none}
+body.nx #s-upload .goBar{margin-left:0;margin-right:0;border-radius:18px 18px 0 0}
 body.nx #s-upload #url{min-height:78px!important}
 body.nx .seg label{padding:11px 13px;min-height:46px;box-sizing:border-box;line-height:1.4}
 body.nx .seg label>input{flex:none;width:18px;height:18px;margin:0}

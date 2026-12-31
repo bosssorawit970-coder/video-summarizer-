@@ -9,6 +9,7 @@
 + find_list(): อนิเมะ/ซีรีส์ที่บอสไม่ได้แปะเพลย์ลิสต์ → หาเพลย์ลิสต์ตอนเต็มจากช่องทางการเอง"""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
@@ -356,8 +357,8 @@ def find(b: dict, pl: list[dict], solo: list[str], cap: float = 80) -> dict[str,
     order: dict[str, dict] = {}
     for u in solo:  # ลิงก์ที่บอสส่งมาเอง = ใช้ได้กับทุกช่วง
         m = re.search(r"(?:v=|youtu\.be/|shorts/|live/)([\w-]{11})", u)
-        if m:
-            order[m[1]] = {"id": m[1], "title": "ลิงก์ของบอส", "ch": "", "dur": 600.0, "mine": True, "parts": list(range(len(pl)))}
+        v = m[1] if m and re.search(r"youtu\.?be", u, re.I) else "x_" + hashlib.sha1(u.encode()).hexdigest()[:14]  # TikTok/Facebook/IG ก็ใช้ได้ (เดิมข้ามเงียบๆ)
+        order[v] = {"id": v, "url": u, "title": "ลิงก์ของบอส", "ch": "", "dur": 600.0, "mine": True, "parts": list(range(len(pl)))}
     mins = 0.0
     for r in range(4):  # คลิปอันดับแรกของทุกช่วงก่อน
         for k in range(len(pl)):
@@ -854,7 +855,7 @@ def _sec(v) -> float:
 def events(b: dict, num: dict[int, dict], cap: float = 95, keep: Path | None = None) -> dict[int, list[tuple[float, float, str]]]:
     """Gemini เปิดดูคลิปจากลิงก์ YouTube โดยตรง (ไม่ต้องอัปโหลด) → สารบัญว่านาทีไหนเกิดอะไร · รู้ว่าลูกไหนประตูที่เท่าไร ซึ่งดูภาพนิ่งอย่างเดียวไม่รู้"""
     t0 = time.time()
-    use = [n for n, v in num.items() if 40 <= v["dur"] <= 1500][:18]
+    use = [n for n, v in num.items() if 40 <= v["dur"] <= 1500 and not str(v.get("id")).startswith("x_")][:18]  # Gemini เปิดดูเองได้เฉพาะ YouTube
 
     def one(n: int):
         if cap - (time.time() - t0) < 12:
@@ -1008,7 +1009,7 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     evx = ThreadPoolExecutor(1)  # ดูสารบัญเหตุการณ์คู่ไปกับการโหลด
     evf = evx.submit(events, b, num, 95, d / "any_ev")
     evx.shutdown(wait=False)
-    vids = EP.download([(n, v["id"]) for n, v in num.items()], store, wk / "dl", lambda p, m: say(14 + p * .2, "🌍 " + m.replace("ตอน", "คลิป")), min(260, left() * .4), look)
+    vids = EP.download([(n, v["id"]) for n, v in num.items()], store, wk / "dl", lambda p, m: say(14 + p * .2, "🌍 " + m.replace("ตอน", "คลิป")), min(260, left() * .4), look, {v["id"]: v["url"] for v in num.values() if v.get("url")})
     lap("load", t)
     if len(vids) < 2:
         kx.shutdown(wait=False, cancel_futures=True)

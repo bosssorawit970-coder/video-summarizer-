@@ -63,18 +63,21 @@ _nvenc_fail = 0
 def run(cmd: list[str], cwd: str | Path | None = None, timeout: float | None = None) -> str:
     """timeout = เพดานเวลา (วินาที) เกินแล้วหยุดและแจ้งผิดพลาด (ไม่ค้างเป็นชั่วโมง)"""
     global _nvenc_fail
-    nv = _to_nvenc(cmd) if _nvenc_fail < 3 else None
+    nv, gone = _to_nvenc(cmd) if _nvenc_fail < 3 else None, False
     try:
         if nv:
             p = subprocess.run(nv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
             if p.returncode == 0:
+                _nvenc_fail = 0
                 return p.stdout
-            _nvenc_fail += 1  # การ์ดจอเข้ารหัสไม่ได้ → ใช้ CPU (พลาด 3 ครั้งเลิกใช้การ์ดจอ)
+            gone = True  # การ์ดจอเข้ารหัสไม่ได้ → ใช้ CPU
             print("เข้ารหัสด้วยการ์ดจอไม่ได้ ใช้ CPU แทน:", p.stderr.strip().splitlines()[-1:] if p.stderr else "")
         p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"ใช้เวลานานเกินเพดาน {int(timeout or 0) // 60} นาที — หยุดไว้ก่อน (ลองใหม่อีกครั้ง หรือส่งรายงานให้ Claude)")
+    if gone and p.returncode == 0:  # CPU ทำได้แต่การ์ดจอทำไม่ได้ = ปัญหาที่การ์ดจอจริง · พลาด 3 ครั้งติดเลิกใช้ (เดิมไฟล์/โฟลเดอร์หายก็นับ → ทั้งวันทำด้วย CPU ช้าลง)
+        _nvenc_fail += 1
     if p.returncode != 0:
         tail = "\n".join(p.stderr.strip().splitlines()[-15:])
         raise RuntimeError(f"คำสั่ง {cmd[0]} ล้มเหลว:\n{tail}")

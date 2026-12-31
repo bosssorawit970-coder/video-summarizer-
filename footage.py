@@ -413,7 +413,7 @@ def same_once(urls: list[str]) -> list[str]:
     out, seen = [], set()
     for u in urls:
         m = re.search(r"(?:[?&]v=|youtu\.be/|/shorts/)([\w-]{11})", u)
-        k = m.group(1) if m else u
+        k = m.group(1) if m and re.search(r"youtu\.?be", u, re.I) else u  # Facebook ก็มี ?v= แต่คนละแบบ
         if k not in seen:
             seen.add(k)
             out.append(u)
@@ -485,6 +485,9 @@ def expand(urls: list[str], minutes: float = 1.0, title: str = "", lines: list[s
 FETCH_CAP = 420.0  # ⏱ โหลดคลิปประกอบรวมกันไม่เกินนี้ — ที่โหลดไม่ทันข้ามไป
 
 
+FAILED: dict[str, str] = {}  # ลิงก์ → เหตุผลที่โหลดไม่ได้ (รอบล่าสุด) ไว้บอกบอสว่าลิงก์ไหนไม่ได้ใช้
+
+
 def fetch(urls: list[str], outdir: Path, progress=lambda p, m: None, cap: float = 0) -> list[Path]:
     """ดาวน์โหลดลิงก์ทั้งหมด (≤720p) พร้อมกันทีละ 3 → ไฟล์ src_1.mp4, src_2.mp4 …"""
     from concurrent.futures import ThreadPoolExecutor, wait
@@ -494,6 +497,7 @@ def fetch(urls: list[str], outdir: Path, progress=lambda p, m: None, cap: float 
     def one(k: int, u: str) -> Path | None:
         dst = outdir / f"src_{k}.mp4"
         mark = dst.with_suffix(".url")  # ไฟล์เก่าของลิงก์อื่น → โหลดใหม่ (เดิมเปลี่ยนลิงก์แล้วยังได้คลิปเก่า)
+        FAILED.pop(u, None)
         if dst.exists() and dst.stat().st_size > 0 and (not mark.exists() or mark.read_text(encoding="utf-8") == u):
             return dst
         tmp = outdir / f"dl_{k}"
@@ -511,7 +515,7 @@ def fetch(urls: list[str], outdir: Path, progress=lambda p, m: None, cap: float 
             return dst
         except Exception as e:
             print(f"โหลดลิงก์ที่ {k} ไม่ได้:", str(e)[:200])
-            P.TTS_NOTES.append(f"โหลดลิงก์คลิปที่ {k} ไม่ได้: {str(e)[:120]}")
+            FAILED[u] = str(e)
             return None
         finally:
             pct[k - 1] = 100
@@ -521,7 +525,8 @@ def fetch(urls: list[str], outdir: Path, progress=lambda p, m: None, cap: float 
     wait(fs, timeout=cap or FETCH_CAP)
     late = sum(not f.done() for f in fs)
     if late:
-        print(f"⏱ โหลดคลิปประกอบเกิน {FETCH_CAP / 60:.0f} นาที — ข้าม {late} คลิป")
+        print(f"⏱ โหลดคลิปประกอบเกิน {(cap or FETCH_CAP) / 60:.0f} นาที — ข้าม {late} คลิป")
+        FAILED.update({u: "โหลดนานเกินเวลา" for u, f in zip(urls, fs) if not f.done()})
     ex.shutdown(wait=False, cancel_futures=True)
     return [r for f in fs if f.done() and not f.cancelled() and (r := f.result())]
 

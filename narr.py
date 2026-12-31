@@ -100,6 +100,8 @@ class Heard:
             return json.loads(q.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pass
+        if str(v).startswith("x_"):  # ลิงก์ที่ไม่ใช่ YouTube: ไม่มีซับออนไลน์ให้อ่าน → ถอดเสียงจากไฟล์แทน
+            return []
         try:
             r = _online(v)
         except Exception as e:

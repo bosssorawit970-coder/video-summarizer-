@@ -2726,8 +2726,7 @@ async def cutcc_export(req: Request):
 
 
 def _urls(text: str, n: int = 5) -> list[str]:
-    import re as _re
-    return list(dict.fromkeys(_re.findall(r"https?://\S+", text or "")))[:n]
+    return SRC.links(text, n)
 
 
 def story_footage(plan: dict, d: Path, urls: list[str], auto: bool, prog, skip=lambda x: False) -> tuple[int, str]:
@@ -2738,15 +2737,105 @@ def story_footage(plan: dict, d: Path, urls: list[str], auto: bool, prog, skip=l
     full = all(skip(x) for x in plan["scenes"])
     if full and not urls:
         return 0, "🎬 ทุกฉากใช้รูป/คลิปของบอสอยู่แล้ว"
+    for x in plan["scenes"]:
+        x.pop("_lk", None)
     n, msg = (0, "") if full else _story_footage(plan, d, urls, auto, prog, skip)
-    if not urls or any(str(x.get("img") or "").startswith("foot_") and x.get("_mine") for x in plan["scenes"]):
+    if not urls:
         return n, msg
+    if any(str(x.get("img") or "").startswith("foot_") and x.get("_mine") for x in plan["scenes"]):
+        n += (more := _more_links(plan, d, urls, prog))
+        return n, " · ".join(x for x in (msg, f"🎬 ใส่คลิปจากลิงก์อื่นของบอสเพิ่ม {more} ฉาก" if more else "", _link_note(plan, d, urls)) if x)
+    if not full and not _link_files(d, urls):  # โหลดไม่ได้สักลิงก์ ไม่ต้องเสียเวลาโหลดซ้ำอีกรอบ
+        return n, " · ".join(x for x in (msg if n else "", _link_note(plan, d, urls)) if x) or msg
     was, FT.LOOSE[0] = FT.LOOSE[0], True  # บอสเลือกคลิปนี้เอง ไม่คัดทิ้งเพราะมีโลโก้/ซับ
     try:
         k, m2 = _story_footage(plan, d, urls, False, prog, lambda x: bool(x.get("footage")), most=1 if len(plan["scenes"]) < 8 else 2)
     finally:
         FT.LOOSE[0] = was
-    return n + k, (f"🎬 ใส่คลิปจากลิงก์ของบอส {k} ฉาก (รูปเดิมของฉากนั้นยังเลือกกลับได้)" + (f" · {msg}" if n else "")) if k else (msg or m2)
+    if k:
+        k += _more_links(plan, d, urls, prog)
+        m2 = f"🎬 ใส่คลิปจากลิงก์ของบอส {k} ฉาก (รูปเดิมของฉากนั้นยังเลือกกลับได้)" + (f" · {msg}" if n else "")
+    else:
+        m2 = msg or m2
+    return n + k, " · ".join(x for x in (m2, _link_note(plan, d, urls)) if x)
+
+
+def _link_files(d: Path, urls: list[str]) -> dict[int, Path]:
+    """{ลิงก์ที่ (นับจาก 1): ไฟล์ที่โหลดได้}"""
+    out = {}
+    for k, u in enumerate(urls[:6], 1):
+        f = d / "footage" / f"src_{k}.mp4"
+        m = f.with_suffix(".url")
+        if f.is_file() and f.stat().st_size and (not m.is_file() or m.read_text(encoding="utf-8") == u):
+            out[k] = f
+    return out
+
+
+def _more_links(plan: dict, d: Path, urls: list[str], prog, cap: float = 60) -> int:
+    """🔗 วางหลายลิงก์: ลิงก์ที่ยังไม่ได้ใช้ → หาฉากที่ตรงที่สุดให้ลิงก์ละ 1 ฉาก (AI ดูแล้วไม่ตรง = ไม่ใส่) · แตะไม่เกินครึ่งคลิป
+    ⏱ เฉพาะงานที่มีลิงก์เหลือ: ลิงก์ละ ~5-20 วิ เพดาน 60 วิ + ให้ Gemini ตรวจรอบเดียวไม่เกิน 60 วิ"""
+    import footage as FT
+    import smart as SM
+    sc, sd = plan["scenes"], d / "scenes"
+    left = {k: f for k, f in _link_files(d, urls).items() if k not in {x.get("_lk") for x in sc}}
+    if not left or not SM.ready():
+        return 0
+    free = [i for i, x in enumerate(sc) if not x.get("footage")]
+    room = max(1, len(sc) // 2) - (len(sc) - len(free))
+    t0, got, work, was = time.time(), {}, _work(d, "work_foot"), FT.LOOSE[0]
+    FT.LOOSE[0] = True  # บอสเลือกคลิปนี้เอง ไม่คัดทิ้งเพราะมีโลโก้/ซับ
+    try:
+        for k, f in left.items():
+            fr = [i for i in free if i not in got]
+            if not fr or len(got) >= room or time.time() - t0 > cap:
+                break
+            prog(92, f"หาฉากที่ตรงกับลิงก์ที่ {k}")
+            ln = [max(2.0, len(sc[i].get("narration", "")) / 11 + 1.5) for i in fr]
+            try:
+                m = FT.smart_match([ST.search_terms(sc[i]) for i in fr], ln, [f], work)
+            except Exception as e:
+                print(f"🔗 ดูคลิปจากลิงก์ที่ {k} ไม่ได้:", str(e)[-120:])
+                continue
+            if m:
+                q, r = max(m.items(), key=lambda x: float(x[1].get("score") or 0))
+                got[fr[q]] = {**r, "_k": k, "_ln": ln[q]}
+        if got:
+            prog(95, "🤖 Gemini เช็กว่าวิดีโอที่เลือกตรงฉากจริง")
+            got = FT.verify_matches(got, [x.get("narration", "") for x in sc], work / "verify", topic=plan.get("title", ""))
+        n = 0
+        for i, r in got.items():
+            out, x = sd / f"foot_{i:03}.mp4", sc[i]
+            try:
+                FT.cut_at(r["video"], r["start"], max(r["_ln"], r["len"]), out)
+            except Exception as e:
+                print(f"ตัดวิดีโอฉาก {i + 1} ไม่ได้:", str(e)[-150:])
+                continue
+            x.update(img=out.name, options=[out.name] + [o for o in x.get("options") or [] if o != out.name], img_locked=True, ref_direct=True, footage=True, _mine=True, _lk=r["_k"])
+            n += 1
+        print(f"⏱ 🔗 ลิงก์ที่ยังไม่ได้ใช้ {len(left)} ลิงก์ ใส่เพิ่มได้ {n} ฉาก · {time.time() - t0:.0f} วิ")
+        return n
+    finally:
+        FT.LOOSE[0] = was
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _why_short(s: str) -> str:
+    return re.split(r"\n| ลองใหม่| — |\(รายละเอียด", str(s))[0].replace("·", ",").strip()[:60]
+
+
+def _link_note(plan: dict | None, d: Path, urls: list[str]) -> str:
+    """บอกบอสว่าลิงก์ไหนไม่ได้ใช้ เพราะอะไร (เดิมโหลดไม่ได้แล้วเงียบ เหมือนใส่ได้ลิงก์เดียว)"""
+    import footage as FT
+    used = {x.get("_lk") for x in plan["scenes"]} if plan else set()
+    have, out, idle = _link_files(d, urls) if plan else {}, [], []
+    for k, u in enumerate(urls[:6], 1):
+        if u in FT.FAILED:
+            out.append(f"🎬 ลิงก์{f'ที่ {k} ' if len(urls) > 1 else 'ที่วาง'}โหลดไม่ได้ ({_why_short(FT.FAILED[u])})")
+        elif k in have and k not in used and used - {None}:
+            idle.append(str(k))
+    if idle:
+        out.append(f"🎬 ลิงก์ที่ {', '.join(idle)} ไม่มีฉากที่ตรงพอ เลยไม่ได้ใช้")
+    return " · ".join(out)
 
 
 def _story_footage(plan: dict, d: Path, urls: list[str], auto: bool, prog, skip=lambda x: False, most: int = 0) -> tuple[int, str]:
@@ -2811,7 +2900,7 @@ def _story_footage(plan: dict, d: Path, urls: list[str], auto: bool, prog, skip=
             if most:  # ลิงก์ของบอส: AI ไม่ยืนยันสักฉาก → ใช้ฉากที่คะแนนสูงสุดฉากเดียว
                 m0 = dict(sorted((m0 or raw_).items(), key=lambda q: -float(q[1].get("score") or 0))[:most if m0 else 1])
             if not m0:
-                return 0, "🎬 คลิปที่หาได้ติดซับ/โลโก้หรือไม่ตรงฉาก (ค้นแล้ว 2 รอบ) — ใช้ภาพแทน"
+                return 0, "🎬 คลิปที่หาได้ติดซับ/โลโก้หรือไม่ตรงฉาก" + (" (ค้นแล้ว 2 รอบ)" if auto else "") + " — ใช้ภาพแทน"
         except Exception as e:
             print("การ์ดจอจับคู่วิดีโอไม่ได้ ใช้ Gemini:", str(e)[-200:])
             m0 = None
@@ -2837,7 +2926,9 @@ def _story_footage(plan: dict, d: Path, urls: list[str], auto: bool, prog, skip=
             print(f"ตัดวิดีโอฉาก {i + 1} ไม่ได้:", e)
             continue
         opts = [o_ for o_ in (x.get("options") or []) if o_ != out.name]
-        x.update(img=out.name, options=[out.name] + opts, img_locked=True, ref_direct=True, footage=True, _mine=Path(r["video"]).stem in {f"src_{q + 1}" for q in range(nm_)})
+        x.update(img=out.name, options=[out.name] + opts, img_locked=True, ref_direct=True, footage=True, _mine=Path(r["video"]).stem in {f"src_{q + 1}" for q in range(nm_)} and Path(r["video"]).parent.name == "footage")
+        if x["_mine"]:
+            x["_lk"] = int(Path(r["video"]).stem[4:])
         n += 1
     shutil.rmtree(work, ignore_errors=True)
     tag = " (🧠 การ์ดจอเลือก)" if how == "smart" else ""
@@ -3366,6 +3457,8 @@ def do_footage(jid: str, o: dict) -> None:
     def prog(pct, msg):
         save(jid, foot={"status": "working", "progress": round(pct), "message": msg})
     FT.LOOSE[0] = bool(o.get("loose"))  # บอสสั่งเองว่าไม่ซีเรียสโลโก้/ซับ (เฉพาะรอบนี้)
+    for u in o.get("urls") or []:
+        FT.FAILED.pop(u, None)
     try:
         if not o.get("only") and not o.get("replace") and _ep_footage(jid, list(o["urls"]), prog):
             return
@@ -3498,6 +3591,11 @@ def do_footage(jid: str, o: dict) -> None:
         save(jid, foot={"status": "error", "progress": 0, "message": P.error_text(e)})
     finally:
         FT.LOOSE[0] = False
+        note, ft = _link_note(None, d, list(o.get("urls") or [])), (jobs.get(jid) or {}).get("foot") or {}
+        if note and ft.get("status") == "done":  # 🔗 ลิงก์ที่โหลดไม่ได้ ต้องบอก ไม่เงียบ
+            t = note.replace("🎬 ", "").replace(" · ", ", ")
+            old = [x for x in str(jobs[jid].get("warn") or "").split(" · ") if x and not x.startswith("🔗")]
+            save(jid, foot={**ft, "message": f"{ft.get('message') or ''} · {t}"}, warn=" · ".join([*old, "🔗 " + t]))
 
 
 async def footage_export(req: Request):
@@ -4994,10 +5092,10 @@ async def real_api(req: Request):
         return JSONResponse({"error": "กำลังทำงานอยู่ รอสักครู่"}, status_code=409)
     b = await req.json()
     if b.get("op") == "find":
-        src, url = str(b.get("src") or ""), str(b.get("url") or "").strip()
+        src, url = str(b.get("src") or ""), (_urls(str(b.get("url") or ""), 1) or [""])[0]  # แชร์จาก TikTok มีข้อความปนมาด้วย
         if src and src not in {x["src"] for x in _real_srcs(d)}:
             return JSONResponse({"error": "ไม่พบคลิปนี้"}, status_code=404)
-        if not src and not re.match(r"https?://\S+$", url):
+        if not src and not url:
             return JSONResponse({"error": "วางลิงก์คลิปก่อน"}, status_code=400)
         save(jid, realst={"status": "working", "message": "เริ่มหาเสียง"})
         threading.Thread(target=do_real_find, args=(jid, src, url, str(b.get("want") or "").strip()[:80]), daemon=True).start()
@@ -5740,7 +5838,9 @@ def job_opts(form) -> dict:
         # 🎬 ลิงก์คลิป (ช่องลิงก์คลิปต้นฉบับ + ลิงก์ YouTube/TikTok ที่วางปนในบท) = ฟุตเทจประกอบ ไม่ใช่บทความให้อ่าน
         foot = _urls(str(form.get("foot_urls") or ""))
         vid_re = r"https?://(?:www\.|m\.)?(?:youtube\.com|youtu\.be|tiktok\.com|vt\.tiktok\.com|vimeo\.com|dailymotion\.com|bilibili\.com|(?:facebook\.com|fb\.watch)/\S*(?:watch|reel|videos)|instagram\.com/(?:reel|p)/)\S*"
-        in_text = re.findall(vid_re, opts["text"])
+        if re.search(r"https?://|youtu\.?be|tiktok\.com", opts["text"]):
+            opts["text"] = SRC.unglue(opts["text"])  # ลิงก์ที่วางติดกันในบท → แยกเป็นคนละลิงก์
+        in_text = SRC.links("\n".join(re.findall(vid_re, opts["text"])))
         rest = re.sub(vid_re, " ", opts["text"]).strip()
         if in_text and len(rest) >= 10:
             foot += [u for u in in_text if u not in foot]
@@ -5996,10 +6096,10 @@ async def create_job(req: Request):
             opts["ref_only"] = opts["ref_use"] == "direct" and _bool(form.get("ref_only"), False)
         return JSONResponse({"id": new_job(name, "", None, opts)})
     if url:
-        m = re.search(r"https?://\S+", url)  # รองรับข้อความที่แชร์มาแล้วมีลิงก์ปนอยู่
-        if not m:
+        got_ = _urls(url, 1)  # รองรับข้อความที่แชร์มาแล้วมีลิงก์ปนอยู่
+        if not got_:
             return JSONResponse({"error": "ลิงก์ไม่ถูกต้อง ต้องขึ้นต้นด้วย https://"}, status_code=400)
-        url, name = m.group(0), "กำลังดาวน์โหลด…"
+        url, name = got_[0], "กำลังดาวน์โหลด…"
     elif uid:
         name = str(form.get("filename") or "video.mp4")
         part = _upload_part(uid)
@@ -6043,7 +6143,7 @@ def _topic_batch(form, topics: list[str]) -> str:
 
 async def create_batch(req: Request):
     form = await req.form()
-    urls = re.findall(r"https?://\S+", str(form.get("urls") or ""))
+    urls = _urls(str(form.get("urls") or ""), 40)
     uids = [u for u in str(form.get("upload_ids") or "").split(",") if u]
     names = str(form.get("filenames") or "").split("\n")
     items = [(u, None, "กำลังดาวน์โหลด…") for u in urls]
@@ -6396,11 +6496,10 @@ async def source_video(req: Request):
     if err:
         return err
     prev = job_dir(j["id"]) / "preview.mp4"
-    if j.get("multi") and j.get("source"):
-        return FileResponse(_resolve(j["source"]))
     if not j.get("source"):
         return JSONResponse({"error": "ยังดาวน์โหลดไม่เสร็จ"}, status_code=404)
-    return FileResponse(prev if prev.exists() else job_dir(j["id"]) / j["source"])
+    f = _resolve(j["source"]) if j.get("multi") else prev if prev.exists() else job_dir(j["id"]) / j["source"]
+    return FileResponse(f) if f.is_file() else JSONResponse({"error": "ไฟล์ต้นฉบับถูกล้างไปแล้ว"}, status_code=404)  # ล้างไฟล์เก่าอัตโนมัติ
 
 
 async def output_video(req: Request):
@@ -6711,14 +6810,18 @@ async def preview_voice(req: Request):
     for old in out.parent.glob("*.mp3"):
         if time.time() - old.stat().st_mtime > 600:
             old.unlink(missing_ok=True)
-    P.TTS_NOTES.clear()
+    had = list(P.TTS_NOTES)
+    if not _busy():
+        P.TTS_NOTES.clear()
+        had = []
     if not any((x.get("status") not in ("done", "error")) for x in list(jobs.values())):
         V.reset()  # ลองเสียงที่เคยหมดเครดิตใหม่ (ไม่ทำระหว่างมีงาน กันเสียงสลับกลางคลิป)
     try:
         await asyncio.to_thread(P.tts, text[:200], out, voice, int(_num(body.get("rate"), 0)), tone)
     except Exception as e:
         return JSONResponse({"error": P.error_text(e)}, status_code=500)
-    return JSONResponse({"url": f"/api/voice-preview/{out.name}", "warn": " • ".join(P.TTS_NOTES)})
+    new = [x for x in P.TTS_NOTES if x not in had]  # มีคลิปกำลังทำอยู่: หมายเหตุของคลิปนั้นต้องไม่หาย/ไม่ปนมาที่นี่
+    return JSONResponse({"url": f"/api/voice-preview/{out.name}", "warn": " • ".join(new)})
 
 
 async def voice_preview_file(req: Request):
@@ -7703,7 +7806,6 @@ def _quiet_resets() -> None:
 from contextlib import asynccontextmanager
 
 
-@asynccontextmanager
 def _get_depth() -> None:
     """🧊 โหลดตัวเสริมภาพมีมิติครั้งเดียว (~100 MB) เบื้องหลัง · มีแล้ว/ปิดไว้/ไม่มีการ์ดจอ = ไม่โหลด"""
     time.sleep(25)
@@ -7715,6 +7817,7 @@ def _get_depth() -> None:
         print("โหลดตัวเสริมภาพมีมิติไม่ได้:", str(e)[-120:])
 
 
+@asynccontextmanager
 async def _lifespan(_app):
     try:
         _quiet_resets()
@@ -7979,7 +8082,6 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT") or 8000)
     if not Path("/content").exists():  # คอมของบอส (ไม่ใช่ Colab)
         LOCAL_FREE[0] = True
-        threading.Thread(target=_keep_awake, daemon=True).start()
         if (os.environ.get("PHONE_LINK") or "1").strip() not in ("0", "no", "off"):  # 📱 ใช้จากมือถือได้ทุกที่
             if not APP_PIN:  # ลิงก์มือถือต้องมี PIN กันคนอื่นเข้า → สุ่มให้แล้วจำไว้ใน settings.txt
                 import secrets
