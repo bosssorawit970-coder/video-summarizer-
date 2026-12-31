@@ -2772,7 +2772,7 @@ def _link_files(d: Path, urls: list[str]) -> dict[int, Path]:
 
 
 def _more_links(plan: dict, d: Path, urls: list[str], prog, cap: float = 60) -> int:
-    """🔗 วางหลายลิงก์: ลิงก์ที่ยังไม่ได้ใช้ → หาฉากที่ตรงที่สุดให้ลิงก์ละ 1 ฉาก (AI ดูแล้วไม่ตรง = ไม่ใส่) · แตะไม่เกินครึ่งคลิป
+    """🔗 วางหลายลิงก์: ลิงก์ที่ยังไม่ได้ใช้ → หาฉากที่ตรงที่สุดให้ลิงก์ละ 1 ฉาก (AI ดูแล้วไม่ตรง = ไม่ใส่) · ทับรูปที่มีอยู่ไม่เกินครึ่งคลิป
     ⏱ เฉพาะงานที่มีลิงก์เหลือ: ลิงก์ละ ~5-20 วิ เพดาน 60 วิ + ให้ Gemini ตรวจรอบเดียวไม่เกิน 60 วิ"""
     import footage as FT
     import smart as SM
@@ -2781,13 +2781,15 @@ def _more_links(plan: dict, d: Path, urls: list[str], prog, cap: float = 60) -> 
     if not left or not SM.ready():
         return 0
     free = [i for i, x in enumerate(sc) if not x.get("footage")]
-    room = max(1, len(sc) // 2) - (len(sc) - len(free))
+    mine = lambda i: bool(sc[i].get("img"))  # ฉากที่มีรูปอยู่แล้ว: ทับได้ไม่เกินครึ่งคลิป · ฉากว่าง: ใส่ได้หมด
+    room = max(1, len(sc) // 2) - sum(1 for x in sc if x.get("footage") and len(x.get("options") or []) > 1)
     t0, got, work, was = time.time(), {}, _work(d, "work_foot"), FT.LOOSE[0]
     FT.LOOSE[0] = True  # บอสเลือกคลิปนี้เอง ไม่คัดทิ้งเพราะมีโลโก้/ซับ
     try:
         for k, f in left.items():
-            fr = [i for i in free if i not in got]
-            if not fr or len(got) >= room or time.time() - t0 > cap:
+            full = sum(map(mine, got)) >= room
+            fr = [i for i in free if i not in got and not (full and mine(i))]
+            if not fr or time.time() - t0 > cap:
                 break
             prog(92, f"หาฉากที่ตรงกับลิงก์ที่ {k}")
             ln = [max(2.0, len(sc[i].get("narration", "")) / 11 + 1.5) for i in fr]
