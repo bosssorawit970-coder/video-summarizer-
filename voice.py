@@ -948,6 +948,23 @@ def _unpad(t: str) -> str:
     return t
 
 
+def fixed(t: str) -> str:
+    """คำอ่านที่ใส่เข้าบท → หน้าตาที่ส่งพากย์จริง (ผ่านกฎคำที่บอสเลือกไว้)"""
+    for pat, fix in TH_FIX + TH_FIX_NEW:
+        t = re.sub(pat, fix, t)
+    return re.sub(r"[ \t]{2,}", " ", calm(t)).strip()
+
+
+def ruled(name: str) -> bool:
+    """บอสเคยกำหนดคำอ่านของชื่อนี้ (หรือส่วนหนึ่งของชื่อ) ไว้แล้ว → ไม่ต้องลองอ่าน ไม่ต้องเปลี่ยน"""
+    low = name.lower()
+    if any(k.lower() in low or low in k.lower() for k in pron_mine()) or CHANNEL[0].search(name):
+        return True
+    known = {**PRON_BUILTIN, **_pron_load()}
+    t = _WORD.sub(lambda m: known.get(_wkey(m.group(0))) or known.get(m.group(0).lower().strip(".")) or m.group(0), name)
+    return any(re.search(p, q) for p, _ in TH_FIX + TH_FIX_NEW for q in (name, t, re.sub(r"(?<=[ก-๎])\s+(?=[ก-๎V\d])", "", t)))
+
+
 def speakable(text: str, known: dict | None = None, legacy: bool = False) -> str:
     """แทนคำอังกฤษด้วยคำอ่านไทย · คำที่ไม่รู้คำอ่าน: ตัวพิมพ์ใหญ่ทั้งคำ → ตัวเล็ก (ไม่ให้สะกดทีละตัว)"""
     known = known if known is not None else {**PRON_BUILTIN, **_pron_load()}
@@ -973,6 +990,15 @@ def speakable(text: str, known: dict | None = None, legacy: bool = False) -> str
                 text = re.sub(pat, lambda m, v=v: v, text, flags=re.I)
         elif k in text:
             text = text.replace(k, lock(mine[k]))
+    if not legacy:  # 🗣 ชื่อที่ลองอ่านแล้ว (ทั้งก้อน เช่น Ben 10) — ไม่นับในคีย์แคช เสียงเก่าไม่พากย์ซ้ำ
+        try:
+            import sayname as SN
+            for pat, say in SN.patterns(mine):
+                if re.search(pat, text, flags=re.I):
+                    v = PAD + lock(say) + PAD
+                    text = re.sub(pat, lambda m, v=v: v, text, flags=re.I)
+        except Exception as e:
+            print("ใช้คำอ่านชื่อที่จำไว้ไม่ได้:", str(e)[-120:])
 
     def rep(m):
         w = m.group(0)

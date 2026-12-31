@@ -75,6 +75,7 @@ import motion as MO  # noqa: E402
 import cover as CV  # noqa: E402
 import mascot as MS  # noqa: E402
 import opinion as OPN  # noqa: E402
+import sayname as SAY  # noqa: E402
 import puppet as PUP  # noqa: E402
 import showmatch as SH  # noqa: E402
 import aitools as AT  # noqa: E402
@@ -1713,6 +1714,9 @@ def _make_long_voice(jid: str, prog) -> str:
         raise RuntimeError("บทว่าง")
     t0, wd = time.time(), d / "voice_parts"
     wd.mkdir(exist_ok=True)
+    prog(1, "🗣 เตรียมคำอ่านชื่อ")
+    V.prepare([t for t, _ in ch])
+    tried = SAY.before([t for t, _ in ch], v_, wd, long=True, progress=lambda m: prog(1, m))  # 🗣 ลองอ่านชื่อใหม่ก่อนพากย์ทั้งบท (เพดาน 45 วิ)
     files = P.tts_all([t for t, _ in ch], wd, o["voice"], int(o.get("rate") or 0), o.get("tone") or "natural",
                       lambda p, m: prog(min(2, p / 50), "🗣 " + m), total=100)
     miss = [k for k, f in enumerate(files) if not f or not Path(f).exists()]
@@ -1746,7 +1750,47 @@ def _make_long_voice(jid: str, prog) -> str:
     shutil.rmtree(wd, ignore_errors=True)
     save(jid, source="source.wav")
     print(f"⏱ 🗣 พากย์ทั้งบท {len(ch)} ท่อน {time.time() - t0:.0f} วิ")
+    save(jid, say_tried=tried)
     return "" if not used or used == {o["voice"]} else "เสียงที่เลือกใช้ไม่ได้ตอนนี้ (เครดิต/โควตา) — คลิปนี้ได้เสียงสำรองมาแทน"
+
+
+def _fix_long_voice(jid: str, sh: list[dict], audio: Path) -> str:
+    """🗣 คลิปยาว: ช็อตที่ตัวฟังตรวจจับได้ว่าอ่านเพี้ยน → พากย์ใหม่เฉพาะช็อตนั้น (≤3 ช็อต/300 ตัวอักษร) แทนลงที่เดิม เวลาไม่เลื่อน"""
+    d, o = job_dir(jid), jobs[jid]["opts"]
+    tried, fx, wd = jobs[jid].get("say_tried") or {}, {}, d / "say_fix"
+    try:
+        f = d / "ear.json"
+        its = [{**i, "scene": i["shot"]} for i in (json.loads(f.read_text(encoding="utf-8")).get("items") or []) if i.get("why") == "ear" and i.get("shot") is not None] if f.exists() else []
+        if its:
+            wd.mkdir(exist_ok=True)
+            seg: dict = {}
+            for k in {i["scene"] for i in its}:
+                seg[k] = wd / f"old_{k:03}.wav"
+                P.run(["ffmpeg", "-y", "-hide_banner", "-ss", f"{sh[k]['start']:.3f}", "-to", f"{sh[k]['end']:.3f}", "-i", str(audio), "-ac", "1", "-ar", "44100", str(seg[k])], timeout=60)
+            fx = SAY.after(seg, [x.get("text") or "" for x in sh], its, str(o["voice"]), int(o.get("rate") or 0), wd)
+            reps = []
+            for k, p in fx["files"].items():
+                p = BR.clean_all([p], keep=0.45)[0] if BR.on(jid, o["voice"]) else p
+                a, b = _pitch(seg[k]), _pitch(Path(p))
+                if a and b and .02 < abs(a / b - 1) <= .12:  # โทนเสียงเท่าประโยครอบข้าง
+                    q = wd / f"tone_{k:03}.mp3"
+                    P.run(["ffmpeg", "-y", "-hide_banner", "-i", str(p), "-af", f"aresample=44100,asetrate={round(44100 * a / b)},aresample=44100,atempo={b / a:.5f}", "-c:a", "libmp3lame", "-q:a", "2", str(q)], timeout=60)
+                    p = q
+                reps.append({"a": sh[k]["start"], "b": sh[k]["end"], "path": Path(p)})
+            if reps:
+                tmp = d / "source_fix.wav"
+                P.voice_replace(audio, reps, tmp)
+                if abs(float(P.probe(tmp)["duration"]) - float(P.probe(audio)["duration"])) < .3:
+                    tmp.replace(audio)
+                    EC.fixed(d, set(fx["words"]))
+                else:
+                    tmp.unlink(missing_ok=True)
+                    fx["files"] = {}
+    except Exception as e:
+        print("🗣 พากย์แก้คำเพี้ยนในคลิปยาวไม่ได้ (ใช้เสียงเดิม):", str(e)[-200:])
+        fx = {**fx, "files": {}}
+    shutil.rmtree(wd, ignore_errors=True)
+    return SAY.note(tried, fx)
 
 
 def do_shots(jid: str) -> None:
@@ -1760,7 +1804,7 @@ def do_shots(jid: str) -> None:
         save(jid, status="analyzing", step="transcribe", progress=round(pct), message=msg)
     try:
         save(jid, name="📋 " + (o.get("title") or "คลิปยาว"))
-        vwarn = ""
+        vwarn, new_voice = "", bool(o.get("voice") and not j.get("source"))
         if o.get("voice") and not j.get("source"):  # 🗣 พากย์ในโปรแกรม ไม่ต้องไปสร้างเสียงที่เว็บอื่น
             vwarn = _make_long_voice(jid, prog)
         audio = d / j["source"]
@@ -1772,6 +1816,9 @@ def do_shots(jid: str) -> None:
         if o.get("voice"):  # 👂 ฟังตรวจคำที่อ่านเพี้ยน (เพดาน 75 วิ · เฉพาะเสียงที่พากย์ในโปรแกรม)
             prog(60, "👂 ฟังตรวจคำที่อ่านเพี้ยน")
             EC.run_long(sh, audio, d)
+            if new_voice:
+                prog(60, "🗣 พากย์ใหม่ประโยคที่อ่านเพี้ยน")
+                vwarn = " · ".join(x for x in (vwarn, _fix_long_voice(jid, sh, audio)) if x)
         n = SH.suggest(sh, o.get("provider", "gemini"), o.get("title", ""), prog)
         if o.get("ref_dir") and Path(o["ref_dir"]).is_dir():
             try:

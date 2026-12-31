@@ -179,6 +179,11 @@ def compare(text: str, words: list, V) -> list[dict]:
     if len(z) < 4 or len(h) < 0.4 * len(z):
         return []
     d, out = diff(z, h), []
+    try:
+        import sayname as SN
+        nums = SN.numbered()
+    except Exception:
+        nums = []
     for w, name, num, a, b in toks:
         n = b - a
         if num or n < (3 if name else 5) or len(re.sub(r"[^ก-ฮ]", "", w)) < 3:
@@ -191,6 +196,8 @@ def compare(text: str, words: list, V) -> list[dict]:
             continue
         k0, k1 = d[a][1], d[b - 1][1]
         got = _whole(txt, ci[k0], ci[k1] + 1)
+        if nums and re.search(r"\d", txt[max(0, ci[k0] - 3):ci[k1] + 4]) and any(w.strip() in s or s in w for s in nums):
+            continue  # ชื่อที่มีเลข (Ben 10) ถอดเป็นตัวเลข → ตัดสินไม่ได้ ไม่เตือน
         out.append({"word": w, "heard": got, "score": round(sc, 2), "name": name, "t": float(words[wi[k0]][1])})
     return out
 
@@ -278,7 +285,17 @@ def _save(d: Path, r: dict) -> None:
     (d / "ear.json").write_text(json.dumps(r, ensure_ascii=False), encoding="utf-8")
 
 
-def run(files: list, texts: list[str], cache: Path, skip: set = frozenset(), progress=None) -> None:
+def fixed(d: Path, done: set) -> None:
+    """คำที่พากย์แก้ให้แล้ว {(ลำดับประโยค/ช็อต, คำ)} → ไม่เตือนซ้ำ"""
+    try:
+        r = json.loads((Path(d) / "ear.json").read_text(encoding="utf-8"))
+        r["items"] = [i for i in r.get("items") or [] if (i.get("scene", i.get("shot")), i.get("word")) not in done]
+        _save(Path(d), r)
+    except (OSError, ValueError):
+        pass
+
+
+def run(files: list, texts: list[str], cache: Path, skip: set = frozenset(), progress=None, hold: bool = False) -> None:
     """คลิปสั้น/สรุปคลิป: ฟังทุกท่อนหลังพากย์ → <งาน>/ear.json · พังตรงไหนก็ไม่ขวางการทำคลิป"""
     d = Path(cache).parent
     try:
@@ -286,7 +303,8 @@ def run(files: list, texts: list[str], cache: Path, skip: set = frozenset(), pro
         import pipeline as P
         fs = [None if k in skip else f for k, f in enumerate(files)]
         r = check(fs, texts, Path(cache), CAP, progress)
-        P.free_whisper_gpu()  # คืนการ์ดจอก่อนทำภาพมีมิติ/ตัดต่อ
+        if not hold:
+            P.free_whisper_gpu()  # คืนการ์ดจอก่อนทำภาพมีมิติ/ตัดต่อ
         _save(d, r)
         print(f"⏱ 👂 ฟังตรวจเสียงพากย์ {r['heard']}/{r['of']} ท่อน {r['sec']} วิ · น่าจะเพี้ยน {len(r['items'])} คำ"
               + "".join(f" · ฉาก {i['scene'] + 1} {i['word']}" + (f"→{i['heard']}" if i["heard"] else "") for i in r["items"][:8]))

@@ -3166,7 +3166,11 @@ def _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe=None):
             shutil.copy(hit, outs[i])
         else:
             todo.append(i)
+    import sayname as SN
+    tried: dict = {}
     if any(texts[i] for i in todo):
+        # 🗣 ชื่อใหม่: ลองอ่านสั้นๆ ก่อนพากย์จริง (เฉพาะประโยคที่ต้องพากย์ใหม่ · เพดาน 45 วิ/500 ตัวอักษร · จำไว้ใช้ทุกคลิป)
+        tried = SN.before([texts[i] for i in todo if texts[i]], voice, workdir, progress=lambda m: progress(1, m))
         before = len(P.TTS_NOTES)
         sub = P.tts_all([texts[i] if i in todo else "" for i in range(len(texts))], workdir, voice, rate, tone,
                         progress, total=30)
@@ -3192,7 +3196,25 @@ def _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe=None):
         outs = BR.clean_all(outs, skip=fake)
     import earcheck as EC  # 👂 ฟังซ้ำด้วยการ์ดจอ หาคำที่อ่านเพี้ยน (เพดาน 25 วิ · จำผลต่อไฟล์ · ไม่พากย์ใหม่เอง)
     progress(30, "👂 ฟังตรวจคำที่อ่านเพี้ยน")
-    EC.run(outs, texts, cache, skip=fake)
+    EC.run(outs, texts, cache, skip=fake, hold=True)
+    try:  # 🗣 ยังเพี้ยน → พากย์ใหม่เฉพาะประโยคนั้น (เฉพาะที่เพิ่งพากย์รอบนี้ · ไม่เกิน 3 ประโยค/300 ตัวอักษร)
+        ear = Path(cache).parent / "ear.json"
+        its = json.loads(ear.read_text(encoding="utf-8")).get("items") or [] if todo and ear.exists() else []
+        fresh = {i for i in todo if texts[i]} - fake
+        if any(i.get("why") == "ear" and i.get("scene") in fresh for i in its):
+            progress(30, "🗣 พากย์ใหม่ประโยคที่อ่านเพี้ยน")
+        fx = SN.after(outs, texts, its, voice, rate, workdir, fresh)
+        for i, f in fx["files"].items():
+            shutil.copy(f, cache / f"narr_{keys[i]}.mp3")
+            _backup(cache / f"narr_{keys[i]}.mp3", safe)
+            outs[i] = BR.clean_all([f])[0] if BR.on(Path(workdir).parent.name, voice) else f
+        EC.fixed(Path(cache).parent, set(fx["words"]))
+        if msg := SN.note(tried, fx):
+            P.TTS_NOTES.append(msg)
+    except Exception as e:
+        print("🗣 พากย์แก้คำเพี้ยนไม่ได้ (ใช้เสียงเดิม):", str(e)[-150:])
+    finally:
+        P.free_whisper_gpu()  # คืนการ์ดจอก่อนทำภาพ/ตัดต่อ
     return outs
 
 
