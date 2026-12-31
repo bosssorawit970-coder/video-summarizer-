@@ -420,9 +420,10 @@ def after(files: list, texts: list[str], items: list[dict], voice: str, rate: in
             model = P._load_whisper("large-v3-turbo")
 
             def bad(p):  # คำที่เพี้ยนในประโยค: คะแนนรวม (น้อย = ดี)
-                h = code("".join(w[0] for w in EC._hear(model, BR._read(Path(p), 16000))))
+                txt = "".join(w[0] for w in EC._hear(model, BR._read(Path(p), 16000)))
+                h = code(txt)
                 q = {key: store().get(key) or {} for _, key, _ in swap}
-                return sum(min(dist(EC.sound(q[key].get("say") or w), h), dist(lat(q[key].get("en") or ""), h)) for w, key, _ in swap)
+                return sum(min(dist(EC.sound(q[key].get("say") or w), h), dist(lat(q[key].get("en") or ""), h)) for w, key, _ in swap) + .3 * len(EC.extra(texts[k], txt))
             a_, b_ = bad(files[k]), bad(f)
             if b_ < a_ - .08:
                 out["files"][k] = f

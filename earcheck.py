@@ -161,6 +161,30 @@ def _whole(txt: str, a: int, b: int) -> str:
     return re.sub(r"\s+", " ", out).strip(" .,?!")[:40]
 
 
+def _open(w: str) -> bool:
+    """คำอังกฤษที่ลงท้ายด้วยเสียงสระ (Mutanae, Mutanaire, Mutaner) — ไม่นับ e ที่ไม่ออกเสียง (stroke)"""
+    return bool(re.search(r"(?:[aiouy]|[aeiou]{2}|[aeiou]{1,2}(?:re?|h))$", w))
+
+
+def extra(text: str, heard: str) -> list[tuple[str, str, int]]:
+    """ชื่ออังกฤษที่ลงท้ายด้วยตัวสะกด แต่ได้ยินเกินมาอีกพยางค์ ("มิวแทนท์ส" → Mutanae)
+    ตัวเทียบเสียงมองข้าม เพราะต้นคำตรงกันหมด → [(คำในบท, ที่ได้ยิน, ตำแหน่ง)]"""
+    con, out = (lambda w: re.sub(r"[aeiouy]", "", _lat(w))), []
+    hs = list(re.finditer(r"[A-Za-z]{4,}", heard or ""))
+    for w in dict.fromkeys(re.findall(r"(?<![A-Za-z])[A-Z][a-z]{3,}(?![A-Za-z])", re.sub(r"https?://\S+|#\S+", " ", text or ""))):
+        k = w.lower()
+        c = re.sub(r"(?<=[^s])[stk]+$", "", con(k))
+        if _open(k) or len(c) < 2 or any(m.group(0).lower().rstrip("s") == k.rstrip("s") for m in hs):
+            continue  # มีจุดไหนได้ยินเป็นคำนี้ตรงๆ = อ่านถูก
+        for m in hs:
+            h = m.group(0).lower()
+            it = iter(con(h))
+            if h[0] == k[0] and _open(h) and len(k) - 1 <= len(h) <= len(k) + 5 and all(q in it for q in c):
+                out.append((w, m.group(0), m.start()))
+                break
+    return out
+
+
 def compare(text: str, words: list, V) -> list[dict]:
     """→ คำที่น่าจะเพี้ยน [{word, heard, score, t}] · words = [(คำ, เริ่ม, จบ, มั่นใจ)]"""
     want_t = _NUM.sub(lambda m: "\ue000" + _num(m) + "\ue001", V.speakable(text))
@@ -262,7 +286,18 @@ def check(files: list, texts: list[str], store: Path | None = None, cap: float =
                     model = P._load_whisper("large-v3-turbo")
                 x = BR._read(f, sr)
                 got = []
-                for it in sorted(compare(t, _hear(model, x), V), key=lambda i: -i["score"])[:5]:
+                ws = _hear(model, x)
+                txt, at = "".join(w[0] for w in ws), [w[1] for w in ws for _ in w[0]]
+                for w, h, p in extra(t, txt)[:3]:
+                    if back is None:
+                        back = 0
+                    if back >= MAX_RE or cap - (time.time() - t0) <= 1:
+                        break
+                    back += 1
+                    a = max(0, int((at[p] - 1.2) * sr))  # ฟังซ้ำเฉพาะช่วงนั้น ยังเกินพยางค์อยู่ถึงเตือน
+                    if any(q[0] == w for q in extra(w, "".join(z[0] for z in _hear(model, x[a:a + int(3.2 * sr)])))):
+                        got.append({"word": V.speakable(w).strip(), "heard": h, "t": round(float(at[p]), 1), "why": "ear"})
+                for it in sorted(compare(t, ws, V), key=lambda i: -i["score"])[:5]:
                     if back is None:
                         back = 0
                     if back < MAX_RE and cap - (time.time() - t0) > 1:
