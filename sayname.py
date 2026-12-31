@@ -64,11 +64,17 @@ def _put(new: dict) -> None:
         _mem["sig"] = None
 
 
+def tidy(say: str, en: str) -> str:
+    """AI สะกดสระหน้าผิดที่ในคำ st/sp/sk: Deathstroke "เดธโสตรก" (อ่านเป็น โส-ตรก) → "เดธสโตรก" (31 ธ.ค.)"""
+    say = re.sub(r"์ส(?=$|\s)", "์", say or "")  # มิวแทนท์ส → มิวแทนท์ (คนไทยออกเสียงตัวสะกดตัวเดียว)
+    return re.sub(r"([เแโ])ส(?=[ตปกคทพ][ก-ฮะ-ฺ็-๎])", r"ส\1", say) if re.search(r"s[tpkc]", (en or "").lower()) else say
+
+
 def patterns(mine: dict) -> list[tuple[str, str]]:
     """[(regex, คำอ่าน)] ไว้ให้ voice.speakable แทนทั้งก้อน (ชื่อยาวก่อน) · ชื่อที่ไปทับคำที่บอสตั้งเอง = ไม่ใช้"""
     out = []
     for k in sorted(store(), key=len, reverse=True):
-        say = (store()[k] or {}).get("say")
+        say = tidy((store()[k] or {}).get("say"), k + " " + str((store()[k] or {}).get("en") or ""))
         if not say or any(m.lower() in k.lower() for m in mine):
             continue
         if re.search(r"[A-Za-z]", k):
@@ -125,6 +131,7 @@ def judge(model, x, it: dict, say: str) -> tuple[float, str]:
     import numpy as np
     zs = EC.sound(say)
     ze = lat(it.get("en") or "") if it.get("en") else ""
+    near = not ze or dist(ze, zs) <= .15
 
     def hear(y, lang):
         segs, _ = model.transcribe(y, language=lang, beam_size=5, condition_on_previous_text=False, word_timestamps=lang == "th")
@@ -137,7 +144,8 @@ def judge(model, x, it: dict, say: str) -> tuple[float, str]:
             return 1.0  # ถอดเป็นเลข "10" → ไม่รู้ว่าอ่าน "สิบ" หรือ "เท็น"
         h = lat(t) if lang == "en" else code(t)
         a = dist(ze, h) if ze else 1.0
-        b = dist(zs, h) + (.04 if ze else 0) if not it.get("num") else 1.0  # มีตัวเลขในชื่อ: คำอ่านไทยอาจเดาผิด → เชื่อเสียงอังกฤษ
+        # เทียบกับตัวสะกดไทยเองได้ เฉพาะเมื่อตัวสะกดนั้นน่าเชื่อ (ไม่งั้นสะกดผิดแล้วอ่านผิดตาม = ผ่าน เช่น เดธโสตรก)
+        b = dist(zs, h) + (.04 if ze else 0) if not it.get("num") and (not ze or say == it.get("base") or near) else 1.0  # มีตัวเลขในชื่อ: คำอ่านไทยอาจเดาผิด → เชื่อเสียงอังกฤษ
         return min(a, b)
     t, ws = hear(x, "th")
     best, said = grade(t, "th"), t
@@ -273,8 +281,13 @@ def before(texts: list[str], voice: str, wd: Path, long: bool = False, cap: floa
         budget = CHARS_LONG if long else CHARS
         for x in new:
             base, g = V.speakable(x["w"]), ai.get(x["w"]) or {}
-            c = [base] if x["th"] else []
-            c += g.get("say") or []
+            en = x["w"] + " " + (g.get("en") or "")
+            gs = [tidy(s, en) for s in g.get("say") or []]
+            x["base"] = ""
+            if good(base) and not x["th"] and not x["num"] and (not gs or dist(lat(x["w"]), EC.sound(base)) <= dist(lat(x["w"]), EC.sound(gs[0])) + .03):
+                x["base"] = V.fixed(base)  # คำอ่านที่รู้อยู่แล้วแม่นเท่าหรือกว่าที่ AI เพิ่งเดา → ลองแบบเดิมก่อน
+            c = [base] if x["th"] or x["base"] else []
+            c += gs
             if good(base):
                 c += [base] + respell(re.sub(r"\s", "", base))
             x["cand"] = list(dict.fromkeys(V.fixed(s) for s in c))[:4]
