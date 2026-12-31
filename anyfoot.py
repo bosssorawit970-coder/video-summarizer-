@@ -1342,7 +1342,8 @@ def run(d: Path, sh: list[dict], want: list[int], urls: list[str], title: str, s
     lap("cut", t)
     use = [j for g in seg for j, _ in g]
     st = {"genre": b.get("genre"), "about": b["about"], "shots": len(ids), "matched": n, "videos": len({fr[j]["ep"] for j in use}), "distinct": len(set(use)), "empty": len(ids) - n, "exact": sum(bool(at.get(i)) for i in ids), "said": sum(any(x_[3] > 1 for x_ in said.get(i) or []) for i in ids), "comic": bool(b.get("comic")),
-          "doubt": len(doubt), "sec": sec, "total": round(time.time() - t0)}
+          "doubt": len(doubt), "sec": sec, "total": round(time.time() - t0),
+          "idle": [v["url"] for k, v in num.items() if v.get("mine") and v.get("url") and k not in {fr[j]["ep"] for j in use}]}  # ลิงก์ของบอสที่ไม่ได้ใช้สักช็อต → บอกที่หน้าเสร็จ
     try:
         import picks as PK
         PK.save_alts(d, [sh[i] for i in ids], S, ai, fr, [seg[live.index(i)] if i in live else [] for i in range(len(ids))], E=None if b["genre"] in ("sports", "game") else I)  # 🖼 ฉากสำรองให้บอสแตะเลือก

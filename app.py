@@ -2825,7 +2825,7 @@ def _why_short(s: str) -> str:
     return re.split(r"\n| ลองใหม่| — |\(รายละเอียด", str(s))[0].replace("·", ",").strip()[:60]
 
 
-def _link_note(plan: dict | None, d: Path, urls: list[str]) -> str:
+def _link_note(plan: dict | None, d: Path, urls: list[str], unused=()) -> str:
     """บอกบอสว่าลิงก์ไหนไม่ได้ใช้ เพราะอะไร (เดิมโหลดไม่ได้แล้วเงียบ เหมือนใส่ได้ลิงก์เดียว)"""
     import footage as FT
     used = {x.get("_lk") for x in plan["scenes"]} if plan else set()
@@ -2833,10 +2833,10 @@ def _link_note(plan: dict | None, d: Path, urls: list[str]) -> str:
     for k, u in enumerate(urls[:6], 1):
         if u in FT.FAILED:
             out.append(f"🎬 ลิงก์{f'ที่ {k} ' if len(urls) > 1 else 'ที่วาง'}โหลดไม่ได้ ({_why_short(FT.FAILED[u])})")
-        elif k in have and k not in used and used - {None}:
+        elif u in unused or k in have and k not in used and used - {None}:
             idle.append(str(k))
     if idle:
-        out.append(f"🎬 ลิงก์ที่ {', '.join(idle)} ไม่มีฉากที่ตรงพอ เลยไม่ได้ใช้")
+        out.append(f"🎬 ลิงก์{'ที่ ' + ', '.join(idle) if len(urls) > 1 else 'ที่วาง'} ไม่มี{'ฉากที่ตรงพอ' if plan else 'ช่วงที่ตรงบท หรือติดลายน้ำ/ซับ'} เลยไม่ได้ใช้")
     return " · ".join(out)
 
 
@@ -3593,7 +3593,9 @@ def do_footage(jid: str, o: dict) -> None:
         save(jid, foot={"status": "error", "progress": 0, "message": P.error_text(e)})
     finally:
         FT.LOOSE[0] = False
-        note, ft = _link_note(None, d, list(o.get("urls") or [])), (jobs.get(jid) or {}).get("foot") or {}
+        j_ = jobs.get(jid) or {}
+        ft = j_.get("foot") or {}
+        note = _link_note(None, d, list(o.get("urls") or []), (j_.get("anyfoot") or {}).get("idle") or () if ft.get("how") == "any" else ())
         if note and ft.get("status") == "done":  # 🔗 ลิงก์ที่โหลดไม่ได้ ต้องบอก ไม่เงียบ
             t = note.replace("🎬 ", "").replace(" · ", ", ")
             old = [x for x in str(jobs[jid].get("warn") or "").split(" · ") if x and not x.startswith("🔗")]
