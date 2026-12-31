@@ -6321,9 +6321,10 @@ def _make_post(jid: str, quiet: bool = False) -> None:
             post = P.make_post(plan, o.get("mode", "talk"), o.get("provider", "none"), note)
         import thname as TN
         body = "\n".join(str(x.get("narration") or "") for x in plan.get("scenes") or plan.get("clips") or [])
-        post["caption"] = TN.right(post.get("caption") or "", body)
-        for k in ("title", "description") if post.get("youtube") else ():
-            post["youtube"][k] = TN.right(post["youtube"].get(k) or "", body)
+        try:
+            post = TN.post(post, body, f"{plan.get('title') or ''} {plan.get('summary') or ''}")
+        except Exception as e:
+            print("🔤 ตรวจชื่อในแคปชันไม่ได้ (ใช้แบบเดิม):", str(e)[-100:])
         save(jid, post=post)
     except Exception as e:
         print("ทำแคปชันไม่ได้:", e)

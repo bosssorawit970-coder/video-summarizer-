@@ -76,6 +76,35 @@ def right(text: str, script: str, others: str = "") -> str:
         return text
 
 
+def tag(t: str, known: list[str]) -> str:
+    """แท็กอังกฤษที่สะกดเพี้ยน 1-2 ตัว (#TheNewMutians → #TheNewMutants) · คำที่ต่างกันแค่เติม s/คำท้าย ไม่แตะ"""
+    import difflib
+    k = lambda s: re.sub(r"[^a-z0-9]", "", s.lower())
+    a = k(t)
+    if len(a) < 6 or re.search(r"[ก-๙]", t):
+        return t
+    for w in known:
+        b = k(w)
+        if a == b or a.startswith(b) or b.startswith(a) or a.endswith(b) or b.endswith(a):
+            return t
+    hit = [(r, w) for w in known if len(k(w)) >= 6 and a[0] == k(w)[0] and (r := difflib.SequenceMatcher(None, a, k(w)).ratio()) >= .87]
+    return (("#" if t.startswith("#") else "") + (re.sub(r"[^A-Za-z0-9]", "", max(hit)[1]) if " " not in t else max(hit)[1])) if hit else t
+
+
+def post(p: dict, script: str, summary: str = "") -> dict:
+    """แคปชัน/ชื่อ/คำอธิบาย/แท็ก YouTube"""
+    known = [x["w"] for x in names(script)] + re.findall(r"#([A-Za-z0-9]{6,})", summary or "")
+    y = p.get("youtube") or {}
+    p["caption"] = right(p.get("caption") or "", script)
+    for k in ("title", "description"):
+        if y.get(k):
+            y[k] = re.sub(r"#[A-Za-z0-9]+", lambda m: tag(m.group(0), known), right(y[k], script))
+    for d, k in ((p, "hashtags"), (y, "tags")):
+        if d.get(k):
+            d[k] = list({t.lower(): t for t in reversed([tag(t, known) for t in d[k]])}.values())[::-1]
+    return p
+
+
 def related(text: str, script: str, every: bool = False) -> bool:
     """มีคำสำคัญร่วมกับบทอย่างน้อย 1 คำ (every = ทุกคำ)"""
     try:
