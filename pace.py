@@ -1,7 +1,7 @@
 """⏸ จังหวะเล่า: เว้นตรงรอยต่อประโยคให้คนดูคิดตาม (คำถาม · ก่อนหักมุม · จบประโยค) ไม่เว้นกลางชื่อหรือกลางวลี
 เสียงพากย์พูดติดกันแทบไม่หยุด (วัด Paxa 1 ม.ค. 70: หยุดกลางย่อหน้าราว 0.3 วิ ยาวสุด 0.5) คนดูบ่นว่ายัดจนตามไม่ทัน
 หาช่วงเงียบที่มีอยู่แล้วในเสียง จับคู่กับรอยต่อประโยคในบท แล้วยืดให้ยาวขึ้น · ไม่มีช่วงเงียบตรงนั้น = ไม่แทรก (กันคำขาด)
-ไม่เรียก AI ไม่เสียเครดิตเสียง · เวลาเพิ่มตอนทำคลิป ~0.2 วิ/ฉาก (เพดาน 20 วิ) · คลิปยาวขึ้นไม่เกิน 12%"""
+ไม่เรียก AI ไม่เสียเครดิตเสียง · เวลาเพิ่มตอนทำคลิป ~0.2 วิ/ฉาก (เพดาน 20 วิ) · คลิปยาวขึ้นไม่เกิน 15%"""
 from __future__ import annotations
 
 import re
@@ -122,7 +122,7 @@ def cues(text: str, hits: list[tuple[float, float, str, int]], adds: list[float]
     return out if all(d > .2 and s for _, d, s in out) else []
 
 
-def run(narrs: list, texts: list[str], workdir: Path, skip=lambda k: False, cap: float = .12, limit: float = 20) -> tuple[list, dict, dict]:
+def run(narrs: list, texts: list[str], workdir: Path, skip=lambda k: False, cap: float = .15, base=lambda k: .25, limit: float = 20) -> tuple[list, dict, dict]:
     """→ (เสียงที่เว้นจังหวะแล้ว, {ฉาก: ซับตามเวลาจริง}, {ฉาก: เว้นเพิ่มท้ายฉาก})"""
     t_ = time.time()
     n = len(texts)
@@ -140,8 +140,8 @@ def run(narrs: list, texts: list[str], workdir: Path, skip=lambda k: False, cap:
                 plan[k] = (hits, adds, d)
         except Exception as e:
             print("⏸ หาจังหวะเว้นไม่ได้:", str(e)[-120:])
-        if k + 1 < n and ASK.search((texts[k] or "")[-30:]) and not (tail.get(k - 1)):
-            tail[k] = .35                     # จบฉากด้วยคำถาม → ให้คนดูคิดก่อนขึ้นฉากใหม่
+        if k + 1 < n:  # ทรานซิชันกินช่วงเงียบท้ายฉาก (วัดจริงเหลือ 0.2-0.5 วิ) → เติมให้ · จบด้วยคำถาม = นานขึ้นให้คนดูคิด
+            tail[k] = base(k) + (.35 if ASK.search((texts[k] or "")[-30:]) else 0)
     room = max(3.0, total * cap)
     need = sum(sum(a) for _, a, _ in plan.values()) + sum(tail.values())
     f = min(1.0, room / need) if need else 1.0
@@ -158,5 +158,5 @@ def run(narrs: list, texts: list[str], workdir: Path, skip=lambda k: False, cap:
             print("⏸ เว้นจังหวะฉากนี้ไม่ได้:", str(e)[-120:])
     tail = {k: round(v * f, 3) for k, v in tail.items()}
     m = sum(len(p[0]) for p in plan.values())
-    print(f"⏱ ⏸ เว้นจังหวะให้คิดตาม {m} จุด + ท้ายคำถาม {len(tail)} จุด · คลิปยาวขึ้น {min(need, room):.1f} วิ · {time.time() - t_:.1f} วิ")
+    print(f"⏱ ⏸ เว้นจังหวะให้คิดตาม {m} จุด + ท้ายฉาก {len(tail)} จุด · คลิปยาวขึ้น {min(need, room):.1f} วิ · {time.time() - t_:.1f} วิ")
     return narrs, cu, tail

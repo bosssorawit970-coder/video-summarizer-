@@ -3252,7 +3252,8 @@ def _edit_pass(scenes: list[dict], texts: list[str], narrs: list, workdir: Path,
     ask: dict = {}
     try:  # ⏸ เว้นให้คนดูคิดตาม: ยืดช่วงเงียบตรงรอยต่อประโยค/คำถาม (ไม่แตะกลางชื่อ) · ซับเดินตามเวลาจริง
         import pace as PC
-        narrs, cu, ask = PC.run(narrs, texts, workdir, skip=lambda k: s_fixed(scenes[k]))
+        narrs, cu, ask = PC.run(narrs, texts, workdir, skip=lambda k: s_fixed(scenes[k]),
+                                 base=lambda k: 0.0 if scenes[k].get("pause") else .25)
         for k, c in cu.items():
             if c:
                 over[k]["_beat"] = c
