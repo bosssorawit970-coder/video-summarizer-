@@ -262,7 +262,7 @@ function chkSheet(text, r) {
   const s = sheet(`<h2>ผลตรวจบท</h2><div class="nxHint">เลือกจุดที่อยากแก้ บทจะเปลี่ยนเมื่อกดปุ่มล่างเท่านั้น</div>
     ${r.edited ? `<h3>เปิดเรื่อง${o?.level ? `: ${h(o.level)}` : ""}</h3>${o?.why ? `<div class="nxHint">${h(o.why)}</div>` : ""}
     ${o?.new.length ? `<div class="nxOpen"><label class="nxFixI pick"><input type="radio" name="nxOp" value="" checked><b>แบบเดิม</b><p>${h(o.old)}</p></label>${o.new.map((t, i) => `<label class="nxFixI pick"><input type="radio" name="nxOp" value="${i}"><b>แบบที่ ${i + 1}</b><p>${h(t)}</p></label>`).join("")}</div>` : ""}
-    <h3>ช่วงที่น่าแก้</h3>${ed.map(item).join("") || none("ไม่เจอช่วงยืดหรือวกวน")}` : none("ตรวจการเรียบเรียงไม่ได้ตอนนี้ ลองกดตรวจใหม่อีกครั้ง")}
+    <h3>ช่วงที่น่าแก้</h3>${ed.map(item).join("") || none("ไม่เจอช่วงยืด วกวน หรือเรื่องที่กระโดดข้าม")}` : none("ตรวจการเรียบเรียงไม่ได้ตอนนี้ ลองกดตรวจใหม่อีกครั้ง")}
     <h3>ข้อมูลในบท</h3>${fa.map(item).join("")}${!f.ok ? none("ค้นเว็บเช็กข้อมูลไม่ได้ตอนนี้ ยังไม่ได้ตรวจส่วนนี้") : `${fa.length ? "" : none(`ค้นเว็บ${f.checked ? ` ${f.checked} ข้อ` : "แล้ว"} ไม่เจอจุดที่ผิดชัดเจน`)}${f.sources.length ? `<div class="nxHint nxSrc">เว็บที่ใช้เช็ก:${f.sources.map(link).join(", ")}</div>` : ""}`}
     ${v.new ? `<h3>มุมมองของช่อง</h3><label class="nxFixI pick"><input type="checkbox" data-v><b>บทยังไม่มีความเห็นของเรา</b><p>${h(v.new)}</p><small>แทรกหลัง “…${h(v.after)}”</small></label>` : ""}
     <button type="button" class="nxMain" data-x="ok" id="nxChkOk" style="margin-top:14px"></button>`);
@@ -756,7 +756,7 @@ function editPaint() {
   if (tab === "voice") {
     const cost = Math.ceil(sc.reduce((a, s) => a + (s.narration || "").length, 0) / 100);
     b.innerHTML = `<div class="nxRows"><label class="nxRow"><span>เสียงพากย์</span><select id="nxEV">${copySel("voice").map(([v, t]) => `<option value="${h(v)}"${v === (edOpt.voice ?? r.voice) ? " selected" : ""}>${h(t)}</option>`).join("")}</select></label>
-      <label class="nxRow"><span>ความเร็วพูด</span><select id="nxER">${[[-10, "ช้าลง"], [0, "ปกติ"], [10, "เร็วขึ้นนิด"], [20, "เร็ว"]].map(([v, t]) => `<option value="${v}"${v === (edOpt.rate ?? r.rate) ? " selected" : ""}>${t}</option>`).join("")}</select></label>
+      <label class="nxRow"><span>ความเร็วพูด</span><select id="nxER">${[[-10, "ช้าลง"], [0, "ปกติ"], [5, "พอดี"], [10, "เร็วขึ้นนิด"], [20, "เร็ว"]].map(([v, t]) => `<option value="${v}"${v === (edOpt.rate ?? r.rate) ? " selected" : ""}>${t}</option>`).join("")}</select></label>
       ${talk ? `<label class="nxRow"><span>เสียงฉากจริงใต้เสียงพากย์</span><select id="nxEF">${[["1", "มี เบาๆ"], ["", "ไม่มี"]].map(([v, t]) => `<option value="${v}"${!!v === !!(edOpt.scene_fx ?? r.scene_fx ?? true) ? " selected" : ""}>${t}</option>`).join("")}</select></label>` : ""}
       <button type="button" class="nxRow" id="nxEP"><span>คำที่อ่านเพี้ยน</span><small>สอนคำอ่าน</small></button></div><div class="nxHint" style="margin:0 4px">เปลี่ยนเสียงหรือความเร็ว = พากย์ใหม่ทั้งคลิป ถ้าเป็น Paxa ใช้ราว ${cost} เครดิต</div>${talk ? "" : fxHtml(r)}`;
     if (!talk) fxWire(r);

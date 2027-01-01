@@ -4147,6 +4147,13 @@ async def music_use_api(_: Request):
 async def prefs_api(req: Request):
     """ค่าตั้งเล็กๆ ของโปรแกรม: notify (แจ้งเตือนมือถือเมื่องานเสร็จ) · presets (ชุดค่าที่บันทึกไว้)"""
     p = _prefs()
+    if not p.get("pace5"):  # ⏸ ครั้งเดียว: ความเร็วที่จำไว้ +10% → +5% (2 ม.ค. 70 คนดูบอกเล่ายัดไป) · บอสเลือกใหม่เองได้ตลอด
+        for v in (p.get("last") or {}).values():
+            if isinstance(v, dict) and str((v.get("v") or {}).get("rate0")) == "10":
+                v["v"]["rate0"] = "5"
+        p["pace5"] = True
+        PREFS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        PREFS_FILE.write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
     if req.method == "POST":
         body = await req.json()
         if "notify" in body:
@@ -4192,7 +4199,7 @@ def _last_used() -> dict:
         if k not in ("story", "talk", "shots") or k in out or j.get("status") != "done" or o.get("selftest"):
             continue
         r = j.get("render_opts") or o.get("render") or {}
-        v = {"voice0": r.get("voice"), "rate0": str(r.get("rate")) if r.get("rate") in (-10, 0, 10, 20) else None,
+        v = {"voice0": r.get("voice"), "rate0": str(r.get("rate")) if r.get("rate") in (-10, 0, 5, 20) else "5" if r.get("rate") == 10 else None,
              "music0": r.get("music"), "mascot0": r.get("mascot"), "channel0": r.get("channel"), "gstyle0": r.get("gfx_style"),
              "logo0": r.get("logo"), "shVoice": o.get("voice") if k == "shots" else None}
         out[k] = {"v": {a: b for a, b in v.items() if b is not None}, "c": {}, "r": {}}
@@ -6262,7 +6269,7 @@ def _render_opts(body, mode: str = "talk") -> dict:
     return {
         "voice": voice if P.valid_voice(voice) else P.THAI_VOICES[0]["id"],
         "tone": tone if tone in V.TONES else ("caster" if game else "story" if mode == "story" else "natural"),
-        "rate": max(-50, min(50, int(_num(body.get("rate"), 15 if game else 10)))),
+        "rate": max(-50, min(50, int(_num(body.get("rate"), 15 if game else 5)))),
         # โหมดเกม: เสียงเกมดังกว่า (ระบบลดลงให้เองตอนมีเสียงพากย์)
         "orig_volume": max(0.0, min(1.0, _num(body.get("orig_volume"), 0.7 if game else 0.15))),
         "orig_mode": body.get("orig_mode") if body.get("orig_mode") in ("key", "all", "none") else ("all" if game else "key"),

@@ -1230,7 +1230,8 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
         <select id="rate0">
           <option value="-10">ช้าลง (-10%)</option>
           <option value="0">ปกติ — เสียงตรงกับต้นฉบับ</option>
-          <option value="10" selected>เร็วขึ้นนิด (+10%) — เหมาะกับ Shorts</option>
+          <option value="5" selected>พอดี (+5%) — แนะนำ ฟังทันไม่ยืด</option>
+          <option value="10">เร็วขึ้นนิด (+10%)</option>
           <option value="20">เร็ว (+20%)</option>
         </select>
       </div>
@@ -1420,7 +1421,7 @@ body.detOpen #s-upload .tabBar{position:static;scrollbar-width:none}
               </details></div>
             <div id="toneBox" class="hidden"><label class="f">อารมณ์เสียง (Gemini)</label><select id="tone"></select></div>
             <div><label class="f">ความเร็วการพูด: <span id="rateV" class="stat">0%</span></label>
-              <input type="range" id="rate" min="-30" max="40" step="5" value="10"></div>
+              <input type="range" id="rate" min="-30" max="40" step="5" value="5"></div>
             <div class="noStory"><label class="f">เสียงจากวิดีโอต้นฉบับ</label>
               <select id="origMode">
                 <option value="key">🔊 เฉพาะฉากสำคัญ — ที่เหลือพากย์อย่างเดียว (แนะนำ)</option>
@@ -2217,9 +2218,9 @@ $("#longform").onchange = () => {
   if (on) { t.min = 180; t.max = 900; t.step = 30; t.value = 480; } else { t.min = 20; t.max = 300; t.step = 10; t.value = 40; }
   $("#tgtV").textContent = tgtText(+t.value);
   if (cfg) $("#layout0").value = on ? "original" : "vertical_crop";
-  $("#rate0").value = on ? "0" : "10";
+  $("#rate0").value = on ? "0" : "5";
   $("#quickRow").classList.toggle("hidden", !on); $("#quick").checked = on;
-  const r = $("#rate"); if (r) { r.value = on ? 0 : 10; $("#rateV").textContent = (r.value > 0 ? "+" : "") + r.value + "%"; }  // คลิปยาว: พูดช้าลงนิด ฟังสบาย
+  const r = $("#rate"); if (r) { r.value = on ? 0 : 5; $("#rateV").textContent = (r.value > 0 ? "+" : "") + r.value + "%"; }  // คลิปยาว: พูดช้าลงนิด ฟังสบาย
   scriptModeChanged();
 };
 $("#rate").oninput = e => $("#rateV").textContent = (e.target.value > 0 ? "+" : "") + e.target.value + "%";
