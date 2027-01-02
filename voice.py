@@ -618,6 +618,17 @@ def _paxa(body: dict, timeout: int = 120) -> tuple[bytes, dict]:
         raise err from None
 
 
+# 🎭 น้ำเสียง Paxa: คำสั่งในวงเล็บเหลี่ยมนำหน้าบท (ไม่ถูกอ่านออกเสียง แต่คิดเครดิตตามตัวอักษร) · บอสฟังเทียบแล้วเลือกแบบนี้ 2 ม.ค. 70
+#    เดิมปุ่มโทนไม่เคยส่งไปถึง Paxa เลย เสียงจึงเนือย
+PAXA_SAY = {"story": "[excited, punchy, like telling a friend something unbelievable]"}
+_direct = threading.local()
+
+
+def direct(tone: str | None) -> None:
+    """ตั้งน้ำเสียงให้เสียง Paxa ที่พากย์ต่อจากนี้ในเธรดนี้ · None = อ่านตามเสียงเดิม"""
+    _direct.say = PAXA_SAY.get(tone or "", "")
+
+
 def paxa_tts(text: str, out: Path, voice_id: str, rate: int = 0) -> None:
     """Paxa Labs → mp3 · เครดิตหมด/คีย์ผิด → จำไว้ ไม่ลองซ้ำทั้งงาน"""
     global _paxa_off
@@ -626,7 +637,9 @@ def paxa_tts(text: str, out: Path, voice_id: str, rate: int = 0) -> None:
         raise RuntimeError(_paxa_off)
     if not paxa_ready():
         raise RuntimeError("ยังไม่ได้ใส่คีย์ Paxa Labs")
-    text = text.strip()[:4900]
+    say = getattr(_direct, "say", "")
+    plain = text.strip()[:4900]
+    text = f"{say} {plain}" if say else plain
     # ให้ Paxa พูดความเร็วปกติ (เสียงตรงกับในเว็บ) แล้วค่อยเร่งเองด้วย atempo ซึ่งไม่ทำให้เสียงแหลมขึ้น
     body = {"text": text, "voice": voice_id, "model": PAXA_MODEL, "format": "mp3", "language": "th"}
     tempo = max(0.6, min(1.6, 1 + rate / 100))
@@ -657,6 +670,9 @@ def paxa_tts(text: str, out: Path, voice_id: str, rate: int = 0) -> None:
                 _paxa_off = "คีย์ Paxa Labs ใช้ไม่ได้" + (" หรือถึงวงเงินที่ตั้งไว้ของคีย์" if code == 403 else "")
                 raise RuntimeError(_paxa_off) from None
             if code == 400 and "tag_invalid" in str(e):  # ข้อความมี [..] ที่ระบบนึกว่าเป็นคำสั่งอารมณ์ → เอาออก
+                if say and body["text"] != plain:  # คำสั่งน้ำเสียงไม่ผ่าน → ตัดทั้งวงเล็บ ไม่ให้อ่านออกเสียง
+                    body["text"] = plain
+                    continue
                 body["text"] = re.sub(r"[\[\]<>]", " ", body["text"])
                 continue
             if code in (400, 422) and set(body) - {"text", "voice", "model"}:

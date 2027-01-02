@@ -4147,11 +4147,11 @@ async def music_use_api(_: Request):
 async def prefs_api(req: Request):
     """ค่าตั้งเล็กๆ ของโปรแกรม: notify (แจ้งเตือนมือถือเมื่องานเสร็จ) · presets (ชุดค่าที่บันทึกไว้)"""
     p = _prefs()
-    if not p.get("pace5"):  # ⏸ ครั้งเดียว: ความเร็วที่จำไว้ +10% → +5% (2 ม.ค. 70 คนดูบอกเล่ายัดไป) · บอสเลือกใหม่เองได้ตลอด
+    if not p.get("pace10"):  # ⏸ ครั้งเดียว: +5% ที่ตั้งให้เมื่อเช้า 2 ม.ค. 70 ทำให้เสียงเนือย → กลับเป็น +10% (จังหวะเว้นท้ายประโยคยังอยู่) · บอสเลือกใหม่เองได้ตลอด
         for v in (p.get("last") or {}).values():
-            if isinstance(v, dict) and str((v.get("v") or {}).get("rate0")) == "10":
-                v["v"]["rate0"] = "5"
-        p["pace5"] = True
+            if isinstance(v, dict) and str((v.get("v") or {}).get("rate0")) == "5":
+                v["v"]["rate0"] = "10"
+        p["pace10"] = True
         PREFS_FILE.parent.mkdir(parents=True, exist_ok=True)
         PREFS_FILE.write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
     if req.method == "POST":
@@ -4199,7 +4199,7 @@ def _last_used() -> dict:
         if k not in ("story", "talk", "shots") or k in out or j.get("status") != "done" or o.get("selftest"):
             continue
         r = j.get("render_opts") or o.get("render") or {}
-        v = {"voice0": r.get("voice"), "rate0": str(r.get("rate")) if r.get("rate") in (-10, 0, 5, 20) else "5" if r.get("rate") == 10 else None,
+        v = {"voice0": r.get("voice"), "rate0": str(r.get("rate")) if r.get("rate") in (-10, 0, 5, 10, 20) else None,
              "music0": r.get("music"), "mascot0": r.get("mascot"), "channel0": r.get("channel"), "gstyle0": r.get("gfx_style"),
              "logo0": r.get("logo"), "shVoice": o.get("voice") if k == "shots" else None}
         out[k] = {"v": {a: b for a, b in v.items() if b is not None}, "c": {}, "r": {}}
@@ -6837,7 +6837,13 @@ async def preview_voice(req: Request):
     if not any((x.get("status") not in ("done", "error")) for x in list(jobs.values())):
         V.reset()  # ลองเสียงที่เคยหมดเครดิตใหม่ (ไม่ทำระหว่างมีงาน กันเสียงสลับกลางคลิป)
     try:
-        await asyncio.to_thread(P.tts, text[:200], out, voice, int(_num(body.get("rate"), 0)), tone)
+        def _say():
+            V.direct(tone)
+            try:
+                P.tts(text[:200], out, voice, int(_num(body.get("rate"), 0)), tone)
+            finally:
+                V.direct(None)
+        await asyncio.to_thread(_say)
     except Exception as e:
         return JSONResponse({"error": P.error_text(e)}, status_code=500)
     new = [x for x in P.TTS_NOTES if x not in had]  # มีคลิปกำลังทำอยู่: หมายเหตุของคลิปนั้นต้องไม่หาย/ไม่ปนมาที่นี่

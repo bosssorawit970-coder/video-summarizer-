@@ -3354,7 +3354,20 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
         got = _restore(cache, safe)
         if got:
             progress(1, f"เจองานที่ทำค้างไว้ {got} ไฟล์ — ทำต่อจากเดิม ไม่ต้องเริ่มใหม่")
-    narrs = _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe)
+    # 🎭 คลิปสั้น: พากย์มีชีวิตชีวา (เสียง Paxa) · งานเก่าที่มีเสียงแบบเดิมอยู่แล้ว = คงแบบเดิมทั้งคลิป เสียงไม่สลับ ไม่เสียเครดิตใหม่
+    say = str(voice).startswith("paxa:") and layout != "original"
+    mark = cache / "direct.txt"
+    if say and not mark.exists():
+        say = not any(cache.glob("narr_*.mp3"))
+        if say:
+            cache.mkdir(parents=True, exist_ok=True)
+            mark.write_text("1", encoding="utf-8")
+    import voice as VO
+    VO.direct(tone if say else None)
+    try:
+        narrs = _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe)
+    finally:
+        VO.direct(None)
     moving = ai_animate(scenes, scene_dir, progress) if ai_motion else {}
     if frame == "cartoon":  # 🧸 การ์ตูนซีรีส์: ป้ายตอน/ตอนจบต้องรู้ชื่อเรื่องและจำนวนฉาก
         for s in scenes:

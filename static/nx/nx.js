@@ -450,7 +450,7 @@ function openSettings() {
   q("#nxOk").onclick = () => { remember(k); sheetClose(); homePaint(); };
   q("#nxFull").onclick = () => { sheetClose(); fillForm(read()); full(k); };
   q("#nxHear").onclick = async e => { const b = e.target; b.disabled = true; b.textContent = "กำลังทำเสียง";
-    try { const r = await jpost("/api/voice-preview", {voice: q(k === "shots" ? "#shVoice" : "#voice0").value, tone: "natural", rate: k === "shots" ? 0 : +q("#rate0").value, text: "สวัสดีครับ วันนี้มีเรื่องเหลือเชื่อมาเล่าให้ฟัง"}); new Audio(r.url).play().catch(() => {}); b.textContent = r.warn ? "เสียงนี้ใช้ไม่ได้ตอนนี้" : "ฟังอีกครั้ง"; }
+    try { const r = await jpost("/api/voice-preview", {voice: q(k === "shots" ? "#shVoice" : "#voice0").value, tone: k === "shots" ? "natural" : "story", rate: k === "shots" ? 0 : +q("#rate0").value, text: "สวัสดีครับ วันนี้มีเรื่องเหลือเชื่อมาเล่าให้ฟัง"}); new Audio(r.url).play().catch(() => {}); b.textContent = r.warn ? "เสียงนี้ใช้ไม่ได้ตอนนี้" : "ฟังอีกครั้ง"; }
     catch (x) { b.textContent = "ฟังไม่ได้"; } b.disabled = false; };
 }
 function full(k) { formT = ""; if (mode() !== k) useMode(k); form = true; show("s-upload"); form = true; paintNav(); B.classList.add("detOpen"); try { refreshTabs(); } catch (e) {} }
