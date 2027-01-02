@@ -387,13 +387,37 @@ def _stack_events(lines: list[str], W: int, H: int, font: Path | None) -> tuple[
         tall = bool(re.search(r"[ัิ-ื][่-๋]|[่-๋]ำ|[ปฝฟ][ิ-ื]?[่-๋]", lines[q + 1]))   # วรรณยุกต์ซ้อนสองชั้น (น้ำ ที่ นี้) → เผื่อที่ ไม่ชนบรรทัดบน
         low = bool(re.search(r"[ุูฐญฏฎ]", lines[q]))
         ys.insert(0, ys[0] - .56 * (size[q] + size[q + 1]) - (.15 * size[q + 1] if tall else 0) - (.08 * size[q] if low else 0))
-    ev = []
-    for t, s, y, col in zip(lines, size, ys, [WHITE] * (len(lines) - 1) + ["FFE14A"]):
+    ev, red = [], P._ass_color("FF0000") + "&"
+    for t, s, y, col in zip(lines, size, ys, ["00FF00"] * (len(lines) - 1) + ["0000FF"]):   # สีรหัส: แดง = ขอบดำ · เขียว = ขาว · น้ำเงิน = เหลือง (ลงสีจริงใน _stack_paint)
         tag = f"\\an5\\pos({W // 2},{int(y)})\\fs{s * em:.0f}\\frz4" + ("\\b900\\i1" if font else f"{_heavy()}\\i1")
         b = max(6, int(s * .143))
-        ev.append(_ev("Hook", P.ass_text(t), f"{tag}\\bord{b}\\shad{max(3, int(s * .05))}\\4a&H40&", 1))   # ขอบดำอยู่ชั้นล่างทุกบรรทัด ไม่ทับตัวหนังสือบรรทัดข้างๆ
-        ev.append(_ev("Hook", P.ass_text(t), f"{tag}\\bord0\\shad0\\c{P._ass_color(col)}&", 2))
+        ev.append(_ev("Hook", P.ass_text(t), f"{tag}\\bord{b}\\shad{max(3, int(s * .05))}\\4a&H40&\\1c{red}\\3c{red}\\4c{red}", 1))   # ขอบดำอยู่ชั้นล่างทุกบรรทัด ไม่ทับตัวหนังสือบรรทัดข้างๆ
+        ev.append(_ev("Hook", P.ass_text(t), f"{tag}\\bord0\\shad0\\1c{P._ass_color(col)}&", 2))
     return ev, int(ys[0] - size[0] * .75)
+
+
+def _stack_paint(bg, ev: list[str], W: int, H: int, font: Path | None, stem: Path):
+    """libass วาดแค่รูปทรงบนพื้นดำ → ลงสีเองด้วย numpy (ffmpeg บางรุ่นบีบช่วงสีของตัวหนังสือ เหลืองหม่น ขอบดำเป็นเทา)"""
+    import numpy as np
+    from PIL import Image
+    ass, png, blk = stem.with_suffix(".ass"), stem.with_suffix(".png"), stem.with_name(stem.name + "0.png")
+    _ass(W, H, ev, ass)
+    Image.new("RGB", (W, H)).save(blk)
+    vf = f"ass=filename={ass.name}:shaping=complex:fontsdir={P._ff_path(font.parent)}" if font else P.ass_filter(ass.name)
+    P.run(["ffmpeg", "-y", "-hide_banner", "-i", blk.name, "-vf", "format=rgb24," + vf + ",format=rgb24", "-frames:v", "1", png.name], cwd=stem.parent)
+    m = np.asarray(Image.open(png).convert("RGB"), np.float32)
+    k = []
+    for c in range(3):                                     # ช่วงสีถูกบีบเป็น 16-235 → ยืดกลับ
+        x, other = m[..., c], m[..., (c + 1) % 3] if c == 2 else m[..., 2 if c == 0 else 0]
+        hi = float(x.max())
+        full = other >= max(60.0, float(other.max()) * .97)
+        lo = float(np.median(x[full])) if full.any() else 0.0
+        k.append(np.clip((x - lo) / (hi - lo), 0, 1) if hi - lo > 60 else np.zeros_like(x))
+    if max(float(q.max()) for q in k) < .5:
+        raise RuntimeError("ไม่มีตัวหนังสือออกมา")
+    r, g, b = (q[..., None] for q in k)
+    a = np.asarray(bg.convert("RGB"), np.float32) * np.clip(1 - r - g - b, 0, 1) + 255 * g + np.array([255, 225, 74], np.float32) * b
+    return Image.fromarray(a.clip(0, 255).astype("uint8"))
 
 
 def compose(img_path: Path, out: Path, W: int, H: int, text: str, accent: str = "", tag: str = "",
@@ -444,10 +468,18 @@ def compose(img_path: Path, out: Path, W: int, H: int, text: str, accent: str = 
         cx, cy, max_w = int(W * 0.29), int(H * 0.52), W * 0.56
     else:
         cx, cy, max_w = W // 2, int(H * 0.7), W * 0.94
-    font = None
     if style == "stack":
-        font = _italic()
-        ev, top_y = _stack_events(stack_lines(text, accent, lines), W, H, font)
+        ev, top_y = _stack_events(stack_lines(text, accent, lines), W, H, font := _italic())
+        try:
+            bg = _stack_paint(bg, ev, W, H, font, workdir / (out.stem + "_t"))
+        except Exception as e:
+            print("ปกแบบบล็อกเอียงลงตัวหนังสือไม่ได้ ใช้แบบตัวหนาแทน:", str(e)[-200:])
+            return compose(img_path, out, W, H, text, accent, tag, brand, "bold", accent_color, workdir, mascot)
+        ev = []
+        bg.save(base)
+        if not tag and not brand:
+            bg.save(out, quality=93, subsampling=0)
+            return style
     else:
         ev, top_y, bot_y = _hook_events(text, accent, W, H, style, cx, cy, vertical, max_w, accent_color)
     if tag:  # ป้ายแดงเล็กเหนือข้อความหลัก (เช่น ชื่อเรื่อง/ตอน)
@@ -459,14 +491,7 @@ def compose(img_path: Path, out: Path, W: int, H: int, text: str, accent: str = 
     ass = workdir / (out.stem + ".ass")
     _ass(W, H, ev, ass)
     vf = P.ass_filter(ass.name)
-    if font:
-        vf = f"ass=filename={ass.name}:shaping=complex:fontsdir={P._ff_path(font.parent)}"
     try:
-        if style == "stack":  # วาดบนภาพ RGB แล้วค่อยแปลงเป็น jpg (ffmpeg บางรุ่นแปลงช่วงสีผิด เหลืองหม่น ขอบดำเป็นเทา)
-            png = workdir / (out.stem + "_t.png")
-            P.run(["ffmpeg", "-y", "-hide_banner", "-i", base.name, "-vf", "format=rgb24," + vf + ",format=rgb24", "-frames:v", "1", png.name], cwd=workdir)
-            Image.open(png).convert("RGB").save(out, quality=93, subsampling=0)
-            return style
         P.run(["ffmpeg", "-y", "-hide_banner", "-i", base.name, "-vf", vf,
                "-frames:v", "1", "-q:v", "2", str(out.resolve())], cwd=workdir)
     except RuntimeError:  # ไม่มี libass → ปกไม่มีตัวหนังสือ ก็ยังดีกว่าไม่มี
