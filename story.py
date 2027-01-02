@@ -3154,6 +3154,17 @@ def _restore(cache: Path, safe: Path | None) -> int:
     return got
 
 
+def _drop_acted(cache: Path) -> int:
+    """เสียงที่เคยพากย์แบบสั่งอารมณ์ (เช้า 2 ม.ค. 70 บอสไม่เอา "เวอร์/แหลม") → พักไว้ ให้พากย์ใหม่เป็นเสียงคนพูดทั้งคลิป"""
+    mark, n = cache / "direct.txt", 0
+    if mark.exists():
+        for f in list(cache.glob("narr_*.mp3")):
+            f.replace(f.with_name("acted_" + f.name))
+            n += 1
+        mark.unlink(missing_ok=True)
+    return n
+
+
 def _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe=None):
     """เสียงพากย์แคชต่อท่อน: กดสร้างใหม่/แก้บางฉาก → สร้างเสียงเฉพาะท่อนที่เปลี่ยน (ประหยัดโควตาเสียง Gemini มาก)
     เก็บแคชเฉพาะรอบที่ได้เสียงที่เลือกจริง (ถ้าถอยไปใช้เสียงสำรอง ไม่เก็บ — รอบหน้าจะได้ลองเสียงจริงอีก)"""
@@ -3354,20 +3365,8 @@ def render_story(plan: dict, scene_dir: Path, workdir: Path, out: Path, *, voice
         got = _restore(cache, safe)
         if got:
             progress(1, f"เจองานที่ทำค้างไว้ {got} ไฟล์ — ทำต่อจากเดิม ไม่ต้องเริ่มใหม่")
-    # 🎭 คลิปสั้น: พากย์มีชีวิตชีวา (เสียง Paxa) · งานเก่าที่มีเสียงแบบเดิมอยู่แล้ว = คงแบบเดิมทั้งคลิป เสียงไม่สลับ ไม่เสียเครดิตใหม่
-    say = str(voice).startswith("paxa:") and layout != "original"
-    mark = cache / "direct.txt"
-    if say and not mark.exists():
-        say = not any(cache.glob("narr_*.mp3"))
-        if say:
-            cache.mkdir(parents=True, exist_ok=True)
-            mark.write_text("1", encoding="utf-8")
-    import voice as VO
-    VO.direct(tone if say else None)
-    try:
-        narrs = _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe)
-    finally:
-        VO.direct(None)
+    _drop_acted(cache)
+    narrs = _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe)
     moving = ai_animate(scenes, scene_dir, progress) if ai_motion else {}
     if frame == "cartoon":  # 🧸 การ์ตูนซีรีส์: ป้ายตอน/ตอนจบต้องรู้ชื่อเรื่องและจำนวนฉาก
         for s in scenes:

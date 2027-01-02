@@ -6837,13 +6837,7 @@ async def preview_voice(req: Request):
     if not any((x.get("status") not in ("done", "error")) for x in list(jobs.values())):
         V.reset()  # ลองเสียงที่เคยหมดเครดิตใหม่ (ไม่ทำระหว่างมีงาน กันเสียงสลับกลางคลิป)
     try:
-        def _say():
-            V.direct(tone)
-            try:
-                P.tts(text[:200], out, voice, int(_num(body.get("rate"), 0)), tone)
-            finally:
-                V.direct(None)
-        await asyncio.to_thread(_say)
+        await asyncio.to_thread(P.tts, text[:200], out, voice, int(_num(body.get("rate"), 0)), tone)
     except Exception as e:
         return JSONResponse({"error": P.error_text(e)}, status_code=500)
     new = [x for x in P.TTS_NOTES if x not in had]  # มีคลิปกำลังทำอยู่: หมายเหตุของคลิปนั้นต้องไม่หาย/ไม่ปนมาที่นี่
