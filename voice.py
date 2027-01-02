@@ -791,18 +791,26 @@ def _th_file():
     return _pron_file().with_name("pron_th.json")
 
 
-def pron_th() -> dict:
+def nohy(s: str) -> str:
+    """คำอ่านที่ AI เดามาแบบมีขีดคั่น "ไร-เดอร์" → "ไรเดอร์" (Paxa หยุดตรงขีด = เว้นกลางชื่อ · บอสเจอ 2 ม.ค. 70)
+    ไม่ใช้กับคำที่บอสฟังแล้วเลือกเอง (pron_mine, TH_FIX เช่น เน-มอ)"""
+    return re.sub(r"(?<=[ก-๎])\s*-\s*(?=[ก-๎])", "", s or "")
+
+
+def pron_th(raw: bool = False) -> dict:
+    """raw = ตามไฟล์ (มีขีดคั่น) ใช้หาเสียงเก่าที่พากย์ไว้แล้วเท่านั้น"""
     try:
-        return json.loads(_th_file().read_text(encoding="utf-8"))
+        d = json.loads(_th_file().read_text(encoding="utf-8"))
     except Exception:
         return {}
+    return d if raw else {k: nohy(x) for k, x in d.items() if nohy(x) != k}
 
 
 def learn_th(texts: list[str]) -> dict:
     import hashlib
     import pipeline as P
     body = "\n".join(t for t in texts if t).strip()
-    have = pron_th()
+    have = pron_th(raw=True)
     if not body or not (os.environ.get("GEMINI_API_KEY") or "").strip():
         return have
     seen_f = _th_file().with_name("pron_th_seen.json")  # บทที่เช็กแล้ว (ไม่ถามซ้ำทุกครั้งที่กดทำวิดีโอ)
@@ -828,7 +836,7 @@ def learn_th(texts: list[str]) -> dict:
         return have
     got = {}
     for it in (data.get("words") if isinstance(data, dict) else None) or []:
-        w, say = str((it or {}).get("w") or "").strip(), str((it or {}).get("say") or "").strip()
+        w, say = str((it or {}).get("w") or "").strip(), nohy(str((it or {}).get("say") or "").strip())
         if not w or not say or w == say or w not in body or len(w) > 30 or len(say) > 60:
             continue
         if re.search(r"[A-Za-z]", w + say) or re.fullmatch(r"[\d,.\s]+", w) or not re.search(r"[ก-๙]", say):
@@ -1002,7 +1010,7 @@ def ruled(name: str) -> bool:
     return any(re.search(p, q) for p, _ in TH_FIX + TH_FIX_NEW for q in (name, t, re.sub(r"(?<=[ก-๎])\s+(?=[ก-๎V\d])", "", t)))
 
 
-def speakable(text: str, known: dict | None = None, legacy: bool = False) -> str:
+def speakable(text: str, known: dict | None = None, legacy: bool = False, raw: bool = False) -> str:
     """แทนคำอังกฤษด้วยคำอ่านไทย · คำที่ไม่รู้คำอ่าน: ตัวพิมพ์ใหญ่ทั้งคำ → ตัวเล็ก (ไม่ให้สะกดทีละตัว)"""
     known = known if known is not None else {**PRON_BUILTIN, **_pron_load()}
     mine = pron_mine()
@@ -1046,7 +1054,7 @@ def speakable(text: str, known: dict | None = None, legacy: bool = False) -> str
             return PAD + known[k] + PAD
         return w.capitalize() if w.isupper() and len(w) > 3 else w
     out = text or ""
-    th = pron_th()
+    th = pron_th(raw)
     for k in sorted(th, key=len, reverse=True):  # คำเสี่ยงภาษาไทย/สัญลักษณ์ (คำที่บอสใส่เองชนะ)
         if k not in mine and k in out:
             out = out.replace(k, PAD + th[k] + PAD)

@@ -78,7 +78,7 @@ def patterns(mine: dict) -> list[tuple[str, str]]:
         say = tidy((store()[k] or {}).get("say"), k + " " + str((store()[k] or {}).get("en") or ""))
         if not say or any(m.lower() in k.lower() for m in mine):
             continue
-        say = V.fixed(say)  # คำที่บอสฟังแล้วเลือกเอง (TH_FIX) ชนะคำอ่านที่โปรแกรมหาเอง
+        say = V.fixed(V.nohy(say))  # ไม่มีขีดกลางชื่อ (ไร-เดอร์ = Paxa หยุด) · คำที่บอสฟังแล้วเลือกเอง (TH_FIX) ชนะคำอ่านที่โปรแกรมหาเอง
         if re.search(r"[A-Za-z]", k):
             out.append((r"(?<![A-Za-z])" + re.escape(k).replace(r"\ ", "[ \t\x01]+") + (r"(?![\d.,%]|\s?" + _UNIT + ")" if k[-1].isdigit() else r"(?![A-Za-z])"), say))
         elif say != k:

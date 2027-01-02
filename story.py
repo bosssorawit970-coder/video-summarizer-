@@ -3173,12 +3173,22 @@ def _tts_cached(texts, workdir, cache, voice, rate, tone, progress, safe=None):
     extra = ("paxa-atempo",) if str(voice).startswith("paxa:") else ()  # เสียง Paxa รุ่นเก่า (เร่งในตัว เสียงแหลม) ไม่ใช้ซ้ำ
     # ท่อนที่มีคำอังกฤษ: เสียงเก่าอาจอ่านเพี้ยน (ก่อนมีคำอ่านไทย) → ไม่ใช้แคชเดิม
     import voice as V
+    def _old(t, raw=False):  # คีย์ก่อนเรียนคำอ่านใหม่รอบนี้ / คีย์ตอนคำอ่านยังมีขีดคั่น
+        sp = V.speakable(t, legacy=True, raw=raw)
+        same = re.sub(r"\s+", " ", sp).strip() == re.sub(r"\s+", " ", t).strip()
+        return _sha(t if same else sp, voice, rate, tone, *extra)
+    was = [[_old(t), _old(t, True)] if t else [] for t in texts]
     V.prepare(texts)  # 🗣 เรียนคำอ่าน (อังกฤษ + คำเสี่ยงไทย) ก่อนคิดคีย์แคช — คีย์ตรงกับเสียงที่พากย์จริง ไม่พากย์ซ้ำ
     def _k(t):  # คำอ่านเปลี่ยน → พากย์ใหม่เฉพาะท่อนนั้น · ท่อนที่คำอ่านไม่ต่างจากบท ใช้แคชเดิมได้ (ไม่เปลืองโควตา)
         sp = V.speakable(t, legacy=True)  # คีย์แบบเดิม: แก้ระยะเว้นวรรคแล้วเสียงเก่ายังใช้ได้ (ไม่พากย์ Paxa ใหม่)
         same = re.sub(r"\s+", " ", sp).strip() == re.sub(r"\s+", " ", t).strip()
         return _sha(t if same else sp, voice, rate, tone, *extra)
     keys = [_k(t) if t else "" for t in texts]
+    for t, k, w in zip(texts, keys, was):  # โปรแกรมเพิ่งเรียนคำอ่านใหม่เอง → ฉากที่พากย์แล้วใช้เสียงเดิม ไม่พากย์ใหม่เงียบๆ (เปลือง Paxa · เสียงสลับ)
+        if t and not (cache / f"narr_{k}.mp3").exists():
+            f = next((cache / f"narr_{q}.mp3" for q in (*w, _old(t, True)) if (cache / f"narr_{q}.mp3").exists()), None)
+            if f:
+                shutil.copy(f, cache / f"narr_{k}.mp3")
     outs: list = [None] * len(texts)
     todo = []
     for i, (t, k) in enumerate(zip(texts, keys)):
