@@ -462,6 +462,11 @@ def compose(img_path: Path, out: Path, W: int, H: int, text: str, accent: str = 
     if font:
         vf = f"ass=filename={ass.name}:shaping=complex:fontsdir={P._ff_path(font.parent)}"
     try:
+        if style == "stack":  # วาดบนภาพ RGB แล้วค่อยแปลงเป็น jpg (ffmpeg บางรุ่นแปลงช่วงสีผิด เหลืองหม่น ขอบดำเป็นเทา)
+            png = workdir / (out.stem + "_t.png")
+            P.run(["ffmpeg", "-y", "-hide_banner", "-i", base.name, "-vf", "format=rgb24," + vf + ",format=rgb24", "-frames:v", "1", png.name], cwd=workdir)
+            Image.open(png).convert("RGB").save(out, quality=93, subsampling=0)
+            return style
         P.run(["ffmpeg", "-y", "-hide_banner", "-i", base.name, "-vf", vf,
                "-frames:v", "1", "-q:v", "2", str(out.resolve())], cwd=workdir)
     except RuntimeError:  # ไม่มี libass → ปกไม่มีตัวหนังสือ ก็ยังดีกว่าไม่มี
