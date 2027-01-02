@@ -25,9 +25,13 @@ COVER_PROMPT = """คุณเป็นนักออกแบบปกคล�
 ต้องเป็นวลีภาษาไทยที่คนอ่านแล้วเข้าใจทันทีและถูกไวยากรณ์ ห้ามเอาคำมาต่อกันจนความหมายเพี้ยน
 (ผิด: "เลือดยักษ์สีฟ้า" → ถูก: "เลือดเป็นสีฟ้า?!" หรือ "หัวใจ 3 ดวง!") ถ้าเนื้อหามีตัวเลขเด่น ให้ใส่ตัวเลขในข้อความ
 
-ตอบเป็น JSON อย่างเดียว: {{"text": "...", "accent": "..."}}"""
+แล้วแบ่งข้อความเดียวกันนั้นเป็น "lines" 2-3 บรรทัดสั้นๆ (บรรทัดละไม่เกิน 11 ตัวอักษร ไม่ผ่ากลางคำหรือกลางชื่อ)
+บรรทัดสุดท้าย = จุดที่คนตกใจ/อยากรู้ที่สุด ต้องสั้นที่สุด เช่น ["ท่าแปลงร่าง", "เกิดเพราะ", "ขาหัก!"]
+
+ตอบเป็น JSON อย่างเดียว: {{"text": "...", "accent": "...", "lines": ["...", "..."]}}"""
 
 YELLOW, RED, WHITE = "FFD400", "FF3B30", "FFFFFF"
+LINES: dict = {}   # {ข้อความปกล่าสุด: [บรรทัดที่ AI แบ่งให้]}
 
 
 # ───────────────────────── ข้อความบนปก ─────────────────────────
@@ -46,6 +50,8 @@ def cover_text(title: str, summary: str = "", provider: str = "gemini", script: 
                 print(f"ข้อความปก \"{t}\" ไม่เกี่ยวกับบท → ใช้ประโยคแรกของบทแทน")
             elif 2 <= len(t) <= 40:
                 a = P.clean_text(str(d.get("accent") or ""))
+                LINES.clear()
+                LINES.update({t: [P.clean_text(str(x)) for x in d.get("lines") or [] if str(x).strip()][:4]})
                 return t, (a if a and a in t else "")
         except Exception as e:
             print("AI คิดข้อความปกไม่ได้ ใช้ชื่อคลิปแทน:", e)
@@ -143,6 +149,24 @@ def _vis_len(s: str) -> int:
     return len(re.sub(r"[ัิ-ฺ็-๎]", "", s))
 
 
+def stack_lines(text: str, accent: str = "", lines: list | None = None) -> list[str]:
+    """ปกแบบบล็อกเอียง: 1-3 บรรทัด บรรทัดสุดท้าย = คำกระแทก (เหลือง ตัวใหญ่สุด)"""
+    flat = lambda s: re.sub(r"\s+", "", s)
+    ls = [x.strip() for x in lines or [] if x and x.strip()]
+    if 2 <= len(ls) <= 3 and flat("".join(ls)) == flat(text) and max(map(_vis_len, ls)) <= 14:
+        return ls
+    t = text.strip()
+    a = t.rfind(accent) if accent else -1
+    if a > 0 and not re.sub(r"[\s!?！？.…]", "", t[a + len(accent):]):  # คำเด่นอยู่ท้ายอยู่แล้ว
+        head, last = t[:a].strip(), t[a:].strip()
+        n = _vis_len(head)
+        return ([head] if n <= 11 else _lines(head, max(7, -(-n // 2)), "")[:2]) + [last]
+    ls = _lines(t, max(6, -(-_vis_len(t) // 3)), accent)
+    if len(ls) > 2 and _vis_len(ls[0]) <= 3 and _vis_len(ls[0] + ls[1]) <= 15:  # "26" ไม่ลอยอยู่บรรทัดเดียว
+        ls = [ls[0] + (" " if f"{ls[0]} {ls[1]}" in t else "") + ls[1]] + ls[2:]
+    return ls if ls else [t]
+
+
 # ───────────────────────── ภาพ ─────────────────────────
 
 def grab_frame(src: Path, t: float, out: Path) -> Path:
@@ -153,6 +177,36 @@ def grab_frame(src: Path, t: float, out: Path) -> Path:
 def _cover_fit(im, W: int, H: int):
     from PIL import Image, ImageOps
     return ImageOps.fit(im.convert("RGB"), (W, H), Image.LANCZOS, centering=(0.5, 0.42))
+
+
+def _stack_bg(img_path: Path, W: int, H: int):
+    """ตัวเด่นอยู่ครึ่งบน ข้อความอยู่ครึ่งล่างบนพื้นไล่ดำ"""
+    import numpy as np
+    from PIL import Image, ImageEnhance, ImageOps
+    try:
+        import story as ST
+        fx, fy = ST.focus_of(img_path)
+    except Exception:
+        fx, fy = .5, .42
+    im = Image.open(img_path).convert("RGB")
+    w, h = im.size
+    cw, ch = min(w, h * W / H), min(h, w * H / W)
+    at = lambda f, full, cut: 0.5 if full - cut < 1 else min(1.0, max(0.0, (f * full - cut / 2) / (full - cut)))
+    cx, cy = at(fx, w, cw), at(fy, h, ch)
+    im = ImageOps.fit(im, (W, H), Image.LANCZOS, centering=(cx, cy))
+    y = (fy * h - (h - ch) * cy) / ch                     # จุดเด่นอยู่ตรงไหนของปกแล้ว
+    up = int(max(0.0, min(.18, y - .33)) * H)             # ต่ำไป → เลื่อนภาพขึ้น (ที่ว่างล่างมืดอยู่แล้ว)
+    a = np.asarray(ImageEnhance.Color(ImageEnhance.Contrast(im).enhance(1.1)).enhance(1.08), np.float32)
+    if up:  # ห้ามเลื่อนจนหัวขาด: ตัดได้เฉพาะแถบบนที่โล่ง (ท้องฟ้า/ผนัง)
+        small = np.asarray(im.convert("L").resize((90, 160)), np.float32)
+        e = np.abs(np.diff(small, axis=1)).mean(1)
+        bare = next((q for q in range(160) if e[q] > max(3.0, e.mean() * .45)), 160)
+        up = min(up, max(0, int((bare / 160 - .03) * H)))
+    if up:
+        a = np.vstack([a[up:], a[-up:][::-1]])
+    g = np.linspace(0, 1, H, dtype=np.float32)[:, None, None]
+    a = a * (1 - .62 * np.clip((g - .44) / .22, 0, 1)) * (1 - np.clip((g - .80) / .09, 0, 1))
+    return Image.fromarray(a.clip(0, 255).astype("uint8"))
 
 
 def _punch(im):
@@ -290,15 +344,70 @@ def _hook_events(text: str, accent: str, W: int, H: int, style: str, cx: int, cy
     return ev, int(y0 - size * 0.6), int(y0 + step * (len(lines) - 1) + size * 0.6)
 
 
+def _italic() -> Path | None:
+    """Kanit Black Italic ตัวจริง (แยกโฟลเดอร์ ไม่ให้ซับ/ปกแบบอื่นหยิบไปใช้) · โหลดครั้งแรกครั้งเดียว ~190KB"""
+    f = P.FONT_DIR / "cover" / "Kanit-BlackItalic.ttf"
+    if f.exists():
+        return f
+    try:
+        import urllib.request
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen("https://github.com/google/fonts/raw/main/ofl/kanit/Kanit-BlackItalic.ttf", timeout=12) as r:
+            b = r.read()
+        if len(b) > 50000:
+            tmp = f.with_suffix(".tmp")
+            tmp.write_bytes(b)
+            tmp.replace(f)
+            return f
+    except Exception as e:
+        print("โหลดฟอนต์ตัวเอียงสำหรับปกไม่ได้ ใช้ตัวหนาเอียงจำลองแทน:", str(e)[-100:])
+    return None
+
+
+def _stack_events(lines: list[str], W: int, H: int, font: Path | None) -> tuple[list[str], int]:
+    """ข้อความบล็อกเอียงขึ้น 4° : บรรทัดบนขาว บรรทัดสุดท้ายเหลืองใหญ่สุด ขอบดำหนา (แบบปกไรเดอร์ที่บอสเลือก 2 ม.ค. 70)"""
+    from PIL import ImageFont
+    ff = font or P.FONT_DIR / "Kanit-Black.ttf"
+    try:
+        F = ImageFont.truetype(str(ff), 200)
+        up, dn = F.getmetrics()
+        em = (up + dn) / 200                               # libass นับขนาดฟอนต์เป็นความสูงบรรทัด
+        wid = lambda s: max(F.getlength(re.sub(r"[ัิ-ฺ็-๎]", "", s)) / 200, .5)
+    except Exception:
+        em, wid = 1.495, lambda s: max(_vis_len(s) * .62, .5)
+    room = W * .875                                       # เผื่อขอบดำ + ตัวเอียง ไม่ล้นจอ
+    k = H / 1920
+    top = min([182 * k] + [room / wid(x) for x in lines[:-1]])
+    last = min(238 * k, room / wid(lines[-1]))
+    if len(lines) > 1:
+        last = max(min(last, top * 1.32), min(last, top)) # ใหญ่กว่าบรรทัดบน แต่ไม่โดดจนเสียทรง
+    size = [top] * (len(lines) - 1) + [last]
+    ys = [1490 * k if len(lines) > 1 else 1330 * k]
+    for q in range(len(lines) - 2, -1, -1):
+        tall = bool(re.search(r"[ัิ-ื][่-๋]|[่-๋]ำ|[ปฝฟ][ิ-ื]?[่-๋]", lines[q + 1]))   # วรรณยุกต์ซ้อนสองชั้น (น้ำ ที่ นี้) → เผื่อที่ ไม่ชนบรรทัดบน
+        low = bool(re.search(r"[ุูฐญฏฎ]", lines[q]))
+        ys.insert(0, ys[0] - .56 * (size[q] + size[q + 1]) - (.15 * size[q + 1] if tall else 0) - (.08 * size[q] if low else 0))
+    ev = []
+    for t, s, y, col in zip(lines, size, ys, [WHITE] * (len(lines) - 1) + ["FFE14A"]):
+        tag = f"\\an5\\pos({W // 2},{int(y)})\\fs{s * em:.0f}\\frz4" + ("\\b900\\i1" if font else f"{_heavy()}\\i1")
+        b = max(6, int(s * .143))
+        ev.append(_ev("Hook", P.ass_text(t), f"{tag}\\bord{b}\\shad{max(3, int(s * .05))}\\4a&H40&", 1))   # ขอบดำอยู่ชั้นล่างทุกบรรทัด ไม่ทับตัวหนังสือบรรทัดข้างๆ
+        ev.append(_ev("Hook", P.ass_text(t), f"{tag}\\bord0\\shad0\\c{P._ass_color(col)}&", 2))
+    return ev, int(ys[0] - size[0] * .75)
+
+
 def compose(img_path: Path, out: Path, W: int, H: int, text: str, accent: str = "", tag: str = "",
             brand: str = "", style: str = "bold", accent_color: str = YELLOW, workdir: Path | None = None,
-            mascot: Path | None = None) -> str:
+            mascot: Path | None = None, lines: list | None = None) -> str:
     """ทำปก 1 ภาพ คืนแบบที่ใช้จริง (pop ตัดตัวเด่นไม่ได้ → bold)"""
     from PIL import Image, ImageFilter
     workdir = Path(workdir or out.parent)
     vertical = H > W
-    src = Image.open(img_path).convert("RGB")
-    bg = _punch(_cover_fit(src, W, H))
+    if style == "stack":
+        bg, layer = _stack_bg(img_path, W, H), None
+    else:
+        src = Image.open(img_path).convert("RGB")
+        bg = _punch(_cover_fit(src, W, H))
     layer = None
     if style == "pop":
         fg = _subject(_cover_fit(src, W, H))
@@ -308,11 +417,12 @@ def compose(img_path: Path, out: Path, W: int, H: int, text: str, accent: str = 
         else:  # ฉากหลังมืด+เบลอลง ให้ตัวเด่นเด้งออกมา
             from PIL import ImageEnhance
             bg = ImageEnhance.Brightness(bg.filter(ImageFilter.GaussianBlur(6))).enhance(0.6)
-    if vertical:
-        bg = _shade(bg, 0.5, 0.18, 210)
-    else:
-        bg = _shade(bg, 0, 0.55, 220) if style != "pop" else bg
-    bg = _vignette(bg)
+    if style != "stack":
+        if vertical:
+            bg = _shade(bg, 0.5, 0.18, 210)
+        else:
+            bg = _shade(bg, 0, 0.55, 220) if style != "pop" else bg
+        bg = _vignette(bg)
     if layer is not None:
         bg = bg.convert("RGBA")
         bg.alpha_composite(layer)
@@ -334,7 +444,12 @@ def compose(img_path: Path, out: Path, W: int, H: int, text: str, accent: str = 
         cx, cy, max_w = int(W * 0.29), int(H * 0.52), W * 0.56
     else:
         cx, cy, max_w = W // 2, int(H * 0.7), W * 0.94
-    ev, top_y, bot_y = _hook_events(text, accent, W, H, style, cx, cy, vertical, max_w, accent_color)
+    font = None
+    if style == "stack":
+        font = _italic()
+        ev, top_y = _stack_events(stack_lines(text, accent, lines), W, H, font)
+    else:
+        ev, top_y, bot_y = _hook_events(text, accent, W, H, style, cx, cy, vertical, max_w, accent_color)
     if tag:  # ป้ายแดงเล็กเหนือข้อความหลัก (เช่น ชื่อเรื่อง/ตอน)
         ts = int(H * (0.03 if vertical else 0.065))
         ev.append(_ev("Tag", P.ass_text(tag), f"\\an2\\pos({cx},{max(ts + 20, top_y - int(ts * 0.6))})\\fs{ts}\\bord{int(ts * 0.35)}"))
@@ -343,8 +458,11 @@ def compose(img_path: Path, out: Path, W: int, H: int, text: str, accent: str = 
         ev.append(_ev("Brand", P.ass_text(brand), f"\\an2\\pos({W // 2},{int(H * 0.97)})\\fs{bs}"))
     ass = workdir / (out.stem + ".ass")
     _ass(W, H, ev, ass)
+    vf = P.ass_filter(ass.name)
+    if font:
+        vf = f"ass=filename={ass.name}:shaping=complex:fontsdir={P._ff_path(font.parent)}"
     try:
-        P.run(["ffmpeg", "-y", "-hide_banner", "-i", base.name, "-vf", P.ass_filter(ass.name),
+        P.run(["ffmpeg", "-y", "-hide_banner", "-i", base.name, "-vf", vf,
                "-frames:v", "1", "-q:v", "2", str(out.resolve())], cwd=workdir)
     except RuntimeError:  # ไม่มี libass → ปกไม่มีตัวหนังสือ ก็ยังดีกว่าไม่มี
         bg.save(out, quality=92)
@@ -359,15 +477,17 @@ def parse_user_text(s: str) -> tuple[str, str]:
 
 
 def make_covers(images: list[Path], outs: list[Path], W: int, H: int, text: str, accent: str,
-                tag: str, brand: str, workdir: Path, mascot: Path | None = None) -> list[Path]:
+                tag: str, brand: str, workdir: Path, mascot: Path | None = None, lines: list | None = None) -> list[Path]:
     """ทำปก 3 แบบ (คนละเฟรม/คนละสไตล์) — อย่างน้อย 1 แบบสำเร็จก็พอ"""
     # ไม่ใช้แบบไดคัท (pop) บนปกแล้ว — ภาพวาด/การ์ตูนตัดออกมาลอยๆ ไม่สวย บอสขอเอาออก · ใช้ภาพเต็ม 3 แบบแทน
     styles = [("bold", YELLOW), ("band", YELLOW), ("bold", "FF5A36")]
+    if H > W:  # คลิปสั้น: แบบแรก = บล็อกเอียงแบบปกไรเดอร์ (บอสเลือก 2 ม.ค. 70) · ปกแนวนอนคงเดิม
+        styles = [("stack", YELLOW)] + styles[:2]
     made = []
     for k, (img, out) in enumerate(zip(images, outs)):
         st, col = styles[k % len(styles)]
         try:
-            compose(img, out, W, H, text, accent, tag, brand, st, col, workdir, mascot)
+            compose(img, out, W, H, text, accent, tag, brand, st, col, workdir, mascot, lines)
             made.append(out)
         except Exception as e:
             print(f"ทำปกแบบที่ {k + 1} ไม่ได้:", str(e)[-300:])

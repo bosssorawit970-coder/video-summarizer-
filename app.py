@@ -1133,28 +1133,30 @@ def _covers(jid: str, frames: list[Path], vertical: bool, title: str, summary: s
     work.mkdir(parents=True, exist_ok=True)
     for f in d.glob("cover_*.jpg"):
         f.unlink(missing_ok=True)
+    rows: list = []  # บรรทัดที่ AI แบ่งไว้ (ปกแบบบล็อกเอียง)
     if r.get("cover_text"):
         text, accent = CV.parse_user_text(r["cover_text"])
     else:
         cached = j.get("cover_auto") or {}
         if cached.get("title") == title and cached.get("text"):
-            text, accent = cached["text"], cached.get("accent", "")
+            text, accent, rows = cached["text"], cached.get("accent", ""), cached.get("lines") or []
         else:
             with P.gemini_deadline(45):  # ⏱ ข้อความบนปก: Gemini ยุ่ง → Ollama ในเครื่องเขียนแทน (เคยรอหลายนาทีก่อนเริ่มตัดต่อ)
                 text, accent = CV.cover_text(title, summary, j["opts"].get("provider", "gemini"),
                                               "\n".join(str(s_.get("narration") or "") for s_ in (j.get("plan") or {}).get("scenes") or []))
-            j["cover_auto"] = {"title": title, "text": text, "accent": accent}
+            rows = CV.LINES.get(text) or []
+            j["cover_auto"] = {"title": title, "text": text, "accent": accent, "lines": rows}
     if not text or not frames:
         return False
     W, H = (1080, 1920) if vertical else (1280, 720)
     outs = [d / f"cover_{k + 1}.jpg" for k in range(len(frames))]
     made = CV.make_covers(frames, outs, W, H, text, accent, tag, (brand or {}).get("text", ""), work,
-                          None)  # ปกไม่ใส่มาสคอต (บอสขอ — ปกโล่งดูสวยกว่า มาสคอตมีในคลิปแล้ว)
+                          None, rows)  # ปกไม่ใส่มาสคอต (บอสขอ — ปกโล่งดูสวยกว่า มาสคอตมีในคลิปแล้ว)
     if not made:
         return False
     shutil.copyfile(made[0], d / "thumb.jpg")
     save(jid, covers=[m.name for m in made], cover_pick=made[0].name, cover_used=text,
-         cover_args={"W": W, "H": H, "text": text, "accent": accent, "tag": tag, "brand": (brand or {}).get("text", "")})
+         cover_args={"W": W, "H": H, "text": text, "accent": accent, "tag": tag, "brand": (brand or {}).get("text", ""), "lines": rows})
     return True
 
 
@@ -1201,7 +1203,7 @@ async def cover_custom(req: Request):
     for f in outs:
         f.unlink(missing_ok=True)
     made = await asyncio.to_thread(CV.make_covers, [src, src, src], outs, a["W"], a["H"], t_, acc,
-                                   a.get("tag", ""), a.get("brand", ""), work, None)
+                                   a.get("tag", ""), a.get("brand", ""), work, None, a.get("lines") or [])
     shutil.rmtree(work, ignore_errors=True)
     if not made:
         return JSONResponse({"error": "ทำปกจากรูปนี้ไม่ได้"}, status_code=500)
