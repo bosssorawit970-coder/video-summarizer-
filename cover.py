@@ -179,13 +179,16 @@ def _cover_fit(im, W: int, H: int):
     return ImageOps.fit(im.convert("RGB"), (W, H), Image.LANCZOS, centering=(0.5, 0.42))
 
 
-def _stack_bg(img_path: Path, W: int, H: int):
+def _stack_bg(img_path: Path, W: int, H: int, box: list | None = None):
     """ตัวเด่นอยู่ครึ่งบน ข้อความอยู่ครึ่งล่างบนพื้นไล่ดำ"""
     import numpy as np
     from PIL import Image, ImageEnhance, ImageOps
     try:
-        import story as ST
-        fx, fy = ST.focus_of(img_path)
+        if box and len(box) == 4 and box[2] > box[0] and box[3] > box[1]:  # กรอบตัวเด่นที่ AI ดูภาพไว้แล้ว · เล็งช่วงหัว
+            fx, fy = (box[0] + box[2]) / 2, box[1] + min(.3, (box[3] - box[1]) * .3)
+        else:
+            import story as ST
+            fx, fy = ST.focus_of(img_path)
     except Exception:
         fx, fy = .5, .42
     im = Image.open(img_path).convert("RGB")
@@ -422,13 +425,13 @@ def _stack_paint(bg, ev: list[str], W: int, H: int, font: Path | None, stem: Pat
 
 def compose(img_path: Path, out: Path, W: int, H: int, text: str, accent: str = "", tag: str = "",
             brand: str = "", style: str = "bold", accent_color: str = YELLOW, workdir: Path | None = None,
-            mascot: Path | None = None, lines: list | None = None) -> str:
+            mascot: Path | None = None, lines: list | None = None, box: list | None = None) -> str:
     """ทำปก 1 ภาพ คืนแบบที่ใช้จริง (pop ตัดตัวเด่นไม่ได้ → bold)"""
     from PIL import Image, ImageFilter
     workdir = Path(workdir or out.parent)
     vertical = H > W
     if style == "stack":
-        bg, layer = _stack_bg(img_path, W, H), None
+        bg, layer = _stack_bg(img_path, W, H, box), None
     else:
         src = Image.open(img_path).convert("RGB")
         bg = _punch(_cover_fit(src, W, H))
@@ -507,7 +510,7 @@ def parse_user_text(s: str) -> tuple[str, str]:
 
 
 def make_covers(images: list[Path], outs: list[Path], W: int, H: int, text: str, accent: str,
-                tag: str, brand: str, workdir: Path, mascot: Path | None = None, lines: list | None = None) -> list[Path]:
+                tag: str, brand: str, workdir: Path, mascot: Path | None = None, lines: list | None = None, boxes: dict | None = None) -> list[Path]:
     """ทำปก 3 แบบ (คนละเฟรม/คนละสไตล์) — อย่างน้อย 1 แบบสำเร็จก็พอ"""
     # ไม่ใช้แบบไดคัท (pop) บนปกแล้ว — ภาพวาด/การ์ตูนตัดออกมาลอยๆ ไม่สวย บอสขอเอาออก · ใช้ภาพเต็ม 3 แบบแทน
     styles = [("bold", YELLOW), ("band", YELLOW), ("bold", "FF5A36")]
@@ -517,7 +520,7 @@ def make_covers(images: list[Path], outs: list[Path], W: int, H: int, text: str,
     for k, (img, out) in enumerate(zip(images, outs)):
         st, col = styles[k % len(styles)]
         try:
-            compose(img, out, W, H, text, accent, tag, brand, st, col, workdir, mascot, lines)
+            compose(img, out, W, H, text, accent, tag, brand, st, col, workdir, mascot, lines, (boxes or {}).get(Path(img).name))
             made.append(out)
         except Exception as e:
             print(f"ทำปกแบบที่ {k + 1} ไม่ได้:", str(e)[-300:])
